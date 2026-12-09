@@ -16,3 +16,10 @@
     flex: 1;
     color: var(--color-secondary-muted-text);
 }
+
+/* A property's value that opens its picker: left-aligned text on the row's own hover fill, as wide as the column. */
+.value {
+    flex: 1;
+    justify-content: flex-start;
+    min-width: 0;
+}

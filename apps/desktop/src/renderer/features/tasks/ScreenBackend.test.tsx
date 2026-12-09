@@ -177,7 +177,7 @@ describe('Tasks screen of a linked Space', () => {
         await project().source?.refresh();
         await wait();
         await draw(() => ui().openTask('task_1'));
-        await click(buttonNamed('Change assignee'));
+        await click(buttonNamed(/^Change assignee/));
         await wait(100);
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
         expect(options.map(item => item.textContent)).toContain('Maya');
@@ -191,7 +191,7 @@ describe('Tasks screen of a linked Space', () => {
     it('offers Me and team members and shows the assigned person on the board', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));
-        const assignee = () => buttonNamed('Change assignee');
+        const assignee = () => buttonNamed(/^Change assignee/);
         await click(assignee());
         await wait(100);
         const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];

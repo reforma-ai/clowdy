@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem } from '@clowdy/components/List';
+import { EditPen } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
@@ -54,19 +55,32 @@ export function ParentRow({ task, parent, candidates, statuses, onOpen, onChange
                         />
                     </GridList>
                 ) : (
-                    <span className={styles.none}>{isMissing ? 'Parent is not on the board' : 'No parent'}</span>
+                    <Button
+                        ref={trigger}
+                        size="sm"
+                        variant="transparent"
+                        className={styles.value}
+                        isDisabled={candidates.length === 0}
+                        aria-label="Set parent"
+                        onPress={() => setAnchor(trigger.current)}
+                    >
+                        <span className={styles.none}>{isMissing ? 'Parent is not on the board' : 'No parent'}</span>
+                    </Button>
                 )}
 
-                <Button
-                    ref={trigger}
-                    size="xs"
-                    variant="bordered"
-                    isDisabled={candidates.length === 0 && task.parentId === undefined}
-                    aria-label={task.parentId === undefined ? 'Set parent' : 'Change parent'}
-                    onPress={() => setAnchor(trigger.current)}
-                >
-                    {task.parentId === undefined ? 'Set parent' : 'Change'}
-                </Button>
+                {task.parentId !== undefined && (
+                    <Button
+                        ref={trigger}
+                        size="sm"
+                        variant="transparent"
+                        iconOnly
+                        aria-label="Change parent"
+                        tooltip="Change parent"
+                        onPress={() => setAnchor(trigger.current)}
+                    >
+                        <EditPen />
+                    </Button>
+                )}
             </div>
 
             {anchor && (

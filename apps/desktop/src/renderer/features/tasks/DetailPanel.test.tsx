@@ -174,13 +174,13 @@ describe('human assignee', () => {
         await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
         const section = () => sectionOf('CAR-28', 'Assignee');
         expect(section().textContent).toContain('Unassigned');
-        await click(buttonNamed('Change assignee', section()));
+        await click(buttonNamed(/^Change assignee/, section()));
         await wait(100);
         await pick('Me');
         expect(updates().at(-1)).toMatchObject({ assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
         expect(task('t-28').assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
         expect(section().textContent).toContain('Me');
-        await click(buttonNamed('Change assignee', section()));
+        await click(buttonNamed(/^Change assignee/, section()));
         await wait(100);
         await pick('Unassigned');
         expect(updates().at(-1)).toMatchObject({ assigneeUserId: null });

@@ -49,52 +49,54 @@ export function DependencyList({
 }: DependencyListProps) {
     return (
         <div className={styles.list}>
-            <GridList aria-label="Dependencies">
-                {ids.map(id => {
-                    const reading = readings?.get(id);
-                    const dependency = tasks.get(id) ?? (reading?.status === 'ready' ? reading.task : undefined);
-                    const { resolved, label } = dependencyState(
-                        statuses.find(status => status.id === dependency?.statusId)?.category
-                    );
+            {ids.length > 0 && (
+                <GridList aria-label="Dependencies">
+                    {ids.map(id => {
+                        const reading = readings?.get(id);
+                        const dependency = tasks.get(id) ?? (reading?.status === 'ready' ? reading.task : undefined);
+                        const { resolved, label } = dependencyState(
+                            statuses.find(status => status.id === dependency?.statusId)?.category
+                        );
 
-                    return (
-                        <GridListItem
-                            key={id}
-                            id={id}
-                            text={dependency ? `${dependency.key}  ${dependency.title}` : goneText(reading)}
-                            description={dependency?.archivedAt !== undefined ? 'Archived' : undefined}
-                            onAction={dependency && onOpen ? () => onOpen(id) : undefined}
-                            icon={
-                                <Checkbox
-                                    size="sm"
-                                    isReadOnly
-                                    excludeFromTabOrder
-                                    isSelected={resolved}
-                                    aria-label={label}
-                                    className={styles.check}
-                                />
-                            }
-                            endAffix={
-                                !isReadOnly && (
-                                    <RowControls>
-                                        <RowActionButton
-                                            icon={<Close />}
-                                            label={`Remove dependency ${dependency?.key ?? ''}`.trim()}
-                                            onPress={() => onRemove(id)}
-                                        />
-                                    </RowControls>
-                                )
-                            }
-                        />
-                    );
-                })}
-            </GridList>
+                        return (
+                            <GridListItem
+                                key={id}
+                                id={id}
+                                text={dependency ? `${dependency.key}  ${dependency.title}` : goneText(reading)}
+                                description={dependency?.archivedAt !== undefined ? 'Archived' : undefined}
+                                onAction={dependency && onOpen ? () => onOpen(id) : undefined}
+                                icon={
+                                    <Checkbox
+                                        size="sm"
+                                        isReadOnly
+                                        excludeFromTabOrder
+                                        isSelected={resolved}
+                                        aria-label={label}
+                                        className={styles.check}
+                                    />
+                                }
+                                endAffix={
+                                    !isReadOnly && (
+                                        <RowControls>
+                                            <RowActionButton
+                                                icon={<Close />}
+                                                label={`Remove dependency ${dependency?.key ?? ''}`.trim()}
+                                                onPress={() => onRemove(id)}
+                                            />
+                                        </RowControls>
+                                    )
+                                }
+                            />
+                        );
+                    })}
+                </GridList>
+            )}
 
             {!isReadOnly && (
                 <Select
                     aria-label="Add dependency"
                     size="sm"
-                    variant="bordered"
+                    variant="transparent"
                     icon={<Plus />}
                     placeholder="Add dependency"
                     showSearch

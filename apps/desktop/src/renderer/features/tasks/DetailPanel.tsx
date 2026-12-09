@@ -211,7 +211,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         <Select
                             aria-label="Status"
                             size="sm"
-                            variant="bordered"
+                            variant="transparent"
                             className={styles.status}
                             popoverClassName={styles.statusList}
                             icon={status && <StatusIcon category={status.category} />}

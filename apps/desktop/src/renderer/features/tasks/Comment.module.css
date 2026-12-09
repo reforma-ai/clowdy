@@ -36,3 +36,8 @@
     flex-shrink: 0;
     margin-inline-start: auto;
 }
+
+/* The body and the editor stand under the author's name, clear of the avatar's column. */
+.comment > :not(.head) {
+    padding-inline-start: calc(var(--spacing-28) + var(--spacing-md));
+}

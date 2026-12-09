@@ -99,8 +99,24 @@
     align-items: start;
     gap: var(--spacing-md);
 }
+.properties > section {
+    min-height: 2rem;
+}
+/* The property's name: a quiet label beside its value, level with the value's first line. */
 .properties > section > :first-child {
-    padding-top: var(--spacing-xs);
+    align-self: start;
+    min-height: 2rem;
+    align-items: center;
+}
+.properties > section > :first-child > * {
+    @ruleset typography-text-md;
+
+    font-weight: 400;
+    color: var(--color-secondary-muted-text);
+}
+/* A count beside a property's name repeats what its value shows. */
+.properties > section > :first-child > :not(:first-child) {
+    display: none;
 }
 .properties > section > :not(:first-child) {
     grid-column: 2;
