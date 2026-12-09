@@ -573,7 +573,9 @@ describe('the New task composer', () => {
         const store = () => root.ui.forProject(FIXTURE_PROJECT_ID).taskDraft;
         /** The window as the last `openCreateTask` made it, with the close it runs however it goes. */
         const windowOptions = () =>
-            modal.create.mock.calls.findLast(([options]) => (options as { ariaLabel?: string }).ariaLabel)![0] as {
+            modal.create.mock.calls.findLast(
+                ([options]) => (options as { ariaLabel?: string }).ariaLabel
+            )![0] as unknown as {
                 onClose: () => void;
             };
         /** The window goes: an outside click, Escape on an empty window, or the form's own `modal.cancel()`. */
