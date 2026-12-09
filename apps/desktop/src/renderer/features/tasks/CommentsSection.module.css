@@ -10,9 +10,9 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--color-interactive-text);
+    color: var(--color-text);
     font: inherit;
-    font-weight: 500;
+    font-weight: 400;
     cursor: pointer;
 }
 

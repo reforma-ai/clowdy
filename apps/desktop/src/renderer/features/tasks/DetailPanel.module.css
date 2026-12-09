@@ -2,11 +2,12 @@
 
 .panel {
     display: flex;
-    flex: 0 0 25rem;
+    flex: 1;
     flex-direction: column;
-    width: 25rem;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
     min-height: 0;
-    border-left: 1px solid var(--color-surface-border);
 }
 
 .head {
@@ -14,7 +15,10 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    padding: var(--spacing-lg) var(--spacing-lg) 0;
+    padding: var(--spacing-md) var(--spacing-xl);
+    gap: var(--spacing-xs);
+    background: var(--color-surface-float);
+    border-bottom: 1px solid var(--color-surface-border);
 }
 
 .body {
@@ -23,8 +27,9 @@
     flex-direction: column;
     gap: var(--spacing-xxl);
     min-height: 0;
-    padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-xxl);
+    padding: var(--spacing-xl) var(--spacing-xl) var(--spacing-xxl);
     overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .top {
@@ -69,4 +74,35 @@
 /* Under the title: what the description says about the work, as the cards say it. */
 .chips {
     display: flex;
+}
+
+.condensed {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity var(--transition-duration-fast);
+}
+.condensed[data-visible] {
+    opacity: 1;
+}
+.properties {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+.properties > section {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    align-items: start;
+    gap: var(--spacing-md);
+}
+.properties > section > :first-child {
+    padding-top: var(--spacing-xs);
+}
+.properties > section > :not(:first-child) {
+    grid-column: 2;
+    min-width: 0;
 }

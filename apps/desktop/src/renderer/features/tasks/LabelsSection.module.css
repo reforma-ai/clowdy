@@ -1,21 +1,8 @@
-@reference '@clowdy/styles/rulesets';
-
-/* The task's labels as chips that wrap, each with its own button to take it off. */
+/* The removable labels and their picker share one compact wrapping line. */
 .list {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--spacing-md);
-}
-
-.action {
-    display: flex;
-}
-
-/* The label chip with the button that takes it off the task. */
-.removable {
-    display: inline-flex;
     align-items: center;
     gap: var(--spacing-xs);
     min-width: 0;
-    max-width: 100%;
 }

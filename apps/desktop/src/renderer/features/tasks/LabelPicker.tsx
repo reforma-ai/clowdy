@@ -117,6 +117,7 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
                     <PickerList
                         options={options}
                         selectedIds={labelIds}
+                        empty={canAdminister ? 'Type a name to create a label' : 'No labels found'}
                         aria-label="Labels"
                         placeholder={canAdminister ? 'Find or create a label…' : 'Find a label…'}
                         onQueryChange={value => {

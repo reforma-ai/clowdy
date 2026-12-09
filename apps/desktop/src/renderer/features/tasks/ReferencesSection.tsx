@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { Input } from '@clowdy/components/Input';
-import { ListBoxItem } from '@clowdy/components/List';
+import { GridList, GridListItem, ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { Close, Plus } from '@clowdy/icons/14';
 import { folderNames, MAX_TASK_REFERENCES } from '@clowdy/protocol';
@@ -68,64 +68,51 @@ export function ReferencesSection({
             {references.length === 0 && <None>No files or documents linked yet</None>}
 
             {references.length > 0 && (
-                <div className={styles.list}>
+                <GridList aria-label="References" className={styles.list}>
                     {references.map(reference => {
                         const index = folders.findIndex(folder => folder.id === reference.folderId);
                         // A space with one folder has nothing to tell apart; with several, the path starts with the folder's name.
                         const place = folders.length > 1 && index !== -1 ? `${names[index]}/` : '';
                         const name = referenceName(reference);
-                        const content = (
-                            <>
-                                <span aria-hidden className={styles.icon}>
+                        return (
+                            <GridListItem
+                                key={`${reference.folderId}:${reference.path}`}
+                                id={`${reference.folderId}:${reference.path}`}
+                                textValue={name}
+                                icon={
                                     <FileIcon
                                         path={relativeOf(reference)}
                                         kind={isFolderReference(reference) ? 'directory' : 'file'}
                                     />
+                                }
+                                description={`${place}${referenceDirectory(reference)}`}
+                                onAction={index !== -1 && canOpen ? () => onOpen(reference) : undefined}
+                                endAffix={
+                                    !isReadOnly && (
+                                        <RowControls>
+                                            <RowActionButton
+                                                icon={<Close />}
+                                                label={`Remove reference ${name}`}
+                                                onPress={() => onRemove(reference)}
+                                            />
+                                        </RowControls>
+                                    )
+                                }
+                            >
+                                <span
+                                    title={
+                                        index === -1
+                                            ? 'Its folder is no longer in the space'
+                                            : `${place}${relativeOf(reference)}`
+                                    }
+                                    data-reference-name
+                                >
+                                    {name}
                                 </span>
-                                <span className={styles.name}>{name}</span>
-                                <span className={styles.directory}>{`${place}${referenceDirectory(reference)}`}</span>
-                            </>
-                        );
-
-                        return (
-                            <div key={`${reference.folderId}:${reference.path}`} className={styles.row}>
-                                {index === -1 || !canOpen ? (
-                                    <span
-                                        className={`${styles.open} ${styles.gone}`}
-                                        title={
-                                            index === -1
-                                                ? 'Its folder is no longer in the space'
-                                                : 'File unavailable on this computer'
-                                        }
-                                    >
-                                        {content}
-                                    </span>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        className={styles.open}
-                                        title={`${place}${relativeOf(reference)}`}
-                                        onClick={() => onOpen(reference)}
-                                    >
-                                        {content}
-                                    </button>
-                                )}
-                                {!isReadOnly && (
-                                    <Button
-                                        iconOnly
-                                        size="xs"
-                                        variant="filling"
-                                        className={styles.remove}
-                                        aria-label={`Remove reference ${name}`}
-                                        onPress={() => onRemove(reference)}
-                                    >
-                                        <Close />
-                                    </Button>
-                                )}
-                            </div>
+                            </GridListItem>
                         );
                     })}
-                </div>
+                </GridList>
             )}
 
             {!isReadOnly && (

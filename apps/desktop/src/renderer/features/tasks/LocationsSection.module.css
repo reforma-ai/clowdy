@@ -6,7 +6,10 @@
 }
 
 .location {
-    padding-block: var(--spacing-sm);
+    padding: var(--spacing-lg);
+    background: var(--color-secondary-muted-light);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
 }
 
 .actions {
@@ -14,4 +17,10 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--spacing-sm);
+}
+
+.path {
+    color: var(--color-secondary-muted-text);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
 }

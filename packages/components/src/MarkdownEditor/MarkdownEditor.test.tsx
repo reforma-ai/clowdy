@@ -125,6 +125,16 @@ describe('MarkdownEditor', () => {
         expect(host.querySelector('[role="toolbar"]')).not.toBeNull();
     });
 
+    it('allows composing without a formatting toolbar', async () => {
+        const onChange = vi.fn();
+
+        await render({ value: '', toolbar: 'none', onChange });
+        await typeAtEnd('A comment');
+
+        expect(host.querySelector('[role="toolbar"]')).toBeNull();
+        expect(onChange).toHaveBeenLastCalledWith('A comment');
+    });
+
     describe('placeholder', () => {
         const hint = () => host.querySelector<HTMLElement>('p.is-editor-empty[data-placeholder]');
 

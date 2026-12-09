@@ -1,7 +1,7 @@
-import { Button } from '@clowdy/components/Button';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { Plus } from '@clowdy/icons/14';
 
-import { None, Section } from './DetailSections';
+import { Section } from './DetailSections';
 import styles from './SubtasksSection.module.css';
 import { StatusIcon } from './status';
 import { RollUpChip } from './TaskChips';
@@ -41,48 +41,28 @@ export function SubtasksSection({
 }: SubtasksSectionProps) {
     return (
         <Section title="Sub-tasks" aside={rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} />}>
-            {subtasks.length === 0 && <None>No sub-tasks yet</None>}
-
-            {subtasks.length > 0 && (
-                <div className={styles.list}>
-                    {subtasks.map(subtask => {
-                        const status = statuses.find(candidate => candidate.id === subtask.statusId);
-
-                        return (
-                            <button
-                                key={subtask.id}
-                                type="button"
-                                className={styles.row}
-                                onClick={() => onOpen(subtask.id)}
-                                title={subtask.title}
-                            >
-                                {status ? (
-                                    <StatusIcon category={status.category} />
-                                ) : (
-                                    <span aria-hidden className={styles.noStatus} />
-                                )}
-                                <span className={styles.key}>{subtask.key}</span>
-                                <span className={styles.title}>{subtask.title}</span>
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-
-            {/* Its own line, so the stand-in that carries the hint is as wide as the button and not as wide as the section. */}
-            <div className={styles.action}>
-                <Button
-                    variant="bordered"
-                    size="sm"
-                    aria-label="New sub-task"
+            <GridList aria-label="Sub-tasks" className={styles.list}>
+                {subtasks.map(subtask => {
+                    const status = statuses.find(candidate => candidate.id === subtask.statusId);
+                    return (
+                        <GridListItem
+                            key={subtask.id}
+                            id={subtask.id}
+                            text={`${subtask.key}  ${subtask.title}`}
+                            icon={status && <StatusIcon category={status.category} />}
+                            onAction={() => onOpen(subtask.id)}
+                        />
+                    );
+                })}
+                <GridListItem
+                    id="create-subtask"
+                    text="New sub-task"
+                    icon={<Plus />}
                     isDisabled={!canHaveChildren}
-                    disabledReason={DEPTH_LIMIT_HINT}
-                    onPress={onCreate}
-                >
-                    <Plus />
-                    New sub-task
-                </Button>
-            </div>
+                    description={!canHaveChildren ? DEPTH_LIMIT_HINT : undefined}
+                    onAction={onCreate}
+                />
+            </GridList>
         </Section>
     );
 }
