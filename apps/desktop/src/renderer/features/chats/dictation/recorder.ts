@@ -80,7 +80,7 @@ const browserEnvironment = (): RecorderEnvironment => ({
     createTapContext: () => new AudioContext({ sampleRate: SPEECH_SAMPLE_RATE }),
 });
 
-/** The most the tap keeps: the longest clip and a second more. */
+/** The most the tap keeps: the longest recording and a second more (about 19 MB at `SPEECH_MAX_SECONDS` of 300). */
 const TAP_CAPACITY = (SPEECH_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE;
 
 /** Samples per callback of the tap: a quarter of a second at `SPEECH_SAMPLE_RATE`. */
@@ -89,7 +89,7 @@ const TAP_FRAMES = 4096;
 /**
  * The microphone as raw samples while it records, for the live text: `MediaRecorder`'s chunks are compressed and cannot be decoded reliably before the
  * clip ends. A context of its own at `SPEECH_SAMPLE_RATE` lets the browser resample, and a `ScriptProcessorNode` (no module to load) copies what it
- * hears into a buffer of the longest clip. It plays nothing: its output stays silent. Unset when the page cannot build it.
+ * hears into a buffer of the longest recording. It plays nothing: its output stays silent. Unset when the page cannot build it.
  */
 function openTap(
     environment: RecorderEnvironment,

@@ -221,10 +221,27 @@ describe('dictated text', () => {
         type(' please');
         await answerWith('and the footer');
 
-        expect(written()).toBe('Fix the header today please and the footer');
-        expect(messageOf(draftOf(chat.id))).toBe('Fix the header today please and the footer');
+        expect(written()).toBe('Fix the header today please  \nand the footer');
+        expect(messageOf(draftOf(chat.id))).toBe('Fix the header today please  \nand the footer');
         expect(command).not.toHaveBeenCalled();
         expect(button('Dictate')).not.toBeNull();
+    });
+
+    it('adds no blank line to a draft that ends in a new line', async () => {
+        startDictation({ status: 'ready' });
+        const chat = newChat();
+
+        await render(chat);
+        await settle();
+        type('First line');
+        act(() => {
+            editor().commands.setHardBreak();
+        });
+        await dictateUntilTranscribing();
+        await answerWith('second line');
+
+        expect(written()).toBe('First line  \nsecond line');
+        expect(messageOf(draftOf(chat.id))).toBe('First line  \nsecond line');
     });
 
     it("goes to its own chat's draft when another chat is shown by the time it arrives", async () => {
@@ -243,13 +260,13 @@ describe('dictated text', () => {
 
         expect(written()).toBe('Second draft');
         expect(messageOf(draftOf(second.id))).toBe('Second draft');
-        expect(messageOf(draftOf(first.id))).toBe('First draft Spoken words');
+        expect(messageOf(draftOf(first.id))).toBe('First draft  \nSpoken words');
         expect(notify).not.toHaveBeenCalled();
         expect(command).not.toHaveBeenCalled();
 
         await render(first);
         await settle();
-        expect(written()).toBe('First draft Spoken words');
+        expect(written()).toBe('First draft  \nSpoken words');
     });
 
     it('arrives after cancel is ignored', async () => {
@@ -306,7 +323,7 @@ describe('the bar', () => {
 
         await settle();
         expect(sent()).toHaveLength(1);
-        expect(JSON.stringify(sent()[0])).toContain('Please fix the footer');
+        expect(sent()[0]![0]).toMatchObject({ text: 'Please  \nfix the footer' });
         expect(sent()[0]![0]).toMatchObject({ type: 'chat.send', chatId: chat.id });
     });
 });

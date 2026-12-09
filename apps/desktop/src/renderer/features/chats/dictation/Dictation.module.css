@@ -79,14 +79,10 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* The live words under the draft, at the field's inset: the last three lines, the older ones cut off at the top. */
+/* The live words under the draft, at the field's inset: three lines at most, scrolled to the newest, the older ones a scroll away. */
 .provisional {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
     max-height: calc(3lh);
     margin: var(--spacing-xs) var(--spacing-sm) 0;
-    overflow: hidden;
     color: var(--color-secondary-muted-text);
     font-style: italic;
     overflow-wrap: break-word;

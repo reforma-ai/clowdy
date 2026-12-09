@@ -1,4 +1,9 @@
-import { type MicrophoneAccess, SPEECH_CHANNELS, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../shared/speech';
+import {
+    type MicrophoneAccess,
+    SPEECH_BRIDGE_MAX_SECONDS,
+    SPEECH_CHANNELS,
+    SPEECH_SAMPLE_RATE,
+} from '../../shared/speech';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { SpeechService } from './service';
@@ -8,7 +13,7 @@ export type SpeechIpcService = Pick<
     'state' | 'install' | 'cancelInstall' | 'remove' | 'transcribe' | 'cancelTranscription'
 >;
 
-const MAX_SAMPLES = (SPEECH_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE;
+const MAX_SAMPLES = (SPEECH_BRIDGE_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE;
 
 function clipId(value: unknown): string {
     if (typeof value !== 'string' || !/^[\w-]{1,100}$/.test(value)) throw new Error('Invalid clip');

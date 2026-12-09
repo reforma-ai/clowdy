@@ -27,8 +27,14 @@ export const SPEECH_CHANNELS = {
 /** The sample rate of the clips the page sends: what the model was trained on. */
 export const SPEECH_SAMPLE_RATE = 16_000;
 
-/** The longest clip, in seconds. Recording stops by itself at this length and the clip is transcribed. */
-export const SPEECH_MAX_SECONDS = 120;
+/** The longest recording, in seconds. Recording stops by itself at this length and the recording is transcribed. */
+export const SPEECH_MAX_SECONDS = 300;
+
+/**
+ * The longest clip one `transcribe` call takes, in seconds (main accepts a second more). Every shell since dictation shipped refuses a longer clip, and
+ * the page runs on older shells too, so it never sends more: a longer recording goes as several clips, one after another, cut at quiet places.
+ */
+export const SPEECH_BRIDGE_MAX_SECONDS = 120;
 
 /** The error message a cancelled transcription or download rejects with. */
 export const SPEECH_CANCELLED = 'Cancelled';
@@ -79,7 +85,7 @@ export interface SpeechBridge {
     /** Asks the system on macOS when it has not been asked yet; otherwise reports what it knows. */
     requestMicrophone: () => Promise<MicrophoneAccess>;
     /**
-     * Transcribes a clip of mono samples at `SPEECH_SAMPLE_RATE`, at most `SPEECH_MAX_SECONDS` long. Resolves with the text,
+     * Transcribes a clip of mono samples at `SPEECH_SAMPLE_RATE`, at most `SPEECH_BRIDGE_MAX_SECONDS` long. Resolves with the text,
      * trimmed (empty when nothing was said). Rejects with `SPEECH_CANCELLED` after `cancelTranscription(id)`, or with a
      * message for the page when the model is not installed or the recognizer fails.
      */

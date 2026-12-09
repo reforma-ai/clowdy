@@ -1,6 +1,11 @@
 import { describe, expect, it, type Mock, vi } from 'vitest';
 
-import { SPEECH_CANCELLED, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
+import {
+    SPEECH_BRIDGE_MAX_SECONDS,
+    SPEECH_CANCELLED,
+    SPEECH_MAX_SECONDS,
+    SPEECH_SAMPLE_RATE,
+} from '../../../../shared/speech';
 import {
     CHAT_GONE,
     DISCARDED,
@@ -300,15 +305,28 @@ describe('a dictation', () => {
         expect(kit.transcriptions).toHaveLength(1);
     });
 
-    it('never sends more than the limit, even when the stop came late', async () => {
+    it('records for five minutes while one call to main still takes two', () => {
+        expect(SPEECH_MAX_SECONDS).toBe(300);
+        expect(SPEECH_BRIDGE_MAX_SECONDS).toBe(120);
+    });
+
+    it('never transcribes more than the limit, even when the stop came late', async () => {
         const kit = setup({ samples: (SPEECH_MAX_SECONDS + 5) * SPEECH_SAMPLE_RATE });
 
         await flush();
         await kit.dictation.begin(kit.owner());
         void kit.dictation.finish();
-        await flush();
 
-        expect(kit.transcriptions[0]!.samples).toHaveLength(SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE);
+        for (let index = 0; index < 3; index++) {
+            await flush();
+            kit.transcriptions[index]!.answer.resolve(`part ${index}`);
+        }
+
+        await flush();
+        const sent = kit.transcriptions.reduce((total, item) => total + item.samples.length, 0);
+
+        expect(kit.transcriptions).toHaveLength(3);
+        expect(sent).toBe(SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE);
     });
 
     it('notes an empty transcript and leaves the draft alone', async () => {
@@ -402,6 +420,109 @@ describe('a dictation', () => {
         await finished;
 
         expect(kit.dictation.phase).toEqual({ kind: 'error', message: 'The model is not installed' });
+    });
+});
+
+describe('a recording longer than one call', () => {
+    /** Loud everywhere except a short quiet place every `every` seconds. */
+    const speech = (seconds: number, every = 117) =>
+        new Float32Array(seconds * SPEECH_SAMPLE_RATE).map((_, index) =>
+            (index / SPEECH_SAMPLE_RATE) % every < 0.3 ? 0 : 0.5 * Math.sin(index)
+        );
+
+    async function long(seconds = 290) {
+        const kit = setup();
+        const owner = kit.owner();
+
+        kit.decode.mockResolvedValueOnce(speech(seconds));
+        await flush();
+        await kit.dictation.begin(owner);
+
+        return { kit, owner, finished: kit.dictation.finish() };
+    }
+
+    it('sends clips no longer than main takes, one after another, and adds their text once, in order', async () => {
+        const { kit, owner, finished } = await long();
+
+        await flush();
+        expect(kit.transcriptions).toHaveLength(1);
+
+        kit.transcriptions[0]!.answer.resolve(' one ');
+        await flush();
+        expect(kit.transcriptions).toHaveLength(2);
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('transcribing');
+
+        kit.transcriptions[1]!.answer.resolve('');
+        await flush();
+        kit.transcriptions[2]!.answer.resolve('three');
+        await finished;
+
+        const lengths = kit.transcriptions.map(item => item.samples.length);
+
+        expect(kit.transcriptions).toHaveLength(3);
+        expect(lengths.every(length => length > 0 && length <= SPEECH_BRIDGE_MAX_SECONDS * SPEECH_SAMPLE_RATE)).toBe(
+            true
+        );
+        expect(lengths.reduce((total, length) => total + length, 0)).toBe(290 * SPEECH_SAMPLE_RATE);
+        // Cut at the quiet place before the limit, not at the limit itself.
+        expect(lengths[0]! / SPEECH_SAMPLE_RATE).toBeGreaterThanOrEqual(117);
+        expect(lengths[0]! / SPEECH_SAMPLE_RATE).toBeLessThanOrEqual(117.3);
+        // Each clip is a copy of its own, not a view of the whole recording.
+        expect(kit.transcriptions.every(item => item.samples.buffer.byteLength === item.samples.byteLength)).toBe(true);
+        expect(new Set(kit.transcriptions.map(item => item.id)).size).toBe(3);
+        expect(owner.append).toHaveBeenCalledOnce();
+        expect(owner.append).toHaveBeenCalledWith('one three', 'draft');
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('cancelled during a later clip, drops that clip, sends no more and adds nothing', async () => {
+        const { kit, owner, finished } = await long();
+
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('one');
+        await flush();
+        kit.dictation.cancel();
+        await finished;
+        await flush();
+
+        expect(kit.bridge.cancelTranscription).toHaveBeenCalledWith(kit.transcriptions[1]!.id);
+        expect(kit.transcriptions).toHaveLength(2);
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('cancelled while a clip is answered, sends no more even when a new dictation begins', async () => {
+        const { kit, owner, finished } = await long();
+
+        await flush();
+        kit.dictation.cancel();
+        kit.transcriptions[0]!.answer.resolve('one');
+
+        const next = kit.owner('chat-2');
+
+        await kit.dictation.begin(next);
+        await finished;
+        await flush();
+
+        expect(kit.transcriptions).toHaveLength(1);
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('recording');
+        expect(kit.dictation.owner).toBe(next);
+    });
+
+    it('fails whole when a later clip fails, and adds nothing', async () => {
+        const { kit, owner, finished } = await long();
+
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('one');
+        await flush();
+        kit.transcriptions[1]!.answer.reject(new Error('Invalid recording'));
+        await finished;
+
+        expect(kit.transcriptions).toHaveLength(2);
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.dictation.phase).toEqual({ kind: 'error', message: 'Invalid recording' });
     });
 });
 

@@ -1,6 +1,12 @@
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
-import { SPEECH_CANCELLED, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
+import {
+    SPEECH_BRIDGE_MAX_SECONDS,
+    SPEECH_CANCELLED,
+    SPEECH_MAX_SECONDS,
+    SPEECH_SAMPLE_RATE,
+} from '../../../../shared/speech';
+import { joinPieces, splitClip } from '../../../../shared/speechClip';
 import { type LiveRequest, LiveTranscript } from './liveTranscript';
 import { microphoneChoice } from './microphoneChoice';
 import { browserRecorder } from './recorder';
@@ -340,7 +346,7 @@ export class Dictation {
             const clip = await recording.stop();
 
             samples = clip.size > 0 ? await this.environment.recorder.decode(clip) : new Float32Array();
-            // A stop that came late (a busy or hidden window) still sends no more than the limit main takes.
+            // A stop that came late (a busy or hidden window) still transcribes no more than the limit.
             if (samples.length > SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE)
                 samples = samples.slice(0, SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE);
         } catch {
@@ -357,10 +363,24 @@ export class Dictation {
             return;
         }
 
-        try {
-            const text = await bridge.transcribe(id, samples);
+        // A recording longer than one call takes goes as several clips cut at quiet places, one after another: every shell takes a clip of
+        // `SPEECH_BRIDGE_MAX_SECONDS`, an older one no more. The draft gets their texts joined, once, after the last; a failure of any adds nothing.
+        const clips = splitClip(samples, SPEECH_SAMPLE_RATE, SPEECH_BRIDGE_MAX_SECONDS);
+        const texts: string[] = [];
 
-            if (session === this.session) this.complete(text.trim(), delivery);
+        try {
+            for (const [index, clip] of clips.entries()) {
+                const clipId = index === 0 ? id : this.environment.newId();
+
+                this.transcriptionId = clipId;
+                // A view would carry the whole recording's buffer over IPC: a part goes as a copy of its own.
+                texts.push(await bridge.transcribe(clipId, clips.length === 1 ? clip : clip.slice()));
+
+                // Cancelled, or another dictation began, while this clip was transcribed: the rest is not sent.
+                if (session !== this.session) return;
+            }
+
+            this.complete(joinPieces(texts), delivery);
         } catch (error) {
             if (session !== this.session || message(error) === SPEECH_CANCELLED) return;
 

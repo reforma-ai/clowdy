@@ -1,8 +1,8 @@
 import path from 'node:path';
 
 import {
+    SPEECH_BRIDGE_MAX_SECONDS,
     SPEECH_CANCELLED,
-    SPEECH_MAX_SECONDS,
     SPEECH_SAMPLE_RATE,
     type SpeechModelStatus,
     type SpeechState,
@@ -167,7 +167,7 @@ export class SpeechService {
 
     /** Transcribes a clip of mono samples at `SPEECH_SAMPLE_RATE`. */
     async transcribe(id: string, samples: Float32Array): Promise<string> {
-        if (samples.length > (SPEECH_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE)
+        if (samples.length > (SPEECH_BRIDGE_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE)
             throw new Error('The recording is too long');
         if (this.pending.has(id) || this.active?.id === id || this.queue.some(job => job.id === id))
             throw new Error('This clip is already being transcribed');

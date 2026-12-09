@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { Close } from '@clowdy/icons/14';
 import { SendBold, StopBold } from '@clowdy/icons/16';
@@ -166,8 +167,9 @@ export function DictationBar({ target, sendLabel = 'Send' }: { target: Dictation
 
 /**
  * The words heard so far while the box dictates (experimental live text): under the draft, muted and slanted, so they read as not yet written. They
- * are never part of the draft: Stop and Send add the text of the whole recording, Cancel drops them. Only the last lines show. Hidden from screen
- * readers, which would read every change; the live region says when the text is added.
+ * are never part of the draft: Stop and Send add the text of the whole recording, Cancel drops them. At most three lines show: the box keeps to the
+ * newest words as they come, and scrolls back to the older ones, with faded edges and no bar; scrolled back, it stays there until it is scrolled to the
+ * end again. Hidden from screen readers, which would read every change; the live region says when the text is added.
  */
 export function DictationProvisional({ target }: { target: DictationTarget }) {
     const text = dictation.provisionalFor(target.instance, target.key);
@@ -175,9 +177,16 @@ export function DictationProvisional({ target }: { target: DictationTarget }) {
     if (!text) return null;
 
     return (
-        <div className={styles.provisional} data-dictation-provisional="" aria-hidden="true">
+        <Scrollable
+            className={styles.provisional}
+            scrollbar={false}
+            edgeFade
+            stickToBottom
+            data-dictation-provisional=""
+            aria-hidden="true"
+        >
             <span>{text}</span>
-        </div>
+        </Scrollable>
     );
 }
 
