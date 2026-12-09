@@ -5,6 +5,7 @@ import {
     DISCARDED,
     Dictation,
     type DictationOwner,
+    FELL_BACK,
     HIDDEN,
     MICROPHONE_DENIED,
     NO_MICROPHONE,
@@ -30,7 +31,15 @@ function deferred<T>() {
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 /** A dictation over a bridge and a recorder in memory, its clock moved by hand. */
-function setup(options: { status?: SpeechModelStatus; microphone?: MicrophoneAccess; samples?: number } = {}) {
+function setup(
+    options: {
+        status?: SpeechModelStatus;
+        microphone?: MicrophoneAccess;
+        samples?: number;
+        device?: string;
+        fellBack?: boolean;
+    } = {}
+) {
     let state: SpeechState = { model: MODEL, install: options.status ?? { status: 'ready' } };
     const listeners = new Set<(next: SpeechState) => void>();
     const transcriptions: { id: string; samples: Float32Array; answer: ReturnType<typeof deferred<string>> }[] = [];
@@ -57,8 +66,9 @@ function setup(options: { status?: SpeechModelStatus; microphone?: MicrophoneAcc
         }),
     } satisfies SpeechBridge;
     const recordings: (Recording & { cancel: Mock<() => void>; stop: Mock<() => Promise<Blob>> })[] = [];
-    const open = vi.fn(async () => {
+    const open = vi.fn(async (_deviceId?: string) => {
         const recording = {
+            fellBack: options.fellBack,
             level: () => 0.5,
             stop: vi.fn(async () => new Blob(['clip'])),
             cancel: vi.fn(),
@@ -77,6 +87,7 @@ function setup(options: { status?: SpeechModelStatus; microphone?: MicrophoneAcc
 
     dictation.start(bridge, {
         recorder: { open, decode },
+        microphone: () => options.device,
         notify,
         now: () => now,
         setInterval: callback => {
@@ -191,6 +202,26 @@ describe('a dictation', () => {
         expect(kit.dictation.phase.kind).toBe('idle');
         expect(kit.dictation.owner).toBeUndefined();
         expect(kit.dictation.announcement).toEqual({ instance: owner.instance, text: 'Dictated text added' });
+    });
+
+    it('records from the microphone chosen in Settings', async () => {
+        const kit = setup({ device: 'usb-mic' });
+
+        await flush();
+        expect(await kit.dictation.begin(kit.owner())).toBe(true);
+
+        expect(kit.open).toHaveBeenCalledWith('usb-mic');
+        expect(kit.notify).not.toHaveBeenCalled();
+    });
+
+    it('says when the chosen microphone is missing and the system default records instead', async () => {
+        const kit = setup({ device: 'usb-mic', fellBack: true });
+
+        await flush();
+        expect(await kit.dictation.begin(kit.owner())).toBe(true);
+
+        expect(kit.dictation.phase.kind).toBe('recording');
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: FELL_BACK });
     });
 
     it('shows its phase only to the box and the draft it belongs to', async () => {

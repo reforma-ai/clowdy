@@ -4,6 +4,7 @@ import { Microphone } from '@clowdy/icons/16';
 import { useRef, useState } from 'react';
 import { Dialog } from 'react-aria-components';
 
+import { useRootStore } from '../../../stores';
 import styles from './Dictation.module.css';
 import { DictationSetup } from './DictationSetup';
 import { dictation } from './dictationStore';
@@ -12,10 +13,11 @@ import type { DictationTarget } from './useDictationTarget';
 
 /**
  * The microphone among the message box's controls. With the model installed a press records at once; without it the press opens the popover that
- * downloads it. A right click (or the context menu key) opens the same popover at any time, where an installed model can be removed. Absent in a
+ * downloads it. A right click (or the context menu key) opens the same popover at any time, with the way to Settings > Dictation. Absent in a
  * shell without dictation and on a computer that cannot run it; hidden in the box that is dictating, whose strip has Stop and Cancel.
  */
 export function DictationButton({ target, isDisabled = false }: { target: DictationTarget; isDisabled?: boolean }) {
+    const { ui } = useRootStore();
     const button = useRef<HTMLButtonElement>(null);
     const [open, setOpen] = useState(false);
 
@@ -56,12 +58,16 @@ export function DictationButton({ target, isDisabled = false }: { target: Dictat
                 <Microphone />
             </Button>
             {open && (
-                <Popover triggerRef={button} isOpen onOpenChange={setOpen} placement="top end" spacing="lg" width={320}>
+                <Popover triggerRef={button} isOpen onOpenChange={setOpen} placement="top end" spacing="md" width={320}>
                     <Dialog aria-label="Dictation" className={styles.dialog}>
                         <DictationSetup
                             onDictate={() => {
                                 setOpen(false);
                                 target.begin();
+                            }}
+                            onOpenSettings={() => {
+                                setOpen(false);
+                                ui.openSettings('dictation');
                             }}
                         />
                     </Dialog>

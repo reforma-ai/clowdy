@@ -1,6 +1,7 @@
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
 import { SPEECH_CANCELLED, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
+import { microphoneChoice } from './microphoneChoice';
 import { browserRecorder } from './recorder';
 
 import type { SpeechBridge, SpeechState } from '../../../../shared/speech';
@@ -33,6 +34,8 @@ export type DictationNote = { tone: 'info' | 'error'; message: string };
 
 export interface DictationEnvironment {
     recorder: Recorder;
+    /** The input device chosen in Settings > Dictation; unset for the system's default. */
+    microphone: () => string | undefined;
     /** A short note for the person (a toast in the window). */
     notify: (note: DictationNote) => void;
     now: () => number;
@@ -50,6 +53,7 @@ export const MICROPHONE_FAILED = "Couldn't start the microphone";
 export const READ_FAILED = "Couldn't read the recording";
 export const NOTHING_HEARD = 'No speech was recognized';
 export const HIDDEN = 'Dictation stopped because the window was hidden';
+export const FELL_BACK = "The chosen microphone isn't connected, so the system default is recording";
 export const DISCARDED = 'The dictated text was discarded because the message box changed';
 
 function message(error: unknown): string {
@@ -67,6 +71,7 @@ function microphoneError(error: unknown): string {
 
 const defaultEnvironment = (): DictationEnvironment => ({
     recorder: browserRecorder,
+    microphone: () => microphoneChoice.chosen?.id,
     notify: () => undefined,
     now: () => performance.now(),
     setInterval: (callback, ms) => window.setInterval(callback, ms),
@@ -219,7 +224,7 @@ export class Dictation {
                 return false;
             }
 
-            const recording = await this.environment.recorder.open();
+            const recording = await this.environment.recorder.open(this.environment.microphone());
 
             if (session !== this.session) {
                 recording.cancel();
@@ -233,6 +238,7 @@ export class Dictation {
                 this.phase = { kind: 'recording', startedAt: this.environment.now() };
                 this.announce('Recording');
             });
+            if (recording.fellBack) this.environment.notify({ tone: 'info', message: FELL_BACK });
             this.ticker = this.environment.setInterval(() => this.tick(), TICK);
 
             return true;

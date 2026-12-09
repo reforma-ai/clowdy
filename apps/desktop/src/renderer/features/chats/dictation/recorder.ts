@@ -8,11 +8,14 @@ export interface Recording {
     stop: () => Promise<Blob>;
     /** Ends the clip and drops it. Safe to call more than once, and after `stop`. */
     cancel: () => void;
+    /** The chosen microphone was not there, so the system's default input records instead. */
+    fellBack?: boolean;
 }
 
 /** What turns the microphone into clips and clips into samples: the browser's, or a fake in tests and on the fixture page. */
 export interface Recorder {
-    open: () => Promise<Recording>;
+    /** Records from the input `deviceId`, or from the system's default without one or when that device is gone. */
+    open: (deviceId?: string) => Promise<Recording>;
     /** The clip as `SPEECH_SAMPLE_RATE` mono samples. */
     decode: (clip: Blob) => Promise<Float32Array>;
 }
@@ -22,6 +25,38 @@ export const MICROPHONE_CONSTRAINTS: MediaStreamConstraints = {
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     video: false,
 };
+
+/** The constraints for one device: exactly that one, so a missing device fails instead of quietly recording another. */
+export function microphoneConstraints(deviceId?: string): MediaStreamConstraints {
+    const audio = MICROPHONE_CONSTRAINTS.audio as MediaTrackConstraints;
+
+    return deviceId
+        ? { ...MICROPHONE_CONSTRAINTS, audio: { ...audio, deviceId: { exact: deviceId } } }
+        : MICROPHONE_CONSTRAINTS;
+}
+
+/** The errors of a device that is not there (unplugged, or an id from another computer), as opposed to a refused permission. */
+function deviceMissing(error: unknown): boolean {
+    const name = typeof error === 'object' && error !== null ? (error as Error).name : '';
+
+    return name === 'OverconstrainedError' || name === 'NotFoundError';
+}
+
+/** The microphone's stream: the chosen device, else the system's default when that device is missing. A refused permission is not retried. */
+async function openStream(
+    environment: RecorderEnvironment,
+    deviceId: string | undefined
+): Promise<{ stream: MediaStream; fellBack: boolean }> {
+    if (!deviceId) return { stream: await environment.getUserMedia(MICROPHONE_CONSTRAINTS), fellBack: false };
+
+    try {
+        return { stream: await environment.getUserMedia(microphoneConstraints(deviceId)), fellBack: false };
+    } catch (error) {
+        if (!deviceMissing(error)) throw error;
+
+        return { stream: await environment.getUserMedia(MICROPHONE_CONSTRAINTS), fellBack: true };
+    }
+}
 
 /** The browser's parts the recorder uses, so a test can hand in its own. */
 export interface RecorderEnvironment {
@@ -47,8 +82,11 @@ function closeQuietly(context: BaseAudioContext & { close?: () => Promise<void> 
  * Starts recording: the microphone's stream, a `MediaRecorder` collecting the clip in memory, and an `AnalyserNode` for the level. Nothing is
  * written to disk and nothing leaves the page. A failure on the way releases whatever was opened.
  */
-export async function openRecording(environment: RecorderEnvironment = browserEnvironment()): Promise<Recording> {
-    const stream = await environment.getUserMedia(MICROPHONE_CONSTRAINTS);
+export async function openRecording(
+    environment: RecorderEnvironment = browserEnvironment(),
+    deviceId?: string
+): Promise<Recording> {
+    const { stream, fellBack } = await openStream(environment, deviceId);
     let context: AudioContext | undefined;
     let recorder: MediaRecorder | undefined;
     let released = false;
@@ -84,6 +122,7 @@ export async function openRecording(environment: RecorderEnvironment = browserEn
         const active = recorder;
 
         return {
+            fellBack,
             level: () => {
                 if (released) return 0;
 
@@ -149,6 +188,6 @@ export async function decodeClip(
 
 /** The recorder of a real window. */
 export const browserRecorder: Recorder = {
-    open: () => openRecording(),
+    open: deviceId => openRecording(browserEnvironment(), deviceId),
     decode: clip => decodeClip(clip),
 };
