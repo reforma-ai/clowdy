@@ -9,7 +9,7 @@ export function placeCard(
     card: HTMLElement,
     frame: HTMLElement,
     target: HTMLElement,
-    side: 'left' | 'right',
+    side: 'left' | 'right' | 'top',
     slide: boolean
 ) {
     const view = frame.ownerDocument.defaultView ?? window;
@@ -25,10 +25,15 @@ export function placeCard(
 
     if (instant) card.style.transition = 'none';
 
-    card.style.top = `${top}px`;
+    if (side === 'top') {
+        const left = targetBox.left + targetBox.width / 2 - card.offsetWidth / 2;
+        const edge = view.innerWidth - CARD_GAP - card.offsetWidth;
+        card.style.left = `${Math.max(CARD_GAP, Math.min(left, edge))}px`;
+        card.style.top = `${Math.max(CARD_GAP, frameBox.top - CARD_GAP - height)}px`;
+    } else card.style.top = `${top}px`;
 
     if (side === 'left') card.style.right = `${Math.max(CARD_GAP, view.innerWidth - frameBox.left + CARD_GAP)}px`;
-    else {
+    else if (side === 'right') {
         const edge = view.innerWidth - CARD_GAP - card.offsetWidth;
 
         card.style.left = `${Math.max(CARD_GAP, Math.min(frameBox.right + CARD_GAP, edge))}px`;

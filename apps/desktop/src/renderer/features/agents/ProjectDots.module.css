@@ -34,7 +34,7 @@
 }
 
 /* The target grows with its marker, keeping the gap between markers constant. */
-.dot:hover span {
+.dot[data-hovered] span {
     width: 14px;
     opacity: 1;
 }
@@ -49,10 +49,4 @@
     outline: 2px solid currentColor;
     outline-offset: -2px;
     border-radius: 4px;
-}
-
-.tooltip {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-6);
 }

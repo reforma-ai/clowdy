@@ -78,6 +78,12 @@ describe('Activity across spaces', () => {
             [target.id, draft.id, true],
         ]);
         expect([root.activity.total, root.activity.draftTotal]).toEqual([1, 1]);
+        expect(root.activity.countsForSpace(activityOf(root))).toEqual({
+            working: 1,
+            unread: 0,
+            attention: 0,
+            drafts: 1,
+        });
         root.dispose();
     });
     it('marks a working chat with a reply draft without duplicating or counting it twice', async () => {
