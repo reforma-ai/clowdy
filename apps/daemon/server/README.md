@@ -56,9 +56,13 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 12 upgrade to schema 13 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 13 upgrade to schema 14 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
+
+For a public beta, serve HTTPS from the backend itself, with a trusted certificate for the public name and a private key readable only by the service account. Configure the public address before pairing workers. Keep the administrator credential on the server; do not expose administrative access through a reverse proxy. Shared workers belong in dedicated team environments without personal credentials or production access. Protect the default and release branches on GitHub.
+
+Sign-in and enrollment requests are rate limited by peer address and account. Users on a shared network may encounter a temporary limit; retry after 60 seconds. Admin and worker credentials do not yet support automatic expiry or rotation. Credential reset revokes user sessions without changing the password.
 
 Administration and pairing, on the host:
 
@@ -333,7 +337,7 @@ At integrated revision `a68e715d8`, all three phases passed in Docker on Ubuntu 
 
 ## macOS and Windows
 
-There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network. Open Settings → Machines to inspect this computer. The Connection section shows the listening URL, host and port. Use the Connection section to turn on incoming access and issue an access token, rotate it or turn access off. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
+There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network. Open Settings → Machines to inspect this computer and its backend enrollment. The local backend stays private unless network enrollment is explicitly enabled. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
 
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
