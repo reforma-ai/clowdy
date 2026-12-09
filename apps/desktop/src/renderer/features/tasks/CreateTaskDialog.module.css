@@ -1,25 +1,53 @@
-.form {
+.dialog {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xxl);
-    padding: var(--spacing-20);
-}
-
-.field {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xs);
-}
-
-.pair {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--spacing-lg);
+    min-width: 0;
+    padding: var(--spacing-lg) var(--spacing-xxl) var(--spacing-xxl);
 }
 
-.heading {
+.head {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+    margin-inline-end: calc(var(--spacing-md) * -1);
+}
+
+.path {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.separator {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+/* The page of the path: the size of the crumbs before it, which a heading would not keep. */
+.page {
+    margin: 0;
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.subtasks {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xxs);
+    min-width: 0;
+    margin-top: var(--spacing-xs);
+}
+
+/* The section's own head has the button at its end. */
+.add {
+    margin-inline-start: auto;
+}
+
+/* The refusal stands at the start of the foot, the switch and the button at its end. */
+.error {
+    flex: 1 1 auto;
     min-width: 0;
 }

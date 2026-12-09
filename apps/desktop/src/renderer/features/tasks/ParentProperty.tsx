@@ -11,12 +11,13 @@ import { StatusIcon } from './status';
 import type { Task, TaskId, TaskStatus } from '@clowdy/protocol';
 
 export interface ParentPropertyProps {
-    task: Pick<Task, 'id' | 'parentId'>;
+    /** The task, or a draft of one: only where it sits counts. */
+    task: Pick<Task, 'parentId'>;
     /** The task this one is inside, when it is known. */
     parent: Task | undefined;
     statuses: readonly TaskStatus[];
-    /** Opens a task in the panel. */
-    onOpen: (taskId: TaskId) => void;
+    /** Opens a task in the panel. A draft has nowhere to go and leaves it out: its parent pill opens the picker. */
+    onOpen?: (taskId: TaskId) => void;
     /** The tasks it may be moved under (`parentCandidates`), its present parent among them. Needed with `onChange`. */
     candidates?: readonly Task[];
     /** Moves the task under the task, or out of its parent with `null`. Not called for the parent it has already. Without it the parent only opens. */
@@ -88,7 +89,16 @@ export function ParentProperty({
     }
 
     // Only read: the parent opens on a press.
-    if (!onChange) return <PropertyPill name="Parent" text={text} icon={icon} onPress={() => onOpen(parent.id)} />;
+    if (!onChange) return <PropertyPill name="Parent" text={text} icon={icon} onPress={() => onOpen?.(parent.id)} />;
+
+    // A draft: changing the parent is all a press can do.
+    if (!onOpen)
+        return (
+            <>
+                <PropertyPill ref={trigger} name="Parent" text={text} icon={icon} onPress={openPicker} />
+                {picker}
+            </>
+        );
 
     return (
         <>

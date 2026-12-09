@@ -25,6 +25,13 @@ vi.mock('@clowdy/components/Modal', () => ({
     useModalContext: () => ({ modal: { cancel: modal.cancel } }),
 }));
 
+const toasts = vi.hoisted(() => ({
+    error: vi.fn<(options: { title?: string; message?: string }) => void>(),
+    success: vi.fn<(options: { message?: string }) => void>(),
+}));
+
+vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLDivElement;
@@ -32,9 +39,12 @@ let reactRoot: Root;
 let root: RootStore;
 let sent: CommandInput[];
 let late: ReturnType<typeof lateTaskEvents>;
+/** The titles the daemon refuses to make, as a refusal of its own. */
+let refused: Set<string>;
 
 beforeEach(async () => {
     sent = [];
+    refused = new Set();
     late = lateTaskEvents();
     container = document.createElement('div');
     document.body.append(container);
@@ -46,6 +56,9 @@ beforeEach(async () => {
         overrideTransport(late.wrap(base), {
             command: async input => {
                 sent.push(input);
+
+                if (input.type === 'task.create' && refused.has(input.title))
+                    return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Too deep' } };
 
                 return base.command(input);
             },
@@ -61,6 +74,9 @@ afterEach(() => {
     container.remove();
     modal.create.mockClear();
     modal.cancel.mockClear();
+    toasts.error.mockClear();
+    toasts.success.mockClear();
+    document.body.querySelectorAll('[data-modal-clickout-layer], [role="listbox"]').forEach(layer => layer.remove());
 });
 
 /** Opens the dialog the way a screen does and draws its form. */
@@ -74,25 +90,74 @@ async function open(parentId?: string) {
     await act(async () => reactRoot.render(modal.create.mock.calls[0][0].component as never));
 }
 
-/** Types a title and presses the button that makes the task. */
-async function submit(title: string) {
-    const field = container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!;
+const pointer = {
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+    pointerType: 'mouse',
+    button: 0,
+    width: 1,
+    height: 1,
+    pressure: 0.5,
+    detail: 1,
+};
+
+/** A press on a control of the page, as React Aria listens for it. */
+const press = (element: Element) =>
+    act(async () => {
+        element.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        element.dispatchEvent(new PointerEvent('pointerup', pointer));
+        element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    });
+
+const settle = () =>
+    act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60));
+    });
+
+/** The path in the window's head: `Tasks › New task`, or the parent's key and `New sub-task`. */
+const path = () => container.querySelector('nav[aria-label="Path"]')!.textContent;
+
+const button = (name: string, within: ParentNode = container) =>
+    [...within.querySelectorAll<HTMLButtonElement>('button')].find(candidate => candidate.textContent === name)!;
+
+/** Types into a title field: the window's, or the one of the sub-task card. */
+async function typeTitle(title: string, within: ParentNode = container) {
+    const field = within.querySelector<HTMLInputElement>('input[aria-label="Title"]')!;
 
     await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, title);
         field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => container.querySelector<HTMLFormElement>('form')!.requestSubmit());
+}
+
+/** `Cmd+Enter` on an element of a composer. */
+const commandEnter = (target: Element) =>
+    act(async () => {
+        target.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })
+        );
+    });
+
+/** Types a title and creates the task with `Cmd+Enter`, waiting for the daemon's answers. */
+async function submit(title: string) {
+    await typeTitle(title);
+    await commandEnter(container.querySelector('input[aria-label="Title"]')!);
+    await settle();
 }
 
 describe('the New task dialog', () => {
-    it('names the task a new task goes inside, in a muted line under the heading', async () => {
+    it('names the task a new task goes inside in its path, and says Tasks for a task of the roots', async () => {
         await open('t-31');
 
-        const heading = container.querySelector('form')!.firstElementChild!;
+        expect(path()).toBe('CAR-31New sub-task');
 
-        expect(heading.textContent).toContain('New task');
-        expect(heading.textContent).toContain('Sub-task of CAR-31 Payments');
+        modal.create.mockClear();
+        await open();
+
+        expect(path()).toBe('TasksNew task');
     });
 
     it('sends the parent with the new task, and opens the task it made', async () => {
@@ -118,7 +183,7 @@ describe('the New task dialog', () => {
         await open();
         await submit('A task of the roots');
 
-        expect(container.querySelector('form')!.firstElementChild!.textContent).toBe('New task');
+        expect(path()).toBe('TasksNew task');
         expect(sent[0]).toMatchObject({ type: 'task.create', title: 'A task of the roots' });
         expect(sent[0]).not.toHaveProperty('parentId', expect.anything());
         expect(
@@ -132,8 +197,8 @@ describe('the New task dialog', () => {
 
         expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy();
         expect(modal.cancel).not.toHaveBeenCalled();
-        // No muted line for a parent the project does not hold.
-        expect(container.querySelector('form')!.firstElementChild!.textContent).toBe('New task');
+        // No key for a parent the project does not hold.
+        expect(path()).toBe('TasksNew task');
     });
 
     it('leaves the scope where it is for a task made inside it, and moves it to the roots for a task made outside it, so the new task shows', async () => {
@@ -209,37 +274,10 @@ describe('the New task dialog', () => {
     });
 });
 
-describe('the Parent field of the New task dialog', () => {
-    const pointer = {
-        bubbles: true,
-        cancelable: true,
-        pointerId: 1,
-        pointerType: 'mouse',
-        button: 0,
-        width: 1,
-        height: 1,
-        pressure: 0.5,
-        detail: 1,
-    };
-
-    /** A press on a control of the page, as React Aria listens for it. */
-    const press = (element: Element) =>
-        act(async () => {
-            element.dispatchEvent(new PointerEvent('pointerdown', pointer));
-            element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-            element.dispatchEvent(new PointerEvent('pointerup', pointer));
-            element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-            element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
-        });
-
-    const settle = () =>
-        act(async () => {
-            await new Promise(resolve => setTimeout(resolve, 60));
-        });
-    const field = () => container.querySelector<HTMLButtonElement>('button[aria-label="Parent"]')!;
+describe('the Parent pill of the New task dialog', () => {
+    const field = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Parent,"]')!;
     const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
     const option = (name: string) => options().find(candidate => candidate.textContent?.includes(name))!;
-    const heading = () => container.querySelector('form')!.firstElementChild!.textContent;
 
     async function pickParent(name: string) {
         await press(field());
@@ -263,12 +301,12 @@ describe('the Parent field of the New task dialog', () => {
         modal.create.mockClear();
         await open();
 
-        expect(field().textContent).toContain('No parent');
+        expect(field().getAttribute('aria-label')).toBe('Parent, None');
     });
 
     it('creates a task assigned to Me from the new task form', async () => {
         await open();
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label="Assignee"]')!);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Assignee,"]')!);
         await settle();
         await press(option('Me'));
         await settle();
@@ -293,7 +331,7 @@ describe('the Parent field of the New task dialog', () => {
         await settle();
         sent.length = 0;
         await open();
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label="Assignee"]')!);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Assignee,"]')!);
         await settle();
         await press(option('Maya'));
         await settle();
@@ -336,14 +374,14 @@ describe('the Parent field of the New task dialog', () => {
         expect(options().some(candidate => candidate.textContent?.includes('Level 8'))).toBe(false);
     });
 
-    it('changes the parent: the line under the heading follows it, and the task is made there, in a screen that moves to show it', async () => {
+    it('changes the parent: the path follows it, and the task is made there, in a screen that moves to show it', async () => {
         const window = root.ui.forProject(FIXTURE_PROJECT_ID);
 
         await open('t-31');
         await pickParent('CAR-24');
 
         expect(field().textContent).toContain('CAR-24');
-        expect(heading()).toContain('Sub-task of CAR-24 Update the booking form');
+        expect(path()).toBe('CAR-24New sub-task');
 
         await submit('Moved over');
 
@@ -353,15 +391,15 @@ describe('the Parent field of the New task dialog', () => {
         expect(window.tasksScope).toBe('t-24');
     });
 
-    it('clears the parent with "No parent", which makes a task of the roots and says nothing of a parent', async () => {
+    it('clears the parent with "No parent", which makes a task of the roots', async () => {
         const window = root.ui.forProject(FIXTURE_PROJECT_ID);
 
         window.setTasksScope('t-31');
         await open('t-31');
         await pickParent('No parent');
 
-        expect(field().textContent).toContain('No parent');
-        expect(heading()).toBe('New task');
+        expect(field().getAttribute('aria-label')).toBe('Parent, None');
+        expect(path()).toBe('TasksNew task');
 
         await submit('Made a root');
 
@@ -375,11 +413,138 @@ describe('the Parent field of the New task dialog', () => {
         await open();
         await pickParent('CAR-31');
 
-        expect(heading()).toContain('Sub-task of CAR-31 Payments');
+        expect(path()).toBe('CAR-31New sub-task');
 
         await submit('Under Payments');
 
         expect(sent[0]).toMatchObject({ type: 'task.create', title: 'Under Payments', parentId: 't-31' });
         expect(root.selectedProject!.taskList.find(task => task.title === 'Under Payments')?.parentId).toBe('t-31');
+    });
+});
+
+describe('the New task composer', () => {
+    const card = () => container.querySelector<HTMLElement>('[aria-label="New sub-task"]');
+    const drafts = () =>
+        [...container.querySelectorAll<HTMLElement>('[aria-label="Sub-tasks to create"] [role="row"]')].map(
+            row => row.textContent
+        );
+
+    /** Opens the sub-task card, writes a title in it and adds it with its button. */
+    async function addSubtask(title: string) {
+        if (!card()) await press(button('Add'));
+
+        await typeTitle(title, card()!);
+        await press(button('Add sub-task', card()!));
+    }
+
+    it('creates from its button, which stays off until there is a title', async () => {
+        await open();
+
+        expect(button('Create task').disabled).toBe(true);
+
+        await typeTitle('From the button');
+        await press(button('Create task'));
+        await settle();
+
+        expect(sent).toEqual([expect.objectContaining({ type: 'task.create', title: 'From the button' })]);
+        expect(modal.cancel).toHaveBeenCalled();
+    });
+
+    it('lists the sub-tasks written in the card, and makes them inside the new task, in order, after it', async () => {
+        await open();
+        await addSubtask('First step');
+        // Cmd+Enter in the card adds the sub-task, and does not create the task.
+        await typeTitle('Second step', card()!);
+        await commandEnter(card()!.querySelector('input')!);
+        await addSubtask('Dropped step');
+
+        expect(drafts()).toEqual(['First step', 'Second step', 'Dropped step']);
+        expect(sent).toEqual([]);
+
+        await press(container.querySelector('button[aria-label="Remove Dropped step"]')!);
+
+        expect(drafts()).toEqual(['First step', 'Second step']);
+
+        await submit('Parent of two');
+
+        const parent = root.selectedProject!.taskList.find(task => task.title === 'Parent of two')!;
+
+        expect(sent.map(input => input.type === 'task.create' && [input.title, input.parentId])).toEqual([
+            ['Parent of two', undefined],
+            ['First step', parent.id],
+            ['Second step', parent.id],
+        ]);
+        expect(modal.cancel).toHaveBeenCalled();
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('closes the card on Escape and leaves the window open', async () => {
+        await open();
+        await press(button('Add'));
+        await act(async () => {
+            card()!
+                .querySelector('input')!
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+
+        expect(card()).toBeNull();
+        expect(modal.cancel).not.toHaveBeenCalled();
+    });
+
+    it('says plainly which sub-tasks were not made, and still makes the rest', async () => {
+        refused.add('Refused step');
+        await open();
+        await addSubtask('Made step');
+        await addSubtask('Refused step');
+        await submit('Parent with a refusal');
+
+        expect(root.selectedProject!.taskList.some(task => task.title === 'Made step')).toBe(true);
+        expect(toasts.error).toHaveBeenCalledWith({
+            title: '1 of 2 sub-tasks were not created',
+            message: 'Refused step: Too deep',
+        });
+    });
+
+    it('stays open and empty after Create with Create more on, keeping the properties', async () => {
+        await open('t-31');
+        await press(container.querySelector('[role="switch"]') ?? container.querySelector('input[type="checkbox"]')!);
+        await addSubtask('A step');
+        await submit('First of many');
+
+        expect(modal.cancel).not.toHaveBeenCalled();
+        expect(container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!.value).toBe('');
+        expect(drafts()).toEqual([]);
+        expect(path()).toBe('CAR-31New sub-task');
+        expect(toasts.success).toHaveBeenCalledWith({ message: expect.stringMatching(/^Created CAR-\d+$/) });
+
+        await submit('Second of many');
+
+        expect(sent.filter(input => input.type === 'task.create' && input.parentId === 't-31')).toHaveLength(2);
+    });
+
+    it('sends the priority and the estimate picked in the pills', async () => {
+        await open();
+        await press(container.querySelector('button[aria-label^="Priority,"]')!);
+        await settle();
+        await act(async () => {
+            document
+                .querySelector('[data-picker-popover] input')!
+                .dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+        });
+        await settle();
+        await press(container.querySelector('button[aria-label^="Estimate,"]')!);
+        await settle();
+        await press([...document.querySelectorAll('[role="option"]')].find(option => option.textContent === 'XL')!);
+        await settle();
+
+        expect(container.querySelector('button[aria-label^="Priority,"]')!.textContent).toBe('High');
+
+        await submit('Sized');
+
+        expect(sent[0]).toMatchObject({ type: 'task.create', title: 'Sized', priority: 'high', estimate: 'xl' });
+        expect(root.selectedProject!.taskList.find(task => task.title === 'Sized')).toMatchObject({
+            priority: 'high',
+            estimate: 'xl',
+        });
     });
 });
