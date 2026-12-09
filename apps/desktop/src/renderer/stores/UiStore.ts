@@ -706,7 +706,9 @@ export class ProjectUi {
 
         if (taskId !== null) this.openSidePanelTab('tasks');
 
-        if (taskId !== null && reveal && this.#tasks?.()?.has(taskId)) this.tasksArchive = false;
+        // An archived task is shown from the archive, so opening one keeps the archive view.
+        const held = taskId === null ? undefined : this.#tasks?.()?.get(taskId);
+        if (held && reveal && held.archivedAt === undefined) this.tasksArchive = false;
         if (taskId !== null && madeIn !== undefined) this.#reveal(taskId, madeIn);
     }
 
