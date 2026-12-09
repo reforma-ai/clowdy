@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
+import { Popover } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
-import { Tooltip } from '@clowdy/components/Tooltip';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAgents } from '../../stores';
 import styles from './ContextRing.module.css';
@@ -8,7 +9,8 @@ import { compactState } from './compactState';
 import { type ContextFill, contextFill } from './contextUsage';
 import { useCompact } from './useCompact';
 
-import type { Chat, Run } from '@clowdy/protocol';
+import type { AgentInfo, Chat, Run } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 
 export interface ContextRingProps {
     /** The chat the composer writes to. The new-chat page has none, and no context to show. */
@@ -17,52 +19,134 @@ export interface ContextRingProps {
     run: Run | undefined;
 }
 
-/** The context reading appears on hover or focus, below the ring when it fits and above it when it does not. Pressing the ring requests compaction when the agent supports it, and the reading says so. */
+/** The reading appears on hover or focus. Only its explicit action requests compaction. */
 export function ContextRing({ chat, run }: ContextRingProps) {
     const { agents } = useAgents();
 
     if (!chat || !run?.context) return null;
 
-    const fill = contextFill(run.context);
-    const { available: compacts, queued, hint } = compactState(chat, run, agents);
-
-    return (
-        <Tooltip content={<ContextReadout fill={fill} hint={hint} />} placement="bottom" shouldCloseOnPress>
-            {compacts ? (
-                <CompactRing chat={chat} fill={fill} queued={queued} />
-            ) : (
-                <span
-                    className={styles.readOnly}
-                    data-context-ring=""
-                    role="button"
-                    aria-disabled
-                    tabIndex={0}
-                    aria-label={`Context usage, ${fill.label}`}
-                >
-                    <Ring fill={fill} />
-                </span>
-            )}
-        </Tooltip>
-    );
+    return <ContextRingReadout key={chat.id} chat={chat} run={run} fill={contextFill(run.context)} agents={agents} />;
 }
 
-function CompactRing({ chat, fill, queued }: { chat: Chat; fill: ContextFill; queued: boolean }) {
+function ContextRingReadout({
+    chat,
+    run,
+    fill,
+    agents,
+}: {
+    chat: Chat;
+    run: Run;
+    fill: ContextFill;
+    agents: readonly AgentInfo[];
+}) {
+    const { available, queued } = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const panel = useRef<HTMLDivElement>(null);
+    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const [open, setOpen] = useState(false);
+
+    const cancel = () => clearTimeout(timer.current);
+    const close = () => {
+        cancel();
+        setOpen(false);
+    };
+    const show = () => {
+        cancel();
+        setOpen(true);
+    };
+    const leave = () => {
+        cancel();
+        timer.current = setTimeout(() => {
+            if (!panel.current?.contains(document.activeElement)) close();
+        }, 250);
+    };
+    useEffect(() => () => clearTimeout(timer.current), []);
 
     return (
-        <Button
-            variant="filling"
-            size="sm"
-            rounded
-            iconOnly
-            data-context-ring=""
-            aria-label={`${queued ? 'Compact context queued' : 'Compact context'}, ${fill.label}`}
-            isPending={isPending || queued}
-            spinnerPlacement={queued ? 'none' : 'center'}
-            onPress={() => void compact()}
-        >
-            <Ring fill={fill} />
-        </Button>
+        <>
+            <button
+                type="button"
+                ref={trigger}
+                className={styles.readOnly}
+                data-context-ring=""
+                aria-label={`Context usage, ${fill.label}`}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                onPointerEnter={event => {
+                    if (event.pointerType === 'touch') return;
+                    cancel();
+                    timer.current = setTimeout(show, 500);
+                }}
+                onPointerLeave={leave}
+                onFocus={show}
+                onBlur={event => {
+                    if (!panel.current?.contains(event.relatedTarget)) leave();
+                }}
+                onKeyDown={event => {
+                    if (event.key === 'Escape') close();
+                    if (event.key === 'Tab' && !event.shiftKey && open) {
+                        const action = panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+                        if (action) {
+                            event.preventDefault();
+                            action.focus();
+                        }
+                    }
+                }}
+            >
+                <Ring fill={fill} />
+            </button>
+            <Popover
+                triggerRef={trigger}
+                isOpen={open}
+                isNonModal
+                onOpenChange={value => {
+                    if (!value) close();
+                }}
+                placement="bottom"
+                offset={4}
+                shouldCloseOnInteractOutside={element => !trigger.current?.contains(element)}
+                spacing="md"
+                className={styles.contextPopover}
+            >
+                <div
+                    ref={panel}
+                    role="dialog"
+                    aria-label="Context usage"
+                    onPointerEnter={cancel}
+                    onPointerLeave={leave}
+                    onFocus={cancel}
+                    onBlur={event => {
+                        if (
+                            !event.currentTarget.contains(event.relatedTarget) &&
+                            event.relatedTarget !== trigger.current
+                        )
+                            leave();
+                    }}
+                    onKeyDown={event => {
+                        if (event.key === 'Escape') {
+                            trigger.current?.focus();
+                            close();
+                        }
+                    }}
+                >
+                    <ContextReadout fill={fill}>
+                        {available && (
+                            <Button
+                                variant="bordered"
+                                size="xs"
+                                className={styles.summarize}
+                                isDisabled={queued}
+                                isPending={isPending}
+                                onPress={() => void compact()}
+                            >
+                                {queued ? 'Summary queued' : 'Summarize'}
+                            </Button>
+                        )}
+                    </ContextReadout>
+                </div>
+            </Popover>
+        </>
     );
 }
 
@@ -96,7 +180,7 @@ export function Ring({ fill }: { fill: ContextFill }) {
     );
 }
 
-function ContextReadout({ fill, hint }: { fill: ContextFill; hint?: string }) {
+function ContextReadout({ fill, children }: { fill: ContextFill; children?: ReactNode }) {
     return (
         <div className={styles.figures}>
             <div className={styles.readout}>
@@ -115,7 +199,7 @@ function ContextReadout({ fill, hint }: { fill: ContextFill; hint?: string }) {
             >
                 <div className={styles.fill} style={{ width: `${fill.percent}%` }} />
             </div>
-            <Show when={hint}>{text => <div className={styles.hint}>{text}</div>}</Show>
+            {children}
         </div>
     );
 }

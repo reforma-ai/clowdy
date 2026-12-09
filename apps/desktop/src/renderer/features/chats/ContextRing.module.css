@@ -53,6 +53,26 @@
     width: var(--spacing-30);
     height: var(--spacing-30);
     border-radius: var(--radius-full);
+    border: 0;
+    padding: 0;
+    background: transparent;
+}
+
+.contextPopover {
+    background: var(--color-tooltip);
+    color: var(--color-tooltip-foreground);
+    border-color: transparent;
+    min-width: auto;
+}
+
+.summarize {
+    width: 100%;
+    --clowdy-button-color: currentColor;
+    --clowdy-button-color--hover: currentColor;
+    --clowdy-button-border: color-mix(in oklab, currentColor 35%, transparent);
+    --clowdy-button-border--hover: currentColor;
+    --clowdy-button-bg: transparent;
+    --clowdy-button-bg--hover: color-mix(in oklab, currentColor 12%, transparent);
 }
 
 .figures {
@@ -68,12 +88,6 @@
     align-items: baseline;
     justify-content: space-between;
     gap: var(--spacing-md);
-    white-space: nowrap;
-}
-
-/* What pressing the ring does, under the bar, in the tooltip's own muted ink. */
-.hint {
-    opacity: 0.64;
     white-space: nowrap;
 }
 
