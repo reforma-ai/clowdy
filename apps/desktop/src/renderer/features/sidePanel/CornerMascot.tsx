@@ -1,5 +1,5 @@
 import { observer } from 'mobx-react-lite';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
@@ -58,6 +58,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const face = useRef<SVGGElement>(null);
     const eyes = useRef<SVGGElement>(null);
     const host = useRef<HTMLDivElement>(null);
+    const curiousFrom = useRef<{ element: SVGElement; from: Keyframe }[]>([]);
 
     useEffect(() => {
         if (!loaded) return;
@@ -204,6 +205,19 @@ export const CornerMascot = observer(function CornerMascot() {
             const dx = x - (rect.left + rect.width / 2);
             const dy = y - (rect.top + rect.height / 2);
             const distance = Math.hypot(dx, dy);
+            if (
+                overChrome &&
+                host.current?.dataset.expression === 'working' &&
+                curiousFrom.current.length === 0 &&
+                !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ) {
+                // The working keyframes stop on hover. Preserve their current frame before changing expression.
+                curiousFrom.current = Array.from(face.current.children, child => {
+                    const element = child as SVGElement;
+                    const { opacity, transform } = getComputedStyle(element);
+                    return { element, from: { opacity, transform } };
+                });
+            }
             setNear(overChrome);
             const scale = overChrome ? (Math.min(distance / 60, 1) * 2.5) / (distance || 1) : 0;
             const direction = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : Math.sign(dy);
@@ -381,6 +395,24 @@ export const CornerMascot = observer(function CornerMascot() {
                 : working
                   ? 'working'
                   : 'sleeping';
+    useLayoutEffect(() => {
+        const frames = curiousFrom.current;
+        curiousFrom.current = [];
+        if (expression !== 'curious') return;
+
+        const animations = frames.flatMap(({ element, from }) => {
+            if (!from.opacity || !from.transform) return [];
+            const visible =
+                element.classList.contains(styles.openEyes!) || element.classList.contains(styles.smallMouth!);
+            const animation = element.animate?.(
+                [from, { opacity: visible ? 1 : 0, transform: visible ? 'none' : 'scale(0.8)' }],
+                { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            );
+            return animation ? [animation] : [];
+        });
+        return () => animations.forEach(animation => animation.cancel());
+    }, [expression]);
+
     const blinks = expression === 'curious' || expression === 'waiting';
 
     // An animation that runs for ever draws the page on every frame of the display, so the blink is played when it comes.

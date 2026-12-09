@@ -17,7 +17,7 @@
     top: -18.5px;
     overflow: visible;
     transform-origin: 50% 50%;
-    transition: transform 180ms ease-out;
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cloud {
@@ -29,7 +29,7 @@
 .face {
     fill: #231a36;
     color: #231a36;
-    transition: transform 160ms ease-out;
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* Keep both faces mounted so changing expression can crossfade. */
 .openEyes,
@@ -41,8 +41,8 @@
 .workingSmile,
 .squint {
     transition:
-        opacity 180ms ease,
-        transform 180ms ease;
+        opacity 240ms ease,
+        transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
     transform-box: fill-box;
     transform-origin: center;
 }
@@ -210,13 +210,23 @@
     transition: none;
 }
 
-.startMouth,
-.waveMouth {
+.startMouth {
     display: none;
 }
-.host[data-expression='starting'] .startMouth,
-.host[data-expression='working'][data-high-load] .waveMouth {
+.host[data-expression='starting'] .startMouth {
     display: block;
+}
+.waveMouth {
+    opacity: 0;
+    transition: opacity 240ms ease;
+}
+.host[data-expression='working'][data-high-load] .waveMouth {
+    opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+    .waveMouth {
+        transition: none;
+    }
 }
 .host[data-expression='working'][data-high-load] .openEyes,
 .host[data-expression='working'][data-high-load] .brows {
