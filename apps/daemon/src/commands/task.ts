@@ -5,6 +5,7 @@ import { choiceOf, createChat, saveChat, titleFrom } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
+import { addTaskAttachment, removeTaskAttachment } from '../domain/taskAttachments';
 import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/taskComments';
 import { createLabel, deleteLabel, updateLabel } from '../domain/taskLabels';
 import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
@@ -29,6 +30,8 @@ const handlers: Pick<
     | 'task.comment.add'
     | 'task.comment.edit'
     | 'task.comment.delete'
+    | 'task.attachment.add'
+    | 'task.attachment.remove'
     | 'task.label.create'
     | 'task.label.update'
     | 'task.label.delete'
@@ -42,8 +45,8 @@ const handlers: Pick<
 
     'task.update': ({ store }, command) => ({ task: updateTask(store, command.taskId, command) }),
 
-    'task.delete': ({ store }, command) => {
-        deleteTask(store, command.taskId);
+    'task.delete': ({ store, attachments }, command) => {
+        deleteTask(store, command.taskId, attachments);
 
         return { taskId: command.taskId };
     },
@@ -105,6 +108,17 @@ const handlers: Pick<
         deleteTaskComment(store, command.taskId, command.commentId);
 
         return { taskId: command.taskId, commentId: command.commentId };
+    },
+
+    // A command comes from the person's app, so the file is put there by the person; an agent attaches through the `task_attach` tool.
+    'task.attachment.add': ({ store, attachments }, command) => ({
+        attachment: addTaskAttachment(store, attachments, command.taskId, command.attachmentId, { kind: 'user' }),
+    }),
+
+    'task.attachment.remove': ({ store, attachments }, command) => {
+        removeTaskAttachment(store, attachments, command.taskId, command.attachmentId);
+
+        return { taskId: command.taskId, attachmentId: command.attachmentId };
     },
 
     'task.label.create': ({ store }, command) => ({

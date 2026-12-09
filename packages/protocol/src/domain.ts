@@ -653,6 +653,26 @@ export interface TaskComment {
     editedAt?: number;
 }
 
+/**
+ * A file a task keeps: the bytes are the daemon's, the task is the owner of the link. Attachments are not on `Task` and not in the project snapshot:
+ * a client reads them from `TaskDetail.attachments` and follows `task.attachment.upserted` and `task.attachment.deleted` after that.
+ */
+export interface TaskAttachment {
+    /** `att_…`, the same id space as `Attachment`. */
+    id: string;
+    taskId: TaskId;
+    /** Cleaned as a chat file's name is. */
+    name: string;
+    mediaType: string;
+    size: number;
+    /** When the task took the file, epoch ms. */
+    createdAt: number;
+    /** The person for the app and a person's CLI, the run for an agent. */
+    createdBy: Actor;
+    /** True when a chat also holds the bytes (a file the person sent in a chat, linked to the task). */
+    fromChat?: boolean;
+}
+
 /** A chat discusses a task, many-to-many. */
 export interface ChatTaskLink {
     chatId: ChatId;

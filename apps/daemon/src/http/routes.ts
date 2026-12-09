@@ -37,9 +37,11 @@ import { findProjectIcon } from '../domain/projectIcon';
 import { projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
 import { archivedTasksPage } from '../domain/taskArchive';
+import { uploadTaskAttachment } from '../domain/taskAttachments';
 import { taskCommentsPage } from '../domain/taskComments';
 import { taskDetailWithLocations } from '../domain/taskLocationState';
 import { DEFAULT_LIMIT } from '../domain/taskQuery';
+import { requireTask } from '../domain/tasks';
 import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
@@ -1459,6 +1461,43 @@ export function createRoutes(context: RouteContext): Route[] {
                 const { record, path } = attachments.read(requireProject(store, id).id, attachmentId);
 
                 // The bytes of a stranger's file next to the daemon's API: nothing here may be taken for a page, whatever its name says.
+                return new Response(Bun.file(path), {
+                    headers: {
+                        'content-type': servedMediaType(record.mediaType),
+                        'content-disposition': contentDisposition(record.name),
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                    },
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/tasks\/([^/]+)\/attachments$/,
+            maxBody: MAX_ATTACHMENT_BYTES + UPLOAD_BODY_SLACK,
+            handle: async (request, url, [taskId]) =>
+                json(
+                    await uploadTaskAttachment(
+                        store,
+                        attachments,
+                        taskId,
+                        {
+                            name: url.searchParams.get('name'),
+                            contentType: request.headers.get('content-type'),
+                            body: request.body,
+                            declaredLength: declaredLength(request),
+                        },
+                        { kind: 'user' }
+                    )
+                ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/tasks\/([^/]+)\/attachments\/([^/]+)$/,
+            handle: (_request, _url, [taskId, attachmentId]) => {
+                const { record, path } = attachments.readOfTask(requireTask(store, taskId).id, attachmentId);
+
+                // Served as a chat file is: nothing here may be taken for a page, whatever its name says.
                 return new Response(Bun.file(path), {
                     headers: {
                         'content-type': servedMediaType(record.mediaType),

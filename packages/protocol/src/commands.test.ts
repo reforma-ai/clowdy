@@ -233,6 +233,14 @@ describe('task comments', () => {
         expect(commandSchema.safeParse({ ...base, type: 'task.comment.delete', taskId: 't1' }).success).toBe(false);
     });
 
+    test('task.attachment.add and task.attachment.remove name the task and the file', () => {
+        for (const type of ['task.attachment.add', 'task.attachment.remove']) {
+            expect(commandSchema.safeParse({ ...base, type, taskId: 't1', attachmentId: 'att_1' }).success).toBe(true);
+            expect(commandSchema.safeParse({ ...base, type, taskId: 't1' }).success).toBe(false);
+            expect(commandSchema.safeParse({ ...base, type, attachmentId: 'att_1' }).success).toBe(false);
+        }
+    });
+
     test('a client cannot name the author: a field that is not part of the command is dropped on parsing', () => {
         const parsed = commandSchema.parse({
             ...base,

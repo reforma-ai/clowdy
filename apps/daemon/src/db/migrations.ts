@@ -933,4 +933,13 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE tasks ADD COLUMN assignee_user_id TEXT');
         },
     },
+    {
+        // Task attachments: a file a task holds is a row of `attachments` with `task_id`; `task_created_by` is the actor (JSON) who put it there.
+        version: 57,
+        up(db) {
+            db.run(`ALTER TABLE attachments ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL;
+                ALTER TABLE attachments ADD COLUMN task_created_by TEXT;
+                CREATE INDEX attachments_task ON attachments(task_id) WHERE task_id IS NOT NULL;`);
+        },
+    },
 ];

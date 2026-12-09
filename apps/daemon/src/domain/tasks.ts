@@ -30,6 +30,7 @@ import type {
     TaskReference,
     TaskStatusCategory,
 } from '@clowdy/protocol';
+import type { AttachmentsService } from '../attachments/service';
 import type { Store } from '../store';
 
 export function requireTask(store: Store, taskId: string): Task {
@@ -408,11 +409,15 @@ export function categoryOf(store: Store, task: Task): TaskStatusCategory {
  * Removes the task with its links; tasks that depended on it lose that dependency, and the tasks inside it move up to its own parent (a root's become
  * roots), so the structure stays and no tree gets deeper. Its comments go with the row (foreign key cascade) and are announced by `task.deleted`
  * alone: they are not in the snapshot, so a client holds them only as the task's, and drops them with it. An archived task goes like any other, and a task
- * inside it keeps its own `archivedAt` through the move (an archived child under a parent on the board is a state the archive allows).
+ * inside it keeps its own `archivedAt` through the move (an archived child under a parent on the board is a state the archive allows). Its files
+ * go too when `attachments` is given (`AttachmentsService.removeOfTask`), as the `task.delete` command does.
  */
-export function deleteTask(store: Store, taskId: string): void {
+export function deleteTask(store: Store, taskId: string, attachments?: Pick<AttachmentsService, 'removeOfTask'>): void {
     store.tx(() => {
         const task = requireTask(store, taskId);
+
+        // The task's own files go with it (their folders once this commits); a chat's file it held stays with the chat.
+        attachments?.removeOfTask(task.id);
         const chatLinks: ChatTaskLink[] = chatIdsOfTask(store.db, taskId).map(chatId => ({ chatId, taskId }));
         const runLinks = linksOfTask(store.db, taskId);
         const now = Date.now();
