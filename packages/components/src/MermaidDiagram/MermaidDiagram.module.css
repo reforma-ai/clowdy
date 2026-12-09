@@ -1,0 +1,22 @@
+.root {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+
+    .toolbar {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: var(--spacing-xs);
+        padding: var(--spacing-xs);
+    }
+
+    .image {
+        display: block;
+        width: auto;
+        max-width: 100%;
+        height: auto;
+        margin: auto;
+        padding: var(--spacing-12);
+    }
+}

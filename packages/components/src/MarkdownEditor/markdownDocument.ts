@@ -7,6 +7,7 @@ import { StarterKit } from '@tiptap/starter-kit';
 import { Marked } from 'marked';
 
 import { CodeHighlight } from './codeHighlight';
+import { MermaidCodeBlock } from './mermaidCodeBlock';
 
 import type { Extensions } from '@tiptap/core';
 import type { marked, Token, Tokens, TokensList } from 'marked';
@@ -21,7 +22,8 @@ export type ResolveImageSrc = (src: string) => Promise<string>;
 export function markdownExtensions(resolveImageSrc?: ResolveImageSrc): Extensions {
     return [
         // Markdown has no underline; a trailing node would edit the document on its own.
-        StarterKit.configure({ underline: false, trailingNode: false, link: { openOnClick: false } }),
+        StarterKit.configure({ underline: false, trailingNode: false, codeBlock: false, link: { openOnClick: false } }),
+        MermaidCodeBlock,
         LinearTaskList,
         TaskItem.configure({ nested: true }),
         TableKit,
