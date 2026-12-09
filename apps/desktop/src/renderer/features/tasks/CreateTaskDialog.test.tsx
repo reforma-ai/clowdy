@@ -522,6 +522,44 @@ describe('the New task composer', () => {
         expect(sent.filter(input => input.type === 'task.create' && input.parentId === 't-31')).toHaveLength(2);
     });
 
+    it('lists the files picked with Attach files, and uploads them to the task once it is made', async () => {
+        const upload = vi.spyOn(root.transport, 'uploadTaskAttachment');
+
+        await open();
+
+        const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+        const pick = (names: string[]) =>
+            act(async () => {
+                Object.defineProperty(input, 'files', {
+                    configurable: true,
+                    value: names.map(name => new File(['x'], name, { type: 'text/plain' })),
+                });
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+
+        await pick(['plan.md', 'notes.txt']);
+        await pick(['extra.txt']);
+
+        const files = () =>
+            [...container.querySelectorAll('[aria-label="Files to attach"] [role="row"]')].map(row => row.textContent);
+
+        expect(files()).toEqual(['plan.md1 B', 'notes.txt1 B', 'extra.txt1 B']);
+
+        await press(container.querySelector('button[aria-label="Remove notes.txt"]')!);
+
+        expect(files()).toEqual(['plan.md1 B', 'extra.txt1 B']);
+
+        await submit('With files');
+
+        const created = root.selectedProject!.taskList.find(task => task.title === 'With files')!;
+
+        expect(upload.mock.calls.map(([taskId, file]) => [taskId, file.name])).toEqual([
+            [created.id, 'plan.md'],
+            [created.id, 'extra.txt'],
+        ]);
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
     it('sends the priority and the estimate picked in the pills', async () => {
         await open();
         await press(container.querySelector('button[aria-label^="Priority,"]')!);

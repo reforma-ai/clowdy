@@ -51,3 +51,8 @@
     flex: 1 1 auto;
     min-width: 0;
 }
+
+/* The attach button opens the foot at its start; the switch and Create task stay at its end. */
+.attach {
+    margin-inline-end: auto;
+}

@@ -5,7 +5,7 @@ import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { ChevronRight, Close, Plus } from '@clowdy/icons/14';
+import { ChevronRight, Clip, Close, Plus } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { ProjectProvider, RootStoreProvider } from '../../stores';
@@ -13,6 +13,7 @@ import styles from './CreateTaskDialog.module.css';
 import { Section } from './DetailSections';
 import { SubtaskCard } from './SubtaskCard';
 import { StatusIcon } from './status';
+import { attachmentSize } from './TaskAttachments';
 import { ALL_DRAFT_FIELDS, TaskComposer } from './TaskComposer';
 import { canCreate, createCommand, emptyDraft, nextDraft, type TaskDraft } from './taskDraft';
 import { createdTaskId } from './taskView';
@@ -79,6 +80,9 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
     const nextId = useRef(0);
+    // Files are kept here and uploaded once the task exists: an attachment belongs to a task.
+    const [files, setFiles] = useState<File[]>([]);
+    const picker = useRef<HTMLInputElement>(null);
     const parent = draft.parentId === null ? undefined : project.tasks.get(draft.parentId);
 
     const addSubtask = () => {
@@ -115,6 +119,26 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                 if (!made.ok) failed.push(`${subtask.draft.title.trim()}: ${made.error.message}`);
             }
 
+        const unattached: string[] = [];
+
+        if (taskId)
+            for (const file of files) {
+                try {
+                    await root.transport.uploadTaskAttachment(taskId, file);
+                } catch (cause) {
+                    unattached.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+                }
+            }
+
+        if (unattached.length > 0)
+            toast.error({
+                title:
+                    unattached.length === 1
+                        ? `A file was not attached to ${createdKey(result.data) ?? 'the task'}`
+                        : `${unattached.length} files were not attached to ${createdKey(result.data) ?? 'the task'}`,
+                message: unattached.join('\n'),
+            });
+
         if (failed.length > 0)
             toast.error({
                 title:
@@ -130,6 +154,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
             // The window stays for the next task, empty but for its properties.
             setDraft(nextDraft(draft));
             setSubtasks([]);
+            setFiles([]);
             setCard(null);
             setGeneration(value => value + 1);
 
@@ -180,6 +205,32 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                 onSubmit={() => void create()}
                 foot={
                     <>
+                        <input
+                            ref={picker}
+                            type="file"
+                            multiple
+                            hidden
+                            aria-hidden
+                            tabIndex={-1}
+                            onChange={event => {
+                                const picked = Array.from(event.target.files ?? []);
+
+                                event.target.value = '';
+                                setFiles(list => [...list, ...picked]);
+                            }}
+                        />
+                        <Button
+                            iconOnly
+                            size="sm"
+                            variant="bordered"
+                            rounded
+                            aria-label="Attach files"
+                            tooltip="Attach files"
+                            className={styles.attach}
+                            onPress={() => picker.current?.click()}
+                        >
+                            <Clip />
+                        </Button>
                         {error && (
                             <Text color="danger" role="alert" className={styles.error}>
                                 {error}
@@ -261,6 +312,33 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                         )}
                     </Section>
                 </div>
+
+                {files.length > 0 && (
+                    <Section title="Attachments" count={files.length}>
+                        <GridList aria-label="Files to attach">
+                            {files.map((file, index) => (
+                                <GridListItem
+                                    // Two picked files may share a name: the place tells them apart.
+                                    key={`${index}-${file.name}`}
+                                    id={`${index}-${file.name}`}
+                                    text={file.name}
+                                    icon={<Clip />}
+                                    description={attachmentSize(file.size)}
+                                    endAffix={
+                                        <RowControls>
+                                            <RowActionButton
+                                                data-show={listBoxItemDataShow.itemHover}
+                                                icon={<Close />}
+                                                label={`Remove ${file.name}`}
+                                                onPress={() => setFiles(list => list.filter(item => item !== file))}
+                                            />
+                                        </RowControls>
+                                    }
+                                />
+                            ))}
+                        </GridList>
+                    </Section>
+                )}
             </TaskComposer>
         </div>
     );
