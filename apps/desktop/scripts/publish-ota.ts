@@ -75,6 +75,7 @@ export const SHELL_PATHS = [
     'apps/desktop/scripts/bun-runtime.ts',
     'apps/desktop/scripts/ripgrep.ts',
     'apps/desktop/scripts/rtk.ts',
+    'apps/desktop/scripts/speech-runtime.ts',
     'apps/desktop/scripts/main-bundle.ts',
     'packages/protocol/src/paths.ts',
     'packages/constants/src/theme.ts',

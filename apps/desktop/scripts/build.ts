@@ -5,6 +5,7 @@
  *   app/dist/main/index.cjs  main process
  *   app/dist/preload/index.cjs
  *   runtime/<target>/        the Bun that runs the daemon, with the ripgrep it searches with (`Resources/bun`, `bun-runtime.ts`)
+ *   runtime/speech/<target>/ the speech recognizer dictation runs on (`Resources/speech`, `speech-runtime.ts`)
  *
  *   bun scripts/build.ts [target...]    the runtime targets to ship; default: this machine's
  *
@@ -23,6 +24,7 @@ import { fetchBunRuntimes, runtimeTargets } from './bun-runtime';
 import { buildMain } from './main-bundle';
 import { buildNativeComputer } from './native-computer';
 import { buildNativeScroll } from './native-scroll';
+import { fetchSpeechRuntimes } from './speech-runtime';
 
 const desktopRoot = path.resolve(import.meta.dir, '..');
 const appDir = path.join(desktopRoot, 'app');
@@ -39,6 +41,7 @@ await rm(appDir, { recursive: true, force: true });
 const constants = releaseConstants();
 await buildMain(path.join(appDir, 'dist'), constants);
 await fetchBunRuntimes(targets);
+await fetchSpeechRuntimes(targets);
 await buildNativeScroll(targets);
 await buildNativeComputer(targets);
 

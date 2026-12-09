@@ -197,21 +197,44 @@ export function lockNavigation(
 }
 
 /**
- * Refuses every permission request and check, devices included, except clipboard
- * writes from the app's own top-level page, which every copy control needs.
+ * Whether the app grants a permission: clipboard writes, which every copy control needs, and the microphone for dictation,
+ * both only to the app's own top-level page. `mediaTypes` is what a `media` request or check names: every one must be
+ * audio, so a request that also wants the camera or the screen is refused whole.
+ */
+export function permissionAllowed(
+    permission: string,
+    isMainFrame: boolean,
+    url: string | undefined,
+    trustedOrigin: string,
+    mediaTypes: readonly string[] = []
+): boolean {
+    if (!isMainFrame || !isTrustedUrl(url, trustedOrigin)) return false;
+    if (permission === 'clipboard-sanitized-write') return true;
+
+    return permission === 'media' && mediaTypes.length > 0 && mediaTypes.every(type => type === 'audio');
+}
+
+/**
+ * Refuses every permission request and check, devices included, except those `permissionAllowed` grants. The embedded
+ * browser's session has its own handlers (`browser/browserPermissions.ts`) and is not touched here.
  */
 export function restrictPermissions(
     session: Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler' | 'setDevicePermissionHandler'>,
     trustedOrigin: string
 ): void {
-    const allowed = (permission: string, isMainFrame: boolean, url: string | undefined) =>
-        permission === 'clipboard-sanitized-write' && isMainFrame && isTrustedUrl(url, trustedOrigin);
-
     session.setPermissionRequestHandler((_contents, permission, callback, details) => {
-        callback(allowed(permission, details.isMainFrame, details.requestingUrl));
+        const mediaTypes = 'mediaTypes' in details ? (details.mediaTypes ?? []) : [];
+
+        callback(permissionAllowed(permission, details.isMainFrame, details.requestingUrl, trustedOrigin, mediaTypes));
     });
     session.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) =>
-        allowed(permission, details.isMainFrame, details.requestingUrl ?? requestingOrigin)
+        permissionAllowed(
+            permission,
+            details.isMainFrame,
+            details.requestingUrl ?? requestingOrigin,
+            trustedOrigin,
+            details.mediaType ? [details.mediaType] : []
+        )
     );
     session.setDevicePermissionHandler(() => false);
 }
