@@ -601,7 +601,12 @@ export interface TaskLocation {
 /** The single human identity of a Space that still uses the local task store. */
 export const LOCAL_TASK_ASSIGNEE_ID = 'local-user';
 
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
+export type TaskEstimate = 'xs' | 's' | 'm' | 'l' | 'xl';
+
 export interface Task {
+    priority?: TaskPriority;
+    estimate?: TaskEstimate;
     id: TaskId;
     projectId: ProjectId;
     /** Per-project sequence number; `key` is `${taskPrefix}-${number}`. */
