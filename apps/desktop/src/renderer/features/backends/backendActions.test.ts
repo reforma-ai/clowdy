@@ -54,6 +54,17 @@ describe('pairing this computer', () => {
         expect(store.worker.memberships).toHaveLength(1);
     });
 
+    it('does not redeem a code after the connected account changed while it was being created', async () => {
+        await start();
+        let answer: (value: unknown) => void = () => undefined;
+        bridge.request.mockImplementationOnce(async () => new Promise(resolve => (answer = resolve as typeof answer)));
+        const pairing = pairThisComputer(store, TEAM_BACKEND);
+        bridge.send([{ ...TEAM_BACKEND, user: { id: 'another-account', name: 'Other' } }]);
+        answer(ok({ code: 'OLD-ACCOUNT', expiresAt: Date.now() + 60000 }));
+        await expect(pairing).rejects.toThrow();
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
     it('asks for nothing when this computer is already a machine of the backend', async () => {
         await start(
             {},

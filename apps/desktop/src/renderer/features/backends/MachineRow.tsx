@@ -91,6 +91,10 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
             }
         >
             <Text variant="sm" color="secondary">
+                {machine.teamId === null
+                    ? 'Personal'
+                    : `Organization: ${teams.find(team => team.id === machine.teamId)?.name ?? 'Other team'}`}
+                {', '}
                 {connection.kind === 'local'
                     ? machineDescription(machine, now)
                     : `${machineDescription(machine, now)}, ${connection.name}`}

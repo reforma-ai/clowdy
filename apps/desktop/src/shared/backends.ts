@@ -39,6 +39,8 @@ export interface BackendConnection {
     url: string;
     /** The backend's own id, once it answered `GET /v1/identity`; null before. */
     backendId: BackendId | null;
+    /** Verified local process advertisement for remote enrollment; never the private endpoint */
+    networkUrl?: string;
     /** The member this computer acts as on that backend; null before the first answer. */
     user: BackendUser | null;
     /** PEM of a pinned self-signed certificate authority, when the person gave one. Not a secret. */

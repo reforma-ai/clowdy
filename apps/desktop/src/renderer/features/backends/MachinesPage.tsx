@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { EnvironmentsPage } from '../remote/EnvironmentsPage';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
-import { isThisComputer } from './backendsView';
+import { connectionStatus, isThisComputer } from './backendsView';
 import { MachineRow } from './MachineRow';
 import { PairMachine } from './PairMachine';
 import { Waiting } from './Waiting';
@@ -47,7 +47,21 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
 
     return (
         <div className={styles.list}>
-            <PairMachine store={store} connection={connection} />
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title={connection.name}
+                    description={`${connection.kind === 'local' ? 'Local backend' : 'Hosted backend'}: ${connection.url}`}
+                />
+                <SettingsLayout.Row
+                    title={connection.user?.name ?? 'Account unavailable'}
+                    description={connection.user?.id ?? 'Sign in in Settings > Backends'}
+                />
+            </SettingsLayout.Card>
+            <PairMachine
+                key={`${connection.backendId}:${connection.user?.id}:${connection.networkUrl}`}
+                store={store}
+                connection={connection}
+            />
             {!directory && <Waiting />}
             {directory?.error && (
                 <Text variant="sm" color="danger" role="alert">
@@ -96,7 +110,7 @@ export function MachinesPage() {
 }
 
 function BackendMachineSections() {
-    const { bridge, loaded, readFailed, connected, workerFailed } = backends;
+    const { bridge, loaded, readFailed, connected, connections, workerFailed } = backends;
 
     useMachinesPolling(backends);
 
@@ -129,6 +143,23 @@ function BackendMachineSections() {
 
     return (
         <>
+            {connections
+                .filter(connection => connection.status !== 'connected')
+                .map(connection => (
+                    <SettingsLayout.Card key={connection.id}>
+                        <SettingsLayout.Row
+                            title={connection.name}
+                            description={`${connectionStatus(connection).label}. Retry or sign in in Settings > Backends`}
+                        />
+                        {connection.detail && (
+                            <SettingsLayout.Block>
+                                <Text variant="sm" color="danger">
+                                    {connection.detail}
+                                </Text>
+                            </SettingsLayout.Block>
+                        )}
+                    </SettingsLayout.Card>
+                ))}
             {workerFailed && (
                 <Text variant="sm" color="danger" role="alert">
                     Couldn't ask the daemon which backends this computer is a machine of

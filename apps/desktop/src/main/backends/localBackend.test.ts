@@ -22,6 +22,22 @@ const CREDENTIALS = JSON.stringify({
 });
 
 describe('endpoint.json and local-credentials.json', () => {
+    test.each([
+        'http://machine.example:8443',
+        'https://user:secret@machine.example',
+        'https://localhost:8443',
+        'https://machine.example/path',
+    ])('ignores unsafe network advertisement %s while retaining private discovery', networkUrl => {
+        expect(parseEndpoint(JSON.stringify({ ...ENDPOINT, networkUrl }))).toEqual(ENDPOINT);
+    });
+
+    test('retains the opt-in TLS address separately from private discovery', () => {
+        expect(parseEndpoint(JSON.stringify({ ...ENDPOINT, networkUrl: 'https://machine.example:8443' }))).toEqual({
+            ...ENDPOINT,
+            networkUrl: 'https://machine.example:8443',
+        });
+    });
+
     test('read the endpoint and the member credential, never the administrative one', () => {
         expect(parseEndpoint(JSON.stringify(ENDPOINT))).toEqual(ENDPOINT);
         expect(parseLocalCredentials(CREDENTIALS)).toEqual({ token: TOKEN, userId: 'u1', userName: 'Alice' });

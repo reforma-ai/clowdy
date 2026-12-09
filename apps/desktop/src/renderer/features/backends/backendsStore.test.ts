@@ -158,6 +158,27 @@ describe('Backends store', () => {
         expect(store.directories.has('team')).toBe(false);
     });
 
+    it('isolates two backend directories and discards old account results after sign-in changes', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/machines': request => ok([machine({ id: request.connectionId, name: request.connectionId })]),
+            'GET /v1/teams': ok([]),
+        });
+        await store.start(bridge).loaded;
+        await store.refresh();
+        expect(store.directories.get('local')?.machines[0]?.id).toBe('local');
+        expect(store.directories.get('team')?.machines[0]?.id).toBe('team');
+        let answer: (value: unknown) => void = () => undefined;
+        bridge.request.mockImplementationOnce(async () => new Promise(resolve => (answer = resolve as typeof answer)));
+        const read = store.refreshDirectory(TEAM_BACKEND);
+        bridge.send([LOCAL, { ...TEAM_BACKEND, user: { id: 'other-account', name: 'Other' } }]);
+        expect(store.directories.has('team')).toBe(false);
+        bridge.send([LOCAL, TEAM_BACKEND]);
+        answer(ok([machine({ id: 'private-old-account', name: 'Private' })]));
+        await read;
+        expect(store.directories.has('team')).toBe(false);
+        expect(store.directories.get('local')?.machines[0]?.id).toBe('local');
+    });
+
     it('throws the backend reason, or words for its error code', async () => {
         const bridge = mockBackends([TEAM_BACKEND], {
             'POST /v1/spaces': refused('forbidden', 'Only a team admin can do that'),

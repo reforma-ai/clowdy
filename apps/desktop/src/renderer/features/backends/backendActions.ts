@@ -6,8 +6,22 @@ import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
 /** Makes a one-time code on the backend, for a machine of the signed-in member. */
-export function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
-    return store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+export async function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
+    const assertContext = () => {
+        const current = store.connectionOf(connection.id);
+        if (
+            !current ||
+            !isConnected(current) ||
+            current.backendId !== connection.backendId ||
+            current.user?.id !== connection.user?.id ||
+            current.url !== connection.url
+        )
+            throw new Error('Backend account changed; try enrollment again');
+    };
+    assertContext();
+    const pairing = await store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+    assertContext();
+    return pairing;
 }
 
 /**

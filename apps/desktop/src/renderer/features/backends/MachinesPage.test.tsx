@@ -258,6 +258,16 @@ describe('Machines page', () => {
         expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
     });
 
+    it('uses the advertised TLS address for another machine while local enrollment retains loopback', async () => {
+        await draw([{ ...LOCAL, networkUrl: 'https://studio.example:8443' }]);
+        await press(buttonNamed(container, 'Pair a machine'));
+        expect(text(container)).toContain(
+            "bun src/backend/worker/cli.ts pair https://studio.example:8443 K7QX-92MD '<name>'"
+        );
+        await press(buttonNamed(container, 'Add this computer'));
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({ url: LOCAL.url, code: 'K7QX-92MD' });
+    });
+
     it('offers no pairing code for the local backend, which other computers cannot reach', async () => {
         await draw([{ ...TEAM_BACKEND, kind: 'local' }]);
 

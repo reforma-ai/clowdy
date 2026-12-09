@@ -282,7 +282,18 @@ describe('callBackend', () => {
 describe('BackendService', () => {
     test('lists the local connection first, with the member the credential names', async () => {
         const local = await backend('local-backend');
-        const { instance } = await service(local);
+        const { instance } = await service(local, {
+            kind: 'running',
+            launched: false,
+            endpoint: {
+                backendId: 'local-backend',
+                port: Number(new URL(local.url).port),
+                url: local.url,
+                pid: 1,
+                networkUrl: 'https://studio.example:8443',
+            },
+            credentials: { token: CLIENT, userId: 'u1', userName: 'Alice' },
+        });
 
         expect((await instance.list())[0]).toMatchObject({ id: 'local', status: 'starting' });
 
@@ -294,6 +305,7 @@ describe('BackendService', () => {
                 kind: 'local',
                 name: 'This computer',
                 url: local.url,
+                networkUrl: 'https://studio.example:8443',
                 backendId: 'local-backend',
                 user: { id: 'u1', name: 'Alice' },
                 ca: null,

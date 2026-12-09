@@ -128,7 +128,19 @@ export class Backends {
     }
 
     apply(connections: BackendConnection[]): void {
-        const backendIds = new Map(this.connections.map(connection => [connection.id, connection.backendId]));
+        const previous = this.connections;
+        // Invalidate in-flight reads too, including an account that changes away and back before the response arrives.
+        for (const before of previous) {
+            const after = connections.find(connection => connection.id === before.id);
+            if (
+                !after ||
+                !isConnected(after) ||
+                after.backendId !== before.backendId ||
+                after.user?.id !== before.user?.id
+            ) {
+                this.#directoryReads.set(before.id, (this.#directoryReads.get(before.id) ?? 0) + 1);
+            }
+        }
 
         this.connections = connections;
         this.loaded = true;
@@ -138,7 +150,12 @@ export class Backends {
         for (const id of [...this.directories.keys()]) {
             const connection = connections.find(candidate => candidate.id === id);
 
-            if (!connection || !isConnected(connection) || connection.backendId !== backendIds.get(id)) {
+            if (
+                !connection ||
+                !isConnected(connection) ||
+                connection.backendId !== previous.find(candidate => candidate.id === id)?.backendId ||
+                connection.user?.id !== previous.find(candidate => candidate.id === id)?.user?.id
+            ) {
                 this.directories.delete(id);
             }
         }
@@ -148,7 +165,12 @@ export class Backends {
     #stillServes(connection: BackendConnection): boolean {
         const current = this.connectionOf(connection.id);
 
-        return current !== undefined && isConnected(current) && current.backendId === connection.backendId;
+        return (
+            current !== undefined &&
+            isConnected(current) &&
+            current.backendId === connection.backendId &&
+            current.user?.id === connection.user?.id
+        );
     }
 
     /** Reads what this computer is paired with. A failure keeps the last answer and says so. Answers whether this read's answer is the one now kept. */

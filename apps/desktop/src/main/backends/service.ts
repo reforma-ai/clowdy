@@ -168,7 +168,7 @@ export class BackendService implements BackendsBridge {
     readonly #signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     /** Saving a signed-in credential and signing out run one at a time. */
     #credentialQueue: Promise<unknown> = Promise.resolve();
-    #local: Entry & { url: string; token: string | null } = {
+    #local: Entry & { url: string; token: string | null; networkUrl?: string } = {
         status: 'starting',
         backendId: null,
         user: null,
@@ -665,7 +665,7 @@ export class BackendService implements BackendsBridge {
     }
 
     #localConnection(): BackendConnection {
-        const { status, detail, backendId, user, url } = this.#local;
+        const { status, detail, backendId, user, url, networkUrl } = this.#local;
 
         return {
             id: LOCAL_BACKEND_CONNECTION_ID,
@@ -675,6 +675,7 @@ export class BackendService implements BackendsBridge {
             backendId,
             user,
             ca: null,
+            ...(networkUrl && { networkUrl }),
             status,
             ...(detail && { detail }),
         };
@@ -911,6 +912,7 @@ export class BackendService implements BackendsBridge {
                         backendId: endpoint.backendId,
                         user: { id: credentials.userId, name: credentials.userName ?? credentials.userId },
                         url: endpoint.url,
+                        ...(endpoint.networkUrl && { networkUrl: endpoint.networkUrl }),
                         token: credentials.token,
                     };
                 } else {
