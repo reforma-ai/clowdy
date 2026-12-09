@@ -85,6 +85,10 @@ import {
     takeReplyQuote,
     useReplyQuote,
 } from './composerQuotes';
+import { DictationButton } from './dictation/DictationButton';
+import { DictationStrip } from './dictation/DictationStrip';
+import { withDictatedText } from './dictation/insertion';
+import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
@@ -539,6 +543,15 @@ export function Composer({
         start?.onDraftChange?.(next);
         setShown({ key, doc: next });
     };
+
+    // Dictated text goes to the end of the draft the box shows when it arrives, through the same save path as typing; it is never sent.
+    const dictationTarget = useDictationTarget({
+        key,
+        canInsert: () =>
+            Boolean(field.current) && !draftLocked && !inFlight && !checking && !hidden && !editMode?.isPending,
+        insert: text => edit(withDictatedText(field.current?.getDoc() ?? currentDoc(), text)),
+        focus: () => field.current?.focus(),
+    });
 
     const quote = (text: string) => {
         if (draftLocked) return;
@@ -1577,6 +1590,8 @@ export function Composer({
                             </Button>
                         )}
 
+                        <DictationStrip target={dictationTarget} />
+
                         <div className={styles.row}>
                             <div className={styles.start}>
                                 {!editMode && (model.noProvider || needsSignIn) && (
@@ -1635,6 +1650,8 @@ export function Composer({
                                         )}
                                     </>
                                 )}
+
+                                <DictationButton target={dictationTarget} isDisabled={draftLocked} />
 
                                 <ComposerSendSlot
                                     docBox={docBox}
