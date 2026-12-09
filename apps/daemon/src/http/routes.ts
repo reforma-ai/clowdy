@@ -37,7 +37,7 @@ import { findProjectIcon } from '../domain/projectIcon';
 import { projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
 import { archivedTasksPage } from '../domain/taskArchive';
-import { uploadTaskAttachment } from '../domain/taskAttachments';
+import { refuseSpaceAttachments, uploadTaskAttachment } from '../domain/taskAttachments';
 import { taskCommentsPage } from '../domain/taskComments';
 import { taskDetailWithLocations } from '../domain/taskLocationState';
 import { DEFAULT_LIMIT } from '../domain/taskQuery';
@@ -1475,8 +1475,10 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/tasks\/([^/]+)\/attachments$/,
             maxBody: MAX_ATTACHMENT_BYTES + UPLOAD_BODY_SLACK,
-            handle: async (request, url, [taskId]) =>
-                json(
+            handle: async (request, url, [taskId]) => {
+                refuseSpaceAttachments(services.config.dataDir, requireTask(store, taskId).projectId);
+
+                return json(
                     await uploadTaskAttachment(
                         store,
                         attachments,
@@ -1489,13 +1491,18 @@ export function createRoutes(context: RouteContext): Route[] {
                         },
                         { kind: 'user' }
                     )
-                ),
+                );
+            },
         },
         {
             method: 'GET',
             pattern: /^\/v1\/tasks\/([^/]+)\/attachments\/([^/]+)$/,
             handle: (_request, _url, [taskId, attachmentId]) => {
-                const { record, path } = attachments.readOfTask(requireTask(store, taskId).id, attachmentId);
+                const task = requireTask(store, taskId);
+
+                refuseSpaceAttachments(services.config.dataDir, task.projectId);
+
+                const { record, path } = attachments.readOfTask(task.id, attachmentId);
 
                 // Served as a chat file is: nothing here may be taken for a page, whatever its name says.
                 return new Response(Bun.file(path), {

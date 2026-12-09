@@ -1,6 +1,7 @@
 import { MAX_TASK_ATTACHMENTS } from '@clowdy/protocol';
 
 import { toTaskAttachment } from '../attachments/service';
+import { backendLinkOf } from '../backend/client';
 import { countTaskAttachments, getAttachment } from '../db/attachments';
 import { invalid } from '../errors';
 import { requireProject } from './projects';
@@ -9,6 +10,16 @@ import { requireTask } from './tasks';
 import type { Actor, TaskAttachment } from '@clowdy/protocol';
 import type { AttachmentsService, Upload } from '../attachments/service';
 import type { Store } from '../store';
+
+/** Why a task of a space linked to a collaboration backend takes no files: the backend has no attachments of its own yet. */
+export const SPACE_ATTACHMENTS_REFUSAL = "Attachments of a space's tasks are not kept on the collaboration backend yet";
+
+/** Refuses the files of a task whose project is linked to a collaboration backend (`SPACE_ATTACHMENTS_REFUSAL`). */
+export function refuseSpaceAttachments(dataDir: string, projectId: string): void {
+    if (backendLinkOf(dataDir, projectId)) {
+        throw invalid(SPACE_ATTACHMENTS_REFUSAL);
+    }
+}
 
 /** What a task's files need of the attachment service. */
 export type TaskFiles = Pick<AttachmentsService, 'linkToTask' | 'unlinkFromTask' | 'listOfTask' | 'upload'>;

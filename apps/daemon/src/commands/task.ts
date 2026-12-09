@@ -5,7 +5,7 @@ import { choiceOf, createChat, saveChat, titleFrom } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
-import { addTaskAttachment, removeTaskAttachment } from '../domain/taskAttachments';
+import { addTaskAttachment, refuseSpaceAttachments, removeTaskAttachment } from '../domain/taskAttachments';
 import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/taskComments';
 import { createLabel, deleteLabel, updateLabel } from '../domain/taskLabels';
 import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
@@ -151,6 +151,7 @@ function guarded<Name extends TaskHandlerName>(name: Name): Handlers[Name] {
             (typeof command.taskId === 'string' && getTask(store.db, command.taskId)?.projectId) ||
             (typeof command.labelId === 'string' && getLabel(store.db, command.labelId)?.projectId) ||
             undefined;
+        if (projectId && name.startsWith('task.attachment.')) refuseSpaceAttachments(config.dataDir, projectId);
         if (projectId && backendLinkOf(config.dataDir, projectId))
             throw invalid("This space's tasks live on its collaboration backend");
         return handler(services, command);

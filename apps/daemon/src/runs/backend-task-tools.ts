@@ -1,6 +1,7 @@
 import { MAX_TASK_DEPTH } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { SPACE_ATTACHMENTS_REFUSAL } from '../domain/taskAttachments';
 import { invalid } from '../errors';
 import { defineTool, taskRef } from './tool-kit';
 
@@ -25,6 +26,11 @@ const statusField = z
     .optional()
     .describe('A status by id, name ("In progress") or category (todo, active, ...)');
 const referencesField = z.array(z.string()).optional().describe(`Files and folders the task points at. ${REFERENCE}`);
+/** Accepted so the refusal is the clear one (`SPACE_ATTACHMENTS_REFUSAL`), not an unknown option. */
+const attachField = z
+    .array(z.string())
+    .optional()
+    .describe(`Files to upload to the task. ${SPACE_ATTACHMENTS_REFUSAL}`);
 
 function reference(text: string): BackendTaskReference {
     const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
@@ -215,8 +221,10 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 labels: z.array(z.string()).optional().describe('Label names; a new name makes a label'),
                 status: statusField,
                 assignee: z.string().optional().describe('A member by id or name (task_assignees lists them)'),
+                attach: attachField,
             }),
             async input => {
+                if (input.attach) throw invalid(SPACE_ATTACHMENTS_REFUSAL);
                 const task = await client.request<BackendTask>('POST', '/tasks', {
                     title: input.title,
                     description: input.description,
@@ -256,6 +264,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 removeLabels: z.array(z.string()).optional(),
                 assignee: z.string().optional().describe('A member by id or name'),
                 unassign: z.boolean().optional(),
+                attach: attachField,
                 expectedRevision: z
                     .number()
                     .int()
@@ -263,6 +272,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                     .describe('Fail with a conflict unless the task is at this revision'),
             }),
             async input => {
+                if (input.attach) throw invalid(SPACE_ATTACHMENTS_REFUSAL);
                 if (input.dependsOn && (input.addDependsOn || input.removeDependsOn))
                     throw invalid(
                         'dependsOn is the whole list; do not combine it with addDependsOn or removeDependsOn'
@@ -317,6 +327,24 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 return { task: await described(task) };
             },
             { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_attach',
+            `Uploads files to a task. ${SPACE_ATTACHMENTS_REFUSAL}: the call is refused; mention the files in a comment instead`,
+            z.strictObject({ taskId: taskRef, paths: z.array(z.string()).min(1) }),
+            () => {
+                throw invalid(SPACE_ATTACHMENTS_REFUSAL);
+            },
+            { cli: { positional: ['taskId', 'paths'] } }
+        ),
+        defineTool(
+            'task_detach',
+            `Removes a file from a task. ${SPACE_ATTACHMENTS_REFUSAL}: the call is refused`,
+            z.strictObject({ taskId: taskRef, attachment: z.string().min(1) }),
+            () => {
+                throw invalid(SPACE_ATTACHMENTS_REFUSAL);
+            },
+            { cli: { positional: ['taskId', 'attachment'] } }
         ),
         defineTool(
             'task_comment',
