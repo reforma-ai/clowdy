@@ -2,8 +2,8 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { Box, Close, Undo } from '@clowdy/icons/14';
-import { useState } from 'react';
+import { Close, Undo } from '@clowdy/icons/14';
+import { type ReactNode, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { Markdown } from '../../stream/Markdown';
@@ -31,6 +31,8 @@ import type { Task } from '@clowdy/protocol';
 
 export interface ArchivedPanelProps {
     task: Task;
+    /** Where the task is, in the panel's head (see `DetailPanel`). */
+    crumbs?: ReactNode;
 }
 
 /**
@@ -38,7 +40,7 @@ export interface ArchivedPanelProps {
  * no start and no sub-tasks (the archive's own view draws the tree). Restore is offered only when the task has no parent or its parent is on the board, since the daemon
  * refuses a task whose parent is still archived: the panel then says which task to restore first. Its parent and dependencies and the keys in its text open as everywhere, an archived task too.
  */
-export function ArchivedPanel({ task }: ArchivedPanelProps) {
+export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -68,14 +70,13 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
     return (
         <aside className={panelStyles.panel} aria-label={`Task ${task.key}`} data-archived>
             <div className={panelStyles.head}>
-                <Chip icon={<Box width={12} height={12} />}>{task.key}</Chip>
+                <div className={panelStyles.crumbs}>{crumbs}</div>
                 <Button
                     iconOnly
                     size="sm"
                     variant="filling"
                     aria-label="Close"
                     tooltip="Close"
-                    data-detail-close=""
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />

@@ -263,8 +263,12 @@ export async function drop(taskId: string, column: string) {
 }
 
 /** The text of the screen's header controls and the path, to read what the person sees. */
-export const pathText = () =>
-    [...container.querySelectorAll('nav[aria-label="Task path"] li')].map(item => item.textContent?.trim());
+/** The path on show: the open task's, in its panel over the header, or else the header's. */
+export const pathText = () => {
+    const paths = container.querySelectorAll('nav[aria-label="Task path"]');
+
+    return [...(paths[paths.length - 1]?.querySelectorAll('li') ?? [])].map(item => item.textContent?.trim());
+};
 
 /** Whether a toggle of the header (a view, the sub-tasks) is on: a button of a group of one choice says it as `aria-checked`, a lone toggle as `aria-pressed`. */
 export const isOn = (name: string) => {

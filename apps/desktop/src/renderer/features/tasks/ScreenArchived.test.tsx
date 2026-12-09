@@ -63,8 +63,11 @@ const openArchive = () => ui().setTasksArchive(true);
 const sectionOf = (key: string, title: string) =>
     [...panel(key)!.querySelectorAll<HTMLElement>('section')].find(section => section.textContent?.startsWith(title))!;
 /** The labels of the buttons in a part of the page: a button with a second press (Delete asks again) has the words of both. */
+/** The buttons of a panel, its path left out: a crumb of the path is a place, not an action on the task. */
 const buttonTexts = (within: ParentNode) =>
-    [...within.querySelectorAll('button')].map(button => button.textContent ?? '');
+    [...within.querySelectorAll('button')]
+        .filter(button => !button.closest('nav'))
+        .map(button => button.textContent ?? '');
 const recording = (base: Parameters<NonNullable<Parameters<typeof mountScreen>[0]>['transport'] & {}>[0]) =>
     overrideTransport(base, {
         command: async input => {
@@ -117,7 +120,7 @@ describe('the archive page', () => {
 });
 
 describe('the archive page with a task open', () => {
-    /** The screen measures itself narrow, so the open task is a page of its own under the header's path. */
+    /** The screen measures itself narrow, so the open task covers the section, its path in the task's head. */
     const narrow = () =>
         vi.stubGlobal(
             'ResizeObserver',
@@ -141,7 +144,7 @@ describe('the archive page with a task open', () => {
 
         expect(pathText()).toEqual(['Tasks', 'Archive', 'CAR-38']);
 
-        const crumb = page.container.querySelectorAll('nav[aria-label="Task path"] li')[1];
+        const crumb = panel('CAR-38')!.querySelectorAll('nav[aria-label="Task path"] li')[1];
         await click(crumb.querySelector<HTMLElement>('a, [role="link"], button, span[tabindex]'));
         await wait(0);
 

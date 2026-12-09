@@ -20,6 +20,7 @@ import { OpeningTask } from './OpeningTask';
 import { ScopeEmpty } from './ScopeEmpty';
 import { ScopeHeader } from './ScopeHeader';
 import styles from './Screen.module.css';
+import { TaskCrumbs } from './TaskCrumbs';
 import { TaskList, type TaskListHandle } from './TaskList';
 import { TasksHeader } from './TasksHeader';
 import { TasksUnavailable } from './TasksUnavailable';
@@ -116,6 +117,9 @@ export function Screen() {
         notesOf,
         open,
         setView,
+        showSubtasks,
+        setShowSubtasks,
+        hasNoSubtasks,
         commandDeps,
         nav,
     } = useTasksScope({ cursor, filter });
@@ -396,6 +400,18 @@ export function Screen() {
         cursor.setCursor(item.dataset.taskId);
     };
 
+    // The sheet covers the header, so the path to the open task is drawn in the sheet's head; the header keeps the path of the scope.
+    const crumbsOf = (taskKey?: string) => (
+        <TaskCrumbs
+            path={scope && { ancestors, task: scope }}
+            isArchive={isArchive}
+            taskKey={taskKey}
+            onOpenScope={open}
+            onArchiveChange={showArchive}
+            onCloseTask={() => nav.openTask(null)}
+        />
+    );
+
     return (
         <div
             ref={screen}
@@ -404,14 +420,16 @@ export function Screen() {
             onKeyDownCapture={onKeyDownCapture}
             onBlur={onBlur}
         >
-            <div className={styles.main}>
+            {/* A narrow sheet covers the section but a strip of it: what is under it is out of the keyboard's way. */}
+            <div className={styles.main} inert={isTaskPage && hasDetail}>
                 <TasksHeader
                     path={scope && { ancestors, task: scope }}
                     onOpenScope={open}
                     view={view}
                     onViewChange={setView}
-                    showSubtasks={ui.tasksSubtasks}
-                    onSubtasksChange={show => ui.setTasksSubtasks(show)}
+                    showSubtasks={showSubtasks}
+                    onSubtasksChange={setShowSubtasks}
+                    canShowSubtasks={!hasNoSubtasks}
                     inTask={scope !== undefined}
                     createHint={isFull ? DEPTH_LIMIT_HINT : (unavailable ?? (waiting ? 'Loading tasks' : undefined))}
                     onCreate={createTask}
@@ -426,11 +444,9 @@ export function Screen() {
                     onArchiveChange={showArchive}
                     canArchive={source?.supports('archive') ?? true}
                     canClose={!project.backendOnly}
-                    task={isTaskPage ? (selected ?? (opened.status === 'ready' ? opened.task : undefined)) : undefined}
-                    onCloseTask={() => nav.openTask(null)}
                 />
 
-                <div className={styles.canvas} inert={isTaskPage && hasDetail}>
+                <div className={styles.canvas}>
                     {(waiting || unavailable !== undefined) && (
                         <TasksUnavailable reason={unavailable ?? 'Loading tasks…'} />
                     )}
@@ -507,11 +523,17 @@ export function Screen() {
                 </div>
             </div>
 
+            {/* A narrow section leaves a strip of the list beside the sheet: a press there closes the task, as a press beside a dialog does (Esc, Back and the sheet's Close are the keyboard's way). */}
+            {isTaskPage && hasDetail && !waiting && !unavailable && (
+                <div className={styles.scrim} onClick={() => nav.openTask(null)} />
+            )}
+
             <div className={styles.detail} hidden={waiting || !!unavailable || !hasDetail}>
                 {!waiting && !unavailable && selected && (
                     <DetailPanel
                         key={selected.id}
                         task={selected}
+                        crumbs={crumbsOf(selected.key)}
                         taskRuns={runsOfTask.get(selected.id) ?? []}
                         titleRef={titleField}
                         // Not for the task the screen is inside already: its sub-tasks are what is drawn.
@@ -526,11 +548,16 @@ export function Screen() {
                 )}
 
                 {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
-                    <ArchivedPanel key={opened.task.id} task={opened.task} />
+                    <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task.key)} />
                 )}
 
                 {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (
-                    <OpeningTask reading={opened} onRetry={retryOpened} onClose={() => nav.openTask(null)} />
+                    <OpeningTask
+                        reading={opened}
+                        onRetry={retryOpened}
+                        onClose={() => nav.openTask(null)}
+                        crumbs={crumbsOf()}
+                    />
                 )}
             </div>
 

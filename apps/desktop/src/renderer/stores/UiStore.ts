@@ -1038,8 +1038,18 @@ export class ProjectUi {
 
     /** Opens the insides of these tasks, for a task below them that was opened from elsewhere. Nothing changes when all are open already. */
     expandTasks(taskIds: readonly TaskId[]): void {
-        if (taskIds.some(id => this.tasksCollapsed.includes(id)))
-            this.tasksCollapsed = this.tasksCollapsed.filter(id => !taskIds.includes(id));
+        const opened = new Set(taskIds);
+
+        if (this.tasksCollapsed.some(id => opened.has(id)))
+            this.tasksCollapsed = this.tasksCollapsed.filter(id => !opened.has(id));
+    }
+
+    /** Folds the insides of these tasks in the tree list. Nothing changes when all are folded already. */
+    collapseTasks(taskIds: readonly TaskId[]): void {
+        const folded = new Set(this.tasksCollapsed);
+        const added = taskIds.filter(id => !folded.has(id));
+
+        if (added.length > 0) this.tasksCollapsed = [...this.tasksCollapsed, ...added].slice(-COLLAPSED_TASKS_LIMIT);
     }
 
     /** Lets go of the folds of tasks the project no longer holds (deleted ones, archived ones), so what is kept stays as small as the folds that matter. */

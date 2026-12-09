@@ -1,11 +1,10 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { ListBoxItem, Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
-import { Archive, Box, Close, Layers, More } from '@clowdy/icons/14';
-import { type Ref, useState } from 'react';
+import { Archive, Close, Layers, More } from '@clowdy/icons/14';
+import { type ReactNode, type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
@@ -41,6 +40,8 @@ import type { CommandInput } from '../../daemon/transport';
 
 export interface DetailPanelProps {
     task: Task;
+    /** Where the task is, in the panel's head: the panel covers the section's header, so its path is here. */
+    crumbs?: ReactNode;
     /** The runs assigned to the task. */
     taskRuns: readonly Run[];
     /** The title field, for the rename key to put the keyboard in. */
@@ -64,7 +65,15 @@ type TaskChanges = Partial<
  * The selected task, on the right of the section: edit it, see where it sits (its parent and the tasks inside it), who works on it and what came out, read and write
  * its comments, start, archive or delete it. This only puts the pieces together and gives each its commands.
  */
-export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, onCreateSubtask }: DetailPanelProps) {
+export function DetailPanel({
+    task,
+    crumbs,
+    taskRuns,
+    titleRef,
+    onOpenSubtasks,
+    tree,
+    onCreateSubtask,
+}: DetailPanelProps) {
     const [condensed, setCondensed] = useState(false);
     const root = useRootStore();
     const project = useProjectState();
@@ -115,9 +124,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     return (
         <aside className={styles.panel} aria-label={`Task ${task.key}`}>
             <div className={styles.head}>
-                <Chip icon={<Box width={12} height={12} />} onPress={() => copyWithToast(task.key, 'Task key copied')}>
-                    {task.key}
-                </Chip>
+                <div className={styles.crumbs}>{crumbs}</div>
                 <span className={styles.condensed} data-visible={condensed || undefined}>
                     {task.title}
                 </span>
@@ -175,7 +182,6 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     variant="filling"
                     aria-label="Close"
                     tooltip="Close"
-                    data-detail-close=""
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />
