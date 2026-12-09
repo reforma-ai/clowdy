@@ -934,8 +934,16 @@ export const MIGRATIONS: Migration[] = [
         },
     },
     {
-        // Task attachments: a file a task holds is a row of `attachments` with `task_id`; `task_created_by` is the actor (JSON) who put it there.
         version: 57,
+        up(db) {
+            db.run(
+                "ALTER TABLE tasks ADD COLUMN priority TEXT CHECK(priority IN ('urgent','high','medium','low')); ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))"
+            );
+        },
+    },
+    {
+        // Task attachments: a file a task holds is a row of `attachments` with `task_id`; `task_created_by` is the actor (JSON) who put it there.
+        version: 58,
         up(db) {
             db.run(`ALTER TABLE attachments ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL;
                 ALTER TABLE attachments ADD COLUMN task_created_by TEXT;

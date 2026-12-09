@@ -49,19 +49,6 @@
     gap: var(--spacing-lg);
 }
 
-.status {
-    width: auto;
-    align-self: flex-start;
-}
-
-.subtasks {
-    align-self: flex-start;
-}
-
-.statusList {
-    min-width: 12rem;
-}
-
 .foot {
     display: flex;
     flex-shrink: 0;
@@ -78,6 +65,7 @@
     gap: var(--spacing-md);
 }
 
+/* Puts the task's menu at the right end of the foot, away from Start. */
 .spacer {
     flex: 1;
 }
@@ -98,38 +86,4 @@
 }
 .condensed[data-visible] {
     opacity: 1;
-}
-.properties {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-md);
-}
-.properties > section {
-    display: grid;
-    grid-template-columns: 6rem minmax(0, 1fr);
-    align-items: start;
-    gap: var(--spacing-md);
-}
-.properties > section {
-    min-height: 2rem;
-}
-/* The property's name: a quiet label beside its value, level with the value's first line. */
-.properties > section > :first-child {
-    align-self: start;
-    min-height: 2rem;
-    align-items: center;
-}
-.properties > section > :first-child > * {
-    @ruleset typography-text-md;
-
-    font-weight: 400;
-    color: var(--color-secondary-muted-text);
-}
-/* A count beside a property's name repeats what its value shows. */
-.properties > section > :first-child > :not(:first-child) {
-    display: none;
-}
-.properties > section > :not(:first-child) {
-    grid-column: 2;
-    min-width: 0;
 }

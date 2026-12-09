@@ -183,6 +183,16 @@ export const buttonNamed = (name: string | RegExp, within: ParentNode = containe
             : name.test(button.getAttribute('aria-label') ?? button.textContent?.trim() ?? '')
     );
 
+/** A property pill of a task's panel by the property's name (`Status`, `Labels`): its accessible name is the property's name, a comma and the value. */
+export const pillOf = (name: string, within: ParentNode = container) =>
+    within.querySelector<HTMLElement>(`[role="group"][aria-label="Properties"] [aria-label^="${name}, "]`);
+
+/** What a property pill says, after its name: `In progress`, `Unassigned`. */
+export const pillValue = (name: string, within: ParentNode = container) =>
+    pillOf(name, within)
+        ?.getAttribute('aria-label')
+        ?.slice(name.length + 2);
+
 /** An item of the menu that is open, by its text. */
 export const menuItemNamed = (name: string) =>
     [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(

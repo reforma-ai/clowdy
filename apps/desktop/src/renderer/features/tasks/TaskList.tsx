@@ -3,7 +3,7 @@ import { FoldButton } from '@clowdy/components/Panel';
 import { createContext, memo, use, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 
 import { AgentChip } from '../../shared';
-import { TaskAssigneeChip } from './AssigneeSection';
+import { TaskAssigneeChip } from './AssigneeProperty';
 import { TaskLabelChips } from './LabelChips';
 import { StatusIcon } from './status';
 import { ChecklistChip, RollUpChip } from './TaskChips';

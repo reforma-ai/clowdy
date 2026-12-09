@@ -15,6 +15,9 @@ import {
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
  * returns the first result instead of acting twice, so a retry after a dropped response is safe.
  */
+export const taskPriority = z.enum(['urgent', 'high', 'medium', 'low']);
+export const taskEstimate = z.enum(['xs', 's', 'm', 'l', 'xl']);
+
 export const aiMemberSchema = z.strictObject({
     id: z.string().regex(/^ai_[a-f0-9-]{36}$/),
     name: z.string().trim().min(1).max(100),
@@ -740,6 +743,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('task.create'),
+        priority: taskPriority.optional(),
+        estimate: taskEstimate.optional(),
         projectId: z.string(),
         title: z.string().min(1),
         description: z.string().optional(),
@@ -758,6 +763,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('task.update'),
+        priority: taskPriority.nullable().optional(),
+        estimate: taskEstimate.nullable().optional(),
         taskId: z.string(),
         title: z.string().min(1).optional(),
         description: z.string().optional(),
