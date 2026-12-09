@@ -117,6 +117,8 @@ export function useTasksScope({ cursor, filter }: UseTasksScopeOptions) {
     return {
         /** The archive is shown in place of the scope. */
         isArchive,
+        /** The filter narrows what `content` holds: the filter as the view follows it, a render after a key in the search. */
+        isFiltering: isFiltering(shownFilter),
         scope,
         /** The tasks above the scope, the root first. */
         ancestors: scope ? tree.ancestorsOf(scope) : [],

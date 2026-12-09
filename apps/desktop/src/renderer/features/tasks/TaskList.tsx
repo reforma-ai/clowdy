@@ -25,7 +25,10 @@ const LIST_PADDING = 8;
  * From how many rows the list draws only those in view. A shorter list draws them all: it costs little, and every row stays in the DOM for the page's find and the
  * screen's focus. Crossing it (a search that narrows a long list) builds the list again once.
  */
-export const VIRTUALIZE_FROM = 150;
+export const VIRTUALIZE_FROM = 60;
+
+/** A virtualized list goes back to drawing every row only below this, so a fold or a live change around `VIRTUALIZE_FROM` does not build the list again each time. */
+const DRAW_ALL_BELOW = 40;
 
 /** How many frames `reveal` waits for the list to draw a row it scrolled to. */
 const REVEAL_FRAMES = 6;
@@ -98,6 +101,9 @@ export function TaskList({
     const list = useRef<HTMLDivElement>(null);
     const items = useStableRows(rows);
     const hasFolds = rows.some(row => row.hasChildren);
+    const virtual = useRef(false);
+
+    virtual.current = virtual.current ? rows.length >= DRAW_ALL_BELOW : rows.length >= VIRTUALIZE_FROM;
     const statusById = useMemo(() => new Map(statuses.map(status => [status.id, status])), [statuses]);
     const runs = useStableRuns(runsOfTask);
     // The screen's handlers are new functions every render; the rows take ones that hold, so a render of the screen does not draw every row again.
@@ -132,7 +138,7 @@ export function TaskList({
 
         const top = LIST_PADDING + index * (ROW_HEIGHT + ROW_GAP);
 
-        if (top < element.scrollTop) element.scrollTop = top;
+        if (top < element.scrollTop) element.scrollTop = index === 0 ? 0 : top;
         else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight)
             element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
     };
@@ -159,7 +165,16 @@ export function TaskList({
 
     // The open task changed from elsewhere (a dependency link, a chip in Chats) to a row out of view: the list shows it, as the board shows every card.
     useEffect(() => {
-        if (openId === null || rowElement(openId)) return;
+        if (openId === null) return;
+
+        // A row past the edge of the view can be drawn already: the list draws a few beyond it.
+        const element = rowElement(openId);
+
+        if (element) {
+            element.scrollIntoView({ block: 'nearest' });
+
+            return;
+        }
 
         const index = drawn.current.findIndex(row => row.task.id === openId);
 
@@ -178,9 +193,7 @@ export function TaskList({
                     dependencies={[openId]}
                     selectionMode="multiple"
                     selectedKeys={selectedIds}
-                    virtualized={
-                        rows.length >= VIRTUALIZE_FROM && { rowSize: ROW_HEIGHT, gap: ROW_GAP, padding: LIST_PADDING }
-                    }
+                    virtualized={virtual.current && { rowSize: ROW_HEIGHT, gap: ROW_GAP, padding: LIST_PADDING }}
                 >
                     {row => <TaskRow id={row.task.id} row={row} isOpen={row.task.id === openId} />}
                 </GridList>
