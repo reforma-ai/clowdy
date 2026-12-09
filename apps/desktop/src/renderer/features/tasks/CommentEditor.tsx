@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
+import { SendBold } from '@clowdy/icons/16';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
 import styles from './CommentEditor.module.css';
@@ -24,7 +25,8 @@ export interface CommentEditorProps {
 }
 
 /**
- * A comment being written or edited: the Markdown editor with a button, and `Cmd+Enter` (`Ctrl+Enter`) to send. The text is trimmed, and an empty one cannot be
+ * A comment being written or edited: the Markdown editor with its buttons inside it at the end (a round Send for a new comment, Cancel and Save for an edit), its
+ * formatting over a selection, and `Cmd+Enter` (`Ctrl+Enter`) to send. The text is trimmed, and an empty one cannot be
  * sent. A text the daemon took leaves the editor as it started, which is empty for a composer. The editor takes the key first, so the line break it would make
  * of `Cmd+Enter` is not made.
  */
@@ -95,30 +97,46 @@ export function CommentEditor({
     return (
         <div ref={frame} className={styles.editor} onKeyDownCapture={onKeyDownCapture}>
             <MarkdownPlate
-                toolbar={onCancel ? 'compact' : 'none'}
+                toolbar="floating"
                 placeholder="Write a comment"
                 isBounded
                 value={text}
                 aria-label={ariaLabel}
                 onChange={change}
+                footer={
+                    onCancel ? (
+                        <>
+                            <Button size="sm" variant="bordered" isDisabled={isPending} onPress={onCancel}>
+                                Cancel
+                            </Button>
+                            <Button
+                                size="sm"
+                                color="primary"
+                                isDisabled={!canSubmit}
+                                isPending={isPending}
+                                tooltip={tooltipWithHotkey(submitLabel, ['mod', 'enter'])}
+                                onPress={() => void submit()}
+                            >
+                                {submitLabel}
+                            </Button>
+                        </>
+                    ) : (
+                        <Button
+                            size="sm"
+                            color="primary"
+                            iconOnly
+                            rounded
+                            isDisabled={!canSubmit}
+                            isPending={isPending}
+                            aria-label={submitLabel}
+                            tooltip={tooltipWithHotkey(submitLabel, ['mod', 'enter'])}
+                            onPress={() => void submit()}
+                        >
+                            <SendBold />
+                        </Button>
+                    )
+                }
             />
-            <div className={styles.actions}>
-                {onCancel && (
-                    <Button size="sm" variant="bordered" isDisabled={isPending} onPress={onCancel}>
-                        Cancel
-                    </Button>
-                )}
-                <Button
-                    size="sm"
-                    color="primary"
-                    isDisabled={!canSubmit}
-                    isPending={isPending}
-                    tooltip={tooltipWithHotkey(submitLabel, ['mod', 'enter'])}
-                    onPress={() => void submit()}
-                >
-                    {submitLabel}
-                </Button>
-            </div>
         </div>
     );
 }

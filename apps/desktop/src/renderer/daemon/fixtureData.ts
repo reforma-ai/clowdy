@@ -2304,11 +2304,14 @@ export function createFixtureData(now = Date.now()): FixtureData {
             description: 'Return free cars for a date range in one call.',
         }),
         task(23, 'Weekend pricing rules', 'review', {
+            priority: 'high',
             labelIds: [FIXTURE_LABELS.payments, FIXTURE_LABELS.bug],
             dependsOn: ['t-22'],
             description: 'Weekend days cost 15% more. Cover the edge of a booking that spans a month end.',
         }),
         task(24, 'Update the booking form', 'active', {
+            priority: 'urgent',
+            estimate: 'm',
             labelIds: [FIXTURE_LABELS.design],
             dependsOn: ['t-22'],
             createdBy: { kind: 'run', runId: 'r-orch-1' },
@@ -2320,11 +2323,13 @@ export function createFixtureData(now = Date.now()): FixtureData {
             description: 'A plain, short email with the booking summary.',
         }),
         task(26, 'Cancel a booking', 'todo', {
+            priority: 'medium',
+            estimate: 's',
             dependsOn: ['t-24', 't-25'],
             description: 'Free until 24 hours before pickup.',
         }),
         task(27, 'Insurance options', 'todo', { dependsOn: ['t-24'] }),
-        task(28, 'Search by location', 'backlog'),
+        task(28, 'Search by location', 'backlog', { priority: 'low' }),
         task(29, 'Print invoice as PDF', 'canceled', {
             description: 'Dropped: the email already carries the invoice.',
         }),

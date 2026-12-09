@@ -14,6 +14,7 @@ import type { SpeechBridge } from './speech';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    taskAttachment: 'desktop:task-attachment',
     communicationStatus: 'desktop:communication-status',
     systemAccessStatus: 'desktop:system-access-status',
     systemAccessOpen: 'desktop:system-access-open',
@@ -256,6 +257,12 @@ export interface SystemAccessStatus {
 }
 
 export interface DesktopBridge {
+    taskAttachment?: (input: {
+        taskId: string;
+        attachmentId: string;
+        name: string;
+        action: 'open' | 'download';
+    }) => Promise<void>;
     systemAccess?: {
         status: () => Promise<SystemAccessStatus>;
         open: (kind: SystemAccessKind) => Promise<void>;

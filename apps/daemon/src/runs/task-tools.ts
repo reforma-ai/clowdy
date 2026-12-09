@@ -1,7 +1,16 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { BLOCKED_LABEL, labelKey, localTaskAssignees, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
+import {
+    BLOCKED_LABEL,
+    labelKey,
+    localTaskAssignees,
+    MAX_TASK_DEPTH,
+    shownRunStatus,
+    taskEstimate,
+    taskPriority,
+} from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { listTaskAttachments } from '../db/attachments';
 import { taskIdsOfChat } from '../db/chats';
 import { listStatuses } from '../db/projects';
 import { countTaskComments, latestTaskComments } from '../db/taskComments';
@@ -9,6 +18,8 @@ import { listLabels } from '../db/taskLabels';
 import { childIdsOf, dependentsOf, getTask, listAllTasks } from '../db/tasks';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
+import { attachFromPath, checkTaskFilePaths } from '../domain/taskAttachmentPaths';
+import { removeTaskAttachment } from '../domain/taskAttachments';
 import { addTaskComment, taskCommentsPage } from '../domain/taskComments';
 import { labelNamed, labelsNamed } from '../domain/taskLabels';
 import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
@@ -24,10 +35,20 @@ import {
     updateTask,
 } from '../domain/tasks';
 import { sameArchiveSide, TaskTree } from '../domain/taskTree';
-import { invalid } from '../errors';
+import { invalid, notFound } from '../errors';
 import { clip, defineTool, taskRef } from './tool-kit';
 
-import type { Actor, Run, Task, TaskComment, TaskLabel, TaskReference, TaskStatus } from '@clowdy/protocol';
+import type {
+    Actor,
+    Run,
+    Task,
+    TaskAttachment,
+    TaskComment,
+    TaskLabel,
+    TaskReference,
+    TaskStatus,
+} from '@clowdy/protocol';
+import type { AttachmentsService } from '../attachments/service';
 import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { ToolDeps } from './tool-kit';
@@ -117,6 +138,28 @@ const referencesField = z
         `Files and folders the task points at, which the user opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
     );
 
+const attachField = z
+    .array(z.string())
+    .optional()
+    .describe(
+        'Files to upload to the task, by absolute path (the CLI resolves a relative one): images, documents, logs, at most 25 MB each. A file the user sent in this chat (its path under the attachments folder) is linked without a second copy'
+    );
+
+/** A task's file as the models read it: `path` is where the bytes are, for a tool that reads files. */
+function describeAttachment(
+    attachments: Pick<AttachmentsService, 'pathOf'>,
+    file: Pick<TaskAttachment, 'id' | 'name' | 'mediaType' | 'size' | 'fromChat'>
+) {
+    return {
+        id: file.id,
+        name: file.name,
+        mediaType: file.mediaType,
+        size: file.size,
+        path: attachments.pathOf(file),
+        fromChat: file.fromChat ?? false,
+    };
+}
+
 const authorOf = (actor: Actor) => (actor.kind === 'user' ? 'user' : actor.kind === 'run' ? 'agent' : actor.provider);
 
 /** A comment as the models read it; `preview` cuts a long body short, for the few `task_get` shows beside the task. */
@@ -195,6 +238,7 @@ function contents(store: Store, task: Task, statuses: readonly TaskStatus[]) {
  * it is inside and the tasks inside it, whether it is archived, and who is working on it. The description is whole; a listing leaves it out (`TaskRow`).
  */
 export function describeTask({ store, runs }: ToolDeps, task: Task) {
+    const files = listTaskAttachments(store.db, task.id);
     const statuses = listStatuses(store.db, task.projectId);
     const statusName = (of: Task) => statuses.find(candidate => candidate.id === of.statusId)?.name;
     const summaries = (ids: string[]) =>
@@ -209,6 +253,8 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         id: task.id,
         key: task.key,
         title: task.title,
+        priority: task.priority,
+        estimate: task.estimate,
         description: task.description,
         ...(checklist && { checklist }),
         status: statusName(task),
@@ -222,6 +268,11 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         ...(parent && { parent: { key: parent.key, title: parent.title } }),
         ...(task.locations && { locations: task.locations }),
         ...(task.references && { references: spelledReferences(store, task, task.references) }),
+        ...(files.length > 0 && {
+            attachments: files.map(record =>
+                describeAttachment(runs.attachments, { ...record, fromChat: record.chatId !== undefined })
+            ),
+        }),
         ...(labels.length > 0 && { labels }),
         dependsOn: summaries(task.dependsOn),
         blocks: summaries(dependentsOf(store.db, task.id)),
@@ -249,7 +300,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
         ),
         defineTool(
             'task_get',
-            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks that depend on it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
+            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), the files uploaded to it (attachments: id, name, type, size and a local path to read), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks that depend on it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
             z.strictObject({ taskId: taskRef }),
             input => {
                 const task = resolveTask(store, run.projectId, input.taskId);
@@ -308,6 +359,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                         `Only open tasks with an unfinished dependency; the dependency does not block startup (a task waiting for the user carries the ${BLOCKED_LABEL} label: use label)`
                     ),
                 running: z.boolean().optional().describe('Only tasks a run is working on now'),
+                priority: z.array(z.enum([...taskPriority.options, 'none'])).optional(),
                 assignee: z.string().optional().describe('Only tasks assigned to this member, by name or id'),
                 label: z
                     .array(z.string())
@@ -366,6 +418,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                               )
                             : undefined,
                         labelIds: input.label?.length ? new Set(labelsFiltered(labels, input.label)) : undefined,
+                        priority: input.priority === undefined ? undefined : new Set(input.priority),
                         assigneeUserId: assigneeId(store, run.projectId, input.assignee),
                         updatedSince: input.updatedSince === undefined ? undefined : parseSince(input.updatedSince),
                     }
@@ -406,6 +459,44 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
             { cli: { positional: ['taskId'] } }
         ),
     ];
+}
+
+/**
+ * Uploads the files of `attach` once the task is written (`task_create`, `task_update`). The write stands when a file then fails, so the error says that
+ * it did and which files did not land.
+ */
+async function attachAfterWrite(deps: ToolDeps, run: Run, task: Task, paths: string[], done: 'created' | 'updated') {
+    try {
+        await attachFromPath(deps.store, deps.runs.attachments, task, paths, { kind: 'run', runId: run.id });
+    } catch (error) {
+        throw invalid(
+            `${task.key} was ${done}, but attaching the files failed: ${error instanceof Error ? error.message : String(error)}. task_get shows what it holds; task_attach adds the rest`
+        );
+    }
+}
+
+/** The file of the task that `named` names: its id, or its exact name when one file has it. */
+function attachmentNamed(store: Store, task: Task, named: string) {
+    const files = listTaskAttachments(store.db, task.id);
+    const byId = files.find(file => file.id === named);
+
+    if (byId) {
+        return byId;
+    }
+
+    const byName = files.filter(file => file.name === named);
+
+    if (byName.length > 1) {
+        throw invalid(
+            `${task.key} holds ${byName.length} files named ${named}: name one by its id (${byName.map(file => file.id).join(', ')})`
+        );
+    }
+
+    if (byName.length === 0) {
+        throw notFound('Attachment', named);
+    }
+
+    return byName[0];
 }
 
 /** The ids of the tasks `references` name, in the project of `run`. */
@@ -583,10 +674,17 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                 references: referencesField,
                 labels: labelsField,
                 status: statusField,
+                priority: z.enum([...taskPriority.options, 'none']).optional(),
+                estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 assignee: z.string().optional().describe('A human or AI member by name or id'),
+                attach: attachField,
             }),
-            input =>
-                store.tx(() => {
+            async input => {
+                if (input.attach) {
+                    checkTaskFilePaths(deps.runs.attachments, store, { projectId: run.projectId }, input.attach);
+                }
+
+                const created = store.tx(() => {
                     const task = createTask(store, {
                         projectId: run.projectId,
                         title: input.title,
@@ -598,6 +696,8 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         dependsOn: idsOf(store, run, input.dependsOn),
                         references: referencesOf(store, run, input.references),
                         labelIds: labelsNamed(store, run.projectId, input.labels ?? []).map(label => label.id),
+                        priority: input.priority === 'none' ? undefined : input.priority,
+                        estimate: input.estimate === 'none' ? undefined : input.estimate,
                         assigneeUserId: assigneeId(store, run.projectId, input.assignee),
                         parentId:
                             input.parent === undefined ? undefined : resolveTask(store, run.projectId, input.parent).id,
@@ -613,8 +713,15 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         updateTask(store, waiting.id, { dependsOn: [...waiting.dependsOn, task.id] });
                     }
 
-                    return { task: describeTask(deps, task) };
-                }),
+                    return task;
+                });
+
+                if (input.attach) {
+                    await attachAfterWrite(deps, run, created, input.attach, 'created');
+                }
+
+                return { task: describeTask(deps, created) };
+            },
             { cli: { positional: ['title'] } }
         ),
 
@@ -665,11 +772,25 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .optional()
                     .describe('Labels to take off the task, by name in any case; one it does not carry is skipped'),
                 status: statusField,
+                priority: z.enum([...taskPriority.options, 'none']).optional(),
+                estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 assignee: z.string().optional().describe('A human or AI member by name or id'),
                 unassign: z.boolean().optional().describe('Remove the assignee'),
+                attach: attachField,
             }),
-            input =>
-                store.tx(() => {
+            async input => {
+                if (input.attach) {
+                    const target = resolveTask(store, run.projectId, input.taskId);
+
+                    checkTaskFilePaths(
+                        deps.runs.attachments,
+                        store,
+                        { projectId: target.projectId, taskId: target.id },
+                        input.attach
+                    );
+                }
+
+                const updated = store.tx(() => {
                     if (input.assignee !== undefined && input.unassign)
                         throw invalid('Give assignee or unassign, not both');
                     if (
@@ -707,7 +828,9 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     }
 
                     const task = resolveTask(store, run.projectId, input.taskId);
-                    const updated = updateTask(store, task.id, {
+                    return updateTask(store, task.id, {
+                        priority: input.priority === 'none' ? null : input.priority,
+                        estimate: input.estimate === 'none' ? null : input.estimate,
                         title: input.title,
                         description: input.description,
                         statusId:
@@ -724,10 +847,55 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                               ? undefined
                               : resolveTask(store, run.projectId, input.parent).id,
                     });
+                });
 
-                    return { task: describeTask(deps, updated) };
-                }),
+                if (input.attach) {
+                    await attachAfterWrite(deps, run, updated, input.attach, 'updated');
+                }
+
+                return { task: describeTask(deps, updated) };
+            },
             { cli: { positional: ['taskId'] } }
+        ),
+
+        defineTool(
+            'task_attach',
+            'Uploads files to a task, by absolute path: screenshots, documents, logs, at most 25 MB each and 50 per task. A file the user sent in this chat (its path under the attachments folder) is linked to the task without a second copy. Returns each file with its id, name, type, size and the local path where the task keeps it.',
+            z.strictObject({
+                taskId: taskRef,
+                paths: z
+                    .array(z.string())
+                    .min(1)
+                    .describe('Absolute paths of the files (the CLI resolves a relative one from its working folder)'),
+            }),
+            async input => {
+                const task = resolveTask(store, run.projectId, input.taskId);
+                const attached = await attachFromPath(store, deps.runs.attachments, task, input.paths, {
+                    kind: 'run',
+                    runId: run.id,
+                });
+
+                return { attachments: attached.map(file => describeAttachment(deps.runs.attachments, file)) };
+            },
+            { cli: { positional: ['taskId', 'paths'] } }
+        ),
+
+        defineTool(
+            'task_detach',
+            'Removes a file from a task, named by its id or its exact name (task_get lists them). A file the user sent in a chat stays in that chat; another is kept a day so the user can undo, then deleted.',
+            z.strictObject({
+                taskId: taskRef,
+                attachment: z.string().min(1).describe('The id (att_…) or the exact name of the file'),
+            }),
+            input => {
+                const task = resolveTask(store, run.projectId, input.taskId);
+                const file = attachmentNamed(store, task, input.attachment);
+
+                removeTaskAttachment(store, deps.runs.attachments, task.id, file.id);
+
+                return { detached: { id: file.id, name: file.name }, task: task.key };
+            },
+            { cli: { positional: ['taskId', 'attachment'] } }
         ),
 
         defineTool(

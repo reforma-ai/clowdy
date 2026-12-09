@@ -6,6 +6,8 @@ import type { Database } from 'bun:sqlite';
 import type { Task, TaskLocation } from '@clowdy/protocol';
 
 interface TaskRow {
+    priority: Task['priority'] | null;
+    estimate: Task['estimate'] | null;
     id: string;
     project_id: string;
     number: number;
@@ -29,6 +31,8 @@ const SELECT = 'SELECT t.*, p.task_prefix FROM tasks t JOIN projects p ON p.id =
 const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[], locations: TaskLocation[]): Task =>
     clean({
         id: row.id,
+        priority: row.priority,
+        estimate: row.estimate,
         projectId: row.project_id,
         number: row.number,
         key: `${row.task_prefix}-${row.number}`,
@@ -179,11 +183,11 @@ function withDependencies(db: Database, projectId: string, rows: TaskRow[]): Tas
 
 export function upsertTask(db: Database, task: Task): void {
     db.query(`
-        INSERT INTO tasks (id, project_id, number, title, description, status_id, parent_id, refs, created_by, external, created_at, updated_at, closed_at, archived_at, assignee_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (id, project_id, number, title, description, status_id, parent_id, refs, created_by, external, created_at, updated_at, closed_at, archived_at, assignee_user_id, priority, estimate)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
             status_id = excluded.status_id, parent_id = excluded.parent_id, refs = excluded.refs, external = excluded.external, updated_at = excluded.updated_at,
-            closed_at = excluded.closed_at, archived_at = excluded.archived_at, assignee_user_id = excluded.assignee_user_id
+            closed_at = excluded.closed_at, archived_at = excluded.archived_at, assignee_user_id = excluded.assignee_user_id, priority = excluded.priority, estimate = excluded.estimate
     `).run(
         task.id,
         task.projectId,
@@ -199,7 +203,9 @@ export function upsertTask(db: Database, task: Task): void {
         task.updatedAt,
         task.closedAt ?? null,
         task.archivedAt ?? null,
-        task.assigneeUserId ?? null
+        task.assigneeUserId ?? null,
+        task.priority ?? null,
+        task.estimate ?? null
     );
     db.query('DELETE FROM task_deps WHERE task_id = ?').run(task.id);
 

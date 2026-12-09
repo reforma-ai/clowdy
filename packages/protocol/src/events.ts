@@ -10,6 +10,7 @@ import type {
     RunTaskLink,
     StreamItem,
     Task,
+    TaskAttachment,
     TaskComment,
     TaskId,
     TaskLabel,
@@ -57,6 +58,10 @@ export type EventData =
     | { type: 'task.comment.upserted'; comment: TaskComment }
     /** A comment was deleted (the person's command). A task that goes takes its comments with `task.deleted` instead. */
     | { type: 'task.comment.deleted'; taskId: TaskId; commentId: string }
+    /** A file was put on a task (an upload, a chat file linked, an undo). A client that shows the task puts it in by `attachment.id`. */
+    | { type: 'task.attachment.upserted'; attachment: TaskAttachment }
+    /** A file was taken off a task. A task that goes takes its files with `task.deleted` instead. */
+    | { type: 'task.attachment.deleted'; taskId: TaskId; attachmentId: string }
     | { type: 'run.upserted'; run: Run }
     /** A workflow run was made or changed (its state, phase, result, restart count or the notice to its origin). The run is gone with the chat that started it: see `chat.deleted`. */
     | { type: 'workflow.run.upserted'; run: WorkflowRun }

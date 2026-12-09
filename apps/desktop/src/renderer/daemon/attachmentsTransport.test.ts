@@ -247,3 +247,22 @@ describe('FixtureTransport attachments', () => {
         ).toBe(false);
     });
 });
+
+it('uploads raw task file bytes with authentication and downloads from the task route', async () => {
+    const fetchImpl = vi.fn(
+        async (_url: RequestInfo | URL, init?: RequestInit) =>
+            new Response(init?.method === 'POST' ? JSON.stringify({ id: 'att_1' }) : 'image bytes')
+    );
+    const transport = new HttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImpl as typeof fetch });
+    const file = new File(['hello'], 'a b.png', { type: 'image/png' });
+    await transport.uploadTaskAttachment('task 1', file);
+    expect(fetchImpl).toHaveBeenCalledWith(
+        `${URL_BASE}/v1/tasks/task%201/attachments?name=a%20b.png`,
+        expect.objectContaining({
+            method: 'POST',
+            body: file,
+            headers: expect.objectContaining({ authorization: 'Bearer secret', 'content-type': 'image/png' }),
+        })
+    );
+    expect(await (await transport.getTaskAttachment('task 1', 'att_1')).text()).toBe('image bytes');
+});

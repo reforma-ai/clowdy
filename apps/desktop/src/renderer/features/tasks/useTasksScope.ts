@@ -62,6 +62,20 @@ export function useTasksScope({ cursor, filter }: UseTasksScopeOptions) {
             return note;
         };
     }, [tree, scopeId, withParent]);
+    // The tasks of the first level that have tasks inside them: the list's "Show sub-tasks" folds them, and is on while any of them is open.
+    const foldable = useMemo(
+        () => (mode === 'tree' ? tree.childrenOf(scopeId).filter(task => tree.childrenOf(task.id).length > 0) : []),
+        [tree, scopeId, mode]
+    );
+    const showSubtasks =
+        mode === 'tree'
+            ? foldable.length === 0 || foldable.some(task => !collapsed.includes(task.id))
+            : ui.tasksSubtasks;
+    const setShowSubtasks = (show: boolean) => {
+        if (mode !== 'tree') ui.setTasksSubtasks(show);
+        else if (show) ui.expandTasks(tree.descendantsOf(scopeId).map(task => task.id));
+        else ui.collapseTasks(foldable.map(task => task.id));
+    };
     // The task whose insides the person just went out of, so the way up puts the cursor on it, as a file manager selects the folder you came out of.
     const left = useRef<TaskId | null>(null);
 
@@ -137,6 +151,11 @@ export function useTasksScope({ cursor, filter }: UseTasksScopeOptions) {
         content,
         /** What a card or a row says besides its name. */
         notesOf,
+        /** The board draws the tasks below the first level; the list shows the insides of the first level's tasks. */
+        showSubtasks,
+        setShowSubtasks,
+        /** The list has no task with insides to fold, so its "Show sub-tasks" has nothing to do. */
+        hasNoSubtasks: mode === 'tree' && foldable.length === 0,
         /** Shows the insides of a task, or the roots with `null`. */
         open,
         setView,

@@ -17,6 +17,7 @@ import {
     openPage,
     openTaskActions,
     page,
+    pillOf,
     project,
     ui,
     wait,
@@ -122,7 +123,7 @@ describe('Tasks screen of a linked Space', () => {
     it('lets a label be made from the picker', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));
-        await click(buttonNamed('Add label'));
+        await click(pillOf('Labels'));
         await wait(100);
 
         expect(document.querySelector<HTMLInputElement>('[data-picker-popover] input')?.placeholder).toBe(
@@ -184,7 +185,7 @@ describe('Tasks screen of a linked Space', () => {
         await project().source?.refresh();
         await wait();
         await draw(() => ui().openTask('task_1'));
-        await click(buttonNamed(/^Change assignee/));
+        await click(pillOf('Assignee'));
         await wait(100);
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
         expect(options.map(item => item.textContent)).toContain('Maya');
@@ -198,7 +199,7 @@ describe('Tasks screen of a linked Space', () => {
     it('offers Me and team members and shows the assigned person on the board', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));
-        const assignee = () => buttonNamed(/^Change assignee/);
+        const assignee = () => pillOf('Assignee');
         await click(assignee());
         await wait(100);
         const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
@@ -262,7 +263,7 @@ describe('Tasks screen of a backend-only Space', () => {
         await draw(() => ui().openTask('task_1'));
         const start = buttonNamed('Start in new chat')!;
         expect(start.hasAttribute('disabled') || start.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(buttonNamed('Add label')).toBeDefined();
+        expect(pillOf('Labels')?.tagName).toBe('BUTTON');
         const captured = project();
         const result = await page.store.commandForProject(captured, {
             type: 'task.update',

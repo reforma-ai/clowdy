@@ -188,22 +188,28 @@ export function LatestActivity({ activity }: { activity: readonly Activity[] }) 
 
     return (
         <Section title="Activity">
-            {activity.map(event => (
-                <div key={event.id} className={styles.activity}>
-                    {event.run ? (
-                        <AgentAvatar role={event.run.role} />
-                    ) : (
-                        <span aria-hidden className={styles.eventIcon}>
-                            <Box />
+            <div className={styles.events}>
+                {activity.map(event => (
+                    <div
+                        key={event.id}
+                        className={styles.activity}
+                        title={event.detail ? `${event.text}\n${event.detail}` : undefined}
+                    >
+                        {event.run ? (
+                            <AgentAvatar role={event.run.role} className={styles.eventIcon} />
+                        ) : (
+                            <span aria-hidden className={styles.eventIcon}>
+                                <Box />
+                            </span>
+                        )}
+                        <span className={styles.event}>
+                            {event.text}
+                            {event.detail && <span className={styles.eventDetail}> {event.detail}</span>}
                         </span>
-                    )}
-                    <div className={styles.event}>
-                        <span className={styles.eventText}>{event.text}</span>
-                        {event.detail && <span className={styles.eventDetail}>{event.detail}</span>}
                         <span className={styles.eventTime}>{formatAgo(event.at, now)}</span>
                     </div>
-                </div>
-            ))}
+                ))}
+            </div>
         </Section>
     );
 }

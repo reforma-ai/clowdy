@@ -15,6 +15,9 @@ import {
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
  * returns the first result instead of acting twice, so a retry after a dropped response is safe.
  */
+export const taskPriority = z.enum(['urgent', 'high', 'medium', 'low']);
+export const taskEstimate = z.enum(['xs', 's', 'm', 'l', 'xl']);
+
 export const aiMemberSchema = z.strictObject({
     id: z.string().regex(/^ai_[a-f0-9-]{36}$/),
     name: z.string().trim().min(1).max(100),
@@ -84,6 +87,8 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'task_create',
             'task_update',
             'task_comment',
+            'task_attach',
+            'task_detach',
             'task_archive',
             'task_unarchive',
         ],
@@ -738,6 +743,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('task.create'),
+        priority: taskPriority.optional(),
+        estimate: taskEstimate.optional(),
         projectId: z.string(),
         title: z.string().min(1),
         description: z.string().optional(),
@@ -756,6 +763,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('task.update'),
+        priority: taskPriority.nullable().optional(),
+        estimate: taskEstimate.nullable().optional(),
         taskId: z.string(),
         title: z.string().min(1).optional(),
         description: z.string().optional(),
@@ -815,6 +824,18 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Deletes one of the task's comments (`not_found` when the task has no such one); answers `{ taskId, commentId }`. */
     z.object({ ...base, type: z.literal('task.comment.delete'), taskId: z.string(), commentId: z.string() }),
+    /**
+     * Puts a file on the task; answers `{ attachment }`. `attachmentId` is an unsent upload of the task's project or a file sent in one of its chats (the
+     * chat keeps it too). A file the task holds already comes back unchanged; a file another task holds is copied. Refused: `not_found` for an unknown file,
+     * another project's or one whose bytes are gone, `invalid` for a task that holds `MAX_TASK_ATTACHMENTS` already and for a task of a space linked to a
+     * collaboration backend, `conflict` for a browser comment image. Undo of `task.attachment.remove` is this command with the same id.
+     */
+    z.object({ ...base, type: z.literal('task.attachment.add'), taskId: z.string(), attachmentId: z.string() }),
+    /**
+     * Takes a file off the task; answers `{ taskId, attachmentId }`. A file no chat holds stays a day as an unsent upload, so the command above can bring
+     * it back; a chat's file stays with its chat. `not_found` when the task does not hold it.
+     */
+    z.object({ ...base, type: z.literal('task.attachment.remove'), taskId: z.string(), attachmentId: z.string() }),
 
     /**
      * Makes a label of the project; answers `{ label }`. The name is trimmed and may not be empty, longer than `MAX_TASK_LABEL_NAME` or the name of another label of the

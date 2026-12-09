@@ -1,8 +1,0 @@
-/* The removable labels and their picker share one compact wrapping line. */
-.list {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--spacing-xs);
-    min-width: 0;
-}

@@ -73,6 +73,24 @@ afterEach(async () => {
 });
 
 describe('the confirmation dialog', () => {
+    it('offers a secondary action at the start of the row, which runs and closes the dialog without confirming', async () => {
+        const onConfirm = vi.fn();
+        const onPress = vi.fn();
+
+        await open({ confirmLabel: 'Save', onConfirm, secondaryAction: { label: 'Discard', onPress } });
+
+        const labels = [...document.querySelectorAll('button')].map(button => button.textContent?.trim());
+
+        expect(labels.slice(-3)).toEqual(['Discard', 'Cancel', 'Save']);
+
+        await press(buttonOf('Discard'));
+        await settle();
+
+        expect(onPress).toHaveBeenCalledTimes(1);
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(Modal.opened).toHaveLength(0);
+    });
+
     it('puts the focus on Confirm unless the dialog says Cancel is safer', async () => {
         await open();
 

@@ -873,6 +873,24 @@ export class HttpTransport implements Transport {
         });
     }
 
+    async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
+        const route = `${ROUTES.taskAttachments(taskId)}?name=${encodeURIComponent(file.name)}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': file.type || 'application/octet-stream' },
+            body: file,
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return await this.#body(response).json();
+    }
+
+    async getTaskAttachment(taskId: TaskId, attachmentId: string, signal?: AbortSignal): Promise<Blob> {
+        const route = ROUTES.taskAttachment(taskId, attachmentId);
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return await this.#body(response).blob();
+    }
+
     async uploadAttachment(projectId: ProjectId, file: File): Promise<Attachment> {
         const route = `${ROUTES.projectAttachments(projectId)}?name=${encodeURIComponent(file.name)}`;
         const response = await this.#fetch(this.#base + route, {

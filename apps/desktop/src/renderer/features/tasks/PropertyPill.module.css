@@ -1,0 +1,92 @@
+@reference '@clowdy/styles/rulesets';
+
+.row {
+    container: property-pills / inline-size;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+/* A long value (a parent's title, a label's name) is cut with an ellipsis; the tooltip and the control say the rest. */
+.pill,
+.static {
+    max-width: 16rem;
+    min-width: 0;
+}
+
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+}
+
+.text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A property with no value says its own name, quietly. */
+.pill[data-empty] .text,
+.pill[data-empty] .icon,
+.static[data-empty] .text,
+.static[data-empty] .icon {
+    color: var(--color-secondary-muted-text);
+}
+
+/* A value that is only read: the pill's shape and type without the button. */
+.static {
+    @ruleset typography-button-sm;
+
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    height: var(--spacing-30);
+    padding: var(--spacing-4) var(--spacing-10);
+    border: 1px solid var(--color-secondary-border);
+    border-radius: var(--radius-full);
+    font-weight: 500;
+    color: var(--color-text);
+}
+
+/* Folded to the icon: a round pill as wide as it is tall. The text stays in the accessible name and the tooltip. */
+@container property-pills (width < 40rem) {
+    .pill[data-empty] .text,
+    .static[data-empty] .text {
+        display: none;
+    }
+
+    .pill[data-empty] {
+        --clowdy-button-padding-inline: 0;
+
+        width: var(--spacing-30);
+    }
+
+    .static[data-empty] {
+        justify-content: center;
+        width: var(--spacing-30);
+        padding-inline: 0;
+    }
+}
+
+@container property-pills (width < 24rem) {
+    .pill:not([data-keeps-text]) .text,
+    .static:not([data-keeps-text]) .text {
+        display: none;
+    }
+
+    .pill:not([data-keeps-text]) {
+        --clowdy-button-padding-inline: 0;
+
+        width: var(--spacing-30);
+    }
+
+    .static:not([data-keeps-text]) {
+        justify-content: center;
+        width: var(--spacing-30);
+        padding-inline: 0;
+    }
+}

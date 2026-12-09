@@ -2,10 +2,11 @@ import { Box } from '@clowdy/icons/14';
 import { memo } from 'react';
 
 import { AgentChip } from '../../shared';
-import { TaskAssigneeChip } from './AssigneeSection';
+import { TaskAssigneeChip } from './AssigneeProperty';
 import { LabelChips, useTaskLabels } from './LabelChips';
 import styles from './TaskCard.module.css';
 import { ChecklistChip, RollUpChip } from './TaskChips';
+import { PriorityMark } from './taskPriority';
 
 import type { Run, Task, TaskId } from '@clowdy/protocol';
 import type { DragEvent } from 'react';
@@ -66,6 +67,7 @@ export const TaskCard = memo(function TaskCard({
             <span className={styles.key}>
                 <Box aria-hidden width={12} height={12} />
                 {task.key}
+                <PriorityMark priority={task.priority} />
                 {parentKey && (
                     <span className={styles.parent} title={`Sub-task of ${parentKey}`}>{`in ${parentKey}`}</span>
                 )}

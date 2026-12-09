@@ -1387,6 +1387,31 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await shell('clowdy task archive REP-1 --no-cancel')).code).toBe(1);
     });
 
+    test('attaches files by a path relative to the shell, lists them in task get and detaches one by name', async () => {
+        const { h, json, shell } = await setup();
+
+        await json('clowdy task create Crash');
+
+        const attached = await shell(
+            "printf 'png' > shot.png && printf 'log' > log.txt && clowdy task attach REP-1 shot.png ./log.txt"
+        );
+
+        expect(attached.code).toBe(0);
+        expect(attached.stdout).toMatch(
+            /^Attached shot\.png \(image\/png, 3 B\) as att_\w+\nAttached log\.txt \(text\/plain[^)]*, 3 B\) as att_\w+/
+        );
+
+        const listed = (await json('clowdy task get REP-1')).task.attachments as { name: string; path: string }[];
+
+        expect(listed.map(file => file.name)).toEqual(['shot.png', 'log.txt']);
+        expect(listed[0].path.startsWith(join(h.config.dataDir, 'attachments'))).toBe(true);
+        expect((await shell('clowdy task detach REP-1 shot.png')).stdout.trim()).toBe('Detached shot.png from REP-1');
+        expect((await json('clowdy task attach REP-1 log.txt --json')).result.attachments).toEqual([
+            expect.objectContaining({ name: 'log.txt', size: 3, fromChat: false }),
+        ]);
+        expect((await shell('clowdy task attach REP-1 missing.png')).stderr).toContain('cannot be read');
+    });
+
     test('leaves a comment from words, --body, a heredoc or a pipe, reads them back page by page, and shows the latest in task get', async () => {
         const { h, json } = await setup();
         const note = 'Found the cause.\nIt\'s "the cache"; $HOME and `date` stay as written.\n\n- [x] checked';
@@ -1573,9 +1598,12 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'lock_acquire',
             'lock_release',
             'task_archive',
+            'task_assignees',
+            'task_attach',
             'task_comment',
             'task_comments',
             'task_create',
+            'task_detach',
             'task_get',
             'task_link',
             'task_list',
