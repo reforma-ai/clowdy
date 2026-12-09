@@ -2,8 +2,9 @@
  * Dictation from the microphone to the draft, in an isolated Electron (own temporary profile, hidden window, no daemon):
  * Chromium's fake capture device plays a WAV file as the microphone, the renderer's fixture page records it with the
  * real recorder, the real preload and `SpeechService` transcribe it with the real worker, and the text must land in the
- * draft. The system's microphone permission is not asked (answered `granted`). Needs a Vite dev server of the renderer
- * (apps/desktop/AGENTS.md, "Checking the UI without a person") and an installed model folder.
+ * draft; the live words that show while it plays must never reach the draft. The system's microphone permission is
+ * not asked (answered `granted`). Needs a Vite dev server of the renderer (apps/desktop/AGENTS.md, "Checking the UI
+ * without a person") and an installed model folder.
  *
  *   bun scripts/check-dictation.ts --url 'http://127.0.0.1:5300/?fixtures=static' --model <folder> --wav <file>
  *     [--seconds 6] [--prefill <draft text>] [--expect word]...

@@ -174,10 +174,11 @@ describe('DictationPage', () => {
 
     it('lists no microphones before the system allows one', async () => {
         await render({ status: 'ready' }, source('locked'));
+        expect(bridge.requestMicrophone).not.toHaveBeenCalled();
 
         await press(named(container, 'button', 'Input device')!);
         expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(1);
-        expect(bridge.requestMicrophone).not.toHaveBeenCalled();
+        expect(bridge.requestMicrophone).toHaveBeenCalledOnce();
         expect(named(container, 'button', 'Input device')?.textContent).toContain('System default');
     });
 
