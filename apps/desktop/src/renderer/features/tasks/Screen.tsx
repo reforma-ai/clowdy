@@ -98,8 +98,20 @@ export function Screen() {
     // The agents on a task of a backend Space are its claims: the runs of this computer are not its.
     const runsOfTask = source ? project.claimRunsByTask : runsByTask(project.runTaskLinks.values(), project.runs);
     const tasks = project.taskList;
-    const { isArchive, scope, ancestors, tree, view, content, notesOf, open, setView, commandDeps, nav } =
-        useTasksScope({ cursor, filter });
+    const {
+        isArchive,
+        isFiltering: isContentFiltered,
+        scope,
+        ancestors,
+        tree,
+        view,
+        content,
+        notesOf,
+        open,
+        setView,
+        commandDeps,
+        nav,
+    } = useTasksScope({ cursor, filter });
 
     // The panel's task is the board's, or an archived one (read from the daemon when the window does not know it, a task that is archived or deleted meanwhile follows the events).
     const unavailable = source?.unavailable;
@@ -416,7 +428,7 @@ export function Screen() {
                         <ScopeEmpty
                             isScope={scope !== undefined}
                             isHidden={content.total > 0}
-                            isFiltering={isFiltering(filter)}
+                            isFiltering={isContentFiltered}
                             canHaveChildren={!isFull}
                             onCreateSubtask={() => scope && createIn(scope.id)}
                             onClearFilters={() => setFilter(NO_FILTER)}
