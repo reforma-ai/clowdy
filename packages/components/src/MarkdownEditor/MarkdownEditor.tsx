@@ -34,6 +34,8 @@ export interface MarkdownEditorProps {
     resolveImageSrc?: ResolveImageSrc;
     /** `false` shows the file without the toolbar and takes no edits. */
     editable?: boolean;
+    /** Compact fields show formatting while focused; composers can hide it entirely. */
+    toolbar?: 'full' | 'compact' | 'none';
     /**
      * A hint the editor shows while it is empty and editable, in the first paragraph. It is drawn by CSS from the paragraph's `data-placeholder`, so it is never in the
      * text. Read when the editor is created; without it the editor is as it was (no extension, no attribute).
@@ -62,6 +64,7 @@ export function MarkdownEditor({
     unsupportedAction,
     resolveImageSrc,
     editable = true,
+    toolbar = 'full',
     placeholder,
     'aria-label': ariaLabel = 'Markdown',
     className,
@@ -162,9 +165,12 @@ export function MarkdownEditor({
     }
 
     return (
-        <div className={cn(styles.root, className)}>
+        <div className={cn(styles.root, className)} data-toolbar={toolbar}>
             <Show when={editable}>
-                <Show when={unsupported} fallback={<MarkdownToolbar editor={editor} />}>
+                <Show
+                    when={unsupported}
+                    fallback={toolbar !== 'none' && <MarkdownToolbar editor={editor} compact={toolbar === 'compact'} />}
+                >
                     {({ reason }) => (
                         <div className={styles.notice}>
                             <Text variant="sm" color="secondary">

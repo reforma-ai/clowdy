@@ -1,11 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
-import { Box, Plus } from '@clowdy/icons/14';
+import { Box } from '@clowdy/icons/14';
 
 import styles from './ScopeHeader.module.css';
 import { StatusPill } from './status';
 import { RollUpChip } from './TaskChips';
-import { DEPTH_LIMIT_HINT } from './taskTree';
 
 import type { Task, TaskStatus } from '@clowdy/protocol';
 import type { Rollup } from './taskTree';
@@ -28,7 +27,7 @@ export interface ScopeHeaderProps {
  * The strip over a task's own board or list: the task's key, title, status and the work inside it, and two buttons, "New sub-task" and "Details".
  * It only shows the task and opens things; the task is edited in its detail panel.
  */
-export function ScopeHeader({ task, status, rollUp, canHaveChildren, onCreate, onDetails }: ScopeHeaderProps) {
+export function ScopeHeader({ task, status, rollUp, onDetails }: ScopeHeaderProps) {
     return (
         <section className={styles.scope} aria-label={`Inside ${task.key}`}>
             <span className={styles.key}>
@@ -43,17 +42,6 @@ export function ScopeHeader({ task, status, rollUp, canHaveChildren, onCreate, o
 
             <span className={styles.spacer} />
 
-            <Button
-                variant="bordered"
-                size="sm"
-                aria-label="New sub-task"
-                isDisabled={!canHaveChildren}
-                disabledReason={DEPTH_LIMIT_HINT}
-                onPress={onCreate}
-            >
-                <Plus />
-                New sub-task
-            </Button>
             <Button variant="bordered" size="sm" onPress={onDetails}>
                 Details
             </Button>

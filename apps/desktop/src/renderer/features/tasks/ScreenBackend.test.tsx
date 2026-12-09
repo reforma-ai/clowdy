@@ -80,7 +80,7 @@ describe('Tasks screen of a linked Space', () => {
     it('offers archive and delete, and keeps Start off with its reason', async () => {
         await mountLinked();
 
-        expect(buttonNamed('Archive')).toBeDefined();
+        expect(buttonNamed('More task actions')).toBeDefined();
 
         await draw(() => ui().openTask('task_1'));
 
@@ -88,7 +88,7 @@ describe('Tasks screen of a linked Space', () => {
 
         expect(start).toBeDefined();
         expect(start!.hasAttribute('disabled') || start!.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(buttonNamed(/^Archive/)).toBeDefined();
+        expect(buttonNamed('More task actions')).toBeDefined();
 
         const remove = buttonNamed(/Delete/);
 
@@ -177,7 +177,7 @@ describe('Tasks screen of a linked Space', () => {
         await project().source?.refresh();
         await wait();
         await draw(() => ui().openTask('task_1'));
-        await click(buttonNamed('Change assignee'));
+        await click(buttonNamed(/^Change assignee/));
         await wait(100);
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
         expect(options.map(item => item.textContent)).toContain('Maya');
@@ -191,7 +191,7 @@ describe('Tasks screen of a linked Space', () => {
     it('offers Me and team members and shows the assigned person on the board', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));
-        const assignee = () => buttonNamed('Change assignee');
+        const assignee = () => buttonNamed(/^Change assignee/);
         await click(assignee());
         await wait(100);
         const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
@@ -209,7 +209,7 @@ describe('Tasks screen of an unlinked project', () => {
         await mountLinked(false);
 
         expect(project().taskList.some(task => task.key.startsWith('CAR-'))).toBe(true);
-        expect(buttonNamed('Archive')).toBeDefined();
+        expect(buttonNamed('More task actions')).toBeDefined();
 
         const [first] = project().taskList;
 

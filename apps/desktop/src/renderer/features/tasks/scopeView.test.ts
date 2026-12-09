@@ -125,7 +125,7 @@ describe('scopeContent', () => {
     });
 
     describe('with a filter', () => {
-        const keepMatching = (query: string) => keepAmong(filterTasks(tasks, { ...NO_FILTER, query }, new Map()));
+        const keepMatching = (query: string) => keepAmong(filterTasks(tasks, { ...NO_FILTER, query }));
 
         it('finds a match inside a task from the roots, in every mode, whatever the parents are', () => {
             const keep = keepMatching('tokenize');

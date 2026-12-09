@@ -8,6 +8,7 @@ import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtu
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { railLabels } from '../sidePanel/railLabelsPreference';
+import { ProjectDots } from './ProjectDots';
 import { SpaceSwitcher } from './SpaceSwitcher';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -119,5 +120,42 @@ describe('Space switcher', () => {
             'projects',
             null,
         ]);
+    });
+});
+
+describe('Space paginator', () => {
+    it('moves one activity card between hovered dots without showing folders', async () => {
+        const Dots = observer(ProjectDots);
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Dots />
+                </RootStoreProvider>
+            )
+        );
+        const buttons = [...container.querySelectorAll<HTMLButtonElement>('button[data-project-dot]')];
+        const card = () => document.body.querySelector<HTMLElement>('[data-project-card]');
+        const point = (button: HTMLElement, clientX: number) =>
+            act(() => {
+                button.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true, clientX }));
+            });
+        expect(card()).toBeNull();
+        point(buttons[1], 10);
+        const shown = card()!;
+        expect(shown.dataset.placement).toBe('top');
+        expect(shown.textContent).toContain(buttons[1].getAttribute('aria-label'));
+        expect(shown.querySelector('ul')).toBeNull();
+        expect(shown.textContent).toContain('7 agents, 1 waiting for you');
+        expect(buttons[1].hasAttribute('data-hovered')).toBe(true);
+        point(buttons[2], 30);
+        expect(card()).toBe(shown);
+        expect(shown.textContent).toContain(buttons[2].getAttribute('aria-label'));
+        expect(buttons[1].hasAttribute('data-hovered')).toBe(false);
+        expect(buttons[2].hasAttribute('data-hovered')).toBe(true);
+        act(() => buttons[0].focus());
+        expect(card()).toBe(shown);
+        expect(shown.textContent).toContain(buttons[0].getAttribute('aria-label'));
+        act(() => buttons[0].blur());
+        expect(card()).toBeNull();
     });
 });

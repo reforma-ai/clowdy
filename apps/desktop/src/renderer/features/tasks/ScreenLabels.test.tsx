@@ -74,6 +74,10 @@ const chipNames = (within: ParentNode | null) =>
     [...(within?.querySelectorAll<HTMLElement>('[data-label-id], [data-label-more]') ?? [])].map(
         chip => chip.textContent ?? ''
     );
+const removeLabel = (name: string, within: ParentNode) =>
+    [...within.querySelectorAll<HTMLElement>('[data-label-id]')]
+        .find(tag => tag.textContent?.trim() === name)
+        ?.querySelector<HTMLElement>('button') ?? undefined;
 const updates = () => sent.filter(input => input.type === 'task.update');
 const sentLabels = () => sent.filter(input => input.type.startsWith('task.label.'));
 const task = (taskId: string) => project().tasks.get(taskId)!;
@@ -151,7 +155,7 @@ describe('the chips of a task', () => {
 
         expect(chipNames(labels)).toEqual(['Design']);
         expect(buttonNamed('Add label', labels)).toBeUndefined();
-        expect(buttonNamed('Remove label Design', labels)).toBeUndefined();
+        expect(removeLabel('Design', labels)).toBeUndefined();
     });
 });
 
@@ -162,7 +166,7 @@ describe('the Labels section of the details', () => {
         const section = sectionOf('CAR-32');
 
         expect(chipNames(section)).toEqual(['Payments', 'Bug', 'Design']);
-        expect(buttonNamed('Remove label Bug', section)).toBeDefined();
+        expect(removeLabel('Bug', section)).toBeDefined();
         expect(buttonNamed('Add label', section)).toBeDefined();
         // The details list them all, past the cap of a card.
         expect(section.textContent).toContain('3');
@@ -174,16 +178,16 @@ describe('the Labels section of the details', () => {
         expect(chipNames(sectionOf('CAR-35'))).toEqual(['Payments', LONG, 'Bug', 'Design']);
     });
 
-    it('says No labels for a task that has none', async () => {
+    it('offers adding a label for a task that has none', async () => {
         await mountScreen({ prepare: window => window.openTask('t-28') });
 
         expect(chipNames(sectionOf('CAR-28'))).toEqual([]);
-        expect(sectionOf('CAR-28').textContent).toContain('No labels');
+        expect(buttonNamed('Add label', sectionOf('CAR-28'))).toBeDefined();
     });
 
     it('takes a label off with its button: the whole new list is sent, the chip goes when the daemon says so, and the undo puts it back', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
-        await click(buttonNamed('Remove label Bug', sectionOf('CAR-32')));
+        await click(removeLabel('Bug', sectionOf('CAR-32')));
         await wait(0);
         await draw();
 
@@ -205,7 +209,7 @@ describe('the Labels section of the details', () => {
 
     it('takes the last label off with an empty list, and the undo puts it on again', async () => {
         await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
-        await click(buttonNamed('Remove label Design', sectionOf('CAR-24')));
+        await click(removeLabel('Design', sectionOf('CAR-24')));
         await wait(0);
         await draw();
 
@@ -221,7 +225,7 @@ describe('the Labels section of the details', () => {
     it('says a refusal of the daemon in a toast and changes nothing', async () => {
         refuse = input => (input.type === 'task.update' ? 'Label lbl-x does not belong to this space' : undefined);
         await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
-        await click(buttonNamed('Remove label Design', sectionOf('CAR-24')));
+        await click(removeLabel('Design', sectionOf('CAR-24')));
         await wait(0);
         await draw();
 

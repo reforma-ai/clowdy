@@ -460,22 +460,28 @@ export class ActivityStore {
         return spaces;
     }
 
+    /** The same counts used by the window-wide activity indicator, scoped to one space. */
+    countsForSpace(space: SpaceActivity) {
+        const entries = space.entries;
+        return {
+            working: entries.filter(
+                entry =>
+                    !entry.draftOnly &&
+                    (!entry.unread ||
+                        (entry.intermediateReply &&
+                            !!this.runs.get(entry.id) &&
+                            !isTerminalRunStatus(this.runs.get(entry.id)!.status))) &&
+                    !entry.context &&
+                    !entry.attention
+            ).length,
+            unread: entries.filter(entry => entry.unread).length,
+            attention: entries.filter(entry => entry.attention).length,
+            drafts: entries.filter(entry => entry.draft).length,
+        };
+    }
+
     get total(): number {
-        return this.spaces.reduce(
-            (total, space) =>
-                total +
-                space.entries.filter(
-                    entry =>
-                        !entry.draftOnly &&
-                        (!entry.unread ||
-                            (entry.intermediateReply &&
-                                !!this.runs.get(entry.id) &&
-                                !isTerminalRunStatus(this.runs.get(entry.id)!.status))) &&
-                        !entry.context &&
-                        !entry.attention
-                ).length,
-            0
-        );
+        return this.spaces.reduce((total, space) => total + this.countsForSpace(space).working, 0);
     }
 
     get unreadTotal(): number {

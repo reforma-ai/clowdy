@@ -698,7 +698,7 @@ describe('AgentRegistry', () => {
             permissions: expect.any(Object),
         });
 
-        // Approve for me asks, so Clowdy's own command is let through; Full access, the default, asks nothing and needs no rule.
+        // Smart approval asks, so Clowdy's own command is let through; Full access, the default, asks nothing and needs no rule.
         reg.setGlobalPermission('auto');
 
         const resolved = await reg.resolve('claude');
@@ -1204,7 +1204,7 @@ describe('AgentRegistry', () => {
             expect(claude?.presets.map(preset => preset.name)).toEqual([
                 'Ask for approval',
                 'Accept edits',
-                'Approve for me',
+                'Smart approval',
                 'Full access',
             ]);
             expect(claude).toMatchObject({ global: 'full', effective: 'full' });
@@ -1253,7 +1253,7 @@ describe('AgentRegistry', () => {
                 },
             });
             expect((await start(reg, 'codex')).permission).toEqual({ preset: 'auto', mode: 'agent', answer: 'ask' });
-            // The client's pair has no Approve for me: such an agent runs on Full access, and says so.
+            // The client's pair has no Smart approval: such an agent runs on Full access, and says so.
             expect((await start(reg, 'mine')).permission).toEqual({ preset: 'full', answer: 'allow' });
             expect((await byId(reg, 'mine'))?.permissions).toMatchObject({ global: 'auto', effective: 'full' });
             expect((await byId(reg, 'claude'))?.permissions).toMatchObject({ global: 'auto', effective: 'auto' });
@@ -1437,7 +1437,7 @@ describe('AgentRegistry', () => {
             expect((await reg.list())[0]?.permissions).toEqual({
                 presets: [
                     { id: 'accept-edits', name: 'Accept edits', description: 'Stub edits files' },
-                    { id: 'auto', name: 'Approve for me', description: 'Stub decides' },
+                    { id: 'auto', name: 'Smart approval', description: 'Stub decides' },
                 ],
                 global: 'full',
                 // The provider offers no Full access, so an agent that follows the global choice gets the first it offers.

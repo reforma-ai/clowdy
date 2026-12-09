@@ -8,6 +8,7 @@ import { getProject } from '../../db/projects';
 import { getRun } from '../../db/runs';
 import { requireChat } from '../../domain/chats';
 import { requireProject } from '../../domain/projects';
+import { defaultWorktreeBase, readRepository } from '../../domain/workspaces';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
 import { settingsForProject } from './settings';
 import { teamWorktreeBase } from './teamBase';
@@ -275,10 +276,17 @@ export class WorkerChats {
         if (payload.workspace?.mode === 'worktree') {
             // Shared choices of the Space; a backend that cannot answer leaves the daemon's default prefix, never local settings.
             const settings = await settingsForProject(this.services.config.dataDir, projectId).catch(() => undefined);
+            let teamBase = payload.workspace.base;
+            const team = payload.gitIdentities?.[payload.folderId] === 'team';
+            if (team && teamBase === undefined) {
+                const repository = await readRepository(folder);
+                teamBase = defaultWorktreeBase(this.services.store, repository);
+                if (repository.head?.detached && teamBase === repository.head.branch) teamBase = repository.head.commit;
+            }
             workspace = {
                 mode: 'new',
-                ...(payload.gitIdentities?.[payload.folderId] === 'team'
-                    ? { base: await teamWorktreeBase(folder.path, payload.workspace.base) }
+                ...(team
+                    ? { base: await teamWorktreeBase(folder.path, teamBase) }
                     : payload.workspace.base
                       ? { base: payload.workspace.base }
                       : {}),

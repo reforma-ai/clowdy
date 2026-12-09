@@ -16,6 +16,9 @@ export type ArtifactId = string;
 /** How a chat's orchestrator works: decides alone, or asks the user about significant forks. */
 export type ChatMode = 'autopilot' | 'default';
 
+/** Where an implicitly based new worktree starts. */
+export type WorktreeStart = 'checkout' | 'base';
+
 export interface Project {
     id: ProjectId;
     name: string;
@@ -335,7 +338,7 @@ export interface ChatWorkspace {
 }
 
 /**
- * Where a new chat works: in a new worktree started from `base` (the folder's default branch when absent) on the branch `<branchPrefix>/<branchName>`
+ * Where a new chat works: in a new worktree started from `base` (the daemon's worktree start policy when absent) on the branch `<branchPrefix>/<branchName>`
  * (`DEFAULT_BRANCH_PREFIX` when the prefix is absent or empty; the chat's id8 when there is no name, which is what a chat the person starts has), in a worktree that exists, or
  * in the folder's own checkout on `branch` (`main`): the daemon changes the checkout to that branch first, as the Changes sidebar's branch button does (`POST .../git/switch`,
  * with all of its refusals: a tree with any change, an operation under way, a chat working there, a branch another worktree holds) and makes the chat only once that is done, so a

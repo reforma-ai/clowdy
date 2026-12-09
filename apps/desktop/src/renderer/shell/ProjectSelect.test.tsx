@@ -162,6 +162,18 @@ describe('ProjectSelect', () => {
         expect(row.querySelector('[data-tone="warning"]')).not.toBeNull();
     });
 
+    it('shows the scoped activity count beneath the folders', async () => {
+        await withActivity();
+        const row = items().find(item => item.getAttribute('aria-label')?.startsWith('Car Rental'))!;
+        await act(async () =>
+            row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 25 }))
+        );
+        const card = document.querySelector('[data-project-card]')!;
+        expect(card.textContent).toContain('1 agent, 1 unread');
+        expect(card.querySelector('ul')?.textContent).toContain('car-rental');
+        expect(card.querySelector('[data-separated]')?.textContent).toContain('1 agent, 1 unread');
+    });
+
     it('shows attention instead of the unread dot while keeping the working dot', async () => {
         await withActivity();
         act(() =>

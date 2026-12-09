@@ -17,6 +17,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { alwaysShowInfo } from './alwaysShowInfo';
 import { railLabels } from './railLabelsPreference';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
@@ -133,6 +134,7 @@ async function draw(element: React.ReactElement) {
 }
 
 beforeEach(async () => {
+    alwaysShowInfo.setEnabled(false);
     // Local storage of the test window would carry a width and an open panel from one test to the next.
     store = new RootStore(new FixtureTransport(), { storage: memory() });
     await store.load();
@@ -157,7 +159,7 @@ describe('the corner at the top of the rail', () => {
         await press(tab('Info')!);
         expect(sizeButton()).toBeNull();
         await press(tab('Tasks')!);
-        expect(sizeButton()).toBeNull();
+        expect(sizeButton()).not.toBeNull();
         act(() => {
             ui().showSidePanelTab('files');
             store.ui.setWindowFitsHalf(false);
@@ -662,7 +664,7 @@ describe('the side panel of the window', () => {
         expect(ui().sidePanelOpen).toBe(false);
     });
 
-    it('has a Tasks tab after Terminal, which shows the tasks over the chat and leaves the expanded choice as it was', async () => {
+    it('opens Tasks wide by default and allows restoring it beside the chat', async () => {
         await draw(<Frame />);
 
         await press(tab('Tasks')!);
@@ -672,7 +674,10 @@ describe('the side panel of the window', () => {
         expect(tab('Tasks')?.getAttribute('aria-current')).toBe('page');
         expect(panel()?.querySelector('[aria-label="Tasks"][class*="plate"]')?.textContent).toBe('The tasks');
         expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        expect(ui().sidePanelExpanded).toBe(false);
+        expect(ui().sidePanelExpanded).toBe(true);
+        act(() => ui().setSidePanelSize('half'));
+        await draw(<Frame />);
+        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
 
         await press(tab('Files')!);
         await settle();

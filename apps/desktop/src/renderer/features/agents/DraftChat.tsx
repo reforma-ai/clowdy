@@ -254,6 +254,7 @@ export function DraftChat({
                                         />
                                     )}
                                     <WorkspaceChips
+                                        worktreeStart={root.worktreeStart}
                                         folderHead={folderHead}
                                         workspaceHead={workspaceHead}
                                         onOpen={() => refreshFolderGit(project.id, target.folder.id)}

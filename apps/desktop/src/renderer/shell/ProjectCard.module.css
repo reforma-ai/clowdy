@@ -10,6 +10,9 @@
 .name {
     margin: 0;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
 }
 
 /* One line per folder, with the main one first. */
@@ -40,4 +43,20 @@
 .path {
     flex: 1;
     min-width: 0;
+}
+
+.activity {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.activity[data-separated] {
+    border-top: 1px solid var(--color-surface-border);
+    padding-top: var(--spacing-sm);
+}
+
+.compactCard[data-placement='top'] {
+    width: fit-content;
+    max-width: min(18rem, calc(100vw - 16px));
 }

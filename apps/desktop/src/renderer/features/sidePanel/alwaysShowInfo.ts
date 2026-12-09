@@ -5,7 +5,7 @@ import { browserStorage, readStored, writeStored } from '../../stores/storage';
 const KEY = 'clowdy:always-show-chat-info';
 
 class AlwaysShowInfo {
-    enabled = readStored(browserStorage(), KEY) === true;
+    enabled = readStored(browserStorage(), KEY) !== false;
 
     constructor() {
         makeAutoObservable(this);

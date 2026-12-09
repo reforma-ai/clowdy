@@ -57,12 +57,12 @@ function Section({ title, aside, action, description, children }: SettingsSectio
 export interface SettingsCardProps extends HTMLAttributes<HTMLElement> {
     /** `ul` for a card of `li` rows, `section` for a card that is a landmark of its own. */
     as?: 'div' | 'ul' | 'section';
-    /** A hairline between the card's blocks. A card that draws its own dividers leaves it off. */
+    /** A hairline between the card's blocks (default true). Set false for a card that draws its own dividers. */
     divided?: boolean;
 }
 
 /** The surface settings sit on: a bordered plate on the float background. It has no padding: its rows and blocks bring the inset. */
-function Card({ as: Tag = 'div', divided = false, className, ...props }: SettingsCardProps) {
+function Card({ as: Tag = 'div', divided = true, className, ...props }: SettingsCardProps) {
     // `div`, `ul` and `section` take the same props here; the union of their element types does not.
     const Element = Tag as ElementType;
 

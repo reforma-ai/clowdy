@@ -108,15 +108,18 @@ async function start({
     project = FIXTURE_PROJECT_ID,
     transport = new FixtureTransport({ data }),
     storage = memoryStorage(),
+    worktreeStart = 'base',
 }: {
     data?: FixtureData;
     project?: string;
     transport?: FixtureTransport;
     storage?: KeyValueStorage;
+    worktreeStart?: 'base' | 'checkout';
 } = {}) {
     act(() => root.unmount());
     store.dispose();
     root = createRoot(container);
+    await transport.command({ type: 'settings.setWorktreeStart', value: worktreeStart });
     store = new RootStore(transport, { storage });
     await store.load();
     store.selectProject(project);
@@ -178,7 +181,9 @@ beforeEach(async () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    store = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
+    const transport = new FixtureTransport();
+    await transport.command({ type: 'settings.setWorktreeStart', value: 'base' });
+    store = new RootStore(transport, { storage: memoryStorage() });
     await store.load();
     store.selectProject(FIXTURE_PROJECT_ID);
     await draw(() => ui().openDraft());
@@ -266,6 +271,15 @@ describe('the control', () => {
         expect(menuItems().map(iconsOf)).toEqual([2, 2, 1, 1]);
         expect(document.body.querySelector('[role="menu"] [aria-label="Current"]')).toBeNull();
         expect(menuItems().map(row => row.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', null]);
+    });
+
+    it('shows the checkout branch as the implicit base when that policy is selected', async () => {
+        await start({ worktreeStart: 'checkout' });
+        await chooseMode('New worktree');
+        expect(ui().draftWorkspace).toEqual({ mode: 'new' });
+        expect(chip()?.textContent).toBe('Worktreefrom main');
+        await press(chip()!);
+        expect(baseButton()?.textContent).toBe('From main');
     });
 
     it('makes the chat a new worktree from the default branch, and says so in the pill with the base in the dim tone', async () => {

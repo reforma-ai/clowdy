@@ -93,7 +93,7 @@ describe('GitHub Copilot CLI provider', () => {
         expect(await choose('ask', options('on'))).toEqual([{ configId: 'allow_all', value: 'off', unchanged: false }]);
     });
 
-    test('refuses to start on Approve for me when the CLI offers no such policy', async () => {
+    test('refuses to start on Smart approval when the CLI offers no such policy', async () => {
         const withoutAuto = options().map(option =>
             option.id === 'allow_all'
                 ? { ...option, choices: option.choices.filter(choice => choice.value !== 'auto') }

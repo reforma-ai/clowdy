@@ -1,9 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Box, CodeBraces, Commit, Page, Terminal, Tool } from '@clowdy/icons/14';
-import { type ComponentType, type CSSProperties, type ReactNode, type SVGProps, useEffect, useState } from 'react';
+import { type ComponentType, type ReactNode, type SVGProps, useEffect, useState } from 'react';
 
 import { RunStatusPill, StatusDot } from '../../shared';
 import { AgentAvatar } from '../../stream';
@@ -61,28 +62,21 @@ export function InlineRetry({ message, onRetry, role }: { message: string; onRet
  * a chat that only made the task says so. A press opens the chat.
  */
 export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOpen: (chatId: string) => void }) {
+    if (rows.length === 0) return null;
+
     return (
         <Section title="Chats" count={rows.length}>
-            {rows.length === 0 ? (
-                <None>No chat has made or worked on this task yet</None>
-            ) : (
-                <div className={styles.rows}>
-                    {rows.map(({ chat, run, depth }) => (
-                        <button
-                            key={chat.id}
-                            type="button"
-                            className={styles.row}
-                            style={{ '--depth': depth } as CSSProperties}
-                            onClick={() => onOpen(chat.id)}
-                            title={chat.title}
-                        >
-                            <span aria-hidden className={styles.icon}>
-                                <ChatIcon chat={chat} run={run} showStatus={false} />
-                            </span>
-                            <span className={styles.rowText}>
-                                <span className={styles.rowTitle}>{chat.title}</span>
-                            </span>
-                            {run ? (
+            <GridList aria-label="Task chats" className={styles.rows}>
+                {rows.map(({ chat, run, depth }) => (
+                    <GridListItem
+                        key={chat.id}
+                        id={chat.id}
+                        text={chat.title}
+                        icon={<ChatIcon chat={chat} run={run} showStatus={false} />}
+                        style={{ paddingInlineStart: `calc(var(--spacing-md) + ${depth} * var(--spacing-lg))` }}
+                        onAction={() => onOpen(chat.id)}
+                        endAffix={
+                            run ? (
                                 <RunStatusPill run={run} />
                             ) : (
                                 <Chip
@@ -93,11 +87,11 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
                                 >
                                     Created
                                 </Chip>
-                            )}
-                        </button>
-                    ))}
-                </div>
-            )}
+                            )
+                        }
+                    />
+                ))}
+            </GridList>
         </Section>
     );
 }
@@ -144,6 +138,8 @@ export function Results({
     const { state, retry } = useTaskArtifacts(taskId);
     const rows = state.status === 'ready' ? resultRows(state.artifacts, { expectChecks }) : [];
 
+    if (state.status === 'ready' && rows.length === 0 && !expectChecks) return null;
+
     return (
         <Section title="Results" count={rows.length}>
             {state.status === 'loading' && <Spinner size="sm" aria-label="Loading results" />}
@@ -152,24 +148,20 @@ export function Results({
                 <None>Nothing yet. Changes and checks show up here.</None>
             )}
             {rows.length > 0 && (
-                <div className={styles.rows}>
-                    {rows.map(row =>
-                        row.docPath ? (
-                            <button
-                                key={row.id}
-                                type="button"
-                                className={styles.row}
-                                onClick={() => onOpenDoc(row.docPath as string)}
-                            >
+                <GridList aria-label="Task results" className={styles.rows}>
+                    {rows.map(row => (
+                        <GridListItem
+                            key={row.id}
+                            id={row.id}
+                            textValue={row.title}
+                            onAction={row.docPath ? () => onOpenDoc(row.docPath as string) : undefined}
+                        >
+                            <span className={styles.rowContent}>
                                 <ResultContent row={row} />
-                            </button>
-                        ) : (
-                            <div key={row.id} className={styles.row}>
-                                <ResultContent row={row} />
-                            </div>
-                        )
-                    )}
-                </div>
+                            </span>
+                        </GridListItem>
+                    ))}
+                </GridList>
             )}
         </Section>
     );
@@ -192,8 +184,10 @@ function useNow(): number {
 export function LatestActivity({ activity }: { activity: readonly Activity[] }) {
     const now = useNow();
 
+    if (activity.length === 0) return null;
+
     return (
-        <Section title="Latest activity">
+        <Section title="Activity">
             {activity.map(event => (
                 <div key={event.id} className={styles.activity}>
                     {event.run ? (

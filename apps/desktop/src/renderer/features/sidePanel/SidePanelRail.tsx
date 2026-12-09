@@ -1,5 +1,5 @@
-import { Checkbox, Commit, Globe, MergeInto, Message, Terminal } from '@clowdy/icons/14';
-import { File, Folder, Info, Settings } from '@clowdy/icons/16';
+import { MergeInto, Message } from '@clowdy/icons/14';
+import { Settings } from '@clowdy/icons/16';
 import { useRef } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -16,22 +16,11 @@ import { panelTabBeforeAsk } from './infoSelection';
 import { panelOrder } from './panelOrder';
 import { railLabels } from './railLabelsPreference';
 import styles from './SidePanelRail.module.css';
+import { SIDE_PANEL_TAB_ICONS } from './tabIcons';
 import { useChangesSummary } from './useChangesSummary';
 import { useSidePanel } from './useSidePanel';
 
 import type { SidePanelTab } from '../../stores';
-
-/** The tab icons of the rail. Each icon is drawn at its own size: the 16 pack where it has the glyph, else the 14 pack, never scaled. */
-const TABS = {
-    info: { icon: Info, size: 16 },
-    files: { icon: Folder, size: 16 },
-    changes: { icon: Commit, size: 14 },
-    docs: { icon: File, size: 16 },
-    terminal: { icon: Terminal, size: 14 },
-    tasks: { icon: Checkbox, size: 14 },
-    browser: { icon: Globe, size: 14 },
-    sideChats: { icon: Message, size: 14 },
-} satisfies Record<SidePanelTab, { icon: typeof Folder; size: number }>;
 
 /** The panel tabs and Settings, with space above them for the title band. */
 export function SidePanelRail() {
@@ -72,8 +61,12 @@ export function SidePanelRail() {
                                 key={tab}
                                 label={label}
                                 dragHoverKey={tab}
-                                icon={tab === 'changes' && changes?.pullRequest ? MergeInto : TABS[tab].icon}
-                                size={TABS[tab].size}
+                                icon={
+                                    tab === 'changes' && changes?.pullRequest
+                                        ? MergeInto
+                                        : SIDE_PANEL_TAB_ICONS[tab].icon
+                                }
+                                size={SIDE_PANEL_TAB_ICONS[tab].size}
                                 showLabel={railLabels.shown}
                                 current={current}
                                 accent

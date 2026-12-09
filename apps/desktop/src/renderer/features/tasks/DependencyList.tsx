@@ -1,6 +1,5 @@
-import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { ListBoxItem } from '@clowdy/components/List';
+import { GridList, GridListItem, ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { Close, Plus } from '@clowdy/icons/14';
 
@@ -50,63 +49,56 @@ export function DependencyList({
 }: DependencyListProps) {
     return (
         <div className={styles.list}>
-            {ids.map(id => {
-                const reading = readings?.get(id);
-                const dependency = tasks.get(id) ?? (reading?.status === 'ready' ? reading.task : undefined);
-                const { resolved, label } = dependencyState(
-                    statuses.find(status => status.id === dependency?.statusId)?.category
-                );
+            {ids.length > 0 && (
+                <GridList aria-label="Dependencies">
+                    {ids.map(id => {
+                        const reading = readings?.get(id);
+                        const dependency = tasks.get(id) ?? (reading?.status === 'ready' ? reading.task : undefined);
+                        const { resolved, label } = dependencyState(
+                            statuses.find(status => status.id === dependency?.statusId)?.category
+                        );
 
-                return (
-                    <div key={id} className={styles.row}>
-                        <Checkbox
-                            size="sm"
-                            isReadOnly
-                            excludeFromTabOrder
-                            isSelected={resolved}
-                            aria-label={label}
-                            className={styles.check}
-                        />
-                        {dependency ? (
-                            <button
-                                type="button"
-                                className={styles.open}
-                                disabled={!onOpen}
-                                onClick={() => onOpen?.(id)}
-                                title={dependency.title}
-                            >
-                                <span className={styles.key}>{dependency.key}</span>
-                                <span className={styles.title}>{dependency.title}</span>
-                                {dependency.archivedAt !== undefined && (
-                                    <span className={styles.archived}>Archived</span>
-                                )}
-                            </button>
-                        ) : (
-                            <span className={styles.gone}>{goneText(reading)}</span>
-                        )}
-                        {!isReadOnly && (
-                            <Button
-                                iconOnly
-                                size="xs"
-                                variant="filling"
-                                className={styles.remove}
-                                aria-label={`Remove dependency ${dependency?.key ?? ''}`.trim()}
-                                onPress={() => onRemove(id)}
-                            >
-                                <Close />
-                            </Button>
-                        )}
-                    </div>
-                );
-            })}
+                        return (
+                            <GridListItem
+                                key={id}
+                                id={id}
+                                text={dependency ? `${dependency.key}  ${dependency.title}` : goneText(reading)}
+                                description={dependency?.archivedAt !== undefined ? 'Archived' : undefined}
+                                onAction={dependency && onOpen ? () => onOpen(id) : undefined}
+                                icon={
+                                    <Checkbox
+                                        size="sm"
+                                        isReadOnly
+                                        excludeFromTabOrder
+                                        isSelected={resolved}
+                                        aria-label={label}
+                                        className={styles.check}
+                                    />
+                                }
+                                endAffix={
+                                    !isReadOnly && (
+                                        <RowControls>
+                                            <RowActionButton
+                                                icon={<Close />}
+                                                label={`Remove dependency ${dependency?.key ?? ''}`.trim()}
+                                                onPress={() => onRemove(id)}
+                                            />
+                                        </RowControls>
+                                    )
+                                }
+                            />
+                        );
+                    })}
+                </GridList>
+            )}
 
             {!isReadOnly && (
                 <Select
                     aria-label="Add dependency"
                     size="sm"
-                    variant="bordered"
+                    variant="transparent"
                     icon={<Plus />}
-                    placeholder="Add dependency…"
+                    placeholder="Add dependency"
                     showSearch
                     searchPlaceholder="Find a task…"
                     isDisabled={candidates.length === 0}

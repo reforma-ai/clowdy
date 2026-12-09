@@ -262,7 +262,7 @@ describe('rows', () => {
 
     it("composes with the screen's filter through keepAmong", () => {
         const all = TASKS;
-        const matching = filterTasks(all, { ...NO_FILTER, query: 'Task 3' }, new Map());
+        const matching = filterTasks(all, { ...NO_FILTER, query: 'Task 3' });
         const rows = tree().rows(null, [], keepAmong(matching));
 
         expect(rows.map(row => row.task.number)).toEqual([3]);

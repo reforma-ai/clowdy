@@ -21,7 +21,7 @@ const task = (number: number, archivedAt: number | undefined, parentId?: string)
 });
 
 describe('archiveBatches', () => {
-    it('groups the tasks by the time they were archived, keeping the order the daemon gave: the newest batch first', () => {
+    it('groups separate archive operations on the same local day', () => {
         const batches = archiveBatches([
             task(9, 300),
             task(10, 300, 't-9'),
@@ -30,11 +30,9 @@ describe('archiveBatches', () => {
             task(2, 100, 't-1'),
         ]);
 
-        expect(batches.map(batch => [batch.archivedAt, batch.tasks.map(candidate => candidate.number)])).toEqual([
-            [300, [9, 10]],
-            [200, [3]],
-            [100, [1, 2]],
-        ]);
+        expect(batches).toHaveLength(1);
+        expect(batches[0].tasks.map(candidate => candidate.number)).toEqual([9, 10, 3, 1, 2]);
+        expect(new Date(batches[0].archivedAt).getHours()).toBe(0);
     });
 
     it('leaves out a task that is not archived, and has no batches for nothing', () => {

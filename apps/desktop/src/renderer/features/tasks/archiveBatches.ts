@@ -1,26 +1,26 @@
 import type { Task, TaskId } from '@clowdy/protocol';
 
-/** The tasks that were archived by one call: they share an `archivedAt`, which no other archive of the project has. */
+/** The loaded tasks archived on one local calendar day. */
 export interface ArchiveBatch {
     archivedAt: number;
     /** In the order the daemon gave them. */
     tasks: Task[];
 }
 
-/**
- * Groups the archive's tasks into the batches they were archived in, the newest batch first, as the daemon pages them (latest archived first, a batch's tasks by number).
- * A batch is one group only when its tasks follow each other, which the daemon's order makes true: a batch cut by the end of what is loaded gets its other tasks with the next page.
- */
+/** Groups loaded archive operations by local day, keeping the daemon's newest-first day order. */
 export function archiveBatches(tasks: readonly Task[]): ArchiveBatch[] {
     const batches = new Map<number, Task[]>();
 
     for (const task of tasks) {
         if (task.archivedAt === undefined) continue;
 
-        const batch = batches.get(task.archivedAt);
+        const date = new Date(task.archivedAt);
+        date.setHours(0, 0, 0, 0);
+        const day = date.getTime();
+        const batch = batches.get(day);
 
         if (batch) batch.push(task);
-        else batches.set(task.archivedAt, [task]);
+        else batches.set(day, [task]);
     }
 
     return [...batches].map(([archivedAt, members]) => ({ archivedAt, tasks: members }));

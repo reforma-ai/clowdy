@@ -1,5 +1,5 @@
 import { PanelEmptyRow } from '@clowdy/components/Panel';
-import { type DragEvent, useState } from 'react';
+import { type DragEvent, useCallback, useRef, useState } from 'react';
 
 import { ArchiveDropTarget } from './ArchiveDropTarget';
 import styles from './Board.module.css';
@@ -50,11 +50,21 @@ export function Board({
 }: BoardProps) {
     const [dragging, setDragging] = useState<TaskId | null>(null);
     const [over, setOver] = useState<string | null>(null);
+    // The screen's handler is a new function every render; the cards take one that holds, so a card that did not change is not drawn again.
+    const openScope = useRef(onOpenScope);
 
-    const endDrag = () => {
+    openScope.current = onOpenScope;
+
+    const onCardOpenScope = useCallback((taskId: TaskId) => openScope.current(taskId), []);
+    const onCardDragStart = useCallback((event: DragEvent<HTMLElement>, taskId: TaskId) => {
+        event.dataTransfer.setData(DRAG_TYPE, taskId);
+        event.dataTransfer.effectAllowed = 'move';
+        setDragging(taskId);
+    }, []);
+    const endDrag = useCallback(() => {
         setDragging(null);
         setOver(null);
-    };
+    }, []);
 
     // A card rebuilt mid-drag never sends its `dragend`, and the Archive strip would stay up.
     useEndStuckDrag(dragging !== null, endDrag);
@@ -108,15 +118,11 @@ export function Board({
                                     task={task}
                                     executors={activeExecutors(runsOfTask.get(task.id))}
                                     notes={notesOf(task)}
-                                    onOpenScope={() => onOpenScope(task.id)}
+                                    onOpenScope={onCardOpenScope}
                                     isSelected={selectedIds.has(task.id)}
                                     isOpen={task.id === openId}
                                     isDragging={task.id === dragging}
-                                    onDragStart={event => {
-                                        event.dataTransfer.setData(DRAG_TYPE, task.id);
-                                        event.dataTransfer.effectAllowed = 'move';
-                                        setDragging(task.id);
-                                    }}
+                                    onDragStart={onCardDragStart}
                                     onDragEnd={endDrag}
                                 />
                             ))}

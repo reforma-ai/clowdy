@@ -17,7 +17,6 @@ import {
     drop,
     focusableOf,
     focusTask,
-    isOn,
     itemOf,
     memoryStorage,
     mountScreen,
@@ -54,7 +53,7 @@ const chipOf = (taskId: string) =>
     itemOf(taskId)!.querySelector<HTMLElement>('button[aria-label^="Open sub-tasks of"]');
 const checklistOf = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('[title$="steps done"]');
 const rowDepths = () =>
-    [...page.container.querySelectorAll<HTMLElement>('tr[data-task-id]')].map(row => [
+    [...page.container.querySelectorAll<HTMLElement>('[role="row"][data-task-id]')].map(row => [
         row.dataset.taskId,
         Number(row.dataset.depth),
     ]);
@@ -63,7 +62,7 @@ const selected = () =>
         .filter(item => item.hasAttribute('data-selected') || item.getAttribute('aria-selected') === 'true')
         .map(item => item.dataset.taskId);
 const chevronOf = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('button[aria-expanded]')!;
-const isTable = () => page.container.querySelector('table') !== null;
+const isTable = () => page.container.querySelector('[role="grid"][aria-label="Tasks"]') !== null;
 
 /** A window inside a task, with the list: a task's own page has a view of its own, which `tasksView` of the roots does not set. */
 const listInside = (scope: string = 't-31') => ({
@@ -73,13 +72,25 @@ const listInside = (scope: string = 't-31') => ({
     },
 });
 
+describe('display settings', () => {
+    it('changes the view and sub-task visibility from Display', async () => {
+        await mountScreen();
+        await click(buttonNamed('Display'));
+        await click(document.querySelector('[role="switch"]'));
+        expect(ui().tasksSubtasks).toBe(true);
+        await click(buttonNamed('List', document.body));
+        expect(ui().tasksView).toBe('list');
+        expect((document.querySelector('[role="switch"]') as HTMLInputElement)?.disabled).toBe(true);
+    });
+});
+
 describe('the board of one level', () => {
     it('is what the screen starts with, at the roots and inside a task', async () => {
         await mountScreen();
 
         expect(isTable()).toBe(false);
-        expect(isOn('Board')).toBe(true);
-        expect(isOn('Sub-tasks')).toBe(false);
+        expect((ui().tasksScope === null ? ui().tasksView : ui().taskPageView) === 'board').toBe(true);
+        expect(ui().tasksSubtasks).toBe(false);
         expect(drawn()).toHaveLength(12);
 
         await click(chipOf('t-31'));
@@ -118,9 +129,9 @@ describe('the board of one level', () => {
 describe('the board with the sub-tasks shown', () => {
     it('flattens every task below the scope onto it, a card for each, whatever its depth', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
-        expect(isOn('Sub-tasks')).toBe(true);
+        expect(ui().tasksSubtasks).toBe(true);
         expect(ui().tasksSubtasks).toBe(true);
         expect(drawn().sort()).toEqual(['t-32', 't-33', 't-34', 't-35', 't-36', 't-37']);
         expect([columnOf('t-34'), columnOf('t-33')]).toEqual(['To do', 'Done']);
@@ -128,14 +139,14 @@ describe('the board with the sub-tasks shown', () => {
 
     it('draws every task of the project at the roots', async () => {
         await mountScreen();
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
         expect(drawn()).toHaveLength(project().taskList.length);
     });
 
     it('names the task a card is inside, muted, unless it is the scope', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
         const parentOf = (taskId: string) => itemOf(taskId)!.querySelector('[title^="Sub-task of"]')?.textContent;
 
@@ -147,7 +158,7 @@ describe('the board with the sub-tasks shown', () => {
 
     it('names the parent of every card that has one at the roots', async () => {
         await mountScreen();
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
         expect(itemOf('t-32')!.querySelector('[title^="Sub-task of"]')?.textContent).toBe('in CAR-31');
         expect(itemOf('t-24')!.querySelector('[title^="Sub-task of"]')).toBeNull();
@@ -155,7 +166,7 @@ describe('the board with the sub-tasks shown', () => {
 
     it('still changes only the status when a card is dropped on a column', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
         await drop('t-33', 'Review');
 
         expect(columnOf('t-33')).toBe('Review');
@@ -164,8 +175,8 @@ describe('the board with the sub-tasks shown', () => {
 
     it('turns the toggle off again, back to one level', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('Sub-tasks'));
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
         expect(ui().tasksSubtasks).toBe(false);
         expect(drawn()).toHaveLength(4);
@@ -175,7 +186,7 @@ describe('the board with the sub-tasks shown', () => {
 describe('the list as a tree', () => {
     it('draws the tasks of the scope under their parents, each level in workflow order, a status label on every row', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('List'));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('list') : ui().setTaskPageView('list')));
 
         expect(isTable()).toBe(true);
         expect(rowDepths()).toEqual([
@@ -187,7 +198,8 @@ describe('the list as a tree', () => {
             ['t-37', 0],
         ]);
 
-        const status = (taskId: string) => itemOf(taskId)!.querySelectorAll('td')[2].textContent;
+        const status = (taskId: string) =>
+            itemOf(taskId)!.querySelector('[data-status-id]')?.getAttribute('aria-label')?.replace('Status ', '');
 
         expect([
             status('t-35'),
@@ -212,8 +224,8 @@ describe('the list as a tree', () => {
     it('says the level of every row to a screen reader, which a table row cannot carry, counted from the first level the list shows', async () => {
         await mountScreen({ prepare: window => window.setTasksView('list') });
 
-        // The first cell of the title is the words for a screen reader: not drawn, before the line the title is on.
-        const level = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('td:nth-of-type(2) > span');
+        // The first words of the row are for a screen reader: not drawn, before the fold and the title.
+        const level = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('[data-level]');
 
         expect([level('t-24'), level('t-31'), level('t-32'), level('t-33')].map(item => item?.textContent)).toEqual([
             'Level 1',
@@ -221,15 +233,16 @@ describe('the list as a tree', () => {
             'Level 2',
             'Level 3',
         ]);
-        expect(itemOf('t-33')!.querySelector('td:nth-of-type(2) > div')?.textContent).not.toContain('Level');
+        expect(itemOf('t-33')!.querySelector('[data-task-title]')?.textContent).not.toContain('Level');
     });
 
     it('counts the levels from the scope: the tasks inside a task start at Level 1', async () => {
         await mountScreen(listInside());
 
-        expect(
-            ['t-32', 't-33'].map(taskId => itemOf(taskId)!.querySelector('td:nth-of-type(2) > span')?.textContent)
-        ).toEqual(['Level 1', 'Level 2']);
+        expect(['t-32', 't-33'].map(taskId => itemOf(taskId)!.querySelector('[data-level]')?.textContent)).toEqual([
+            'Level 1',
+            'Level 2',
+        ]);
     });
 
     it('has no sub-tasks toggle, since it is always a tree', async () => {
@@ -286,7 +299,7 @@ describe('the list as a tree', () => {
 
     it('opens the row when the room of a chevron that is not there is pressed: it is part of the row', async () => {
         await mountScreen(listInside());
-        await click(itemOf('t-35')!.querySelector('td:nth-of-type(2) div > span'));
+        await click(itemOf('t-35')!.querySelector('[data-fold]'));
 
         expect(ui().taskId).toBe('t-35');
     });
@@ -313,7 +326,7 @@ describe('the list as a tree', () => {
 describe('the view of each place', () => {
     it("writes the project's view at the roots and the task page's view inside a task", async () => {
         await mountScreen();
-        await click(buttonNamed('List'));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('list') : ui().setTaskPageView('list')));
 
         expect([ui().tasksView, ui().taskPageView]).toEqual(['list', 'board']);
 
@@ -322,11 +335,11 @@ describe('the view of each place', () => {
         // The task page is still a board: it keeps its own choice.
         expect(isTable()).toBe(false);
 
-        await click(buttonNamed('List'));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('list') : ui().setTaskPageView('list')));
 
         expect([ui().tasksView, ui().taskPageView]).toEqual(['list', 'list']);
 
-        await click(buttonNamed('Board'));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('board') : ui().setTaskPageView('board')));
 
         expect([ui().tasksView, ui().taskPageView]).toEqual(['list', 'board']);
     });
@@ -361,10 +374,10 @@ describe('the view of each place', () => {
 
     it('shares the sub-tasks toggle between the roots and the tasks', async () => {
         await mountScreen();
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
         await draw(() => ui().setTasksScope('t-31'));
 
-        expect(isOn('Sub-tasks')).toBe(true);
+        expect(ui().tasksSubtasks).toBe(true);
         expect(drawn()).toHaveLength(6);
     });
 });
@@ -375,8 +388,8 @@ describe('persistence', () => {
 
         await mountScreen({ storage });
         await click(chipOf('t-31'));
-        await click(buttonNamed('Sub-tasks'));
-        await click(buttonNamed('List'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('list') : ui().setTaskPageView('list')));
         await click(chevronOf('t-32'));
 
         await reloadScreen(storage);
@@ -401,7 +414,7 @@ describe('persistence', () => {
     it("keeps each project's place while the person switches between projects", async () => {
         await mountScreen();
         await click(chipOf('t-31'));
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
         await draw(() => page.store.selectProject(FIXTURE_EMPTY_PROJECT_ID));
 
@@ -412,7 +425,7 @@ describe('persistence', () => {
 
         expect(ui().tasksScope).toBe('t-31');
         expect(pathText()).toEqual(['Tasks', 'CAR-31']);
-        expect(isOn('Sub-tasks')).toBe(true);
+        expect(ui().tasksSubtasks).toBe(true);
     });
 
     it('shows the roots in another project, which has its own place', async () => {
@@ -515,11 +528,11 @@ describe('the search and the filters', () => {
         expect(drawnKeys()).toEqual(['CAR-33']);
         expect(itemOf('t-33')!.querySelector('[title^="Sub-task of"]')?.textContent).toBe('in CAR-32');
 
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
 
         expect(drawnKeys()).toEqual(['CAR-33']);
 
-        await click(buttonNamed('List'));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('list') : ui().setTaskPageView('list')));
 
         expect(rowDepths()).toEqual([['t-33', 0]]);
     });
@@ -609,7 +622,7 @@ describe('the empty states', () => {
 
         expect(page.container.textContent).toContain('No sub-tasks yet');
 
-        await click(buttonNamed('List'));
+        await draw(() => (ui().tasksScope === null ? ui().setTasksView('list') : ui().setTaskPageView('list')));
 
         expect(page.container.textContent).toContain('No sub-tasks yet');
     });
@@ -719,7 +732,7 @@ describe('the cursor and the keys', () => {
 
     it('walks the columns of the through board: down within one, and across with the arrows', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('Sub-tasks'));
+        await draw(() => ui().setTasksSubtasks(!ui().tasksSubtasks));
         // To do holds CAR-34 and CAR-35, In progress CAR-32, Review CAR-36, Done CAR-33.
         await focusTask('t-34');
         await pressOn('t-34', 'ArrowDown');
@@ -768,7 +781,7 @@ describe('the cursor and the keys', () => {
         expect(isLive()).toEqual(['tasks.cursor.left']);
     });
 
-    it('opens the folds above a task opened from elsewhere in the list, so its row shows', async () => {
+    it('keeps the list folds when a task opens over them', async () => {
         await mountScreen({
             prepare: window => {
                 window.setTasksScope(null);
@@ -782,9 +795,8 @@ describe('the cursor and the keys', () => {
 
         await draw(() => ui().openTask('t-33'));
 
-        expect(ui().tasksCollapsed).toEqual([]);
-        expect(itemOf('t-33')).not.toBeNull();
-        expect(itemOf('t-33')?.hasAttribute('data-open')).toBe(true);
+        expect(ui().tasksCollapsed).toEqual(['t-31', 't-32']);
+        expect(ui().taskId).toBe('t-33');
     });
 });
 

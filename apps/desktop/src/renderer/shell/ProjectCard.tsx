@@ -1,14 +1,18 @@
 import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
 import { Folder } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { CommandHotkey } from '../hotkeys/CommandHotkey';
+import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { tildePath } from '../shared/displayPath';
 import { homeFolder } from '../shared/homeFolder';
+import { ProjectIcon } from '../shared/ProjectIcon';
 import cardStyles from '../shared/SlidingCard.module.css';
 import { placeCard } from '../shared/slidingCard';
+import { useRootStore } from '../stores';
 import styles from './ProjectCard.module.css';
 import { projectSwitchCommand } from './projectSwitch';
 
@@ -75,28 +79,45 @@ export function useProjectRow(isOpen: boolean): HTMLElement | null {
 
 /**
  * The card beside the menu, level with the row the pointer or the keyboard is on: the project's name and the keys that open it, and its folders, the
- * main one first (the row itself has the name and nothing else). One card for the whole menu, as the rail of messages has: it stays when the row changes and slides
- * to it.
+ * main one first, and its activity. Above the paginator the same card shows activity without folders. It stays mounted and slides as the hovered row changes.
  */
 export function ProjectCard({
     project,
     slot,
     row,
     anchor,
+    placement = 'right',
 }: {
     project: Project;
     slot: number | undefined;
     row: HTMLElement;
     anchor?: HTMLElement;
+    placement?: 'right' | 'top';
 }) {
     const cardRef = useRef<HTMLDivElement>(null);
+    const { activity } = useRootStore();
+    const space = activity.spaces.find(candidate => candidate.projectId === project.id);
+    const counts = space && activity.status === 'ready' ? activity.countsForSpace(space) : undefined;
+    const label = counts
+        ? [
+              counts.working > 0 && `${counts.working} ${counts.working === 1 ? 'agent' : 'agents'}`,
+              counts.unread > 0 && `${counts.unread} unread`,
+              counts.attention > 0 && `${counts.attention} waiting for you`,
+              counts.drafts > 0 && `${counts.drafts} ${counts.drafts === 1 ? 'draft' : 'drafts'}`,
+          ]
+              .filter(Boolean)
+              .join(', ') || 'No activity'
+        : activity.status === 'loading'
+          ? 'Loading activity'
+          : 'Activity unavailable';
+    const showFolders = placement !== 'top' && project.folders.length > 0;
 
     useLayoutEffect(() => {
         const card = cardRef.current;
         const frame = anchor ?? row.closest<HTMLElement>(FRAME);
 
-        if (card && frame) placeCard(card, frame, row, 'right', true);
-    }, [row, project, anchor]);
+        if (card && frame) placeCard(card, frame, row, placement, true);
+    }, [row, project, anchor, placement, label]);
 
     // A menu with many projects scrolls, and the row goes with it.
     useEffect(() => {
@@ -104,34 +125,69 @@ export function ProjectCard({
             const card = cardRef.current;
             const frame = anchor ?? row.closest<HTMLElement>(FRAME);
 
-            if (card && frame) placeCard(card, frame, row, 'right', false);
+            if (card && frame) placeCard(card, frame, row, placement, false);
         };
 
         document.addEventListener('scroll', follow, true);
+        window.addEventListener('resize', follow);
+        // The paginator's marker changes width during hover, so follow its moving centre too.
+        const observer =
+            placement === 'top' && typeof ResizeObserver !== 'undefined'
+                ? new ResizeObserver(() => {
+                      const card = cardRef.current;
+                      if (card && anchor) placeCard(card, anchor, row, placement, true);
+                  })
+                : undefined;
+        observer?.observe(row);
 
-        return () => document.removeEventListener('scroll', follow, true);
-    }, [row, anchor]);
+        return () => {
+            observer?.disconnect();
+            document.removeEventListener('scroll', follow, true);
+            window.removeEventListener('resize', follow);
+        };
+    }, [row, anchor, placement]);
 
     return createPortal(
-        <div ref={cardRef} className={cardStyles.card} data-project-card="" aria-hidden="true">
+        <div
+            ref={cardRef}
+            className={cn(cardStyles.card, placement === 'top' && styles.compactCard)}
+            data-project-card=""
+            data-placement={placement}
+            aria-hidden="true"
+        >
             <div className={styles.head}>
                 <Text as="p" variant="sm" weight="medium" className={styles.name}>
+                    {placement === 'top' && <ProjectIcon project={project} />}
                     {project.name}
                 </Text>
                 {slot !== undefined && <CommandHotkey id={projectSwitchCommand(slot)} />}
             </div>
-            <ul className={styles.folders}>
-                {project.folders.map(folder => (
-                    <li key={folder.id} className={styles.folder}>
-                        <span className={styles.icon}>
-                            <Folder />
-                        </span>
-                        <Text variant="sm" color="secondary" className={styles.path}>
-                            <PathText path={tildePath(folder.path, homeFolder.path)} emphasizeName={false} />
-                        </Text>
-                    </li>
-                ))}
-            </ul>
+            {showFolders && (
+                <ul className={styles.folders}>
+                    {project.folders.map(folder => (
+                        <li key={folder.id} className={styles.folder}>
+                            <span className={styles.icon}>
+                                <Folder />
+                            </span>
+                            <Text variant="sm" color="secondary" className={styles.path}>
+                                <PathText path={tildePath(folder.path, homeFolder.path)} emphasizeName={false} />
+                            </Text>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <div className={styles.activity} data-separated={showFolders || undefined}>
+                {counts && (
+                    <ActivityIndicator
+                        working={counts.working > 0}
+                        unread={counts.unread > 0}
+                        attention={counts.attention > 0}
+                    />
+                )}
+                <Text variant="sm" color="secondary">
+                    {label}
+                </Text>
+            </div>
         </div>,
         document.body
     );

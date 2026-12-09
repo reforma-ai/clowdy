@@ -67,9 +67,9 @@ export function AppearancePage() {
                         <Box direction="row" gap="lg" role="group" aria-label="Space switcher">
                             {(
                                 [
-                                    { mode: 'selector', label: 'Default' },
                                     { mode: 'tabs', label: 'Top tabs' },
                                     { mode: 'rail', label: 'Side rail' },
+                                    { mode: 'selector', label: 'Paginator' },
                                 ] as const
                             ).map(({ mode, label }) => (
                                 <PreviewCard

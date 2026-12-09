@@ -54,23 +54,25 @@ export const AssigneeSection = observer(function AssigneeSection({
 
     return (
         <Section title="Assignee">
-            <div className={styles.row}>
+            {onChange ? (
+                <Button
+                    ref={trigger}
+                    size="sm"
+                    variant="transparent"
+                    className={styles.value}
+                    isDisabled={reason !== undefined || (options.length === 1 && assigneeUserId === null)}
+                    isPending={pending}
+                    disabledReason={reason}
+                    aria-label={`Change assignee, ${assigneeName(assigneeUserId, source, settings)}`}
+                    onPress={() => setAnchor(trigger.current)}
+                >
+                    <span className={assigneeUserId === null ? styles.none : undefined}>
+                        {assigneeName(assigneeUserId, source, settings)}
+                    </span>
+                </Button>
+            ) : (
                 <span className={styles.none}>{assigneeName(assigneeUserId, source, settings)}</span>
-                {onChange && (
-                    <Button
-                        ref={trigger}
-                        size="xs"
-                        variant="bordered"
-                        isDisabled={reason !== undefined || (options.length === 1 && assigneeUserId === null)}
-                        isPending={pending}
-                        disabledReason={reason}
-                        aria-label="Change assignee"
-                        onPress={() => setAnchor(trigger.current)}
-                    >
-                        Change
-                    </Button>
-                )}
-            </div>
+            )}
 
             {anchor && (
                 <PickerPopover

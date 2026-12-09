@@ -3231,7 +3231,10 @@ describe('worktree_name', () => {
         const parent = await root('Fix the login', gate, { workspace: { mode: 'new' } });
         const placeholder = parent.chat.workspace!.branch!;
         const threadGate = latch();
-        const thread = await spawn(parent.run, 'Rework the importer', held(threadGate), { worktree: true });
+        const thread = await spawn(parent.run, 'Rework the importer', held(threadGate), {
+            worktree: true,
+            base: placeholder,
+        });
         const rowOf = () => getWorkspace(store.db, chatOf(thread.threadId).workspace!.id)!;
 
         expect(rowOf().base).toBe(placeholder);
@@ -3362,7 +3365,7 @@ describe('thread_spawn with a worktree', () => {
         expect(first.worktree?.branch).toBe(`team/alice/inspect-cache-${id8(first.threadId).slice(-4).toLowerCase()}`);
         expect(git(first.worktree!.path, 'branch', '--show-current')).toBe(first.worktree!.branch);
         const nested = await spawn(first.run(), 'Nested work', held(latch()), { worktree: true, branch: 'nested' });
-        expect(nested.worktree).toMatchObject({ branch: 'team/alice/nested', base: first.worktree!.branch });
+        expect(nested.worktree).toMatchObject({ branch: 'team/alice/nested', base: 'main' });
         expect(git(nested.worktree!.path, 'branch', '--show-current')).toBe('team/alice/nested');
         await expect(
             exec(parent.run, 'thread_spawn', { prompt: 'Collision', worktree: true, branch: 'nested' })
@@ -3462,7 +3465,7 @@ describe('thread_spawn with a worktree', () => {
         const own = await spawn(parent.run, 'Rework the importer', held(latch()), { worktree: true });
 
         expect(own.worktree?.branch).toBe(`clowdy/${id8(own.threadId)}`);
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, mine.branch));
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
 
         // A thread whose worktree was made with another prefix is recognised the same way: it stands in the folder of its id.
         const chat = createChat(
@@ -3491,7 +3494,7 @@ describe('thread_spawn with a worktree', () => {
         });
     });
 
-    test('starts from the branch the parent works on, with its commits and none of its uncommitted files, and the branch comes back with a merge by the parent', async () => {
+    test('starts from an explicitly selected parent branch, with its commits and none of its uncommitted files, and the branch comes back with a merge by the parent', async () => {
         const { h, store, chatOf, turnOf, root, spawn } = await setup();
         const parent = await root('Plan the release', latch(), { workspace: { mode: 'new' } });
         const mine = parent.chat.workspace!;
@@ -3503,7 +3506,10 @@ describe('thread_spawn with a worktree', () => {
         git(mine.path, 'commit', '-q', '-m', 'Parent work');
         writeFileSync(join(mine.path, 'wip.txt'), 'not committed\n');
 
-        const own = await spawn(parent.run, 'Rework the importer', held(latch()), { worktree: true });
+        const own = await spawn(parent.run, 'Rework the importer', held(latch()), {
+            worktree: true,
+            base: mine.branch,
+        });
         const path = join(h.config.workspacesDir, 'repo', id8(own.threadId), 'repo');
         const branch = `clowdy/${id8(own.threadId)}`;
 
@@ -3712,12 +3718,10 @@ describe('thread_spawn with a worktree', () => {
             exec(parent.run, 'thread_spawn', { prompt: 'Plain', base: '', branch: '' })
         ).resolves.toBeDefined();
 
-        // The parent's worktree is on a detached HEAD: it has no branch to start from, and the refusal says a base is the way out; one that is given is taken.
+        // A detached parent does not affect the default; an explicit base still wins.
         git(parent.chat.workspace!.path, 'switch', '-q', '--detach');
-        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Nope', worktree: true })).rejects.toMatchObject({
-            code: 'invalid',
-            message: expect.stringContaining('name the branch to start it from with base'),
-        });
+        const defaulted = await spawn(parent.run, 'Default checkout', held(latch()), { worktree: true });
+        expect(defaulted.worktree).toMatchObject({ base: 'main' });
 
         const based = await spawn(parent.run, 'Rework the parser', held(latch()), { worktree: true, base: 'main' });
 
@@ -3737,10 +3741,9 @@ describe('thread_spawn with a worktree', () => {
         expect(project.path).toBeDefined();
     });
 
-    test("is refused with cwd, by a caller that works in a folder named with cwd, and when the parent's worktree is on a detached HEAD or its branch is gone, leaving nothing behind", async () => {
+    test('is refused with cwd or by a caller that works in a folder named with cwd, leaving nothing behind', async () => {
         const { project, store, exec, root, spawn } = await setup();
         const parent = await root('Plan the release', latch(), { workspace: { mode: 'new' } });
-        const mine = parent.chat.workspace!;
         const folder = tempDir('clowdy-thread-cwd');
         const listed = async () =>
             (await exec(parent.run, 'thread_list')).threads.map((entry: { threadId: string }) => entry.threadId);
@@ -3760,23 +3763,6 @@ describe('thread_spawn with a worktree', () => {
         );
         await refused({ worktree: true, cwd: 'relative/path' }, /^worktree and cwd both say where the thread works/);
 
-        // The parent's worktree is on a detached HEAD now (the row still has the branch it was made on): there is no branch of its work to start from.
-        git(mine.path, 'switch', '--detach', '-q');
-        await refused(
-            { worktree: true },
-            /^Cannot give the thread a worktree of its own\. Your worktree is on a detached HEAD/
-        );
-        git(mine.path, 'switch', '-q', mine.branch!);
-
-        // The parent's branch is gone with its worktree: starting from anything else would hand the thread a tree without the parent's work.
-        rmSync(mine.path, { recursive: true });
-        updateWorkspace(store.db, mine.id, { branch: 'clowdy/nowhere' });
-        await refused(
-            { worktree: true },
-            /^Cannot give the thread a worktree of its own\. Your branch clowdy\/nowhere is not in the repository any more/
-        );
-        updateWorkspace(store.db, mine.id, { branch: mine.branch });
-
         // A thread that works where its parent named has no branch of its own to start another from.
         const named = await spawn(parent.run, 'Look elsewhere', held(latch()), { cwd: folder });
 
@@ -3784,23 +3770,9 @@ describe('thread_spawn with a worktree', () => {
             code: 'invalid',
             message: expect.stringContaining('named with cwd'),
         });
-
-        // An existing worktree that was on a detached HEAD from the start has no branch either.
-        const detached = join(tempDir('clowdy-thread-detached'), 'wt');
-
-        git(project.path, 'worktree', 'add', '--detach', detached);
-
-        const onDetached = await root('Plan the cleanup', latch(), { workspace: { mode: 'existing', path: detached } });
-
-        expect(onDetached.chat.workspace?.branch).toBeUndefined();
-        await expect(exec(onDetached.run, 'thread_spawn', { prompt: 'Nope', worktree: true })).rejects.toMatchObject({
-            code: 'invalid',
-            message: expect.stringContaining('detached HEAD'),
-        });
-        expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(2);
     });
 
-    test('starts from the branch the parent has checked out now, not the one its worktree was made on', async () => {
+    test('can explicitly start from the branch the parent has checked out now', async () => {
         const { h, store, chatOf, turnOf, root, spawn } = await setup();
         const parent = await root('Plan the release', latch(), { workspace: { mode: 'new' } });
         const mine = parent.chat.workspace!;
@@ -3811,7 +3783,10 @@ describe('thread_spawn with a worktree', () => {
         git(mine.path, 'add', 'parent.txt');
         git(mine.path, 'commit', '-q', '-m', 'Parent work');
 
-        const own = await spawn(parent.run, 'Rework the importer', held(latch()), { worktree: true });
+        const own = await spawn(parent.run, 'Rework the importer', held(latch()), {
+            worktree: true,
+            base: 'feature/mine',
+        });
 
         expect(chatOf(parent.chat.id).workspace?.branch).toBe(mine.branch);
         expect(own.worktree).toMatchObject({ base: 'feature/mine' });
@@ -3822,28 +3797,30 @@ describe('thread_spawn with a worktree', () => {
         expect(h.run(parent.run.id).status).toBe('running');
     });
 
-    test('starts from the base a parent whose worktree is not made yet is going to be made from, since nothing is committed in it', async () => {
-        const { h, project, store, chatOf, exec, root, spawn } = await setup();
+    test('automatic worktrees use the checkout or Base branch policy instead of the parent worktree', async () => {
+        const { h, project, store, chatOf, root, spawn } = await setup();
         const parent = await root('Plan the release', latch(), { workspace: { mode: 'new' } });
         const mine = parent.chat.workspace!;
-
-        // Its branch does not exist and the worktree is to be made: the thread's base is the one the parent's is made from.
-        rmSync(mine.path, { recursive: true });
-        updateWorkspace(store.db, mine.id, { ready: false, branch: 'clowdy/not-yet' });
+        git(project.path, 'switch', '-q', '-c', 'next');
+        writeFileSync(join(project.path, 'next.txt'), 'checkout work\n');
+        git(project.path, 'add', '.');
+        git(project.path, 'commit', '-q', '-m', 'Next');
+        git(mine.path, 'switch', '--detach', '-q');
 
         const own = await spawn(parent.run, 'Rework the importer', held(latch()), { worktree: true });
+        expect(own.worktree).toMatchObject({ base: 'next' });
+        expect(getWorkspace(store.db, chatOf(own.threadId).workspace!.id)?.base).toBe('next');
+        expect(readFileSync(join(own.worktree!.path, 'next.txt'), 'utf8')).toBe('checkout work\n');
 
-        expect(own.worktree).toMatchObject({ base: 'main' });
-        expect(getWorkspace(store.db, chatOf(own.threadId).workspace!.id)?.base).toBe('main');
-        expect(git(own.worktree!.path, 'rev-parse', 'HEAD')).toBe(git(project.path, 'rev-parse', 'main'));
+        h.ok('settings.setWorktreeStart', { value: 'base' });
+        const based = await spawn(parent.run, 'Rework the parser', held(latch()), { worktree: true });
+        expect(based.worktree).toMatchObject({ base: 'main' });
 
-        // A worktree that is ready has no such excuse for a branch it lost.
-        updateWorkspace(store.db, mine.id, { ready: true });
-        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Nope', worktree: true })).rejects.toMatchObject({
-            code: 'invalid',
-            message: expect.stringContaining('clowdy/not-yet is not in the repository any more'),
+        const explicit = await spawn(parent.run, 'Rework the cache', held(latch()), {
+            worktree: true,
+            base: mine.branch,
         });
-        expect(h.run(parent.run.id).status).toBe('running');
+        expect(explicit.worktree).toMatchObject({ base: mine.branch });
     });
 
     test("is refused where the project's folder is no repository, or is inside one, and nothing is made", async () => {

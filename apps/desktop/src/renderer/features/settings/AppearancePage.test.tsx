@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import { AppearancePage } from './AppearancePage';
 
@@ -47,8 +48,24 @@ afterEach(() => {
 });
 
 describe('AppearancePage', () => {
+    it('places the always-show-info switch in the side panel section and saves changes', () => {
+        const heading = [...container.querySelectorAll('h2')].find(element => element.textContent === 'Side panel')!;
+        const section = heading.closest('section')!;
+        const toggle = section.querySelector<HTMLInputElement>('[role="switch"]')!;
+        expect(toggle).not.toBeNull();
+        expect(toggle.checked).toBe(true);
+        act(() => toggle.click());
+        expect(alwaysShowInfo.enabled).toBe(false);
+        expect(localStorage.getItem('clowdy:always-show-chat-info')).toBe('false');
+        alwaysShowInfo.setEnabled(true);
+    });
+
     it('switches and remembers the space switcher layout', () => {
-        expect(card('Default').getAttribute('aria-pressed')).toBe('true');
+        const group = container.querySelector('[role="group"][aria-label="Space switcher"]')!;
+        expect([...group.querySelectorAll('[role="button"]')].map(button => button.getAttribute('aria-label'))).toEqual(
+            ['Top tabs', 'Side rail', 'Paginator']
+        );
+        expect(card('Paginator').getAttribute('aria-pressed')).toBe('true');
         act(() => card('Top tabs').click());
         expect([
             spaceSwitcher.mode,

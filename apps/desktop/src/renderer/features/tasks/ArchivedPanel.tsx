@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { Box, Close, Undo } from '@clowdy/icons/14';
 import { useState } from 'react';
@@ -74,6 +75,7 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                     variant="filling"
                     aria-label="Close"
                     tooltip="Close"
+                    data-detail-close=""
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />
@@ -113,17 +115,14 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                     )}
                     {task.parentId !== undefined && parent.status === 'missing' && <None>The parent was removed</None>}
                     {above && (
-                        <button
-                            type="button"
-                            className={styles.parent}
-                            title={above.title}
-                            onClick={() => nav.openTask(above.id)}
-                        >
-                            {aboveStatus && <StatusIcon category={aboveStatus.category} />}
-                            <span className={styles.key}>{above.key}</span>
-                            <span className={styles.parentTitle}>{above.title}</span>
-                            {above.archivedAt !== undefined && <span className={styles.key}>Archived</span>}
-                        </button>
+                        <GridList aria-label="Parent" selectionMode="none">
+                            <GridListItem
+                                id={above.id}
+                                text={`${above.key} ${above.title}`}
+                                icon={aboveStatus && <StatusIcon category={aboveStatus.category} />}
+                                onAction={() => nav.openTask(above.id)}
+                            />
+                        </GridList>
                     )}
                 </Section>
 

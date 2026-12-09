@@ -29,6 +29,7 @@ import { gitFactsOf } from '../changes/gitFacts';
 import { placeChangesOf } from '../changes/PlaceChanges';
 import { openEffects } from '../openWith';
 import { serversOf } from '../servers/serversStore';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
@@ -244,6 +245,7 @@ const withContext = (used: number, size: number) => (data: FixtureData) => {
 };
 
 beforeEach(async () => {
+    alwaysShowInfo.setEnabled(false);
     opened = [];
     vi.spyOn(openEffects, 'openUrl').mockImplementation(url => {
         opened.push(url);

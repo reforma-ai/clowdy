@@ -87,8 +87,8 @@ const updates = () => sent.filter(input => input.type === 'task.update');
 const task = () => project().tasks.get('t-26')!;
 
 /** The rows of the section: its buttons that open a path, and the dimmed ones that cannot. */
-const rows = () => [...section().querySelectorAll<HTMLElement>('[class*="row"]')];
-const rowOf = (name: string) => rows().find(row => row.querySelector('[class*="name"]')?.textContent === name)!;
+const rows = () => [...section().querySelectorAll<HTMLElement>('[role="row"]')];
+const rowOf = (name: string) => rows().find(row => row.querySelector('[data-reference-name]')?.textContent === name)!;
 
 async function mount({
     references = [],
@@ -149,8 +149,8 @@ describe('the list', () => {
 
         expect(images).toHaveLength(2);
         expect(images[0]).not.toBe(images[1]);
-        expect(section().querySelector('button[title="src/booking/price.ts"]')).not.toBeNull();
-        expect(section().querySelector('button[title="src/booking"]')).not.toBeNull();
+        expect(section().querySelector('[title="src/booking/price.ts"]')).not.toBeNull();
+        expect(section().querySelector('[title="src/booking"]')).not.toBeNull();
     });
 
     it('says there is nothing linked for a task with no references, with no count', async () => {
@@ -185,7 +185,7 @@ describe('the list', () => {
 
         expect(gone.querySelector('button')?.className ?? '').not.toContain('open');
         expect(gone.querySelector('[title="Its folder is no longer in the space"]')).not.toBeNull();
-        expect(gone.querySelector('button[title="a/b.ts"]')).toBeNull();
+        expect(gone.querySelector('[title="a/b.ts"]')).toBeNull();
 
         await click(gone.querySelector('[title="Its folder is no longer in the space"]'));
 
@@ -197,7 +197,7 @@ describe('opening a reference', () => {
     it('asks for the path inside the folder of the place the window is on, a folder without its trailing slash', async () => {
         await mount({ references: [price, booking] });
 
-        await click(section().querySelector('button[title="src/booking/price.ts"]'));
+        await click(section().querySelector('[title="src/booking/price.ts"]'));
 
         expect(openInFiles).toHaveBeenLastCalledWith(
             page.store,
@@ -206,7 +206,7 @@ describe('opening a reference', () => {
             'src/booking/price.ts'
         );
 
-        await click(section().querySelector('button[title="src/booking"]'));
+        await click(section().querySelector('[title="src/booking"]'));
 
         expect(openInFiles).toHaveBeenLastCalledWith(
             page.store,
@@ -221,7 +221,7 @@ describe('opening a reference', () => {
         await mount({ data: withReferences([price], withFixtureWorkspace(createFixtureData())) });
         await act(async () => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
         await draw();
-        await click(section().querySelector('button[title="src/booking/price.ts"]'));
+        await click(section().querySelector('[title="src/booking/price.ts"]'));
 
         expect(openInFiles).toHaveBeenLastCalledWith(
             page.store,
@@ -238,7 +238,7 @@ describe('opening a reference', () => {
                 withFixtureWorktrees(withFixtureWorkspace(createFixtureData()))
             ),
         });
-        await click(section().querySelector('button[title="car-rental-api/src/server.ts"]'));
+        await click(section().querySelector('[title="car-rental-api/src/server.ts"]'));
 
         expect(toasts.error).toHaveBeenCalledWith({ message: 'That file is in another folder of the space' });
         expect(openInFiles).not.toHaveBeenCalled();
@@ -247,7 +247,7 @@ describe('opening a reference', () => {
     it('says the path is not on the disk when the side panel cannot open it', async () => {
         vi.mocked(openInFiles).mockResolvedValueOnce(false);
         await mount({ references: [price] });
-        await click(section().querySelector('button[title="src/booking/price.ts"]'));
+        await click(section().querySelector('[title="src/booking/price.ts"]'));
 
         expect(toasts.error).toHaveBeenCalledWith({ message: 'That file is not on the disk' });
     });
@@ -260,7 +260,10 @@ describe('removing a reference', () => {
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [price, readme] }]);
         expect(task().references).toEqual([price, readme]);
-        expect(rows().map(row => row.querySelector('[class*="name"]')?.textContent)).toEqual(['price.ts', 'README.md']);
+        expect(rows().map(row => row.querySelector('[data-reference-name]')?.textContent)).toEqual([
+            'price.ts',
+            'README.md',
+        ]);
         expect(undoStack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
     });
 
@@ -281,7 +284,7 @@ describe('removing a reference', () => {
 
         expect(updates().at(-1)).toEqual({ type: 'task.update', taskId: 't-26', references: [price, booking, readme] });
         expect(task().references).toEqual([price, booking, readme]);
-        expect(rows().map(row => row.querySelector('[class*="name"]')?.textContent)).toEqual([
+        expect(rows().map(row => row.querySelector('[data-reference-name]')?.textContent)).toEqual([
             'price.ts',
             'booking',
             'README.md',
@@ -320,7 +323,10 @@ describe('adding a reference', () => {
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [readme, price] }]);
         expect(task().references).toEqual([readme, price]);
-        expect(rows().map(row => row.querySelector('[class*="name"]')?.textContent)).toEqual(['README.md', 'price.ts']);
+        expect(rows().map(row => row.querySelector('[data-reference-name]')?.textContent)).toEqual([
+            'README.md',
+            'price.ts',
+        ]);
         expect(document.querySelector('[data-picker-popover]')).toBeNull();
 
         await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));

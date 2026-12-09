@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { ChatView } from './ChatView';
@@ -130,6 +131,7 @@ const empty = (...blocks: SummaryBlock[]) =>
     );
 
 beforeEach(async () => {
+    alwaysShowInfo.setEnabled(false);
     lastRun.changed = true;
     lastRun.items = [];
 

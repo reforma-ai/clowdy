@@ -119,6 +119,9 @@ async function setup(options: { origin?: boolean; canFork?: boolean; script?: Sc
 
     harnesses.push(h);
 
+    // Existing remote-oriented cases exercise Base branch mode explicitly.
+    if (options.origin) h.ok('settings.setWorktreeStart', { value: 'base' });
+
     const root = tempDir('chat-workspaces');
     const remote = options.origin ? cloneOfOrigin(root) : undefined;
     const repo = remote?.work ?? makeRepo(root, 'shop-web');
@@ -480,6 +483,34 @@ describe('chat.create with a workspace', () => {
         expect(await post({ mode: 'existing', path: '/x', branchPrefix: 'max' })).toBe(400);
         expect(await post({ mode: 'new', branchPrefix: 'max' })).toBe(200);
         expect(await post({ mode: 'new', branchPrefix: 'two words' })).toBe(400);
+    });
+
+    test('uses the checkout branch by default, and lets the saved Base branch policy or an explicit base override it', async () => {
+        const { h, repo, make, send, configure } = await setup();
+        expect(await (await h.fetch('/v1/snapshot')).json()).toMatchObject({ worktreeStart: 'checkout' });
+        configure({ baseBranch: 'main' });
+        git(repo, 'switch', '-q', '-c', 'next');
+        writeFileSync(join(repo, 'next.txt'), 'only on next\n');
+        git(repo, 'add', '.');
+        git(repo, 'commit', '-q', '-m', 'Next');
+
+        const checkout = await make({ mode: 'new' });
+        expect(getWorkspace(h.store.db, checkout.workspace!.id)?.base).toBe('next');
+        await send(checkout, 'Start on next');
+        expect(readFileSync(join(checkout.workspace!.path, 'next.txt'), 'utf8')).toBe('only on next\n');
+
+        const explicit = await make({ mode: 'new', base: 'main' });
+        expect(getWorkspace(h.store.db, explicit.workspace!.id)?.base).toBe('main');
+
+        h.ok('settings.setWorktreeStart', { value: 'base' });
+        expect(await (await h.fetch('/v1/snapshot')).json()).toMatchObject({ worktreeStart: 'base' });
+        const based = await make({ mode: 'new' });
+        expect(getWorkspace(h.store.db, based.workspace!.id)?.base).toBe('main');
+        expect(getWorkspace(h.store.db, checkout.workspace!.id)?.base).toBe('next');
+
+        h.ok('settings.setWorktreeStart', { value: 'checkout' });
+        git(repo, 'switch', '--detach', '-q');
+        expect(getWorkspace(h.store.db, (await make({ mode: 'new' })).workspace!.id)?.base).toBe('main');
     });
 
     test('takes the default branch of the repository as the base, or the one asked for, and keeps it on the row', async () => {

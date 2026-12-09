@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -22,6 +23,8 @@ const feed = vi.hoisted(() => ({
 }));
 
 vi.mock('./useTaskComments', () => ({ MAX_COMMENTS: 1000, useTaskComments: () => feed }));
+
+vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -109,7 +112,8 @@ beforeEach(async () => {
     await store.load();
 });
 
-afterEach(() => {
+afterEach(async () => {
+    vi.mocked(openConfirmModal).mockClear();
     act(() => reactRoot.unmount());
     store.dispose();
     container.remove();
@@ -121,10 +125,24 @@ const named = (name: string, within: ParentNode = container) =>
     [...within.querySelectorAll<HTMLElement>('button')].find(
         button => (button.getAttribute('aria-label') ?? button.textContent?.trim()) === name
     );
-/** Delete says Delete and Confirm in turns, and holds both in the button: it is found by the word it starts with. */
-const deleteButton = (within: ParentNode) =>
-    [...within.querySelectorAll<HTMLElement>('button')].find(button => button.textContent?.includes('Delete'));
 const press = (element: Element | undefined) => act(async () => (element as HTMLElement).click());
+const menuItem = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === name);
+const editComment = async (within: ParentNode = container) => {
+    await press(named('Comment actions', within));
+    await press(menuItem('Edit comment'));
+};
+const deleteComment = async (within: ParentNode = container) => {
+    await press(named('Comment actions', within));
+    await press(menuItem('Delete comment'));
+    await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 120));
+    });
+};
+const confirmDelete = () =>
+    act(async () => {
+        await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+    });
 const editorOf = (label: string) =>
     (container.querySelector(`[contenteditable][aria-label="${label}"]`) as HTMLElement & { editor: Editor }).editor;
 const type = (label: string, text: string) =>
@@ -286,18 +304,16 @@ describe('a comment', () => {
             ready([MINE, AGENTS, comment('c-linear', 'Synced.', { author: { kind: 'provider', provider: 'linear' } })])
         );
 
-        expect(named('Edit comment', article('c-mine'))).toBeDefined();
-        expect(deleteButton(article('c-mine'))).toBeDefined();
-        expect(named('Edit comment', article('c-agent'))).toBeUndefined();
-        expect(deleteButton(article('c-agent'))).toBeUndefined();
-        expect(named('Edit comment', article('c-linear'))).toBeUndefined();
+        expect(named('Comment actions', article('c-mine'))).toBeDefined();
+        expect(named('Comment actions', article('c-agent'))).toBeUndefined();
+        expect(named('Comment actions', article('c-linear'))).toBeUndefined();
     });
 });
 
 describe('editing a comment', () => {
     it('swaps the text for the editor, with the body in it', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
 
         expect(article('c-mine').querySelector('[data-streamdown]')).toBeNull();
         expect(editorOf('Edit comment').getMarkdown()).toBe('Keep the amount in cents.');
@@ -305,7 +321,7 @@ describe('editing a comment', () => {
 
     it('saves the new body, trimmed, and closes the editor once the daemon took it', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', ' Always.  ');
         await press(named('Save'));
 
@@ -322,7 +338,7 @@ describe('editing a comment', () => {
 
     it('closes without sending anything when the body is as it was, since the daemon would mark the comment edited for nothing', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await press(named('Save'));
 
         expect(sent).toEqual([]);
@@ -334,7 +350,7 @@ describe('editing a comment', () => {
 
         answer = () => refused('A comment cannot be empty');
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', ' Always.');
         await press(named('Save'));
 
@@ -344,7 +360,7 @@ describe('editing a comment', () => {
 
     it('cannot save a body with nothing in it', async () => {
         await show(ready([comment('c-short', 'x')]));
-        await press(named('Edit comment'));
+        await editComment();
         await act(async () => void editorOf('Edit comment').commands.setContent('', { emitUpdate: true }));
 
         expect(named('Save')!.hasAttribute('disabled')).toBe(true);
@@ -356,7 +372,7 @@ describe('editing a comment', () => {
 
     it('is given up with Cancel or Escape, and nothing is sent', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', ' Always.');
         await press(named('Cancel'));
 
@@ -364,7 +380,7 @@ describe('editing a comment', () => {
         expect(article('c-mine').textContent).toContain('Keep the amount in cents.');
         expect(article('c-mine').textContent).not.toContain('Always');
 
-        await press(named('Edit comment'));
+        await editComment();
         await key('Edit comment', { key: 'Escape' });
 
         expect(container.querySelector('[contenteditable][aria-label="Edit comment"]')).toBeNull();
@@ -373,7 +389,7 @@ describe('editing a comment', () => {
 
     it('puts the keyboard in the editor when it opens, and back on Edit when the edit ends by Cancel, Escape or Save', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
 
         const field = () => container.querySelector('[contenteditable][aria-label="Edit comment"]');
 
@@ -381,18 +397,18 @@ describe('editing a comment', () => {
 
         await press(named('Cancel'));
 
-        expect(document.activeElement).toBe(named('Edit comment'));
+        expect(document.activeElement).toBe(named('Comment actions'));
 
-        await press(named('Edit comment'));
+        await editComment();
         await key('Edit comment', { key: 'Escape' });
 
-        expect(document.activeElement).toBe(named('Edit comment'));
+        expect(document.activeElement).toBe(named('Comment actions'));
 
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', '!');
         await press(named('Save'));
 
-        expect(document.activeElement).toBe(named('Edit comment'));
+        expect(document.activeElement).toBe(named('Comment actions'));
     });
 
     it('leaves the keyboard where the person put it when the edit ends after they moved on', async () => {
@@ -400,7 +416,7 @@ describe('editing a comment', () => {
 
         answer = () => new Promise(resolve => void (take = resolve));
         await show(ready([MINE, AGENTS]));
-        await press(named('Edit comment', article('c-mine')));
+        await editComment(article('c-mine'));
         await type('Edit comment', '!');
         await press(named('Save'));
 
@@ -415,7 +431,7 @@ describe('editing a comment', () => {
 
     it('is not given up by Escape in the link field of the toolbar: that closes the field and the edit goes on', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await press(named('Link'));
 
         const url = document.querySelector<HTMLInputElement>('input[aria-label="URL"]')!;
@@ -433,7 +449,7 @@ describe('editing a comment', () => {
 
     it('does not send an edit with Cmd+Enter typed in the link field of the toolbar', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', '!');
         await press(named('Link'));
         await act(
@@ -450,7 +466,7 @@ describe('editing a comment', () => {
 
     it('saves with Cmd+Enter', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', '!');
         await key('Edit comment', { key: 'Enter', metaKey: true });
 
@@ -461,32 +477,24 @@ describe('editing a comment', () => {
 });
 
 describe('deleting a comment', () => {
-    const isArmed = () => container.querySelector('[data-confirming]') !== null;
+    const isArmed = () => vi.mocked(openConfirmModal).mock.calls.length > 0;
 
     it('asks for a second press first, and sends nothing until it comes', async () => {
         await show(ready([MINE]));
-        await press(deleteButton(article('c-mine')));
+        await deleteComment(article('c-mine'));
 
         expect(isArmed()).toBe(true);
         expect(sent).toEqual([]);
 
-        await press(deleteButton(article('c-mine')));
+        await confirmDelete();
 
         expect(sent).toEqual([{ type: 'task.comment.delete', taskId: 't-32', commentId: 'c-mine' }]);
     });
 
-    it('is not sent when the person backs out with Escape: the next press asks again', async () => {
+    it('requires an explicit destructive confirmation before deleting', async () => {
         await show(ready([MINE]));
-        await press(deleteButton(article('c-mine')));
-        await act(
-            async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-        );
-
-        expect(isArmed()).toBe(false);
-
-        await press(deleteButton(article('c-mine')));
-
-        expect(isArmed()).toBe(true);
+        await deleteComment(article('c-mine'));
+        expect(vi.mocked(openConfirmModal).mock.lastCall![0].destructive).toBe(true);
         expect(sent).toEqual([]);
     });
 
@@ -495,18 +503,18 @@ describe('deleting a comment', () => {
 
         answer = () => refused('Comment c-mine does not exist');
         await show(ready([MINE]));
-        await press(deleteButton(article('c-mine')));
-        await press(deleteButton(article('c-mine')));
+        await deleteComment(article('c-mine'));
+        await confirmDelete();
 
         expect(error).toHaveBeenCalledWith({ message: 'Comment c-mine does not exist' });
     });
 
     it('is a press on one comment only: the other comments of the person are not asked about', async () => {
         await show(ready([MINE, EDITED]));
-        await press(deleteButton(article('c-mine')));
+        await deleteComment(article('c-mine'));
 
-        expect(article('c-mine').querySelector('[data-confirming]')).not.toBeNull();
-        expect(article('c-edited').querySelector('[data-confirming]')).toBeNull();
+        expect(isArmed()).toBe(true);
+        expect(named('Comment actions', article('c-edited'))).toBeDefined();
     });
 });
 
@@ -683,7 +691,7 @@ describe('the unsent comment of a task', () => {
 
     it('is not made by the edit of a comment, and does not take its text', async () => {
         await show(ready([MINE]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', '!');
 
         expect(draftOf('t-32')).toBe('');
@@ -753,12 +761,12 @@ describe('the scroll', () => {
 
     it('does not scroll for a comment the person edited or deleted', async () => {
         await show(ready([MINE, AGENTS]));
-        await press(named('Edit comment'));
+        await editComment();
         await type('Edit comment', '!');
         await press(named('Save'));
         await show(ready([comment('c-mine', 'Keep the amount in cents.!', { editedAt: 1 }), AGENTS]));
         await show(ready([AGENTS]));
 
-        expect(scrolled()).toEqual([]);
+        expect(scrolled().filter(element => element.getAttribute('role') !== 'menuitem')).toEqual([]);
     });
 });

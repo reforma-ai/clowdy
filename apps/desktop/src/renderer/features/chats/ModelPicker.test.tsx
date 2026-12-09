@@ -1387,6 +1387,28 @@ describe('the recent models tab', () => {
         expect(checked()).toEqual(['Opus 5.5']);
     });
 
+    it('removes a recent model without picking it or forgetting its reasoning effort', async () => {
+        writeRemembered({
+            models: { codex: 'gpt-6-sol' },
+            efforts: { 'codex/gpt-6-sol': 'ultra' },
+            recent: [
+                { engine: 'claude', model: 'opus' },
+                { engine: 'codex', model: 'gpt-6-sol' },
+            ],
+        });
+        await setup(opus);
+        await openList();
+        await press(dialog()!.querySelector('button[aria-label="Remove GPT-6 Sol from recent models"]'));
+
+        expect(texts(options())).toEqual(['Opus 5.5']);
+        expect(picks).toEqual([]);
+        expect(readRemembered()).toMatchObject({
+            models: { codex: 'gpt-6-sol' },
+            efforts: { 'codex/gpt-6-sol': 'ultra' },
+            recent: [{ engine: 'claude', model: 'opus' }],
+        });
+    });
+
     it('opens on the provider in force when the model in force is not one of the recent ones, and is one press away', async () => {
         rememberRecent(['codex', 'gpt-6-sol']);
         await setup(opus);

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 
-import { readBranchPrefix, readDelegation } from '../db/appSettings';
+import { readBranchPrefix, readDelegation, readWorktreeStart } from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
 import { clean, parseJson } from '../db/json';
@@ -31,6 +31,7 @@ export function rootSnapshot(store: Store): RootSnapshot {
         activity: activitySnapshot(store),
         home: homedir(),
         branchPrefix: readBranchPrefix(store.db),
+        worktreeStart: readWorktreeStart(store.db),
         delegation: readDelegation(store.db),
     }));
 }

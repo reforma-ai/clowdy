@@ -36,6 +36,27 @@ afterEach(() => {
     host.remove();
 });
 
+describe('SettingsLayout.Card', () => {
+    it('divides rows by default and allows opting out', () => {
+        act(() =>
+            root.render(
+                <>
+                    <SettingsLayout.Card data-testid="default-card">
+                        <SettingsLayout.Row title="First" />
+                        <SettingsLayout.Row title="Second" />
+                    </SettingsLayout.Card>
+                    <SettingsLayout.Card divided={false} data-testid="undivided-card">
+                        <SettingsLayout.Row title="First" />
+                        <SettingsLayout.Row title="Second" />
+                    </SettingsLayout.Card>
+                </>
+            )
+        );
+        expect(host.querySelector('[data-testid="default-card"]')?.hasAttribute('data-divided')).toBe(true);
+        expect(host.querySelector('[data-testid="undivided-card"]')?.hasAttribute('data-divided')).toBe(false);
+    });
+});
+
 describe('SettingsLayout as a window the host holds', () => {
     const GROUPED = [
         { id: 'appearance', label: 'Appearance', group: 'General' },
