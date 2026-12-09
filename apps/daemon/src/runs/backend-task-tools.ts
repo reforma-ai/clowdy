@@ -1,4 +1,4 @@
-import { MAX_TASK_DEPTH } from '@clowdy/protocol';
+import { MAX_TASK_DEPTH, taskEstimate, taskPriority } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { invalid } from '../errors';
@@ -71,6 +71,8 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
             id: task.id,
             key: task.key,
             title: task.title,
+            priority: task.priority,
+            estimate: task.estimate,
             status: context.statuses.find(status => status.id === task.statusId)?.name ?? task.statusId,
             ...(task.description && { description: task.description }),
             ...(task.parentId && { parent: keyOf(task.parentId) }),
@@ -107,6 +109,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
             "Lists the Space's tasks from its collaboration backend: open ones unless all is set. Shows statuses, each task's status, assignee and claim.",
             z.strictObject({
                 query: z.string().optional().describe('Words in the title or key'),
+                priority: z.array(z.enum([...taskPriority.options, 'none'])).optional(),
                 status: statusField,
                 all: z.boolean().optional().describe('Include Done and Canceled tasks'),
                 assignee: z.string().optional().describe('Only tasks assigned to this member, by id or name'),
@@ -129,11 +132,15 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                         `/archive${query.size ? `?${query}` : ''}`
                     );
                     return {
-                        tasks: page.tasks.map(task => ({
-                            key: task.key,
-                            title: task.title,
-                            archivedAt: task.archivedAt,
-                        })),
+                        tasks: page.tasks
+                            .filter(task => !input.priority || input.priority.includes(task.priority ?? 'none'))
+                            .map(task => ({
+                                key: task.key,
+                                title: task.title,
+                                priority: task.priority,
+                                estimate: task.estimate,
+                                archivedAt: task.archivedAt,
+                            })),
                         nextCursor: page.nextCursor,
                     };
                 }
@@ -154,6 +161,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                         taskStatus?.category !== status
                     )
                         return false;
+                    if (input.priority && !input.priority.includes(task.priority ?? 'none')) return false;
                     if (assignee !== undefined && task.assigneeUserId !== assignee) return false;
                     if (linked && !linked.has(task.id)) return false;
                     const words = input.query?.trim().toLowerCase();
@@ -169,6 +177,8 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                             key: item.key,
                             title: item.title,
                             status: item.status,
+                            priority: item.priority,
+                            estimate: item.estimate,
                             assignee: item.assignee,
                             ...(item.parent && { parent: item.parent }),
                             ...(task.claim && { claimedBy: { chatId: task.claim.chatId, state: task.claim.state } }),
@@ -213,11 +223,15 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 parent: taskRef.optional().describe(`The task the new one is part of; up to ${MAX_TASK_DEPTH} levels`),
                 references: referencesField,
                 labels: z.array(z.string()).optional().describe('Label names; a new name makes a label'),
+                priority: z.enum([...taskPriority.options, 'none']).optional(),
+                estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 status: statusField,
                 assignee: z.string().optional().describe('A member by id or name (task_assignees lists them)'),
             }),
             async input => {
                 const task = await client.request<BackendTask>('POST', '/tasks', {
+                    priority: input.priority === 'none' ? null : input.priority,
+                    estimate: input.estimate === 'none' ? null : input.estimate,
                     title: input.title,
                     description: input.description,
                     dependsOn: input.dependsOn,
@@ -245,6 +259,8 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 taskId: taskRef,
                 title: z.string().min(1).optional(),
                 description: z.string().optional().describe('The whole new text'),
+                priority: z.enum([...taskPriority.options, 'none']).optional(),
+                estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 status: statusField,
                 dependsOn: z.array(taskRef).optional().describe('The complete list'),
                 addDependsOn: z.array(taskRef).optional(),
@@ -300,6 +316,8 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                     }
                 }
                 const task = await client.request<BackendTask>('PATCH', `/tasks/${encodeURIComponent(input.taskId)}`, {
+                    priority: input.priority === 'none' ? null : input.priority,
+                    estimate: input.estimate === 'none' ? null : input.estimate,
                     title: input.title,
                     description: input.description,
                     status: input.status,

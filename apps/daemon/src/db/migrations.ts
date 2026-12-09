@@ -933,4 +933,12 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE tasks ADD COLUMN assignee_user_id TEXT');
         },
     },
+    {
+        version: 57,
+        up(db) {
+            db.run(
+                "ALTER TABLE tasks ADD COLUMN priority TEXT CHECK(priority IN ('urgent','high','medium','low')); ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))"
+            );
+        },
+    },
 ];
