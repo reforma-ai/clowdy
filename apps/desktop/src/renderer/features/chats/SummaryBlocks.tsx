@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { GridList } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter } from '@clowdy/components/ProgressBar';
@@ -53,29 +52,21 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                 </Button>
             }
         >
-            <SummaryRow
-                detail={`${fill.used} / ${fill.size}`}
-                footer={
-                    <div className={styles.context}>
-                        <Meter
-                            className={styles.meter}
-                            aria-label="Context used"
-                            value={fill.percent}
-                            valueLabel={fill.label}
-                            tone={fill.tone === 'normal' ? 'primary' : fill.tone}
-                        />
-                        {(compacts.reason ?? (compacts.queued ? compacts.hint : undefined)) && (
-                            <Text variant="xs" className={styles.note}>
-                                {compacts.reason ?? compacts.hint}
-                            </Text>
-                        )}
-                    </div>
-                }
-            >
-                {fill.label}
-            </SummaryRow>
-            {cache && (
-                <SummaryRow detail={<Chip tooltip={cache.detail}>{cache.label}</Chip>}>Cache hit rate</SummaryRow>
+            <div className={styles.context}>
+                <Meter
+                    className={styles.meter}
+                    aria-label="Context used"
+                    value={fill.percent}
+                    valueLabel={fill.label}
+                    tone={fill.tone === 'normal' ? 'primary' : fill.tone}
+                />
+            </div>
+            <SummaryRow detail={`${fill.used} / ${fill.size}`}>{fill.label}</SummaryRow>
+            {cache && <SummaryRow detail={cache.label}>Cache hit rate</SummaryRow>}
+            {(compacts.reason ?? (compacts.queued ? compacts.hint : undefined)) && (
+                <Text variant="xs" className={styles.contextNote}>
+                    {compacts.reason ?? compacts.hint}
+                </Text>
             )}
         </SummaryGroup>
     );
