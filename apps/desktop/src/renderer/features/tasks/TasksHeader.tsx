@@ -174,7 +174,7 @@ export function TasksHeader(props: TasksHeaderProps & { task?: Task; onCloseTask
                         onPress={onCreate}
                     >
                         <Plus />
-                        <span className={styles.label}>{inTask ? 'Sub-task' : 'Task'}</span>
+                        <span className={styles.label}>{inTask ? 'New sub-task' : 'Task'}</span>
                     </Button>
                 )}
             </div>

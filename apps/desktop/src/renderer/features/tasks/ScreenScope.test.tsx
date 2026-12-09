@@ -233,7 +233,7 @@ describe('making a task from the header and from the key', () => {
         const info = vi.spyOn(toast, 'info');
         const header = page.container.querySelector('header')!;
         const button = [...header.querySelectorAll('button')].find(
-            candidate => candidate.textContent?.trim() === 'Sub-task'
+            candidate => candidate.textContent?.trim() === 'New sub-task'
         );
 
         expect(button?.hasAttribute('disabled')).toBe(true);
@@ -296,9 +296,9 @@ describe('an empty scope', () => {
         );
 
         // The one of the header and the one of the empty state.
-        expect(buttons).toHaveLength(1);
+        expect(buttons).toHaveLength(2);
 
-        await click(buttons[0]);
+        await click(buttons[1]);
 
         expect(vi.mocked(openCreateTask).mock.calls[0][0]).toMatchObject({ parentId: 't-28' });
     });
