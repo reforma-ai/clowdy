@@ -117,6 +117,20 @@ export function writePullRequestAttribution(db: Database, enabled: boolean, migr
     return readPullRequestAttribution(db);
 }
 
+export function readWorktreeStart(db: Database): import('@clowdy/protocol').WorktreeStart {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'worktreeStart'")
+        .get()?.value;
+    return value === 'base' ? 'base' : 'checkout';
+}
+
+export function writeWorktreeStart(db: Database, value: import('@clowdy/protocol').WorktreeStart) {
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('worktreeStart', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(value);
+    return value;
+}
+
 export function readBranchPrefix(db: Database): string | undefined {
     return db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'branchPrefix'").get()?.value;
 }

@@ -138,6 +138,21 @@ test('creates a worktree from a verified non-HEAD full commit and refuses an unk
     expect(result).toMatchObject({ ok: false, error: { code: 'invalid' } });
 });
 
+test('standalone worktrees follow the checkout or Base branch preference', async () => {
+    const { h, repo, project } = await setup();
+    const folderId = project.folders[0].id;
+    h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'main' } });
+    git(repo, 'switch', '-qc', 'next');
+    commit(repo, 'next-only');
+    const make = async (branchName: string) =>
+        (await h.okAsync('workspace.create', { projectId: project.id, folderId, branchName })) as CreatedWorktree;
+    const first = await make('from-checkout');
+    expect(git(first.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'next'));
+    h.ok('settings.setWorktreeStart', { value: 'base' });
+    const second = await make('from-base');
+    expect(git(second.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+});
+
 test('creates a named checkout over HTTP, using the configured base and sharing it with a later chat', async () => {
     const { h, repo, project, at, rows, start } = await setup();
     const folderId = project.folders[0].id;

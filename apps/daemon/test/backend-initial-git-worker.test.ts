@@ -6,7 +6,7 @@ import { WorkerStore } from '../src/backend/worker/store';
 import { teamWorktreeBase } from '../src/backend/worker/teamBase';
 import { getWorkspace } from '../src/db/workspaces';
 import { requireChat } from '../src/domain/chats';
-import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -107,6 +107,20 @@ test('team worktree pins a locally available base commit instead of retaining a 
     const chat = requireChat(f.h.store, link!.localChatId);
     expect(chat.workspace).toBeDefined();
     expect(getWorkspace(f.h.store.db, chat.workspace!.id)?.base).toMatch(/^[a-f0-9]{40}$/);
+});
+
+test.each(['checkout', 'base'] as const)('team worktree pins the selected implicit %s policy', async policy => {
+    const f = await fixture();
+    const root = makeRepo(tempDir('initial-git-team-start'), 'prepared');
+    git(root, 'switch', '-qc', 'next');
+    git(root, 'commit', '--allow-empty', '-qm', 'Next');
+    f.worker.mapFolder('backend', 'space', 'folder', root);
+    f.h.ok('settings.setWorktreeStart', { value: policy });
+    await f.create({ ...f.payload, workspace: { mode: 'worktree' }, gitIdentities: { folder: 'team' } });
+    const chat = requireChat(f.h.store, f.worker.chatLink('backend', 'chat')!.localChatId);
+    expect(getWorkspace(f.h.store.db, chat.workspace!.id)?.base).toBe(
+        git(root, 'rev-parse', policy === 'checkout' ? 'next' : 'main')
+    );
 });
 
 test('team base rejects another remote that was not authenticated by initial origin fetch', async () => {

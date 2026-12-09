@@ -25,6 +25,7 @@ import {
 } from '../src/workflows/workers';
 import {
     cleanTempDirs,
+    git,
     latch,
     restartHarness,
     ScriptEngine,
@@ -1045,6 +1046,24 @@ describe('a worker with a worktree of its own', () => {
         expect(turn?.systemPrompt).toContain(worker.workspace?.path as string);
         expect(turn?.systemPrompt).toContain(worker.workspace?.branch as string);
         expect(turn?.systemPrompt).not.toContain('clowdy worktree name');
+    });
+
+    test('starts automatic workflow worktrees from the configured source', async () => {
+        const { h, on, call, attempt, chatOf, project } = await setup();
+        git(project.path, 'switch', '-qc', 'next');
+        git(project.path, 'commit', '--allow-empty', '-qm', 'Next');
+        on('Edit the file', says('Edited'));
+        const checkout = attempt(call('Edit the file', { isolation: 'worktree', title: 'checkout' }));
+        expect(await checkout.outcome).toMatchObject({ kind: 'succeeded' });
+        expect(git(chatOf(checkout.chats[0]).workspace!.path, 'rev-parse', 'HEAD')).toBe(
+            git(project.path, 'rev-parse', 'next')
+        );
+        h.ok('settings.setWorktreeStart', { value: 'base' });
+        const based = attempt(call('Edit the file', { isolation: 'worktree', title: 'base' }));
+        expect(await based.outcome).toMatchObject({ kind: 'succeeded' });
+        expect(git(chatOf(based.chats[0]).workspace!.path, 'rev-parse', 'HEAD')).toBe(
+            git(project.path, 'rev-parse', 'main')
+        );
     });
 
     test('fails with the reason when the folder is no repository', async () => {

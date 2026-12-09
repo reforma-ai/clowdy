@@ -19,7 +19,7 @@ import { StreamStore } from './StreamStore';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
 import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
-import type { AgentInfo, ClowdyEvent, CommandResult, Project, ProjectId } from '@clowdy/protocol';
+import type { AgentInfo, ClowdyEvent, CommandResult, Project, ProjectId, WorktreeStart } from '@clowdy/protocol';
 import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
 import type { Backends } from '../features/backends/backendsStore';
 
@@ -71,11 +71,19 @@ export class RootStore {
     phase: RootPhase = 'loading';
     loadError = '';
     projects: Project[] = [];
+    worktreeStart: WorktreeStart = 'checkout';
+    worktreeStartRevision = 0;
     sharedSpaces: SharedSpace[] = [];
     #sharedRead = 0;
     #sharedReading: Promise<void> | undefined;
     get navigationProjects(): Project[] {
         return [...this.projects, ...this.sharedSpaces.map(choice => this.sharedProject(choice))];
+    }
+
+    setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
+        if (expectedRevision !== undefined && expectedRevision !== this.worktreeStartRevision) return;
+        this.worktreeStart = value;
+        this.worktreeStartRevision++;
     }
 
     sharedProject(choice: SharedSpace): Project {
@@ -318,6 +326,7 @@ export class RootStore {
             homeFolder.set(snapshot.home);
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
+                this.setWorktreeStart(snapshot.worktreeStart ?? 'base');
                 this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
                 this.phase = 'ready';
                 this.loadError = '';
@@ -746,6 +755,8 @@ export class RootStore {
             this.#notify?.({ level: data.level, text: data.text });
         } else if (data.type === 'skills.changed') {
             this.skillsRevision++;
+        } else if (data.type === 'settings.worktreeStart.changed') {
+            this.setWorktreeStart(data.value);
         } else if (data.type === 'agents.changed') {
             // The daemon announces it once per project: one fetch answers them all.
             this.#scheduleAgents();
@@ -842,6 +853,7 @@ export class RootStore {
 
         try {
             const prefixRevision = branchPrefix.revision;
+            const worktreeRevision = this.worktreeStartRevision;
             const snapshot = await this.transport.getRootSnapshot();
 
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
@@ -863,6 +875,7 @@ export class RootStore {
             await this.streams.reloadAll();
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
+                this.setWorktreeStart(snapshot.worktreeStart ?? 'base', worktreeRevision);
                 this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
                 this.activity.resyncing = false;
             });

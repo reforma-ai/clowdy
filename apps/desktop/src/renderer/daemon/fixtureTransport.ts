@@ -438,6 +438,8 @@ export class FixtureTransport implements Transport {
         }
     }
 
+    #worktreeStart: import('@clowdy/protocol').WorktreeStart = 'checkout';
+
     async getRootSnapshot(): Promise<RootSnapshot> {
         const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
         const visible = new Set(this.#data.chats.filter(chat => chat.archivedAt === undefined).map(chat => chat.id));
@@ -501,6 +503,7 @@ export class FixtureTransport implements Transport {
                     ),
             },
             home: '/Users/dev',
+            worktreeStart: this.#worktreeStart,
             delegation: this.#delegation,
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
@@ -3139,8 +3142,20 @@ export class FixtureTransport implements Transport {
 
                     workspace = structuredClone(made.workspace);
 
-                    if (command.workspace.mode === 'new')
-                        this.#bases.set(workspace.id, command.workspace.base ?? 'origin/main');
+                    if (command.workspace.mode === 'new') {
+                        const repository = fixtureFolderGit(
+                            folder.path,
+                            data.git[folder.path],
+                            folder.settings?.baseBranch,
+                            data.worktreeEdits?.[folder.path]
+                        );
+                        const start = repository.isRepository
+                            ? this.#worktreeStart === 'checkout' && !repository.detached
+                                ? (repository.branch ?? repository.defaultBranch)
+                                : repository.defaultBranch
+                            : undefined;
+                        this.#bases.set(workspace.id, command.workspace.base ?? start ?? 'origin/main');
+                    }
                 }
 
                 const now = Date.now();
@@ -3547,6 +3562,12 @@ export class FixtureTransport implements Transport {
             case 'settings.setDelegation':
                 this.#delegation = structuredClone(command.settings);
                 return ok({ settings: command.settings });
+            case 'settings.setWorktreeStart':
+                this.#worktreeStart = command.value;
+                data.projects.forEach(project =>
+                    this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
+                );
+                return ok({ value: command.value });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
             case 'agents.setPermission': {

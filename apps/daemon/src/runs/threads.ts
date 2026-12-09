@@ -27,7 +27,7 @@ import { getRun, getRunWork, setRunWork } from '../db/runs';
 import { getWorkspace } from '../db/workspaces';
 import { chatDepth, chatFolder, createChat, inSameTree, isBelow, requireChat } from '../domain/chats';
 import { linkChatTask, requireNotArchived, resolveTask } from '../domain/tasks';
-import { branchNameFor, checkoutBranch, readRepository, readWorktreeHead, threadBase } from '../domain/workspaces';
+import { branchNameFor, readRepository } from '../domain/workspaces';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
@@ -50,7 +50,7 @@ import type {
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { NewChat } from '../domain/chats';
-import type { Head, RepositoryFacts } from '../domain/workspaces';
+import type { RepositoryFacts } from '../domain/workspaces';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { RunDriver } from './driver';
@@ -175,7 +175,7 @@ export interface SpawnInput {
     cwd?: string;
     /** A worktree of its own, made for the thread on a branch of its own (see `spawn`); not together with `cwd`. */
     worktree?: boolean;
-    /** With `worktree`: the branch the thread's own worktree starts from; the one the parent has checked out now, else (a checkout on a detached HEAD) the repository's default one. */
+    /** With `worktree`: the branch the thread's own worktree starts from; the configured worktree start policy when omitted. */
     base?: string;
     /** With `worktree`: what the thread's branch is called after the daemon's prefix (`<prefix>/<branch>`); made of `title` when it has one in ASCII words, else the thread's id. */
     branch?: string;
@@ -184,8 +184,6 @@ export interface SpawnInput {
 /** What a thread's own worktree is checked against, read before `spawn`'s transaction (`ThreadService.readStartOf`). */
 export interface ThreadStart {
     repository: RepositoryFacts;
-    /** Where the caller's worktree has HEAD, when it works in one that is there. */
-    worktreeHead?: Head;
 }
 
 /** Shared quota windows apply to every model; scoped windows only to the model named by the provider. */
@@ -300,8 +298,7 @@ export class ThreadService {
      *
      * Where it works: in its parent's worktree (the same row) when the parent has one, else in the folder its parent works in; `cwd` is a folder of its own,
      * which its run keeps; `worktree` is a new worktree for it alone (`createWorkspace` with the thread's own chat id, so its path and branch are its own), on
-     * `<prefix>/<name>` (`branch`, else made of `title`, else the thread's id8), started from `base`, else from the branch the parent has checked out now, in its worktree
-     * (`threadBase`) or in the folder itself (`checkoutBranch`), else from the folder's default branch, and made by the thread's first turn like any chat's. `worktree` with `cwd` is `invalid`: two answers to where the thread works. Nothing is made when anything is
+     * `<prefix>/<name>` (`branch`, else made of `title`, else the thread's id8), started from `base`, else from the daemon's worktree start policy, and made by the thread's first turn like any chat's. `worktree` with `cwd` is `invalid`: two answers to where the thread works. Nothing is made when anything is
      * refused: the row and the chat are written in one transaction, and the disk is touched by the first turn only. What `worktree` is checked against is read
      * from git before that transaction (`readStart`), which runs none.
      */
@@ -515,8 +512,7 @@ export class ThreadService {
 
     /**
      * The chat of a new thread, in its parent's worktree when the parent has one (`workspaceId`), or with a worktree of its own (`own`): a new workspace for the parent's
-     * folder, started from `own.base`, else from the branch the parent has checked out now, in its worktree (`threadBase`) or in the folder itself (`checkoutBranch`), and
-     * else from the folder's default branch. Its branch is `own.branch`, else made of the thread's title (`branchNameFor`), else the thread's id. A refusal of the repository
+     * folder, started from `own.base`, else from the daemon's worktree start policy. Its branch is `own.branch`, else made of the thread's title (`branchNameFor`), else the thread's id. A refusal of the repository
      * (not the root of one, no commit, a base or a name that is not right) is said as the reason there is no worktree for the thread. A workflow worker
      * (`what` is `worker`) is made the same way, its caller's chat standing where the parent does.
      */
@@ -542,11 +538,7 @@ export class ThreadService {
             }
 
             const { repository } = start;
-            const base =
-                own.base ??
-                (parent.workspace
-                    ? threadBase(store, project, parent.workspace, repository, start.worktreeHead)
-                    : checkoutBranch(project, parent.folderId, repository));
+            const base = own.base;
             // The chat is made with the id it will have, so the branch is made of the title before the chat exists: the id is only a tie-breaker in it.
             const chatId = newId('cht');
             const branchPrefix = readBranchPrefix(store.db);
@@ -856,7 +848,7 @@ export class ThreadService {
     }
 
     /**
-     * What a thread's own worktree is checked against: the repository of the folder the chat `chatId` works in, and where its worktree has HEAD. Read with
+     * What a thread's own worktree is checked against: the repository of the project folder the chat `chatId` works in. Read with
      * the async git before `spawn`'s transaction. Nothing for no chat, or a folder that is gone, which the transaction refuses.
      */
     async readStartOf(chatId: string | undefined): Promise<ThreadStart | undefined> {
@@ -872,12 +864,7 @@ export class ThreadService {
             return undefined;
         }
 
-        const [repository, worktreeHead] = await Promise.all([
-            readRepository(folder),
-            chat.workspace ? readWorktreeHead(chat.workspace.path) : undefined,
-        ]);
-
-        return { repository, ...(worktreeHead && { worktreeHead }) };
+        return { repository: await readRepository(folder) };
     }
 
     private callerChat(caller: Run): Chat {
