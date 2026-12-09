@@ -21,3 +21,40 @@
     min-width: 0;
     min-height: 0;
 }
+
+.screen {
+    position: relative;
+    container: tasks / inline-size;
+    overflow: hidden;
+}
+.detail {
+    position: absolute;
+    z-index: var(--z-raised);
+    top: 56px;
+    right: 0;
+    bottom: 0;
+    width: min(32rem, 60%);
+    background: var(--color-surface-float);
+    border-top-left-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    border-bottom-left-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
+    display: flex;
+}
+.detail[hidden] {
+    display: none;
+}
+@container tasks (max-width: 719px) {
+    .detail {
+        width: 100%;
+        border-radius: 0;
+    }
+}
+.canvas {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}

@@ -47,7 +47,10 @@ export function focusZoneOf(active: Element | null, region: Element | null): Foc
 
 export interface TaskCommandDeps {
     cursor: ListCursor;
-    ui: Pick<ProjectUi, 'taskId' | 'openTask'> & { openDoc: (path: string) => void };
+    ui: Pick<ProjectUi, 'taskId' | 'openTask'> & {
+        followTask?: (taskId: TaskId) => void;
+        openDoc: (path: string) => void;
+    };
     /** Shows a chat in the Agents section, bringing it out of the archive first when it is in it. */
     openChat: (chatId: ChatId) => void;
     /** Whether the task still exists. The open task can be one that is gone, and then there is no panel to follow with. */
@@ -141,7 +144,7 @@ function onTargets(deps: TaskCommandDeps, act: () => void) {
 function settle({ cursor, ui, hasTask, revealCursor }: TaskCommandDeps) {
     const { cursorId } = cursor;
 
-    if (cursorId !== null && ui.taskId !== null && hasTask(ui.taskId)) ui.openTask(cursorId);
+    if (cursorId !== null && ui.taskId !== null && hasTask(ui.taskId)) (ui.followTask ?? ui.openTask)(cursorId);
 
     revealCursor();
 }

@@ -26,7 +26,7 @@ import { TasksUnavailable } from './TasksUnavailable';
 import { focusZoneOf, TASK_CONTROL, TASKS_SCOPE, taskCommands } from './taskCommands';
 import { DEPTH_LIMIT_HINT } from './taskTree';
 import { sendWithUndo } from './taskUndo';
-import { agentOptions, isFiltering, NO_FILTER, newestDocPath, runsByTask, startBlockedReason } from './taskView';
+import { isFiltering, NO_FILTER, newestDocPath, runsByTask, startBlockedReason } from './taskView';
 import { useArchiveMenu } from './useArchiveMenu';
 import { useTaskById } from './useTaskReadings';
 import { useTasksScope } from './useTasksScope';
@@ -74,14 +74,21 @@ interface OpenPicker {
  */
 export function Screen() {
     const root = useRootStore();
-    const project = useProjectState();
     const labelOf = useRunLabel();
+    const project = useProjectState();
     const ui = useProjectUi();
     const [filter, setFilter] = useState(NO_FILTER);
     const [cursor] = useState(() => new ListCursor());
     const [picker, setPicker] = useState<OpenPicker | null>(null);
     const [isFilterOpen, setFilterOpen] = useState(false);
     const screen = useRef<HTMLDivElement>(null);
+    const [isTaskPage, setTaskPage] = useState(false);
+    useLayoutEffect(() => {
+        if (!screen.current || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(([entry]) => setTaskPage(entry.contentRect.width < 720));
+        observer.observe(screen.current);
+        return () => observer.disconnect();
+    }, []);
     const region = useRef<HTMLDivElement>(null);
     const titleField = useRef<HTMLTextAreaElement>(null);
     const searchField = useRef<HTMLInputElement>(null);
@@ -112,11 +119,6 @@ export function Screen() {
 
     // Follows the Space's revision while its tasks are on show and the window is visible.
     useEffect(() => source?.watch(), [source]);
-
-    // A Space whose backend cannot archive has no archive view: one that was left on before the link is closed.
-    useEffect(() => {
-        if (source && !source.supports('archive') && ui.tasksArchive) ui.setTasksArchive(false);
-    }, [source, ui]);
 
     // The cursor follows the open task, also one that has not reached the project yet (the daemon's event can come after the dialog that made it closed).
     useEffect(() => {
@@ -216,7 +218,7 @@ export function Screen() {
         taskCommands({
             cursor,
             ...commandDeps,
-            ui: nav,
+            ui: { ...nav, followTask: id => root.history.followTask(id) },
             hasTask: taskId => project.tasks.has(taskId),
             focusZone,
             isCursorFocused: () => cursor.cursorId !== null && taskIdOf(document.activeElement) === cursor.cursorId,
@@ -287,6 +289,19 @@ export function Screen() {
     // Enter saves a title and Esc drops the edit, and both leave the field. The capture runs before the field's own handler blurs it.
     const onKeyDownCapture = (event: KeyboardEvent) => {
         if (
+            event.key === 'Escape' &&
+            !document.querySelector('[data-modal-clickout-layer]') &&
+            !event.defaultPrevented &&
+            isArchive &&
+            ui.taskId === null &&
+            !(event.target instanceof HTMLInputElement)
+        ) {
+            event.preventDefault();
+            event.stopPropagation();
+            showArchive(false);
+            return;
+        }
+        if (
             renaming.current &&
             event.target === titleField.current &&
             (event.key === 'Enter' || event.key === 'Escape')
@@ -303,7 +318,11 @@ export function Screen() {
     const onClickCapture = (event: MouseEvent) => {
         const taskId = taskIdOf(event.target);
 
-        if (taskId === null || isTaskControl(event.target)) return;
+        if (taskId === null) {
+            nav.openTask(null);
+            return;
+        }
+        if (isTaskControl(event.target)) return;
 
         if (event.shiftKey) {
             cursor.extendTo(taskId);
@@ -346,7 +365,13 @@ export function Screen() {
     };
 
     return (
-        <div ref={screen} className={styles.screen} onKeyDownCapture={onKeyDownCapture} onBlur={onBlur}>
+        <div
+            ref={screen}
+            className={styles.screen}
+            data-task-open={ui.taskId !== null || undefined}
+            onKeyDownCapture={onKeyDownCapture}
+            onBlur={onBlur}
+        >
             <div className={styles.main}>
                 <TasksHeader
                     path={scope && { ancestors, task: scope }}
@@ -361,7 +386,6 @@ export function Screen() {
                     filter={filter}
                     onFilterChange={setFilter}
                     statuses={project.statuses}
-                    agents={agentOptions(runsOfTask, labelOf)}
                     searchRef={searchField}
                     onSearchExit={exitSearch}
                     isFilterOpen={isFilterOpen}
@@ -370,105 +394,112 @@ export function Screen() {
                     onArchiveChange={showArchive}
                     canArchive={source?.supports('archive') ?? true}
                     canClose={!project.backendOnly}
+                    task={isTaskPage ? (selected ?? (opened.status === 'ready' ? opened.task : undefined)) : undefined}
+                    onCloseTask={() => nav.openTask(null)}
                 />
 
-                {(waiting || unavailable !== undefined) && (
-                    <TasksUnavailable reason={unavailable ?? 'Loading tasks…'} />
-                )}
+                <div className={styles.canvas} inert={isTaskPage && ui.taskId !== null}>
+                    {(waiting || unavailable !== undefined) && (
+                        <TasksUnavailable reason={unavailable ?? 'Loading tasks…'} />
+                    )}
 
-                {/* Keyed by the project: the screen stays mounted when the person switches between two projects that both show their archive, and the list of one must not stand under the other. */}
-                {!waiting && !unavailable && isArchive && (
-                    <ArchiveView
-                        key={project.id}
-                        statuses={project.statuses}
-                        openId={ui.taskId}
-                        onOpen={id => nav.openTask(id)}
-                    />
-                )}
-
-                {!waiting && !unavailable && !isArchive && scope && (
-                    <ScopeHeader
-                        task={scope}
-                        status={project.statuses.find(status => status.id === scope.statusId)}
-                        rollUp={tree.rollUp(scope)}
-                        canHaveChildren={!isFull}
-                        onCreate={() => createIn(scope.id)}
-                        onDetails={() => nav.openTask(scope.id)}
-                    />
-                )}
-
-                {!waiting &&
-                    !unavailable &&
-                    !isArchive &&
-                    (content.tasks.length === 0 ? (
-                        <ScopeEmpty
-                            isScope={scope !== undefined}
-                            isHidden={content.total > 0}
-                            isFiltering={isFiltering(filter)}
-                            canHaveChildren={!isFull}
-                            onCreateSubtask={() => scope && createIn(scope.id)}
-                            onClearFilters={() => setFilter(NO_FILTER)}
+                    {/* Keyed by the project: the screen stays mounted when the person switches between two projects that both show their archive, and the list of one must not stand under the other. */}
+                    {!waiting && !unavailable && isArchive && (
+                        <ArchiveView
+                            key={project.id}
+                            {...{ query: filter.query }}
+                            statuses={project.statuses}
+                            openId={ui.taskId}
+                            onOpen={id => nav.openTask(id)}
                         />
-                    ) : (
-                        <div
-                            ref={region}
-                            className={styles.region}
-                            onClickCapture={onClickCapture}
-                            onContextMenu={onContextMenu}
-                            onPointerMove={onPointerMove}
-                            onFocus={onFocus}
-                        >
-                            {content.mode === 'tree' ? (
-                                <TaskList
-                                    rows={content.rows}
-                                    statuses={project.statuses}
-                                    runsOfTask={runsOfTask}
-                                    notesOf={notesOf}
-                                    onOpenScope={open}
-                                    onToggle={toggleFold}
-                                    openId={selected?.id ?? null}
-                                    selectedIds={cursor.selected}
-                                />
-                            ) : (
-                                <Board
-                                    columns={content.columns}
-                                    runsOfTask={runsOfTask}
-                                    notesOf={notesOf}
-                                    onOpenScope={open}
-                                    openId={selected?.id ?? null}
-                                    selectedIds={cursor.selected}
-                                    onMove={move}
-                                    onArchive={source?.supports('archive') === false ? undefined : archiveDropped}
-                                />
-                            )}
-                        </div>
-                    ))}
+                    )}
+
+                    {!waiting && !unavailable && !isArchive && scope && (
+                        <ScopeHeader
+                            task={scope}
+                            status={project.statuses.find(status => status.id === scope.statusId)}
+                            rollUp={tree.rollUp(scope)}
+                            canHaveChildren={!isFull}
+                            onCreate={() => createIn(scope.id)}
+                            onDetails={() => nav.openTask(scope.id)}
+                        />
+                    )}
+
+                    {!waiting &&
+                        !unavailable &&
+                        !isArchive &&
+                        (content.tasks.length === 0 ? (
+                            <ScopeEmpty
+                                isScope={scope !== undefined}
+                                isHidden={content.total > 0}
+                                isFiltering={isFiltering(filter)}
+                                canHaveChildren={!isFull}
+                                onCreateSubtask={() => scope && createIn(scope.id)}
+                                onClearFilters={() => setFilter(NO_FILTER)}
+                            />
+                        ) : (
+                            <div
+                                ref={region}
+                                className={styles.region}
+                                onClickCapture={onClickCapture}
+                                onContextMenu={onContextMenu}
+                                onPointerMove={onPointerMove}
+                                onFocus={onFocus}
+                            >
+                                {content.mode === 'tree' ? (
+                                    <TaskList
+                                        rows={content.rows}
+                                        statuses={project.statuses}
+                                        runsOfTask={runsOfTask}
+                                        notesOf={notesOf}
+                                        onOpenScope={open}
+                                        onToggle={toggleFold}
+                                        openId={selected?.id ?? null}
+                                        selectedIds={cursor.selected}
+                                    />
+                                ) : (
+                                    <Board
+                                        columns={content.columns}
+                                        runsOfTask={runsOfTask}
+                                        notesOf={notesOf}
+                                        onOpenScope={open}
+                                        openId={selected?.id ?? null}
+                                        selectedIds={cursor.selected}
+                                        onMove={move}
+                                        onArchive={source?.supports('archive') === false ? undefined : archiveDropped}
+                                    />
+                                )}
+                            </div>
+                        ))}
+                </div>
             </div>
 
-            {!waiting && !unavailable && selected && (
-                <DetailPanel
-                    key={selected.id}
-                    task={selected}
-                    taskRuns={runsOfTask.get(selected.id) ?? []}
-                    titleRef={titleField}
-                    // Not for the task the screen is inside already: its sub-tasks are what is drawn.
-                    onOpenSubtasks={
-                        selected.id !== scope?.id && tree.childrenOf(selected.id).length > 0
-                            ? () => open(selected.id)
-                            : undefined
-                    }
-                    tree={tree}
-                    onCreateSubtask={() => createIn(selected.id)}
-                />
-            )}
+            <div className={styles.detail} hidden={waiting || !!unavailable || ui.taskId === null}>
+                {!waiting && !unavailable && selected && (
+                    <DetailPanel
+                        key={selected.id}
+                        task={selected}
+                        taskRuns={runsOfTask.get(selected.id) ?? []}
+                        titleRef={titleField}
+                        // Not for the task the screen is inside already: its sub-tasks are what is drawn.
+                        onOpenSubtasks={
+                            selected.id !== scope?.id && tree.childrenOf(selected.id).length > 0
+                                ? () => open(selected.id)
+                                : undefined
+                        }
+                        tree={tree}
+                        onCreateSubtask={() => createIn(selected.id)}
+                    />
+                )}
 
-            {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
-                <ArchivedPanel key={opened.task.id} task={opened.task} />
-            )}
+                {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
+                    <ArchivedPanel key={opened.task.id} task={opened.task} />
+                )}
 
-            {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (
-                <OpeningTask reading={opened} onRetry={retryOpened} onClose={() => nav.openTask(null)} />
-            )}
+                {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (
+                    <OpeningTask reading={opened} onRetry={retryOpened} onClose={() => nav.openTask(null)} />
+                )}
+            </div>
 
             {!waiting && !unavailable && picker && (
                 <PickerPopover anchor={picker.anchor} {...picker.request} onClose={() => setPicker(null)} />

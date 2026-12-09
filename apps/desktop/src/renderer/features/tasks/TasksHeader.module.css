@@ -1,41 +1,74 @@
 .header {
     display: flex;
     flex-shrink: 0;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-lg);
-    /*
-     * The title is one line, so the toolbar's buttons, which are taller, set the row's height and the title is centred on them, as the title of the list of chats is on its buttons
-     * (`AgentList.module.css`). Below, the room is what the list of chats has under its heading (the list's own 8) and half the difference between its 36px
-     * row and the 20px heading of a column of the board: the heads of the columns stand level with the New chat row, their middle at its middle.
-     */
-    padding: var(--spacing-md) var(--spacing-lg) var(--spacing-xl);
-}
-
-.titles {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-lg);
     min-width: 0;
+    height: 56px;
 }
-
+.titles {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
 .toolbar {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacing-md);
+    gap: var(--spacing-sm);
+    min-width: 0;
 }
-
 .search {
-    width: 14rem;
+    width: 12rem;
 }
-
-.searchHint {
-    pointer-events: none;
-}
-
-/* The key is for finding the field; once it has the keyboard the hint has done its job. */
-.search:focus-within .searchHint {
+.searchButton {
     display: none;
+}
+.display {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    font-size: 13px;
+}
+@container tasks (max-width: 900px) {
+    .label {
+        display: none;
+    }
+    .search {
+        width: 9rem;
+    }
+}
+@container tasks (max-width: 720px) {
+    .searchButton {
+        display: inline-flex;
+    }
+    .header[data-searching] .search {
+        display: flex;
+        width: 10rem;
+    }
+    .header[data-searching] .titles {
+        display: none;
+    }
+    .search {
+        display: flex;
+        position: absolute;
+        width: 0;
+        opacity: 0;
+        pointer-events: none;
+    }
+    .header[data-searching] .search,
+    .header:has(.search:focus-within) .search {
+        position: static;
+        width: 10rem;
+        opacity: 1;
+        pointer-events: auto;
+    }
+    .header:has(.search:focus-within) .titles {
+        display: none;
+    }
+}
+.header > :last-child {
+    margin-left: auto;
+    flex-shrink: 0;
 }
