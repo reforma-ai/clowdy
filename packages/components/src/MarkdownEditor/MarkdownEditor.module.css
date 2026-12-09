@@ -27,6 +27,22 @@
         padding-inline: var(--spacing-4);
     }
 
+    /* The toolbar over a selection (`FloatingToolbar`): a float plate of its own, on the page's body above everything. */
+    .floating {
+        z-index: var(--z-popover);
+        background: var(--color-surface-float);
+        border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        box-shadow: var(--shadow-float);
+    }
+
+    .floating .toolbar {
+        flex-wrap: nowrap;
+        gap: 0;
+        padding: var(--spacing-4);
+        border-bottom: none;
+    }
+
     /* In the toolbar's place while the file shows read-only. */
     .notice {
         display: flex;

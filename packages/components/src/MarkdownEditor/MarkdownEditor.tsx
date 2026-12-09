@@ -6,6 +6,7 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import { Scrollable } from '../Scrollable';
 import { Show } from '../Show';
 import { Text } from '../Text';
+import { FloatingToolbar } from './FloatingToolbar';
 import styles from './MarkdownEditor.module.css';
 import { MarkdownToolbar } from './MarkdownToolbar';
 import {
@@ -34,8 +35,11 @@ export interface MarkdownEditorProps {
     resolveImageSrc?: ResolveImageSrc;
     /** `false` shows the file without the toolbar and takes no edits. */
     editable?: boolean;
-    /** `compact` draws smaller buttons in one row, for a field in a panel; `none` leaves the formatting out, for a composer. */
-    toolbar?: 'full' | 'compact' | 'none';
+    /**
+     * `compact` draws smaller buttons in one row, for a field in a panel; `floating` shows them over a selection only, for a field too small to carry them on top
+     * (a comment); `none` leaves the formatting out.
+     */
+    toolbar?: 'full' | 'compact' | 'floating' | 'none';
     /**
      * A hint the editor shows while it is empty and editable, in the first paragraph. It is drawn by CSS from the paragraph's `data-placeholder`, so it is never in the
      * text. Read when the editor is created; without it the editor is as it was (no extension, no attribute).
@@ -169,7 +173,13 @@ export function MarkdownEditor({
             <Show when={editable}>
                 <Show
                     when={unsupported}
-                    fallback={toolbar !== 'none' && <MarkdownToolbar editor={editor} compact={toolbar === 'compact'} />}
+                    fallback={
+                        toolbar === 'floating' ? (
+                            <FloatingToolbar editor={editor} />
+                        ) : (
+                            toolbar !== 'none' && <MarkdownToolbar editor={editor} compact={toolbar === 'compact'} />
+                        )
+                    }
                 >
                     {({ reason }) => (
                         <div className={styles.notice}>
