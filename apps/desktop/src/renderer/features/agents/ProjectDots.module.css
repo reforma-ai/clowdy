@@ -37,7 +37,7 @@
 .dots:not(:has(.dot:hover, .dot:focus-visible)) .dot[aria-current] span,
 .dot:hover span,
 .dots:not(:has(.dot:hover)) .dot:focus-visible span {
-    width: 10px;
+    width: 18px;
     opacity: 1;
 }
 
