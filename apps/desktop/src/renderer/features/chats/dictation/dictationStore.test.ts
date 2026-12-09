@@ -49,6 +49,7 @@ function setup(
         fellBack?: boolean;
         /** What the microphone's tap heard so far: set for live text. */
         heard?: () => Float32Array;
+        voiceActivity?: (id: string, samples: Float32Array) => Promise<boolean[]>;
     } = {}
 ) {
     let state: SpeechState = { model: MODEL, install: options.status ?? { status: 'ready' } };
@@ -72,6 +73,8 @@ function setup(
 
             return answer.promise;
         }),
+        voiceActivity: options.voiceActivity,
+        closeVoiceActivity: vi.fn(async (_id: string) => undefined),
         cancelTranscription: vi.fn(async (id: string) => {
             transcriptions.find(item => item.id === id)?.answer.reject(new Error(SPEECH_CANCELLED));
         }),
@@ -956,5 +959,61 @@ describe('live text', () => {
         expect(await kit.dictation.begin(kit.owner())).toBe(true);
         kit.advance(5000);
         expect(kit.transcriptions).toHaveLength(0);
+    });
+});
+
+describe('speech activity lifecycle', () => {
+    it('catches up speech detection before decoding a stale preview', async () => {
+        const kit = setup({
+            heard: () => new Float32Array(32768),
+            voiceActivity: async (_id, samples) => Array(samples.length / 512).fill(true),
+        });
+        await flush();
+        await kit.dictation.begin(kit.owner());
+        kit.advance(250);
+        await flush();
+        expect(kit.transcriptions).toHaveLength(0);
+        kit.advance(250);
+        await flush();
+        expect(kit.transcriptions).toHaveLength(1);
+        expect(kit.transcriptions[0]!.samples.length).toBe(32768);
+        kit.dictation.cancel();
+    });
+
+    it('drops a detector answer after cancellation and closes its session', async () => {
+        const activity = deferred<boolean[]>();
+        const voiceActivity = vi.fn((_id: string, _samples: Float32Array) => activity.promise);
+        const kit = setup({ heard: () => new Float32Array(16384), voiceActivity });
+        await flush();
+        await kit.dictation.begin(kit.owner());
+        kit.advance(250);
+        kit.dictation.cancel();
+        activity.resolve(Array(32).fill(true));
+        await flush();
+        expect(kit.transcriptions).toHaveLength(0);
+        expect(kit.dictation.provisional).toBe('');
+        expect(kit.bridge.closeVoiceActivity).toHaveBeenCalledWith(voiceActivity.mock.calls[0]![0]);
+    });
+
+    it('releases a failed detector and still delivers the full recording on Stop', async () => {
+        const kit = setup({
+            heard: () => new Float32Array(16384),
+            voiceActivity: async () => {
+                throw new Error('Detector unavailable');
+            },
+        });
+        await flush();
+        const owner = kit.owner();
+        await kit.dictation.begin(owner);
+        kit.advance(250);
+        await flush();
+        expect(kit.bridge.closeVoiceActivity).toHaveBeenCalledOnce();
+        kit.advance(2000);
+        expect(kit.transcriptions).toHaveLength(0);
+        const finished = kit.dictation.finish();
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('the full recording');
+        await finished;
+        expect(owner.append).toHaveBeenCalledWith('the full recording', 'draft');
     });
 });

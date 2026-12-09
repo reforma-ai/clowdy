@@ -46,7 +46,7 @@ export default {
     // Everything is bundled, so the app has no dependencies to install, rebuild, or pack.
     npmRebuild: false,
     asar: true,
-    files: ['package.json', 'dist/**', '!node_modules/**'],
+    files: ['package.json', 'dist/**', '!dist/main/speech/vad/**', '!node_modules/**'],
 
     // electron-builder expands these macros, not TypeScript.
     artifactName: '${productName}-${version}-${arch}.${ext}',
@@ -83,6 +83,7 @@ export default {
             { from: 'runtime/darwin-${arch}/scroll.node', to: 'scroll.node' },
             { from: 'runtime/darwin-${arch}/computer-use', to: 'computer-use' },
             speechResources('darwin'),
+            { from: 'src/main/speech/vad', to: 'speech/vad' },
         ],
         // The system shows it when dictation first asks for the microphone.
         extendInfo: {
@@ -104,7 +105,11 @@ export default {
     win: {
         icon: 'build/icon.png',
         target: ['nsis-web'],
-        extraResources: [...daemonResources('win32'), speechResources('win32')],
+        extraResources: [
+            ...daemonResources('win32'),
+            speechResources('win32'),
+            { from: 'src/main/speech/vad', to: 'speech/vad' },
+        ],
     },
 
     // Per user under %LOCALAPPDATA%\Programs, so neither the install nor an update asks for an administrator.

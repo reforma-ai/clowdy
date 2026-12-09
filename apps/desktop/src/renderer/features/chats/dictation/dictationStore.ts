@@ -80,6 +80,8 @@ const LIVE_GAP = 500;
 /** Live text while recording: one decode at a time, a rest after each, and off for the rest of the recording after a failure. */
 interface LiveSession {
     transcript: LiveTranscript;
+    voiceId: string;
+    scanned: number;
     busy: boolean;
     failed: boolean;
     /** When the next decode may start (`environment.now()`). */
@@ -307,7 +309,14 @@ export class Dictation {
                 this.provisional = '';
                 this.live =
                     this.environment.live && recording.heard
-                        ? { transcript: new LiveTranscript(), busy: false, failed: false, readyAt: 0 }
+                        ? {
+                              transcript: new LiveTranscript(Boolean(this.bridge?.voiceActivity)),
+                              voiceId: this.environment.newId(),
+                              scanned: 0,
+                              busy: false,
+                              failed: false,
+                              readyAt: 0,
+                          }
                         : undefined;
                 this.phase = { kind: 'recording', startedAt: this.environment.now() };
                 this.announce('Recording');
@@ -335,7 +344,7 @@ export class Dictation {
         this.stopTicker();
         this.recording = undefined;
         // The live text stays on show while the whole recording is transcribed; a live decode still running is ignored when it ends.
-        this.live = undefined;
+        this.closeLive();
         this.transcriptionId = id;
         this.phase = { kind: 'transcribing', delivery };
         this.announce(delivery === 'send' ? 'Transcribing and sending' : 'Transcribing');
@@ -398,7 +407,7 @@ export class Dictation {
         this.stopTicker();
         this.recording?.cancel();
         this.recording = undefined;
-        this.live = undefined;
+        this.closeLive();
         this.provisional = '';
 
         if (phase.kind === 'transcribing' && this.transcriptionId)
@@ -493,6 +502,53 @@ export class Dictation {
         if (this.environment.now() < live.readyAt) return;
 
         const heard = recording.heard();
+        if (bridge.voiceActivity && heard.length - live.scanned >= 512) {
+            const from = live.scanned;
+            const to = Math.min(from + 512 * 32, Math.floor(heard.length / 512) * 512);
+            live.busy = true;
+            void bridge.voiceActivity(live.voiceId, heard.slice(from, to)).then(
+                decisions => {
+                    live.busy = false;
+                    if (live !== this.live) return;
+                    if (
+                        !Array.isArray(decisions) ||
+                        decisions.length !== (to - from) / 512 ||
+                        decisions.some(value => typeof value !== 'boolean')
+                    ) {
+                        this.failLive(live);
+                        return;
+                    }
+                    live.transcript.observe(from, decisions);
+                    live.scanned = to;
+                    // Catch up detection before spending time decoding an older preview on a slow recognizer.
+                    if (heard.length - to < 512) this.decodeLive(live, heard.subarray(0, to));
+                },
+                () => {
+                    live.busy = false;
+                    this.failLive(live);
+                }
+            );
+            return;
+        }
+        this.decodeLive(live, heard);
+    }
+
+    private failLive(live: LiveSession): void {
+        if (live !== this.live) return;
+        live.failed = true;
+        this.provisional = '';
+        void this.bridge?.closeVoiceActivity?.(live.voiceId).catch(() => undefined);
+    }
+
+    private closeLive(): void {
+        const live = this.live;
+        this.live = undefined;
+        if (live) void this.bridge?.closeVoiceActivity?.(live.voiceId).catch(() => undefined);
+    }
+
+    private decodeLive(live: LiveSession, heard: Float32Array): void {
+        const bridge = this.bridge;
+        if (!bridge || live !== this.live) return;
         const request = live.transcript.next(heard);
 
         if (!request) return;
@@ -517,8 +573,7 @@ export class Dictation {
 
         if (text === undefined) {
             // Off for the rest of this recording: Stop still transcribes the whole of it.
-            live.failed = true;
-            this.provisional = '';
+            this.failLive(live);
 
             return;
         }
@@ -567,7 +622,7 @@ export class Dictation {
         this.stopTicker();
         this.recording?.cancel();
         this.recording = undefined;
-        this.live = undefined;
+        this.closeLive();
         this.provisional = '';
         this.transcriptionId = undefined;
         this.phase = { kind: 'error', message: reason };

@@ -8,6 +8,8 @@
 export const SPEECH_CHANNELS = {
     /** Renderer to main: what is known about dictation on this computer now (`SpeechState`). */
     state: 'desktop:speech-state',
+    voiceActivity: 'desktop:speech-voice-activity',
+    closeVoiceActivity: 'desktop:speech-close-voice-activity',
     /** Main to renderer: that state changed (download progress included). */
     changed: 'desktop:speech-changed',
     /** Renderer to main: download and install the model. Resolves when it is installed; rejects when it fails or is cancelled. */
@@ -76,6 +78,9 @@ export type MicrophoneAccess = 'granted' | 'denied' | 'restricted' | 'unknown';
 
 /** `window.desktop.speech`: absent in a shell that predates dictation, so the page hides the microphone there. */
 export interface SpeechBridge {
+    /** Optional on older shells; sequential 512-sample frames, at most 16384 samples per call */
+    voiceActivity?: (id: string, samples: Float32Array) => Promise<boolean[]>;
+    closeVoiceActivity?: (id: string) => Promise<void>;
     state: () => Promise<SpeechState>;
     /** Called with the state each time it changes. Returns a function that stops listening. */
     onChange: (listener: (state: SpeechState) => void) => () => void;

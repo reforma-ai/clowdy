@@ -11,6 +11,7 @@ import { modelInfo, type SpeechModel } from './catalog';
 import { type Fetch, installModel, modelDir, modelInstalled, removeModel } from './install';
 
 import type { RecognizerSetup, TranscribeRequest, WorkerReply } from './protocol';
+import type { VoiceActivityService } from './voiceService';
 
 /** The part of Electron's `UtilityProcess` the service uses, so tests can stand in for it. */
 export interface SpeechWorker {
@@ -25,6 +26,7 @@ export type SpeechRuntime = { addon: string } | { unsupported: string };
 
 export interface SpeechServiceOptions {
     model: SpeechModel;
+    voice?: VoiceActivityService;
     /** The app's speech folder: models live in `models/<id>` under it. */
     root: string;
     runtime: SpeechRuntime;
@@ -69,6 +71,19 @@ export class SpeechService {
     private readonly cancelledEarly = new Set<string>();
 
     constructor(private readonly options: SpeechServiceOptions) {}
+
+    voiceActivity(owner: string, id: string, samples: Float32Array): Promise<boolean[]> {
+        if (!this.options.voice) return Promise.reject(new Error('Voice detection is unavailable'));
+        return this.options.voice.activity(owner, id, samples);
+    }
+
+    closeVoiceActivity(owner: string, id: string): void {
+        this.options.voice?.close(owner, id);
+    }
+
+    closeVoiceOwner(owner: string): void {
+        this.options.voice?.closeOwner(owner);
+    }
 
     async state(): Promise<SpeechState> {
         return { model: modelInfo(this.options.model), install: await this.status() };
@@ -236,6 +251,7 @@ export class SpeechService {
 
     /** Stops the worker for good: the app is quitting. */
     dispose(): void {
+        this.options.voice?.dispose();
         this.download?.controller.abort();
         void this.stopWorker(new Error(SPEECH_CANCELLED));
     }

@@ -33,7 +33,7 @@ let container: HTMLDivElement;
 let root: Root;
 let stop: () => void;
 let emit: (state: SpeechState) => void;
-let bridge: SpeechBridge & Record<keyof SpeechBridge, ReturnType<typeof vi.fn>>;
+let bridge: SpeechBridge & { [Key in keyof SpeechBridge]: ReturnType<typeof vi.fn> };
 
 const settle = () =>
     act(async () => {

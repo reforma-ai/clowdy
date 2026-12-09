@@ -63,3 +63,51 @@ describe('LiveTranscript', () => {
         expect(cut).toBeGreaterThan(seconds(WINDOW_SECONDS - 4));
     });
 });
+
+describe('speech-gated preview', () => {
+    it('skips non-speech, freezes a phrase after a pause, and resumes without duplicating it', () => {
+        const transcript = new LiveTranscript(true);
+        const audio = loud(8);
+        transcript.observe(0, Array(32).fill(false));
+        expect(transcript.next(audio)).toBeUndefined();
+        transcript.observe(16384, Array(32).fill(true));
+        const partial = transcript.next(audio)!;
+        transcript.accept(partial, 'first');
+        transcript.observe(32768, Array(32).fill(false));
+        const phrase = transcript.next(audio)!;
+        expect(phrase.freeze).toBe(true);
+        expect(phrase.to - phrase.from).toBeLessThan(seconds(2));
+        transcript.accept(phrase, 'first phrase');
+        transcript.observe(49152, Array(32).fill(false));
+        expect(transcript.next(audio)).toBeUndefined();
+        expect(transcript.text).toBe('first phrase');
+        transcript.observe(65536, Array(32).fill(true));
+        transcript.observe(81920, Array(32).fill(false));
+        const resumed = transcript.next(audio)!;
+        expect(resumed.from).toBeGreaterThan(phrase.to);
+        transcript.accept(resumed, 'second phrase');
+        expect(transcript.text).toBe('first phrase second phrase');
+    });
+
+    it('keeps long speech windows bounded and never revisits the frozen prefix', () => {
+        const transcript = new LiveTranscript(true);
+        transcript.observe(0, Array(1000).fill(true));
+        const first = transcript.next(loud(32))!;
+        expect(first.from).toBe(0);
+        expect(first.to).toBeLessThanOrEqual(seconds(15));
+        expect(first.freeze).toBe(true);
+        transcript.accept(first, 'prefix');
+        const second = transcript.next(loud(32))!;
+        expect(second.from).toBe(first.to);
+        expect(second.to - second.from).toBeLessThanOrEqual(seconds(15));
+        expect(second.freeze).toBe(true);
+        transcript.accept(second, 'next');
+        expect(transcript.text).toBe('prefix next');
+    });
+
+    it('rejects reordered detector output instead of joining unrelated audio', () => {
+        const transcript = new LiveTranscript(true);
+        expect(() => transcript.observe(512, [true])).toThrow();
+        expect(transcript.text).toBe('');
+    });
+});

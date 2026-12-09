@@ -8,6 +8,9 @@ type Handler = (event: unknown, ...args: unknown[]) => unknown;
 function setup(trusted = true) {
     const handlers = new Map<string, Handler>();
     const service = {
+        voiceActivity: vi.fn(async () => [true]),
+        closeVoiceActivity: vi.fn(),
+        closeVoiceOwner: vi.fn(),
         state: vi.fn(async () => ({ model: {}, install: { status: 'missing' } })),
         install: vi.fn(async () => undefined),
         cancelInstall: vi.fn(async () => undefined),
@@ -26,14 +29,35 @@ function setup(trusted = true) {
         requestMicrophone
     );
 
+    const sender = { id: 7, once: vi.fn(), on: vi.fn() };
     return {
-        call: (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args),
+        call: (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender }, ...args),
         service,
         requestMicrophone,
     };
 }
 
 describe('registerSpeechIpc', () => {
+    test('returns one speech decision per frame for an owner-scoped session', async () => {
+        const { call, service } = setup();
+        const samples = new Float32Array(512);
+        await expect(call(SPEECH_CHANNELS.voiceActivity, 'recording', samples)).resolves.toEqual([true]);
+        expect(service.voiceActivity).toHaveBeenCalledWith('7', 'recording', samples);
+        call(SPEECH_CHANNELS.closeVoiceActivity, 'recording');
+        expect(service.closeVoiceActivity).toHaveBeenCalledWith('7', 'recording');
+    });
+
+    test.each([
+        ['partial frame', new Float32Array(513)],
+        ['oversized batch', new Float32Array(16896)],
+        ['empty batch', new Float32Array()],
+        ['non-finite samples', new Float32Array(512).fill(Number.NaN)],
+    ])('refuses voice detection with %s', (_name, samples) => {
+        const { call, service } = setup();
+        expect(() => call(SPEECH_CHANNELS.voiceActivity, 'recording', samples)).toThrow(/Invalid/);
+        expect(service.voiceActivity).not.toHaveBeenCalled();
+    });
+
     test('passes a valid clip through', async () => {
         const { call, service } = setup();
         const samples = new Float32Array(16_000);
