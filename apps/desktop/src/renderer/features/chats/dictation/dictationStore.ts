@@ -7,17 +7,35 @@ import { browserRecorder } from './recorder';
 import type { SpeechBridge, SpeechState } from '../../../../shared/speech';
 import type { Recorder, Recording } from './recorder';
 
+/** What a finished recording does with its text: adds it to the draft (Stop), or adds it and sends the message at once (Send). */
+export type DictationDelivery = 'draft' | 'send';
+
 /**
- * The message box a dictation started in. The text goes back to it through `append`, which decides at that moment whether the box can take it: it is
- * still on the page, still shows the same draft (`key`) and can be edited. The box reads its latest words then, never the ones it had when recording began.
+ * What became of the text: added to the draft a box shows, added and sent, kept in the stored draft of a chat no box shows now, or dropped because
+ * the box that shows the draft cannot take it.
+ */
+export type DictationResult = 'inserted' | 'sent' | 'kept' | 'discarded';
+
+/**
+ * The draft a dictation started in, and the box that started it. The text goes back through `append`, which decides at that moment where it lands:
+ * the box that shows the draft then, if it can be edited, or the stored draft of a chat nobody has open. It reads the latest words then, never the
+ * ones the draft had when recording began, and it never writes to another draft.
  */
 export interface DictationOwner {
-    /** The box, the same object for as long as it is on the page. */
+    /** The box that started it, the same object for as long as it is on the page. */
     instance: object;
     /** The draft the box showed when the dictation started. */
     key: string;
-    /** Adds the text to the draft. `discarded` when the box is gone, shows another draft or cannot be edited now. */
-    append: (text: string) => 'inserted' | 'discarded';
+    /**
+     * Whether the dictation outlives its box: a chat's own draft, which goes on recording when the person opens another chat and comes back to
+     * any box that shows the chat again. Unset for a draft that lives only in its box (a new chat's page, an edit of a message): leaving it ends the
+     * dictation, as showing another draft in it does.
+     */
+    survives?: boolean;
+    /** Whether the draft still has somewhere to go (its chat was not deleted). Read while recording and when the text comes. */
+    alive?: () => boolean;
+    /** Adds the text to the draft, and sends the message for `send`. */
+    append: (text: string, delivery: DictationDelivery) => DictationResult;
     /** The dictation is over, however it ended: the box may take the focus back. */
     finished?: () => void;
 }
@@ -27,7 +45,7 @@ export type DictationPhase =
     /** Asking the system for the microphone, then opening it. */
     | { kind: 'permission' }
     | { kind: 'recording'; startedAt: number }
-    | { kind: 'transcribing' }
+    | { kind: 'transcribing'; delivery: DictationDelivery }
     | { kind: 'error'; message: string };
 
 export type DictationNote = { tone: 'info' | 'error'; message: string };
@@ -55,6 +73,8 @@ export const NOTHING_HEARD = 'No speech was recognized';
 export const HIDDEN = 'Dictation stopped because the window was hidden';
 export const FELL_BACK = "The chosen microphone isn't connected, so the system default is recording";
 export const DISCARDED = 'The dictated text was discarded because the message box changed';
+export const KEPT_UNSENT = "The dictated message is in its chat's draft and was not sent";
+export const CHAT_GONE = 'Dictation stopped because its chat was deleted';
 
 function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -93,8 +113,8 @@ export class Dictation {
     owner: DictationOwner | undefined = undefined;
     /** Whole seconds recorded so far. */
     elapsed = 0;
-    /** The last change worth saying out loud, and the box whose live region says it (the box that owned the dictation then). */
-    announcement: { instance: object; text: string } | undefined = undefined;
+    /** The last change worth saying out loud, and the dictation it belongs to: the box that shows its draft says it (`announcementFor`). */
+    announcement: { owner: DictationOwner; text: string } | undefined = undefined;
 
     private environment: DictationEnvironment;
     /** Bumped by every start and cancel: an answer that comes back for an older session is ignored. */
@@ -192,9 +212,24 @@ export class Dictation {
         return kind === 'permission' || kind === 'recording' || kind === 'transcribing';
     }
 
-    /** The phase as the box `instance` showing the draft `key` sees it: idle for every other box and draft. */
+    /**
+     * The phase as the box `instance` showing the draft `key` sees it: the dictation's own phase in a box that shows its draft (any box for a chat's
+     * draft, only the one that started it otherwise), idle for every other box and draft.
+     */
     phaseFor(instance: object, key: string): DictationPhase {
-        return this.owner?.instance === instance && this.owner.key === key ? this.phase : { kind: 'idle' };
+        return this.owner && shows(this.owner, instance, key) ? this.phase : { kind: 'idle' };
+    }
+
+    /** What the live region of the box `instance` showing `key` says: the last announcement of a dictation of that draft. */
+    announcementFor(instance: object, key: string): string {
+        const { announcement } = this;
+
+        return announcement && shows(announcement.owner, instance, key) ? announcement.text : '';
+    }
+
+    /** The chat draft that is being dictated into (asking, recording or transcribing), for the mark on its chat's row; unset otherwise. */
+    get dictatingDraft(): string | undefined {
+        return this.busy && this.owner?.survives ? this.owner.key : undefined;
     }
 
     /** The microphone's level now (0 to 1), for the meter, which reads it as often as it draws. */
@@ -249,8 +284,8 @@ export class Dictation {
         }
     }
 
-    /** Ends the recording and turns the clip into text for the box that owns it. */
-    async finish(): Promise<void> {
+    /** Ends the recording and turns the clip into text for the draft that owns it: added to the draft, or added and sent for `send`. */
+    async finish(delivery: DictationDelivery = 'draft'): Promise<void> {
         const { bridge, recording } = this;
 
         if (!bridge || this.phase.kind !== 'recording' || !recording) return;
@@ -261,8 +296,8 @@ export class Dictation {
         this.stopTicker();
         this.recording = undefined;
         this.transcriptionId = id;
-        this.phase = { kind: 'transcribing' };
-        this.announce('Transcribing');
+        this.phase = { kind: 'transcribing', delivery };
+        this.announce(delivery === 'send' ? 'Transcribing and sending' : 'Transcribing');
 
         let samples: Float32Array;
 
@@ -282,7 +317,7 @@ export class Dictation {
         if (session !== this.session) return;
 
         if (samples.length === 0) {
-            this.complete('');
+            this.complete('', delivery);
 
             return;
         }
@@ -290,7 +325,7 @@ export class Dictation {
         try {
             const text = await bridge.transcribe(id, samples);
 
-            if (session === this.session) this.complete(text.trim());
+            if (session === this.session) this.complete(text.trim(), delivery);
         } catch (error) {
             if (session !== this.session || message(error) === SPEECH_CANCELLED) return;
 
@@ -321,19 +356,30 @@ export class Dictation {
         if (phase.kind !== 'error') owner?.finished?.();
     }
 
-    /** The box `instance` is leaving the page: whatever it started ends with it, so no microphone stays on for a box that is gone. */
+    /**
+     * The box `instance` is leaving the page: whatever it started for a draft that lives only in it ends with it, so no microphone stays on for a
+     * box that is gone. A chat's draft goes on: its chat's row shows it, and the chat's box takes it back when the chat is opened again.
+     */
     release(instance: object): void {
-        if (this.owner?.instance === instance) this.cancel();
+        const { owner, phase } = this;
+
+        if (owner?.instance !== instance) return;
+        // An error of a chat's dictation closes with the box that shows it: nobody would see it.
+        if (owner.survives && phase.kind !== 'error') return;
+
+        this.cancel();
     }
 
     /**
-     * The box `instance` now shows the draft `key`. Another draft than the dictation's stops a recording or a wait for the microphone, and closes an
-     * error; a clip being transcribed goes on, and its text lands only if the box shows that draft again when it arrives.
+     * The box `instance` now shows the draft `key`. For a draft that lives only in the box, another draft stops a recording or a wait for the
+     * microphone, and closes an error; a clip being transcribed goes on, and its text lands only if the box shows that draft again when it arrives.
+     * A chat's dictation goes on in the background.
      */
     keyChanged(instance: object, key: string): void {
         const { owner, phase } = this;
 
         if (owner?.instance !== instance || owner.key === key || phase.kind === 'transcribing') return;
+        if (owner.survives && phase.kind !== 'error') return;
 
         this.cancel();
     }
@@ -362,6 +408,14 @@ export class Dictation {
 
         if (phase.kind !== 'recording') return;
 
+        // The chat went away while it was being dictated into: nobody can see the recording or take its text.
+        if (this.owner?.alive && !this.owner.alive()) {
+            this.cancel();
+            this.environment.notify({ tone: 'info', message: CHAT_GONE });
+
+            return;
+        }
+
         const seconds = (this.environment.now() - phase.startedAt) / 1000;
         const whole = Math.floor(seconds);
 
@@ -376,17 +430,25 @@ export class Dictation {
         this.ticker = undefined;
     }
 
-    private complete(text: string): void {
+    private complete(text: string, delivery: DictationDelivery): void {
         const { owner } = this;
 
         if (!text) {
             this.announce(NOTHING_HEARD);
             this.environment.notify({ tone: 'info', message: NOTHING_HEARD });
-        } else if (owner?.append(text) === 'inserted') {
-            this.announce('Dictated text added');
         } else {
-            this.announce(DISCARDED);
-            this.environment.notify({ tone: 'info', message: DISCARDED });
+            const result: DictationResult =
+                owner && owner.alive?.() !== false ? owner.append(text, delivery) : 'discarded';
+
+            if (result === 'inserted') this.announce('Dictated text added');
+            else if (result === 'sent') this.announce('Dictated text added for sending');
+            else if (result === 'kept') {
+                this.announce('Dictated text added');
+                if (delivery === 'send') this.environment.notify({ tone: 'info', message: KEPT_UNSENT });
+            } else {
+                this.announce(DISCARDED);
+                this.environment.notify({ tone: 'info', message: DISCARDED });
+            }
         }
 
         this.transcriptionId = undefined;
@@ -406,8 +468,13 @@ export class Dictation {
     }
 
     private announce(text: string): void {
-        if (this.owner) this.announcement = { instance: this.owner.instance, text };
+        if (this.owner) this.announcement = { owner: this.owner, text };
     }
+}
+
+/** Whether the box `instance` showing `key` shows the dictation of `owner`. */
+function shows(owner: DictationOwner, instance: object, key: string): boolean {
+    return owner.key === key && (owner.survives === true || owner.instance === instance);
 }
 
 /** The window's one dictation. */

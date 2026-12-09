@@ -175,7 +175,9 @@ describe('DictationPage', () => {
     it('lists no microphones before the system allows one', async () => {
         await render({ status: 'ready' }, source('locked'));
 
-        expect(text()).toContain('Your microphones are listed here once Clowdy is allowed to use the microphone');
+        await press(named(container, 'button', 'Input device')!);
+        expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(1);
+        expect(bridge.requestMicrophone).not.toHaveBeenCalled();
         expect(named(container, 'button', 'Input device')?.textContent).toContain('System default');
     });
 
@@ -196,7 +198,12 @@ describe('DictationPage', () => {
         await act(async () => root.render(<Page microphones={source([])} />));
         await settle();
 
-        expect(named(container, 'button', 'Input device')?.textContent).toContain('USB Microphone (not connected)');
-        expect(text()).toContain("This microphone isn't connected, so dictation records from the system default");
+        expect(named(container, 'button', 'Input device')?.textContent).toContain('USB Microphone');
+        await press(named(container, 'button', 'Input device')!);
+        expect(
+            [...document.body.querySelectorAll('[role="option"]')].some(
+                item => item.getAttribute('aria-disabled') === 'true'
+            )
+        ).toBe(true);
     });
 });

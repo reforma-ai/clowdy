@@ -1,19 +1,17 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Chip, type ChipTone } from '@clowdy/components/Chip';
-import { ListBoxItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
-import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 
 import { Credit, downloadLegend, megabytes } from '../chats/dictation/DictationSetup';
 import { dictation } from '../chats/dictation/dictationStore';
-import { type MicrophoneOption, microphoneChoice } from '../chats/dictation/microphoneChoice';
-import { type MicrophoneList, type MicrophoneSource, useMicrophones } from '../chats/dictation/microphones';
+import { MicrophoneSettings } from '../chats/dictation/MicrophoneChooser';
 
 import type { SpeechModelStatus, SpeechState } from '../../../shared/speech';
+import type { MicrophoneSource } from '../chats/dictation/microphones';
 
 const STATUS: Record<SpeechModelStatus['status'], { label: string; tone: ChipTone }> = {
     missing: { label: 'Not downloaded', tone: 'neutral' },
@@ -22,9 +20,6 @@ const STATUS: Record<SpeechModelStatus['status'], { label: string; tone: ChipTon
     ready: { label: 'Installed', tone: 'success' },
     unsupported: { label: 'Unavailable', tone: 'neutral' },
 };
-
-/** The id of the System default entry; never a device's, since the page leaves Chromium's default aliases out. */
-const SYSTEM_DEFAULT = 'default';
 
 function confirmRemove({ name, size }: SpeechState['model']): void {
     openConfirmModal({
@@ -122,42 +117,15 @@ function ModelDescription({ state }: { state: SpeechState }) {
     );
 }
 
-/** The entries of the microphone list: System default, the devices by name, and a chosen device that is not plugged in now. */
-function microphoneItems(list: MicrophoneList, chosen: MicrophoneOption | null): MicrophoneOption[] {
-    const devices = list.kind === 'listed' ? list.devices : [];
-    const items = [{ id: SYSTEM_DEFAULT, label: 'System default' }, ...devices];
-
-    if (chosen && !devices.some(device => device.id === chosen.id))
-        items.push({
-            id: chosen.id,
-            label: list.kind === 'listed' ? `${chosen.label} (not connected)` : chosen.label,
-        });
-
-    return items;
-}
-
-function microphoneDescription(list: MicrophoneList, chosen: MicrophoneOption | null): string {
-    if (list.kind === 'locked') return 'Your microphones are listed here once Clowdy is allowed to use the microphone';
-
-    if (list.kind === 'listed' && chosen && !list.devices.some(device => device.id === chosen.id))
-        return "This microphone isn't connected, so dictation records from the system default";
-
-    return 'The input dictation records from. A change applies to the next dictation.';
-}
-
 /**
  * Settings > Dictation: the speech model on this computer (download with its progress, cancel, retry, and removal after a confirmation) and the
- * microphone dictation records from. Opening the page asks for nothing and records nothing: the microphones are listed only when the system already
- * lets Clowdy use them. `microphones` replaces the page's device list in tests.
+ * microphone dictation records from. Opening the page asks for nothing and records nothing; its chooser enables a live preview only on an explicit press. `microphones` replaces the page's device list in tests.
  */
 export function DictationPage({ microphones }: { microphones?: MicrophoneSource } = {}) {
-    const list = useMicrophones(microphones);
     const { state, bridge } = dictation;
 
     if (!bridge) return <SettingsLayout.Page description="Update the app to use dictation" />;
 
-    const chosen = microphoneChoice.chosen;
-    const items = microphoneItems(list, chosen);
     const status = state && STATUS[state.install.status];
 
     return (
@@ -193,27 +161,10 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
                     <SettingsLayout.Card>
                         <SettingsLayout.Row
                             title="Input device"
-                            description={microphoneDescription(list, chosen)}
+                            description="Choose a microphone and enable a live preview before your next dictation"
                             controlWidth="14rem"
                         >
-                            <Select
-                                size="sm"
-                                items={items}
-                                selectedKey={chosen?.id ?? SYSTEM_DEFAULT}
-                                onSelectionChange={(key: unknown) => {
-                                    if (typeof key !== 'string') return;
-
-                                    const option = items.find(item => item.id === key);
-
-                                    microphoneChoice.choose(
-                                        key === SYSTEM_DEFAULT || !option
-                                            ? null
-                                            : { id: option.id, label: chosen?.id === key ? chosen.label : option.label }
-                                    );
-                                }}
-                            >
-                                {item => <ListBoxItem id={item.id} text={item.label} />}
-                            </Select>
+                            <MicrophoneSettings microphones={microphones} />
                         </SettingsLayout.Row>
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>

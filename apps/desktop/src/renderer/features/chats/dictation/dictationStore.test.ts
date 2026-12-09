@@ -2,11 +2,15 @@ import { describe, expect, it, type Mock, vi } from 'vitest';
 
 import { SPEECH_CANCELLED, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
 import {
+    CHAT_GONE,
     DISCARDED,
     Dictation,
+    type DictationDelivery,
     type DictationOwner,
+    type DictationResult,
     FELL_BACK,
     HIDDEN,
+    KEPT_UNSENT,
     MICROPHONE_DENIED,
     NO_MICROPHONE,
     NOTHING_HEARD,
@@ -103,11 +107,18 @@ function setup(
 
     const owner = (
         key = 'chat-1',
-        result: 'inserted' | 'discarded' = 'inserted'
+        result: DictationResult = 'inserted',
+        extra: Pick<DictationOwner, 'survives' | 'alive'> = {}
     ): DictationOwner & {
-        append: Mock<(text: string) => 'inserted' | 'discarded'>;
+        append: Mock<(text: string, delivery: DictationDelivery) => DictationResult>;
         finished: Mock<() => void>;
-    } => ({ instance: {}, key, append: vi.fn((_text: string) => result), finished: vi.fn<() => void>() });
+    } => ({
+        instance: {},
+        key,
+        append: vi.fn((_text: string, _delivery: DictationDelivery) => result),
+        finished: vi.fn<() => void>(),
+        ...extra,
+    });
 
     return {
         dictation,
@@ -197,11 +208,12 @@ describe('a dictation', () => {
         kit.transcriptions[0]!.answer.resolve('  Hello there  ');
         await finished;
 
-        expect(owner.append).toHaveBeenCalledWith('Hello there');
+        expect(owner.append).toHaveBeenCalledWith('Hello there', 'draft');
         expect(owner.finished).toHaveBeenCalledOnce();
         expect(kit.dictation.phase.kind).toBe('idle');
         expect(kit.dictation.owner).toBeUndefined();
-        expect(kit.dictation.announcement).toEqual({ instance: owner.instance, text: 'Dictated text added' });
+        expect(kit.dictation.announcementFor(owner.instance, 'chat-1')).toBe('Dictated text added');
+        expect(kit.dictation.announcementFor({}, 'chat-1')).toBe('');
     });
 
     it('records from the microphone chosen in Settings', async () => {
@@ -337,8 +349,42 @@ describe('a dictation', () => {
         kit.transcriptions[0]!.answer.resolve('Hello');
         await finished;
 
-        expect(owner.append).toHaveBeenCalledWith('Hello');
+        expect(owner.append).toHaveBeenCalledWith('Hello', 'draft');
         expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: DISCARDED });
+    });
+
+    it('sends the text when Send stopped it', async () => {
+        const kit = setup();
+        const owner = kit.owner('chat-1', 'sent');
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish('send');
+
+        expect(kit.dictation.phase).toEqual({ kind: 'transcribing', delivery: 'send' });
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('Ship it');
+        await finished;
+
+        expect(owner.append).toHaveBeenCalledWith('Ship it', 'send');
+        expect(kit.dictation.announcementFor(owner.instance, 'chat-1')).toBe('Dictated text added for sending');
+        expect(kit.notify).not.toHaveBeenCalled();
+    });
+
+    it('says when a message to send could only be kept in its draft', async () => {
+        const kit = setup();
+        const owner = kit.owner('chat-1', 'kept', { survives: true });
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish('send');
+
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('Ship it');
+        await finished;
+
+        expect(owner.append).toHaveBeenCalledWith('Ship it', 'send');
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: KEPT_UNSENT });
     });
 
     it('shows a recognizer failure as an error', async () => {
@@ -536,7 +582,94 @@ describe('the box', () => {
 
         kit.transcriptions[0]!.answer.resolve('Hello');
         await finished;
-        expect(owner.append).toHaveBeenCalledWith('Hello');
+        expect(owner.append).toHaveBeenCalledWith('Hello', 'draft');
         expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: DISCARDED });
+    });
+});
+
+describe("a chat's draft", () => {
+    it('keeps recording when its box leaves the page or shows another chat', async () => {
+        const kit = setup();
+        const owner = kit.owner('chat-1', 'inserted', { survives: true });
+
+        await flush();
+        await kit.dictation.begin(owner);
+        kit.dictation.keyChanged(owner.instance, 'chat-2');
+        kit.dictation.release(owner.instance);
+
+        expect(kit.recordings[0]!.cancel).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('recording');
+        expect(kit.dictation.dictatingDraft).toBe('chat-1');
+    });
+
+    it('shows its phase to any box that shows the chat again, and to no other draft', async () => {
+        const kit = setup();
+        const owner = kit.owner('chat-1', 'inserted', { survives: true });
+        const other = {};
+
+        await flush();
+        await kit.dictation.begin(owner);
+
+        expect(kit.dictation.phaseFor(other, 'chat-1').kind).toBe('recording');
+        expect(kit.dictation.phaseFor(other, 'chat-2').kind).toBe('idle');
+        expect(kit.dictation.announcementFor(other, 'chat-1')).toBe('Recording');
+        expect(kit.dictation.announcementFor(other, 'chat-2')).toBe('');
+    });
+
+    it('is not marked on a row when the draft lives only in its box', async () => {
+        const kit = setup();
+
+        await flush();
+        await kit.dictation.begin(kit.owner('@new-chat:p'));
+
+        expect(kit.dictation.dictatingDraft).toBeUndefined();
+    });
+
+    it('stops recording when its chat is deleted', async () => {
+        const kit = setup();
+        let alive = true;
+        const owner = kit.owner('chat-1', 'inserted', { survives: true, alive: () => alive });
+
+        await flush();
+        await kit.dictation.begin(owner);
+        kit.advance(250);
+        expect(kit.dictation.phase.kind).toBe('recording');
+
+        alive = false;
+        kit.advance(250);
+
+        expect(kit.recordings[0]!.cancel).toHaveBeenCalledOnce();
+        expect(kit.dictation.phase.kind).toBe('idle');
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: CHAT_GONE });
+    });
+
+    it('drops the text of a chat deleted during the transcription', async () => {
+        const kit = setup();
+        let alive = true;
+        const owner = kit.owner('chat-1', 'inserted', { survives: true, alive: () => alive });
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish();
+
+        await flush();
+        alive = false;
+        kit.transcriptions[0]!.answer.resolve('Hello');
+        await finished;
+
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: DISCARDED });
+    });
+
+    it('closes an error when its box leaves the page', async () => {
+        const kit = setup({ microphone: 'denied' });
+        const owner = kit.owner('chat-1', 'inserted', { survives: true });
+
+        await flush();
+        await kit.dictation.begin(owner);
+        expect(kit.dictation.phase.kind).toBe('error');
+
+        kit.dictation.release(owner.instance);
+        expect(kit.dictation.phase.kind).toBe('idle');
     });
 });

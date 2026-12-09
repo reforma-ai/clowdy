@@ -78,7 +78,7 @@ function browserSource(): MicrophoneSource | undefined {
 }
 
 /** The microphones for the page, read again whenever a device comes or goes. */
-export function useMicrophones(source: MicrophoneSource | undefined = browserSource()): MicrophoneList {
+export function useMicrophones(source: MicrophoneSource | undefined = browserSource(), refreshKey = 0): MicrophoneList {
     const [list, setList] = useState<MicrophoneList>(source ? { kind: 'loading' } : { kind: 'locked' });
 
     // The browser's source is made on every render; its parts are the same, so the list is read once and on its changes.
@@ -102,7 +102,7 @@ export function useMicrophones(source: MicrophoneSource | undefined = browserSou
             current++;
             stop();
         };
-    }, []);
+    }, [refreshKey]);
 
     return list;
 }
