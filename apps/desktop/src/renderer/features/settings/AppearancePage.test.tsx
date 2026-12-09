@@ -48,7 +48,11 @@ afterEach(() => {
 
 describe('AppearancePage', () => {
     it('switches and remembers the space switcher layout', () => {
-        expect(card('Default').getAttribute('aria-pressed')).toBe('true');
+        const group = container.querySelector('[role="group"][aria-label="Space switcher"]')!;
+        expect([...group.querySelectorAll('[role="button"]')].map(button => button.getAttribute('aria-label'))).toEqual(
+            ['Top tabs', 'Side rail', 'Paginator']
+        );
+        expect(card('Paginator').getAttribute('aria-pressed')).toBe('true');
         act(() => card('Top tabs').click());
         expect([
             spaceSwitcher.mode,
