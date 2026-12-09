@@ -143,6 +143,12 @@ async function checkEmptyTab(base, requests, BrowserViews) {
     assert.deepEqual(browser.state().tabs, []);
     assert.equal(browser.state().selectedId, null);
     assert.equal(blank.container.getVisible(), false);
+    assert.throws(() => browser.execute({ type: 'revealOrOpen', space: 'check-space', id: blank.id, url: `${base}/stale` }));
+    assert.deepEqual(browser.state().tabs, []);
+    const fallback = browser.execute({ type: 'revealOrOpen', space: 'check-other', id: 'missing', url: `${base}/fallback` });
+    assert.equal(fallback.tabs.length, 1);
+    browser.execute({ type: 'close', id: fallback.selectedId });
+    await waitFor(() => browser.state().tabs.length === 0, 'fallback tab did not close');
     const other = `${base}/other`;
     const opened = open({ type: 'navigate', url: other });
     assert.deepEqual(

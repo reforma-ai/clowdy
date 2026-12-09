@@ -335,6 +335,7 @@ test('a browser call updates one row and publishes its approved JPEG atomically'
         output: 'Done',
         navigationUrl: 'https://example.test/',
         pageTitle: '  Example\n page ',
+        tabId: '3f2b9c1e-0d4a-4c5e-9b1a-2f6e7d8c9a0b',
         operations: ['navigate', 'click'],
         screenshot: { mimeType: 'image/jpeg', data },
     });
@@ -350,6 +351,7 @@ test('a browser call updates one row and publishes its approved JPEG atomically'
             title: 'Inspect the form',
             url: 'https://example.test/',
             pageTitle: 'Example page',
+            tabId: '3f2b9c1e-0d4a-4c5e-9b1a-2f6e7d8c9a0b',
             operations: ['navigate', 'click'],
         },
         images: [{ mimeType: 'image/jpeg' }],

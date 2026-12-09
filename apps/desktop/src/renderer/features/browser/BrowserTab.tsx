@@ -457,6 +457,7 @@ export default function BrowserTab() {
                     <BrowserServersCard
                         key={drafting ? `draft-${draft?.key ?? 'first'}` : current?.id}
                         mode={drafting ? 'browser-new-tab' : 'navigate'}
+                        coversPage={tabCount > 0}
                     />
                 )}
                 {comments.footer}

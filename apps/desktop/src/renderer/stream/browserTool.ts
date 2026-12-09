@@ -27,6 +27,13 @@ export function browserPageTitle(call: ToolBody): string | undefined {
     return isBrowserCall(call.name) ? firstString(call.input, ['pageTitle'])?.trim().slice(0, 200) : undefined;
 }
 
+/** The desktop tab the daemon's browser call opened its page in, so its card can show that very tab again while it is open. */
+export function browserPageTabId(call: ToolBody): string | undefined {
+    if (!isBrowserCall(call.name)) return;
+    const value = firstString(call.input, ['tabId']);
+    return value && /^[\w-]{1,200}$/.test(value) ? value : undefined;
+}
+
 /** A tool that actually drives a browser or computer may return action screenshots. */
 export function isVisualAction(call: ToolBody): boolean {
     return /browser|computer|playwright|puppeteer|cua[_-]?repl|orca/i.test(call.name) && !browserNavigationUrl(call);

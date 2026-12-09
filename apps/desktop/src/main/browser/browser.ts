@@ -946,6 +946,15 @@ export class BrowserViews {
         switch (command.type) {
             case 'state':
                 break;
+            case 'revealOrOpen': {
+                if (command.space !== this.#space) throw new Error('Browser space changed');
+                const existing = command.id && this.#tabsOf(this.#space).find(item => item.id === command.id);
+                if (existing) {
+                    this.#selected = existing.id;
+                    this.#activateSelected();
+                } else this.#new(command.url);
+                break;
+            }
             case 'new': {
                 // A file that is already open is shown again, loaded afresh, rather than opened a second time: it is what the person reopens after the file changed.
                 const file = command.url ? localFileUrl(command.url) : null;

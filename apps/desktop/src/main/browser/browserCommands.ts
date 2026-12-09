@@ -38,6 +38,23 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
             if (typeof input.url === 'string' && input.url.length <= 8192 && browserUserUrl(input.url))
                 return { type: 'new', url: input.url };
             break;
+        case 'revealOrOpen':
+            if (
+                typeof input.space === 'string' &&
+                input.space.length > 0 &&
+                input.space.length <= 128 &&
+                typeof input.url === 'string' &&
+                input.url.length <= 8192 &&
+                browserUserUrl(input.url) &&
+                (input.id === undefined || (typeof input.id === 'string' && /^[\w-]{1,200}$/.test(input.id)))
+            )
+                return {
+                    type: 'revealOrOpen',
+                    space: input.space,
+                    url: input.url,
+                    ...(input.id !== undefined && { id: input.id as string }),
+                };
+            break;
         case 'navigate':
             if (typeof input.url === 'string' && input.url.length <= 8192 && browserUserUrl(input.url))
                 return { type: 'navigate', url: input.url };

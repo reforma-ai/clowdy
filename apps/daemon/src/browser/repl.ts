@@ -411,8 +411,8 @@ export interface BrowserReplResult {
     uiImage?: BrowserImage;
     /** The distinct things the call did, in the order it first did them. */
     operations: BrowserOperation[];
-    /** The page the call opened last, when it opened one: where the chat offers to open the site. */
-    navigation?: { url: string; title: string };
+    /** The page the call opened last, when it opened one: where the chat offers to open the site, and the desktop tab it is in when the desktop named it. */
+    navigation?: { url: string; title: string; tabId?: string };
 }
 
 /** The sandbox actions that never touch the built-in browser: what `computer_js` keeps when the browser is turned off. */
@@ -1124,7 +1124,8 @@ ${MANUAL.replace(
                 return '';
             }
             if (blankId && goto) session?.entry.blankTabs.delete(blankId);
-            if (goto) navigation = { url: result.url, title: result.title };
+            if (goto)
+                navigation = { url: result.url, title: result.title, ...(result.tabId && { tabId: result.tabId }) };
             if (result.uiImage || (historyOnly && result.image)) uiImage = result.uiImage ?? result.image;
             this.currentUrl = result.url;
             this.currentTabId = result.tabId ?? this.currentTabId;

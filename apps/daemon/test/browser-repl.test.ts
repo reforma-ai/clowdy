@@ -628,7 +628,7 @@ test('a call reports what it did and the page it opened', async () => {
         'Open and act'
     );
     expect(opened.operations).toEqual(['navigate', 'click', 'scroll', 'read']);
-    expect(opened.navigation).toEqual({ url: 'https://example.test/', title: 'Example' });
+    expect(opened.navigation).toEqual({ url: 'https://example.test/', title: 'Example', tabId: 'tab-1' });
     const read = await repl.execute('await tab.getAXState()', signal(), 'Read');
     expect(read.operations).toEqual(['read']);
     expect(read.navigation).toBeUndefined();

@@ -52,6 +52,7 @@ export interface BrowserBounds {
 export type BrowserCommand =
     | { type: 'state' }
     | { type: 'new'; url?: string }
+    | { type: 'revealOrOpen'; space: string; url: string; id?: string }
     | { type: 'select' | 'close'; id: string }
     | { type: 'navigate'; url: string }
     | { type: 'openExternal'; id: string }
