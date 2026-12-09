@@ -3,6 +3,7 @@ import type {
     ChatId,
     FolderId,
     Task,
+    TaskAttachment,
     TaskComment,
     WorkflowCall,
     WorkflowLogLine,
@@ -59,6 +60,8 @@ export interface RunPromptSuggestion {
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
  * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with the chat, which is what `chat.delete`'s
  *                                            `removeWorkspace` asks for; `removable` is false for a chat with no worktree; `not_found` for no such chat)
+ * POST /v1/tasks/:taskId/attachments?name= -> TaskAttachment (raw body, Content-Type = media type)
+ * GET  /v1/tasks/:taskId/attachments/:attachmentId -> bytes (same headers as chat attachments)
  * GET  /v1/tasks/:id/detail               -> TaskDetail (the task itself, an archived one too, so a client can open a task its snapshot does not hold,
  *                                            with the ids of its chats and runs and its artifacts; `not_found` for no such task)
  * GET  /v1/projects/:id/tasks/:key/detail -> TaskDetail (the same answer as `GET /v1/tasks/:id/detail`, for the task a key such as `CAR-12` names in that
@@ -174,6 +177,9 @@ export interface RunPromptSuggestion {
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)
  */
 export const ROUTES = {
+    taskAttachments: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/attachments`,
+    taskAttachment: (taskId: string, attachmentId: string) =>
+        `/v1/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
     health: '/v1/health',
     power: '/v1/power',
     database: '/v1/database',
@@ -452,7 +458,10 @@ export interface DaemonInfo {
     directAddress?: { host: string; port: number } | null;
 }
 
+export const MAX_TASK_ATTACHMENTS = 50;
+
 export interface TaskDetail {
+    attachments: TaskAttachment[];
     taskId: string;
     /** The task as it is now, an archived one included: the project snapshot leaves archived tasks out, so this is how a client reads one it does not hold. */
     task: Task;

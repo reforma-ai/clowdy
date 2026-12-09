@@ -801,6 +801,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         force: z.boolean().optional(),
     }),
     /** Adds a Markdown comment from the person to the task; answers `{ comment }`. Refused (`invalid`) for a body with nothing in it but whitespace. */
+    z.object({ ...base, type: z.literal('task.attachment.add'), taskId: z.string(), attachmentId: z.string() }),
+    z.object({ ...base, type: z.literal('task.attachment.remove'), taskId: z.string(), attachmentId: z.string() }),
     z.object({ ...base, type: z.literal('task.comment.add'), taskId: z.string(), body: z.string() }),
     /**
      * Replaces the body of one of the task's comments and sets its `editedAt`; a body that is the same changes nothing. Answers `{ comment }`. Refused

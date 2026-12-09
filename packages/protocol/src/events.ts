@@ -10,6 +10,7 @@ import type {
     RunTaskLink,
     StreamItem,
     Task,
+    TaskAttachment,
     TaskComment,
     TaskId,
     TaskLabel,
@@ -54,6 +55,8 @@ export type EventData =
     /** A label was deleted. Each task that carried it comes in its own `task.upserted` without it, just before this event. */
     | { type: 'task.label.deleted'; labelId: TaskLabelId }
     /** A comment was added or its body changed. A client that has loaded the task's comments puts it in; one that has not ignores it. */
+    | { type: 'task.attachment.upserted'; attachment: TaskAttachment }
+    | { type: 'task.attachment.deleted'; taskId: TaskId; attachmentId: string }
     | { type: 'task.comment.upserted'; comment: TaskComment }
     /** A comment was deleted (the person's command). A task that goes takes its comments with `task.deleted` instead. */
     | { type: 'task.comment.deleted'; taskId: TaskId; commentId: string }

@@ -1162,3 +1162,15 @@ export interface DocsFolder {
     folderId: FolderId;
     sources: DocsSource[];
 }
+
+/** A file a task keeps: the bytes are the daemon's, the task is the owner of the link. */
+export interface TaskAttachment {
+    id: string;
+    taskId: TaskId;
+    name: string;
+    mediaType: string;
+    size: number;
+    createdAt: number;
+    createdBy: Actor;
+    fromChat?: boolean;
+}
