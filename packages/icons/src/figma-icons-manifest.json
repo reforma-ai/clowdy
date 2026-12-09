@@ -741,9 +741,9 @@
                 },
                 "16937:134922": {
                     "file": "undo.svg",
-                    "fingerprint": "0dcac8e92d5844392ec9efc3c9674879bedc2746e970453b465007282233adc2",
+                    "fingerprint": "eeee5903ba32fe14276813f81077259fd6e808369f019d38b6d2069a4454be66",
                     "name": "undo",
-                    "sourceHash": "a55536893aa7c16aa769051dcf3600141e243efc98453ab876ee537769762e72"
+                    "sourceHash": "56eb84e85b50ebc1b3863416c4d863ce23669cc693606127ae0998f789133723"
                 }
             },
             "nodeId": "5398:46775"
@@ -2894,15 +2894,15 @@
                 },
                 "16933:134902": {
                     "file": "lock.svg",
-                    "fingerprint": "4292e1f61427a3f37506fcf1e74079775aa46204875a2de3c454a9395626bf8d",
+                    "fingerprint": "84d4fe767a6fa281ee9b16bdb7356fc67d473fbafa3114808842bbe3ecd9ea40",
                     "name": "lock",
                     "sourceHash": "e81320afbaf61f1add678980dd2d21dd063d4b87c322e6c0a82c22583e2a4a1f"
                 },
                 "16992:2": {
                     "file": "unlock.svg",
-                    "fingerprint": "191ea51a1890383633a25eb5a2462c095e41f1600ee0334bebea9eab61265cf9",
+                    "fingerprint": "8f955c800782ee0f0789e20d2432f1761a45d1c41c76cf09d810a606eeb65f7b",
                     "name": "unlock",
-                    "sourceHash": "78cc8edaaf1a6332d50f6360590e6c8c8f77414c2e6c30e6ddd9af71239e6e86"
+                    "sourceHash": "fd78c38c9d26b097bef9585acf9ff2d577ff98ce7822ec216e93a667f2cd41da"
                 },
                 "16992:129189": {
                     "file": "shield-check.svg",
@@ -3698,6 +3698,12 @@
                     "fingerprint": "6e328048b2d531e7614ba3381ac5bdcdd51c169076b77673bf31fa30754afc48",
                     "name": "computer-use",
                     "sourceHash": "775ddf62c10c01cdae539df5664edcc9569d0c31f5919c0a942daa467cc252e7"
+                },
+                "16937:134918": {
+                    "file": "name34..svg",
+                    "fingerprint": "0b6c93b15aa98b130d7b6644ebbdc108bfc2ef19652383826e6667a97b4d372f",
+                    "name": "name34",
+                    "sourceHash": "ad64991af873ba7d775b5665abe0f156204deec1e80f1b6c93f23df9da13a1d8"
                 }
             },
             "nodeId": "5398:46774"
