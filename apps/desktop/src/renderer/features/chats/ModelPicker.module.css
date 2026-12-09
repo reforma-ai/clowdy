@@ -300,6 +300,21 @@
     transform: rotate(180deg);
 }
 
+.recentActions {
+    display: grid;
+    place-items: center;
+}
+
+.recentCheck,
+.recentRemove {
+    grid-area: 1 / 1;
+}
+
+:global([role='option'][data-focus-visible]) .recentCheck,
+.recentActions:focus-within .recentCheck {
+    opacity: 0;
+}
+
 :global([role='option'][data-focus-visible]) .recentRemove,
 .recentRemove:focus-within {
     opacity: 1;
