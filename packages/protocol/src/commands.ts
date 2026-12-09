@@ -84,6 +84,8 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'task_create',
             'task_update',
             'task_comment',
+            'task_attach',
+            'task_detach',
             'task_archive',
             'task_unarchive',
         ],
