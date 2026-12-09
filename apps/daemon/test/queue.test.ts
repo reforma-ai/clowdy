@@ -92,6 +92,78 @@ async function setup(
 
 const brief = (item: QueuedMessage) => [item.mode, item.text];
 
+test.each(['steer', 'sendNow'])(
+    'explicit %s retries a quota wait once while ordinary queued messages stay passive',
+    async mode => {
+        let rejecting = true;
+        const { h, engine, chat, send, queue, people } = await setup(
+            undefined,
+            {},
+            {
+                script: async function* ({ signal, number }) {
+                    yield { type: 'session', sessionId: `s${number}` };
+                    if (rejecting) yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 60_000 };
+                    await untilAborted(signal);
+                },
+            }
+        );
+        const { runId } = send('Start');
+        await waitFor(() => h.run(runId).status === 'blocked', 'quota wait');
+        send('Later', { mode: 'queue' });
+        await Bun.sleep(30);
+        expect(engine.turns).toHaveLength(1);
+        send('Try again', { mode: mode === 'steer' ? 'steer' : 'queue' });
+        if (mode === 'sendNow') h.ok('chat.sendQueued', { chatId: chat.id, itemId: queue()[1].id });
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'blocked', 'renewed rejection');
+        await Bun.sleep(50);
+        expect({
+            turns: engine.turns.length,
+            queued: queue().map(item => item.text),
+            delivered: people(runId),
+        }).toEqual({
+            turns: 2,
+            queued: ['Try again', 'Later'],
+            delivered: ['Start'],
+        });
+        rejecting = false;
+        engine.steerAnswer = () => true;
+        h.ok('chat.sendQueued', { chatId: chat.id, itemId: queue()[0].id });
+        await waitFor(() => queue().length === 1, 'the agent to take the retained steer');
+        expect({
+            turns: engine.turns.length,
+            queued: queue().map(item => item.text),
+            delivered: people(runId),
+        }).toEqual({ turns: 3, queued: ['Later'], delivered: ['Start', 'Try again'] });
+    }
+);
+
+test('a new explicit chat send bypasses a cached pause without waking another blocked run', async () => {
+    const { h, engine, project, send } = await setup(
+        undefined,
+        {},
+        {
+            script: async function* ({ signal, number }) {
+                yield { type: 'session', sessionId: `s${number}` };
+                if (number === 1) {
+                    yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 60_000 };
+                    await untilAborted(signal);
+                }
+                yield { type: 'done', result: 'sent' };
+            },
+        }
+    );
+    const first = send('Start').runId;
+    await waitFor(() => h.run(first).status === 'blocked', 'quota wait');
+    const { chat } = h.ok('chat.create', { projectId: project.id });
+    const second = h.ok('chat.send', { chatId: chat.id, text: 'Retry now' }).runId;
+    await waitFor(() => h.run(second).status === 'succeeded', 'explicit send');
+    expect({ first: h.run(first).status, second: h.run(second).result, turns: engine.turns.length }).toEqual({
+        first: 'blocked',
+        second: 'sent',
+        turns: 2,
+    });
+});
+
 describe('a message to a busy orchestrator', () => {
     test('starts a new conversation with a live source reference', async () => {
         const { engine, send, bodies } = await setup();

@@ -55,6 +55,39 @@ function rig(reads: ProviderRead[], { login = true }: { login?: boolean } = {}) 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
 describe('ProvidersService', () => {
+    test('reports only successful fresh reads to quota reconciliation, including unchanged usage', async () => {
+        let time = 1000;
+        let failed = false;
+        const readings: number[] = [];
+        const provider: Provider = {
+            ...testSpec('claude'),
+            read: async () => {
+                const reading = ok(8);
+                reading.usage.fetchedAt = time;
+                if (failed) reading.usage.state = 'error';
+                return reading;
+            },
+        };
+        const service = new ProvidersService({
+            registry: registry(['claude']),
+            providers: [provider],
+            announce: () => undefined,
+            now: () => time,
+            cwd: '/tmp',
+            onUsage: (_id, _usage, startedAt) => {
+                readings.push(startedAt);
+            },
+        });
+        await service.readNow('claude');
+        time = 2000;
+        await service.readNow('claude');
+        failed = true;
+        time = 3000;
+        await service.readNow('claude');
+        expect(readings).toEqual([1000, 2000]);
+        service.stop();
+    });
+
     test('keeps the permission presets the registry listed, for an agent with an account and for one with none to read', async () => {
         const { service } = rig([ok(8)]);
         const permissions = {

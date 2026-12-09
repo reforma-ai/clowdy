@@ -24,6 +24,7 @@ export interface ProvidersOptions {
     announce: () => void;
     /** Discard model data when a login changes the account. */
     onSignedIn?: (id: string) => void;
+    onUsage?: (id: string, usage: AgentUsage, startedAt: number) => void;
     providers?: readonly Provider[];
     fetch?: typeof fetch;
     now?: () => number;
@@ -327,6 +328,7 @@ export class ProvidersService {
         }
 
         const provider = this.providers.get(id)!;
+        const startedAt = this.now();
         const read = await provider.read!(context);
 
         if (generation !== entry.generation || this.stopper.signal.aborted) {
@@ -353,6 +355,7 @@ export class ProvidersService {
             this.now() + (failed ? retryDelay(entry.failures) : (this.providers.get(id)?.freshMs ?? this.freshMs));
         entry.signIn = signIn;
         entry.usage = usage;
+        if (!failed && signIn.status === 'signed-in') this.options.onUsage?.(id, usage, startedAt);
 
         const changed =
             JSON.stringify([

@@ -263,6 +263,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 dataDir: config.dataDir,
                 operationRunner,
                 onSignedIn: id => models.forget(id),
+                onUsage: (id, usage, startedAt) => runs.limits.reconcile(id, usage, startedAt),
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();

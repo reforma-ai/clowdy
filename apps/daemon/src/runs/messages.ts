@@ -221,6 +221,7 @@ export function sendMessage(
         attachments.markSent([...images, ...files], chatId, run.id);
         appendItem(store, run.id, body);
         saveChat(store, { ...chat, ...choiceOf(run), title, orchestratorRunId: run.id, updatedAt: now });
+        if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
         driver.launch(run.id);
 
         return { chatId, runId: run.id, delivery: 'started' };
@@ -266,6 +267,7 @@ export function sendMessage(
         unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content,
         [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...[...images, ...files].map(file => file.id)]
     );
+    if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
     driver.launch(run.id);
 
     return { chatId, runId: run.id, delivery: 'started' };
