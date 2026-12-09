@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
-import { Archive, Close, Layers, More } from '@clowdy/icons/14';
+import { Archive, ArrowUpRight, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -272,6 +272,7 @@ export function DetailPanel({
                                 <MenuItem
                                     id="copy"
                                     text="Copy key"
+                                    icon={<Copy />}
                                     onAction={() => copyWithToast(task.key, 'Task key copied')}
                                 />
                                 {onOpenSubtasks && (
@@ -286,6 +287,7 @@ export function DetailPanel({
                                     <MenuItem
                                         id="external"
                                         text={`Open in ${link.label}`}
+                                        icon={<ArrowUpRight />}
                                         href={link.url}
                                         target="_blank"
                                         rel="noreferrer"
@@ -302,6 +304,7 @@ export function DetailPanel({
                                 <MenuItem
                                     id="delete"
                                     text="Delete"
+                                    icon={<Trash />}
                                     isDisabled={!canDelete}
                                     onAction={() =>
                                         openConfirmModal({
