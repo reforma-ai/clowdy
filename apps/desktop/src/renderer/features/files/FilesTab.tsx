@@ -12,6 +12,7 @@ import { useAddToChat } from '../chats/useAddToChat';
 import { chosenPrograms, useFolderGit, useOpenApps } from '../openWith';
 import { absolutePath } from '../openWith/openTarget';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import {
     currentPlace,
     isPlaceReady,
@@ -68,7 +69,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
 
         seen.current = { manager, openCount };
         if (previous.manager !== manager) return;
-        if (previous.openCount > 0 && openCount === 0) ui.closeSidePanel();
+        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled) ui.closeSidePanel();
     }, [manager, openCount, ui]);
 
     useHotkeyScope(FILES_SCOPE);

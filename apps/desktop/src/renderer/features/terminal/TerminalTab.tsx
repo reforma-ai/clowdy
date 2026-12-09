@@ -13,6 +13,7 @@ import { useProjectState, useProjectUi } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { isPlaceReady, type Place, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
 import { TerminalCommandsButton } from './TerminalCommands';
@@ -168,7 +169,7 @@ function TerminalBar({
  * The side panel's Terminal tab: the shells the daemon runs in the place the window is working in (the folder, or the worktree of the open chat: the same place the Info and
  * Files tabs name), a tab for each, and the one that is chosen drawn below. The shells belong to the daemon, so they outlive the tab, a reload of the window and, when the
  * daemon is on another machine, the connection. A worktree's shells are its own, shared by the chats that work in it, and are none of the folder's. The tab is never open on
- * nothing: looking at a place that has no shell starts one, and closing the last one shuts the panel. When no shell can be started, a toast says why and the panel shuts.
+ * nothing: looking at a place that has no shell starts one, and closing the last one shuts the panel (or starts a new one when the person keeps the panel open). When no shell can be started, a toast says why and the panel shuts.
  * A chat whose worktree is not made yet gets a note, and no shell: there is no place to start one in.
  */
 export default function TerminalTab() {
@@ -182,7 +183,10 @@ export default function TerminalTab() {
     const ready = isPlaceReady(place);
     const active = ready ? store.activeOf(projectId, folderId, workspaceId) : undefined;
     const shutIfEmpty = useCallback(() => {
-        if (store.sessionsOf(projectId, folderId, workspaceId).length === 0) ui.closeSidePanel();
+        if (store.sessionsOf(projectId, folderId, workspaceId).length > 0) return;
+        // With the panel kept open the tab is still never open on nothing: a new shell takes the place of the last one.
+        if (closeWithLastTab.enabled) ui.closeSidePanel();
+        else void store.ensureOne(projectId, folderId, workspaceId);
     }, [store, ui, projectId, folderId, workspaceId]);
 
     useEffect(() => {
