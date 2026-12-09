@@ -39,6 +39,5 @@ export function cacheReadout(usage: RunUsage | undefined) {
 
     return {
         label: `${Math.round((cache.readTokens * 100) / cache.inputTokens)}%`,
-        detail: `Reported input tokens only. Cache read: ${formatTokens(cache.readTokens)}, Cache write: ${formatTokens(cache.writeTokens)}, Uncached: ${formatTokens(cache.inputTokens - cache.readTokens - cache.writeTokens)}`,
     };
 }

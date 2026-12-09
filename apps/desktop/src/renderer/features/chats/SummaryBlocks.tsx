@@ -1,9 +1,9 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { GridList } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import { Collapse, MergeInto } from '@clowdy/icons/14';
 
 import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
@@ -33,6 +33,8 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
 
     if (!fill) return null;
 
+    const tokens = `${fill.used} / ${fill.size}`;
+
     return (
         <SummaryGroup
             title="Context usage"
@@ -54,7 +56,16 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             }
         >
             <SummaryRow
-                detail={`${fill.used} / ${fill.size}`}
+                detail={
+                    cache ? (
+                        <Tooltip content={`Cache hit rate: ${cache.label}`} nonInteractiveTrigger>
+                            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
+                            <span tabIndex={0}>{tokens}</span>
+                        </Tooltip>
+                    ) : (
+                        tokens
+                    )
+                }
                 footer={
                     <div className={styles.context}>
                         <Meter
@@ -74,9 +85,6 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             >
                 {fill.label}
             </SummaryRow>
-            {cache && (
-                <SummaryRow detail={<Chip tooltip={cache.detail}>{cache.label}</Chip>}>Cache hit rate</SummaryRow>
-            )}
         </SummaryGroup>
     );
 }
