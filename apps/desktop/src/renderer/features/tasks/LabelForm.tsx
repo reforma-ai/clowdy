@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { ChevronLeft } from '@clowdy/icons/14';
 import { isBlockedLabel, MAX_TASK_LABEL_NAME } from '@clowdy/protocol';
@@ -15,6 +16,8 @@ import type { TaskLabel } from '@clowdy/protocol';
 
 export interface LabelFormProps {
     label: TaskLabel;
+    isCreating?: boolean;
+    confirmInDialog?: boolean;
     /** How many tasks carry the label, which deleting it takes it off. */
     carriers: number;
     /** Back to the list of labels, after a save or a delete, or by the button. */
@@ -26,7 +29,7 @@ export interface LabelFormProps {
  * (`Blocked` can be recolored), **Save**, and **Delete** with a confirm step that says how many tasks lose the label (`Blocked` cannot be deleted). A refusal of the daemon is said
  * in the form, and nothing closes.
  */
-export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
+export function LabelForm({ label, carriers, onBack, isCreating = false, confirmInDialog = false }: LabelFormProps) {
     const root = useRootStore();
     const project = useProjectState();
     const isBuiltIn = isBlockedLabel(label);
@@ -38,17 +41,22 @@ export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
     const changed = (!isBuiltIn && trimmed !== label.name) || color !== label.color;
 
     const save = async () => {
-        if (!changed || trimmed === '' || isSaving) return;
+        if ((!changed && !isCreating) || trimmed === '' || isSaving) return;
 
         setIsSaving(true);
         setError(undefined);
 
-        const result = await root.commandForProject(project, {
-            type: 'task.label.update',
-            labelId: label.id,
-            ...(!isBuiltIn && trimmed !== label.name && { name: trimmed }),
-            ...(color !== label.color && { color }),
-        });
+        const result = await root.commandForProject(
+            project,
+            isCreating
+                ? { type: 'task.label.create', projectId: project.id, name: trimmed, color }
+                : {
+                      type: 'task.label.update',
+                      labelId: label.id,
+                      ...(!isBuiltIn && trimmed !== label.name && { name: trimmed }),
+                      ...(color !== label.color && { color }),
+                  }
+        );
 
         setIsSaving(false);
 
@@ -62,7 +70,10 @@ export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
         const result = await root.commandForProject(project, { type: 'task.label.delete', labelId: label.id });
 
         if (result.ok) onBack();
-        else setError(result.error.message);
+        else {
+            setError(result.error.message);
+            if (confirmInDialog) throw new Error(result.error.message);
+        }
     };
 
     return (
@@ -85,7 +96,7 @@ export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
                 >
                     <ChevronLeft aria-hidden="true" />
                 </Button>
-                <Text className={styles.title}>Edit label</Text>
+                <Text className={styles.title}>{isCreating ? 'Create label' : 'Edit label'}</Text>
             </div>
 
             <div className={styles.content}>
@@ -135,29 +146,53 @@ export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
                 )}
 
                 <div className={styles.actions}>
-                    <ConfirmButton
-                        variant="filling"
-                        color="danger"
-                        size="sm"
-                        confirmColor="danger"
-                        confirmVariant="filled"
-                        isDisabled={isBuiltIn}
-                        disabledReason="The Blocked label cannot be deleted"
-                        onConfirm={remove}
-                    >
-                        Delete
-                    </ConfirmButton>
+                    {!isCreating && !confirmInDialog && (
+                        <ConfirmButton
+                            variant="filling"
+                            color="danger"
+                            size="sm"
+                            confirmColor="danger"
+                            confirmVariant="filled"
+                            isDisabled={isBuiltIn || isSaving}
+                            disabledReason="The Blocked label cannot be deleted"
+                            onConfirm={remove}
+                        >
+                            Delete
+                        </ConfirmButton>
+                    )}
+                    {!isCreating && confirmInDialog && (
+                        <Button
+                            variant="filling"
+                            color="danger"
+                            size="sm"
+                            isDisabled={isBuiltIn || isSaving}
+                            disabledReason="The Blocked label cannot be deleted"
+                            onPress={() =>
+                                openConfirmModal({
+                                    title: `Delete ${label.name}?`,
+                                    message: `Delete this label from the Space? ${carriers} loaded ${carriers === 1 ? 'task carries' : 'tasks carry'} it.`,
+                                    initialFocus: 'cancel',
+                                    errorIn: 'dialog',
+                                    confirmLabel: 'Delete label',
+                                    destructive: true,
+                                    onConfirm: remove,
+                                })
+                            }
+                        >
+                            Delete
+                        </Button>
+                    )}
                     <Button
                         type="submit"
                         color="primary"
                         size="sm"
-                        isDisabled={!changed || trimmed === ''}
+                        isDisabled={(!changed && !isCreating) || trimmed === ''}
                         isPending={isSaving}
                     >
-                        Save
+                        {isCreating ? 'Create label' : 'Save'}
                     </Button>
                 </div>
-                {!isBuiltIn && (
+                {!isBuiltIn && !isCreating && (
                     <Text variant="xs" color="secondary">
                         {carriers === 0
                             ? 'No task carries it'
