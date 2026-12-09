@@ -4,7 +4,6 @@ import { UNASSIGNED_ID } from './taskAssignees';
 import {
     activeExecutors,
     adjacentStatus,
-    agentOptions,
     blockedByOptions,
     blockingCandidates,
     blockingOptions,
@@ -15,6 +14,7 @@ import {
     dependencyState,
     externalLink,
     facetCount,
+    facetCounts,
     filterTasks,
     formatAgo,
     groupByStatus,
@@ -151,14 +151,12 @@ describe('start', () => {
 
 describe('filters', () => {
     const tasks = [
-        task(1, { title: 'Update the booking form', statusId: 'active' }),
+        task(1, { title: 'Update the booking form', statusId: 'active', labelIds: ['bug'] }),
         task(2, { title: 'Weekend pricing', description: 'Weekend days cost more', statusId: 'review' }),
-        task(3, { title: 'Cancel a booking', statusId: 'todo' }),
+        task(3, { title: 'Cancel a booking', statusId: 'todo', labelIds: ['bug', 'design'] }),
     ];
-    const runs = runMap(run('a', 'running'), run('b', 'succeeded'));
-    const byTask = runsByTask([link('a', 't-1', 'assigned'), link('b', 't-3', 'assigned')], runs);
     const keysOf = (filter: Partial<typeof NO_FILTER>) =>
-        filterTasks(tasks, { ...NO_FILTER, ...filter }, byTask).map(item => item.key);
+        filterTasks(tasks, { ...NO_FILTER, ...filter }).map(item => item.key);
 
     it('searches the key, the title and the description without regard to case', () => {
         expect(keysOf({ query: 'BOOKING' })).toEqual(['CAR-1', 'CAR-3']);
@@ -167,63 +165,43 @@ describe('filters', () => {
         expect(keysOf({ query: 'nothing like it' })).toEqual([]);
     });
 
-    it('narrows by status and by agent, and the facets add up', () => {
+    it('narrows by status and by label, options of a facet are alternatives and the facets add up', () => {
         expect(keysOf({ statusIds: ['active', 'todo'] })).toEqual(['CAR-1', 'CAR-3']);
-        expect(keysOf({ runIds: ['a'] })).toEqual(['CAR-1']);
-        expect(keysOf({ runIds: ['a', 'b'], statusIds: ['todo'] })).toEqual(['CAR-3']);
+        expect(keysOf({ labelIds: ['design'] })).toEqual(['CAR-3']);
+        expect(keysOf({ labelIds: ['bug', 'design'] })).toEqual(['CAR-1', 'CAR-3']);
+        expect(keysOf({ labelIds: ['bug'], statusIds: ['todo'] })).toEqual(['CAR-3']);
         expect(keysOf({ query: 'booking', statusIds: ['review'] })).toEqual([]);
     });
 
-    it('filters human assignment independently of an active agent', () => {
+    it('filters human assignment, nobody included', () => {
         const assigned = [{ ...tasks[0], assigneeUserId: 'human' }, tasks[1], tasks[2]];
-        expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: ['human'] }, byTask).map(item => item.key)).toEqual([
+        expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: ['human'] }).map(item => item.key)).toEqual([
             'CAR-1',
         ]);
-        expect(
-            filterTasks(assigned, { ...NO_FILTER, assigneeIds: [UNASSIGNED_ID] }, byTask).map(item => item.key)
-        ).toEqual(['CAR-2', 'CAR-3']);
+        expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: [UNASSIGNED_ID] }).map(item => item.key)).toEqual([
+            'CAR-2',
+            'CAR-3',
+        ]);
         expect(facetCount({ ...NO_FILTER, assigneeIds: ['human'] })).toBe(1);
     });
 
-    it('knows when the list is narrowed', () => {
+    it('knows when the list is narrowed and counts the facets that narrow it', () => {
         expect(isFiltering(NO_FILTER)).toBe(false);
         expect(isFiltering({ ...NO_FILTER, query: '  ' })).toBe(false);
         expect(isFiltering({ ...NO_FILTER, query: 'x' })).toBe(true);
-        expect(facetCount({ query: 'x', statusIds: ['a', 'b'], runIds: ['r'] })).toBe(2);
+        expect(facetCount({ ...NO_FILTER, query: 'x', statusIds: ['a', 'b'], labelIds: ['l'] })).toBe(2);
         expect(facetCount({ ...NO_FILTER, query: 'x' })).toBe(0);
     });
 
-    it('offers the agents linked to tasks, working ones first', () => {
-        const options = agentOptions(
-            runsByTask(
-                [link('b', 't-1', 'assigned'), link('a', 't-2', 'assigned'), link('c', 't-2', 'assigned')],
-                runMap(
-                    run('a', 'succeeded', { name: 'Orchestrator 02' }),
-                    run('b', 'running', { name: 'Orchestrator 10' }),
-                    run('c', 'running', { name: 'Orchestrator 09' })
-                )
-            ),
-            item => item.name
-        );
+    it('counts the tasks of every option, a label once per task', () => {
+        const counts = facetCounts([
+            ...tasks,
+            task(4, { statusId: 'todo', assigneeUserId: 'human', labelIds: ['bug', 'bug'] }),
+        ]);
 
-        expect(options.map(item => item.name)).toEqual(['Orchestrator 09', 'Orchestrator 10', 'Orchestrator 02']);
-    });
-
-    it('sorts the agents by the name the person reads, not by the daemon number', () => {
-        const titles: Record<string, string> = { a: 'Docs', b: 'Clone route', c: 'Providers' };
-        const options = agentOptions(
-            runsByTask(
-                [link('a', 't-1', 'assigned'), link('b', 't-1', 'assigned'), link('c', 't-1', 'assigned')],
-                runMap(
-                    run('a', 'running', { name: 'Orchestrator 01' }),
-                    run('b', 'running', { name: 'Orchestrator 02' }),
-                    run('c', 'running', { name: 'Orchestrator 03' })
-                )
-            ),
-            item => titles[item.id]
-        );
-
-        expect(options.map(item => item.id)).toEqual(['b', 'a', 'c']);
+        expect(Object.fromEntries(counts.statuses)).toEqual({ active: 1, review: 1, todo: 2 });
+        expect(Object.fromEntries(counts.assignees)).toEqual({ [UNASSIGNED_ID]: 3, human: 1 });
+        expect(Object.fromEntries(counts.labels)).toEqual({ bug: 3, design: 1 });
     });
 
     it('groups tasks by status in the order given', () => {
