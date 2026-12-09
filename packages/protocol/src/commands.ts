@@ -48,6 +48,12 @@ const taskReference = z
     .object({ folderId: z.string().min(1), path: z.string().min(1).max(MAX_TASK_REFERENCE_PATH) })
     .strict();
 const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
+
+/** A task's priority (`TaskPriority`). */
+export const taskPriority = z.enum(['urgent', 'high', 'medium', 'low']);
+
+/** A task's estimate (`TaskEstimate`). */
+export const taskEstimate = z.enum(['xs', 's', 'm', 'l', 'xl']);
 /** A label's name; the daemon trims it and refuses one that is empty or that another label of the project has ignoring case. */
 const labelName = z.string().max(MAX_TASK_LABEL_NAME * 4);
 /** A label's color as a hex color (`#rrggbb`, in any case; the daemon keeps it in lower case). */
@@ -750,6 +756,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         /** The labels the new task carries, by id (`TaskLabel`); refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
         assigneeUserId: z.string().nullable().optional(),
+        priority: taskPriority.optional(),
+        estimate: taskEstimate.optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
         chatId: z.string().optional(),
     }),
@@ -773,6 +781,10 @@ export const commandSchema = z.discriminatedUnion('type', [
         /** The whole new list of the task's labels, by id (`TaskLabel`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
         assigneeUserId: z.string().nullable().optional(),
+        /** `null` clears the priority. */
+        priority: taskPriority.nullable().optional(),
+        /** `null` clears the estimate. */
+        estimate: taskEstimate.nullable().optional(),
     }),
     /** Deletes the task; the tasks inside it move up to its own parent (a root's become roots). */
     z.object({ ...base, type: z.literal('task.delete'), taskId: z.string() }),

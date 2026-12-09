@@ -601,6 +601,12 @@ export interface TaskLocation {
 /** The single human identity of a Space that still uses the local task store. */
 export const LOCAL_TASK_ASSIGNEE_ID = 'local-user';
 
+/** How urgent a task is; a task without one has no priority. */
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
+
+/** How big a task is, as a T-shirt size; a task without one has no estimate. */
+export type TaskEstimate = 'xs' | 's' | 'm' | 'l' | 'xl';
+
 export interface Task {
     id: TaskId;
     projectId: ProjectId;
@@ -621,6 +627,10 @@ export interface Task {
     labelIds?: TaskLabelId[];
     /** Space member id (human or AI). The historical field name is retained on the wire. */
     assigneeUserId?: string;
+    /** How urgent the task is; absent for no priority. */
+    priority?: TaskPriority;
+    /** How big the task is; absent for no estimate. */
+    estimate?: TaskEstimate;
     createdBy: Actor;
     external?: TaskExternalRef;
     createdAt: number;
