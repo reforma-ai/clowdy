@@ -573,8 +573,10 @@ function ModelList({
                 icon={<ProviderIcon agentId={provider.id} size={16} aria-hidden="true" />}
                 endAffix={
                     recentView ? (
-                        <>
-                            {key === selected && <Check aria-hidden="true" />}
+                        <span className={styles.recentActions}>
+                            {key === selected && (
+                                <Check className={styles.recentCheck} data-show="item-rest" aria-hidden="true" />
+                            )}
                             <RowControls className={styles.recentRemove} data-show="item-hover">
                                 <RowActionButton
                                     icon={<Close />}
@@ -586,7 +588,7 @@ function ModelList({
                                     }}
                                 />
                             </RowControls>
-                        </>
+                        </span>
                     ) : key === selected ? (
                         <Check aria-hidden="true" />
                     ) : undefined

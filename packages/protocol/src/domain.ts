@@ -842,7 +842,15 @@ export interface BackgroundItem {
     canStopAlone?: boolean;
 }
 
+/** Input token breakdown for requests that explicitly report cache reads. */
+export interface CacheUsage {
+    inputTokens: number;
+    readTokens: number;
+    writeTokens: number;
+}
+
 export interface RunUsage {
+    cache?: CacheUsage;
     inputTokens: number;
     outputTokens: number;
     costUsd?: number;

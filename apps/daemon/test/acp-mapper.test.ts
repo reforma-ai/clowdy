@@ -952,7 +952,13 @@ describe('numbers', () => {
         );
 
         expect(events.filter(event => event.type === 'usage')).toEqual([
-            { type: 'usage', inputTokens: 16, outputTokens: 4, costUsd: 0.5 },
+            {
+                type: 'usage',
+                inputTokens: 16,
+                outputTokens: 4,
+                costUsd: 0.5,
+                cache: { inputTokens: 16, readTokens: 6, writeTokens: 0 },
+            },
         ]);
     });
 
@@ -2145,7 +2151,13 @@ describe('updates of ACP v2', () => {
             );
 
             expect(events.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 130, outputTokens: 20, costUsd: 0.5 },
+                {
+                    type: 'usage',
+                    inputTokens: 130,
+                    outputTokens: 20,
+                    costUsd: 0.5,
+                    cache: { inputTokens: 130, readTokens: 25, writeTokens: 5 },
+                },
             ]);
         });
 

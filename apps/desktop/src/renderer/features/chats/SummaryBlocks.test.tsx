@@ -421,6 +421,7 @@ describe('the context block', () => {
         await open();
 
         expect(text('Context usage')).toContain('46% full');
+        expect(text('Context usage')).not.toContain('Cache hit rate');
         expect(text('Context usage')).toContain('~92.3K / 200K');
 
         const meter = block('Context usage').querySelector('[role="meter"]')!;
@@ -433,6 +434,32 @@ describe('the context block', () => {
         expect(chat.model).toBeDefined();
         expect(text('Context usage')).not.toContain(chat.model);
         expect(rowIn('Context usage', 'Compact context')).not.toBeNull();
+    });
+
+    it('shows the measured cache hit rate on the token count tooltip', async () => {
+        await start({
+            tweak: data => {
+                withContext(92_300, 200_000)(data);
+                const run = data.runs.find(
+                    candidate => candidate.id === placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).orchestratorRunId
+                )!;
+                run.usage = {
+                    inputTokens: 2000,
+                    outputTokens: 50,
+                    cache: { inputTokens: 1000, readTokens: 950, writeTokens: 20 },
+                };
+            },
+        });
+        await open();
+
+        expect(text('Context usage')).not.toContain('Cache hit rate');
+        const tokens = [...block('Context usage').querySelectorAll<HTMLElement>('[tabindex="0"]')].find(
+            element => element.textContent === '~92.3K / 200K'
+        )!;
+        await act(async () => tokens.focus());
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Cache hit rate: 95%')
+        );
     });
 
     it('shows zero usage when the window has a size', async () => {

@@ -1287,6 +1287,15 @@ export class RunService {
                 inputTokens: (run.usage?.inputTokens ?? 0) + usage.inputTokens,
                 outputTokens: (run.usage?.outputTokens ?? 0) + usage.outputTokens,
             };
+            const previousCache = run.usage?.cache;
+            const cache = usage.cache;
+            if (previousCache || cache) {
+                total.cache = {
+                    inputTokens: (previousCache?.inputTokens ?? 0) + (cache?.inputTokens ?? 0),
+                    readTokens: (previousCache?.readTokens ?? 0) + (cache?.readTokens ?? 0),
+                    writeTokens: (previousCache?.writeTokens ?? 0) + (cache?.writeTokens ?? 0),
+                };
+            }
             const cost = (run.usage?.costUsd ?? 0) + (usage.costUsd ?? 0);
 
             if (run.usage?.costUsd !== undefined || usage.costUsd !== undefined) {
