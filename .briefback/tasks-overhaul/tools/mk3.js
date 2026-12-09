@@ -1,0 +1,11 @@
+const N = NNN; const MODE = 'MODEV'; const root = window.__clowdy.root; const ps = window.__ps; const statuses = ps.statuses.map(s => s.id);
+for (let i = 0; i < N; i += 50) await Promise.all(Array.from({length: Math.min(50, N - i)}, (_, k) => root.commandForProject(ps, {type:'task.create', projectId: ps.id, title: 'Perf task number ' + (i+k) + ' with a reasonably long descriptive title', statusId: statuses[(i+k) % statuses.length]})));
+await new Promise(r => setTimeout(r, 800));
+const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+window.__ui.setTasksView(MODE); await frame(); await frame();
+const input = document.querySelector('input[aria-label="Search tasks"]');
+const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+const out = {count: ps.taskList.length, mode: MODE};
+const type = async q => { const t = performance.now(); setter.call(input, q); input.dispatchEvent(new Event('input', {bubbles: true})); const sync = performance.now() - t; await frame(); return [Math.round(sync), Math.round(performance.now() - t)]; };
+out.k1 = await type('P'); out.k2 = await type('Pe'); out.k3 = await type('Perf task number 1'); out.k4 = await type('zzz'); out.k5 = await type('');
+return JSON.stringify(out);
