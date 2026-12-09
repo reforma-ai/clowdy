@@ -159,7 +159,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                                 onAction={() =>
                                     openConfirmModal({
                                         title: 'Delete task',
-                                        message: `Delete ${task.key}? This cannot be undone`,
+                                        message: `Delete ${task.key}? This cannot be undone.`,
                                         confirmLabel: 'Delete task',
                                         destructive: true,
                                         onConfirm: remove,
