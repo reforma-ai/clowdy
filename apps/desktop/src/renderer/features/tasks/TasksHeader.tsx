@@ -11,7 +11,7 @@ import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { FilterPopover } from './FilterPopover';
 import styles from './TasksHeader.module.css';
 
-import type { Run, Task, TaskId, TaskStatus } from '@clowdy/protocol';
+import type { Task, TaskId, TaskStatus } from '@clowdy/protocol';
 import type { KeyboardEvent, Ref } from 'react';
 import type { TasksView } from '../../stores';
 import type { TaskFilter } from './taskView';
@@ -37,7 +37,6 @@ export interface TasksHeaderProps {
     filter: TaskFilter;
     onFilterChange: (filter: TaskFilter) => void;
     statuses: readonly TaskStatus[];
-    agents: readonly Run[];
     /** The search field, for the key that puts the keyboard in it. */
     searchRef: Ref<HTMLInputElement | null>;
     /** The person is done searching (Enter, or Esc with nothing left to clear) and the keyboard goes back to the list. */
@@ -69,7 +68,6 @@ export function TasksHeader({
     filter,
     onFilterChange,
     statuses,
-    agents,
     searchRef,
     onSearchExit,
     isFilterOpen,
@@ -175,7 +173,6 @@ export function TasksHeader({
                             filter={filter}
                             onChange={onFilterChange}
                             statuses={statuses}
-                            agents={agents}
                             isOpen={isFilterOpen}
                             onOpenChange={onFilterOpenChange}
                         />
