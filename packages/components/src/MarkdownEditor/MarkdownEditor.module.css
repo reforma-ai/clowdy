@@ -21,6 +21,16 @@
         border-bottom: 1px solid var(--color-surface-border);
     }
 
+    .root[data-toolbar='compact'] .toolbar {
+        flex-wrap: nowrap;
+        gap: 0;
+        padding-inline: var(--spacing-4);
+    }
+
+    .root[data-toolbar='compact']:not(:focus-within):not(:has([aria-expanded='true'])) .toolbar {
+        display: none;
+    }
+
     /* In the toolbar's place while the file shows read-only. */
     .notice {
         display: flex;
