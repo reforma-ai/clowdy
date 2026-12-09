@@ -11,11 +11,10 @@ it('keeps an in-app notification until the window is focused and opens its chat'
     const info = vi.spyOn(toast, 'show').mockReturnValue('toast');
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     const openChat = vi.fn();
-    const closeSettings = vi.fn();
+
     const root = {
         projects: [{ id: 'p1', name: 'Clowdy' }],
-        selectProject: vi.fn((_id, options) => options.after()),
-        ui: { closeSettings, forProject: () => ({ openChat }) },
+        activity: { open: openChat },
     } as unknown as RootStore;
     notificationPreferences.setScope('chats');
     showNotificationToast(
@@ -33,8 +32,7 @@ it('keeps an in-app notification until the window is focused and opens its chat'
         })
     );
     info.mock.calls[0][0].press?.onPress();
-    expect(openChat).toHaveBeenCalledWith('c1');
-    expect(closeSettings).toHaveBeenCalledOnce();
+    expect(openChat).toHaveBeenCalledWith('p1', 'c1');
     vi.restoreAllMocks();
 });
 

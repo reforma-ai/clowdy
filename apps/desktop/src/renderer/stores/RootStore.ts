@@ -1,4 +1,4 @@
-import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
+import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
 import { prepareLocalSpace } from '../features/backends/backendActions';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
@@ -6,6 +6,7 @@ import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSourc
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
+import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
@@ -232,8 +233,39 @@ export class RootStore {
                     after: () => {
                         this.ui.closeSettings();
                         const ui = this.ui.forProject(projectId);
-                        ui.openChat(chatId);
-                        if (runId) ui.openRun(runId);
+                        const state = this.projectState(projectId);
+                        let navigationVersion = ++ui.navigationVersion;
+                        const panelVersion = ui.sidePanelPlaceVersion;
+                        const side = sideChatsOf(projectId);
+                        const sideSelection = side.selected;
+                        const reveal = () => {
+                            if (
+                                this.selectedProjectId !== projectId ||
+                                ui.navigationVersion !== navigationVersion ||
+                                ui.sidePanelPlaceVersion !== panelVersion ||
+                                side.selected !== sideSelection
+                            )
+                                return;
+                            const chat = state?.chats.get(chatId);
+                            if (!chat || chat.archivedAt !== undefined) return;
+                            if (chat.sideChat) {
+                                const side = sideChatsOf(projectId);
+                                side.add(chatId);
+                                if (side.docked) ui.openSidePanelTab('sideChats');
+                            } else {
+                                ui.openChat(chatId);
+                                if (runId) ui.openRun(runId);
+                            }
+                        };
+                        const known = this.activity.chats.get(chatId);
+                        if (!(known && 'sideChat' in known && known.sideChat) && state?.status === 'loading') {
+                            ui.openChat(chatId);
+                            if (runId) ui.openRun(runId);
+                            navigationVersion = ui.navigationVersion;
+                        }
+                        if (state?.status === 'loading') {
+                            void when(() => state.status !== 'loading').then(() => runInAction(reveal));
+                        } else reveal();
                     },
                 });
             },

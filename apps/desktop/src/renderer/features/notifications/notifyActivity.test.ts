@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
 import { notifyActivity } from './notifyActivity';
@@ -53,6 +54,25 @@ describe('chat notifications', () => {
         notificationPreferences.setDelivery('system');
         notificationPreferences.setOpenChat('off');
     });
+    it.each([true, false])('uses Ask focus for notifications in its native child (focused: %s)', focused => {
+        const state = root();
+        Object.assign(state, {
+            selectedProjectId: 'p1',
+            showsProjectScreen: true,
+            selectedProjectUi: {},
+            selectedProject: { chats: new Map([['c1', { ...chat, sideChat: true }]]), runs: new Map() },
+        });
+        const side = sideChatsOf('p1');
+        side.add('c1');
+        side.docked = false;
+        side.setFocused(focused);
+        const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+        notifyActivity(completion(), state);
+        expect([show.mock.calls.length, vi.mocked(playSound).mock.calls.length]).toEqual(focused ? [0, 0] : [1, 1]);
+        focus.mockRestore();
+        side.setFocused(false);
+    });
+
     it('announces enabled intermediate replies once and leaves final completion separate', () => {
         const state = root();
         const reply = event({

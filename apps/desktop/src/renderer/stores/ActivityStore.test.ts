@@ -10,6 +10,7 @@ import { setFiles } from '../features/chats/composerFiles';
 import { dropReplyQuote, setReplyQuote } from '../features/chats/composerQuotes';
 import { nativeActivitySnapshot, openNativeActivity } from '../features/native-activity/nativeActivity';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
+import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { RootStore } from './RootStore';
 
 import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
@@ -83,6 +84,54 @@ describe('Activity across spaces', () => {
             counts: { working: 0, unread: 0, attention: 0, drafts: 0 },
             groups: [],
         });
+        root.dispose();
+    });
+
+    it.each([false, true])('opens a cross-space side chat from native activity (docked: %s)', async docked => {
+        const active = run('ask-navigation', 'running');
+        const target = { ...chat('ask-navigation', active.id), sideChat: true };
+        const root = rootWith([target], [active]);
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID);
+        const side = sideChatsOf(projectId);
+        side.setDocked(docked);
+        side.visible = false;
+        const entry = nativeActivitySnapshot(root, true).groups.flatMap(group => group.entries)[0];
+        openNativeActivity(root, entry.target);
+        await vi.waitFor(() => expect(root.selectedProjectId).toBe(projectId));
+        await vi.waitFor(() => expect([side.selected, side.visible]).toEqual([target.id, true]));
+        if (docked) expect(root.ui.forProject(projectId).sidePanelTab).toBe('sideChats');
+        root.dispose();
+    });
+
+    it('does not reveal a delayed Ask target after another chat is selected in the same space', async () => {
+        const active = run('delayed-ask', 'running');
+        const target = { ...chat('delayed-ask', active.id), sideChat: true };
+        const data = createFixtureData();
+        data.chats = [target, chat('other-chat', 'other-run')];
+        data.runs = [active];
+        const base = new FixtureTransport({ data });
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const root = new RootStore(
+            overrideTransport(base, {
+                getProjectSnapshot: async id => {
+                    if (id === projectId) await gate;
+                    return base.getProjectSnapshot(id);
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await root.load();
+        const side = sideChatsOf(projectId);
+        side.visible = false;
+        root.activity.open(projectId, target.id);
+        root.ui.forProject(projectId).openChat('other-chat');
+        release();
+        await vi.waitFor(() => expect(root.projectState(projectId)?.status).toBe('ready'));
+        expect([root.ui.forProject(projectId).chatId, side.visible]).toEqual(['other-chat', false]);
         root.dispose();
     });
 

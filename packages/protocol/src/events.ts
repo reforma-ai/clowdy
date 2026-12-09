@@ -141,6 +141,7 @@ export type ActivityChat = Pick<
     | 'engine'
     | 'orchestratorRunId'
     | 'parentChatId'
+    | 'sideChat'
     | 'archivedAt'
     | 'completion'
     | 'intermediateReply'

@@ -96,12 +96,7 @@ const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notific
 });
 const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
     if (projectId === TEST_NOTIFICATION_ID && chatId === TEST_NOTIFICATION_ID) return;
-    root.selectProject(projectId, {
-        after: () => {
-            root.ui.closeSettings();
-            root.ui.forProject(projectId).openChat(chatId);
-        },
-    });
+    root.activity.open(projectId, chatId);
 });
 
 // A change of environment from Settings > Machines reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
