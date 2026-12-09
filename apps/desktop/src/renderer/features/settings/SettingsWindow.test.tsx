@@ -69,6 +69,7 @@ describe('Settings', () => {
         expect(sidebarPages()).toEqual([
             'Appearance',
             'Chat',
+            'Dictation',
             'Notifications',
             'Files',
             'Browser',

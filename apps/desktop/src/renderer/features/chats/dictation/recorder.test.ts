@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { decodeClip, MICROPHONE_CONSTRAINTS, openRecording } from './recorder';
+import { decodeClip, MICROPHONE_CONSTRAINTS, microphoneConstraints, openRecording } from './recorder';
 
 import type { RecorderEnvironment } from './recorder';
 
@@ -60,6 +60,45 @@ describe('openRecording', () => {
             video: false,
         });
         expect(fake.recorder.start).toHaveBeenCalled();
+    });
+
+    it('records from the chosen device exactly', async () => {
+        const fake = fakeEnvironment();
+        const recording = await openRecording(fake.environment, 'usb-mic');
+
+        expect(fake.environment.getUserMedia).toHaveBeenCalledOnce();
+        expect(fake.environment.getUserMedia).toHaveBeenCalledWith(microphoneConstraints('usb-mic'));
+        expect(microphoneConstraints('usb-mic').audio).toMatchObject({
+            deviceId: { exact: 'usb-mic' },
+            echoCancellation: true,
+        });
+        expect(recording.fellBack).toBe(false);
+    });
+
+    it.each(['OverconstrainedError', 'NotFoundError'])(
+        'falls back to the system default when the chosen device is gone (%s)',
+        async name => {
+            const fake = fakeEnvironment();
+            const open = vi.mocked(fake.environment.getUserMedia);
+
+            open.mockRejectedValueOnce(Object.assign(new Error('gone'), { name }));
+
+            const recording = await openRecording(fake.environment, 'usb-mic');
+
+            expect(open).toHaveBeenCalledTimes(2);
+            expect(open).toHaveBeenLastCalledWith(MICROPHONE_CONSTRAINTS);
+            expect(recording.fellBack).toBe(true);
+        }
+    );
+
+    it('does not retry a refused permission with another device', async () => {
+        const fake = fakeEnvironment();
+        const open = vi.mocked(fake.environment.getUserMedia);
+
+        open.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
+
+        await expect(openRecording(fake.environment, 'usb-mic')).rejects.toMatchObject({ name: 'NotAllowedError' });
+        expect(open).toHaveBeenCalledOnce();
     });
 
     it('reads a level from the analyser', async () => {

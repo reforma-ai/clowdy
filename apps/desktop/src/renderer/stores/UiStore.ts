@@ -23,6 +23,7 @@ import type { Place } from '../features/sidePanel/currentPlace';
 export const SETTINGS_PAGES = [
     'appearance',
     'chat',
+    'dictation',
     'notifications',
     'system-access',
     'files',

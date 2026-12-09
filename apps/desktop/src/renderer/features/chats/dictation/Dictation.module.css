@@ -13,7 +13,14 @@
 .setup {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md);
+}
+
+/* The heading and the line under it read as one block, closer than the popover's other parts. */
+.intro {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
 }
 
 .actions {
@@ -22,11 +29,11 @@
     gap: var(--spacing-xs);
 }
 
-.progressLine {
+/* A download's bar with its legend right under it. */
+.progress {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
+    flex-direction: column;
+    gap: var(--spacing-xs);
 }
 
 /* The line of the box while it dictates: what goes on at the start, its actions at the end. It stands at the field's inset, above the controls. */

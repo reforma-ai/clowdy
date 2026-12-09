@@ -13,7 +13,7 @@ import {
     Server,
     Version,
 } from '@clowdy/icons/14';
-import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
+import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
@@ -24,6 +24,7 @@ import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
 import { DelegationPage } from './DelegationPage';
+import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
 import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
@@ -51,6 +52,13 @@ const PAGES: readonly PageView[] = [
         render: () => <AppearancePage />,
     },
     { id: 'chat', label: 'Chat', group: 'General', icon: <Message />, render: () => <ChatPage /> },
+    {
+        id: 'dictation',
+        label: 'Dictation',
+        group: 'General',
+        icon: <Microphone size={14} />,
+        render: () => <DictationPage />,
+    },
     {
         id: 'notifications',
         label: 'Notifications',
