@@ -543,7 +543,6 @@ export function Screen() {
                                 : undefined
                         }
                         tree={tree}
-                        onCreateSubtask={() => createIn(selected.id)}
                     />
                 )}
 

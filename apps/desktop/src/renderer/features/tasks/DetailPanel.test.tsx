@@ -519,27 +519,49 @@ describe('the Sub-tasks section', () => {
         expect(rowsOf('CAR-34')).toEqual([]);
     });
 
-    it('opens the New task dialog for a task inside this one, with this task as its parent', async () => {
+    it('writes a sub-task in the card that opens in place, makes it inside this task, and keeps the card for the next one', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
         await click(sectionOf('CAR-32', 'Sub-tasks').querySelector('[data-key="create-subtask"]'));
 
-        expect(openCreateTask).toHaveBeenCalledTimes(1);
-        expect(vi.mocked(openCreateTask).mock.lastCall?.[0].parentId).toBe('t-32');
+        const card = sectionOf('CAR-32', 'Sub-tasks').querySelector<HTMLElement>('[data-task-composer]')!;
+        const title = card.querySelector<HTMLInputElement>('input[aria-label="Title"]')!;
+
+        expect(openCreateTask).not.toHaveBeenCalled();
+
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Save the card');
+            title.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+            title.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })
+            );
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 30));
+        });
+
+        expect(page.store.selectedProject!.taskList.find(task => task.title === 'Save the card')?.parentId).toBe(
+            't-32'
+        );
+        expect(sectionOf('CAR-32', 'Sub-tasks').querySelector('[data-task-composer] input')).toHaveProperty(
+            'value',
+            ''
+        );
     });
 
-    it('is there for a task with nothing inside it, which says so, has no roll-up, and makes its first sub-task from the button', async () => {
+    it('is there for a task with nothing inside it, which says so, has no roll-up, and opens the card for its first sub-task', async () => {
         await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
 
         const section = sectionOf('CAR-28', 'Sub-tasks');
 
         expect(rowsOf('CAR-28')).toEqual([]);
-        expect(rowsOf('CAR-28')).toEqual([]);
         expect(section.querySelector('[role="img"]')).toBeNull();
 
         await click(section.querySelector('[data-key="create-subtask"]'));
 
-        expect(openCreateTask).toHaveBeenCalledTimes(1);
-        expect(vi.mocked(openCreateTask).mock.lastCall?.[0].parentId).toBe('t-28');
+        expect(sectionOf('CAR-28', 'Sub-tasks').querySelector('[data-task-composer]')).not.toBeNull();
+        expect(openCreateTask).not.toHaveBeenCalled();
     });
 
     it("turns the button off for a task at the last level, and says why where the screen's own button does", async () => {

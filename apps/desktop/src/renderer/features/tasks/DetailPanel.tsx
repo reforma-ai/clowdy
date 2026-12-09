@@ -29,6 +29,7 @@ import { StatusProperty } from './StatusProperty';
 import { SubtasksSection } from './SubtasksSection';
 import { ChecklistChip } from './TaskChips';
 import { taskChatRows } from './taskChats';
+import { createCommand } from './taskDraft';
 import { taskNav } from './taskNav';
 import { withoutReference, withReference } from './taskReferences';
 import { checklistOf, parentCandidates, type TaskTree } from './taskTree';
@@ -51,8 +52,6 @@ export interface DetailPanelProps {
     onOpenSubtasks?: () => void;
     /** The project's tasks as a tree: the task's parent and the tasks directly inside it, and how far the work inside it has come. */
     tree: TaskTree;
-    /** Opens the "New task" dialog for a task inside this one. */
-    onCreateSubtask: () => void;
 }
 
 type TaskChanges = Partial<
@@ -75,15 +74,7 @@ type TaskChanges = Partial<
  * The selected task, on the right of the section: edit it, see where it sits (its parent and the tasks inside it), who works on it and what came out, read and write
  * its comments, start, archive or delete it. This only puts the pieces together and gives each its commands.
  */
-export function DetailPanel({
-    task,
-    crumbs,
-    taskRuns,
-    titleRef,
-    onOpenSubtasks,
-    tree,
-    onCreateSubtask,
-}: DetailPanelProps) {
+export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, tree }: DetailPanelProps) {
     const [condensed, setCondensed] = useState(false);
     const root = useRootStore();
     const project = useProjectState();
@@ -226,7 +217,9 @@ export function DetailPanel({
                     statuses={project.statuses}
                     canHaveChildren={tree.canHaveChildren(task)}
                     onOpen={id => nav.openTask(id)}
-                    onCreate={onCreateSubtask}
+                    onCreate={async draft =>
+                        (await sendCommand(root, createCommand(project.id, draft, task.id), project)).ok
+                    }
                 />
 
                 {!project.backendOnly && (
