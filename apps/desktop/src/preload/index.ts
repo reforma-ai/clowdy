@@ -11,6 +11,7 @@ import {
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
+import { parseNativeActivityTarget } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
@@ -216,6 +217,20 @@ const desktop: DesktopBridge = {
         },
     },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
+    ...(process.platform === 'darwin' &&
+        ({
+            nativeActivity: {
+                update: snapshot => ipcRenderer.invoke(IPC_CHANNELS.nativeActivity, snapshot),
+                onOpen: listener => {
+                    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+                        const target = parseNativeActivityTarget(value);
+                        if (target) listener(target);
+                    };
+                    ipcRenderer.on(IPC_CHANNELS.nativeActivityOpen, handler);
+                    return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeActivityOpen, handler);
+                },
+            },
+        } satisfies Pick<DesktopBridge, 'nativeActivity'>)),
     showNotification: notification => ipcRenderer.invoke(IPC_CHANNELS.showNotification, notification),
     onNotificationClick: listener => {
         const handler = (_event: unknown, value: unknown) => {

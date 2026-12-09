@@ -59,6 +59,19 @@ export const NotificationsPage = observer(function NotificationsPage({
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
+                    {window.desktop?.nativeActivity && (
+                        <SettingsLayout.Row
+                            title="Show in menu bar"
+                            description="Keep activity available when the window is closed"
+                        >
+                            <Switch
+                                size="sm"
+                                aria-label="Show in menu bar"
+                                isSelected={preferences.menuBar}
+                                onChange={value => preferences.setMenuBar(value)}
+                            />
+                        </SettingsLayout.Row>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section

@@ -12,7 +12,8 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 describe('notification preferences', () => {
     it('starts with the header, chat notifications and the requested sounds', () => {
         const p = new NotificationPreferences(memory());
-        expect([p.indicator, p.scope, p.delivery, p.completionSound, p.attentionSound, p.openChat]).toEqual([
+        expect([p.menuBar, p.indicator, p.scope, p.delivery, p.completionSound, p.attentionSound, p.openChat]).toEqual([
+            false,
             'header',
             'chats',
             'toast',
@@ -26,13 +27,14 @@ describe('notification preferences', () => {
         const storage = memory();
         const p = new NotificationPreferences(storage);
         p.setIndicator('hidden');
+        p.setMenuBar(true);
         p.setScope('chats-and-threads');
         p.setCompletionSound('none');
         p.setAttentionSound('senpai');
         p.setDelivery('system');
         p.setOpenChat('sound');
         const restored = new NotificationPreferences(storage);
-        expect(restored.delivery).toBe('system');
+        expect([restored.delivery, restored.menuBar]).toEqual(['system', true]);
         expect([
             restored.indicator,
             restored.scope,
@@ -40,6 +42,13 @@ describe('notification preferences', () => {
             restored.attentionSound,
             restored.openChat,
         ]).toEqual(['hidden', 'chats-and-threads', 'none', 'senpai', 'sound']);
+    });
+
+    it('preserves the existing hidden header without opting into the menu bar', () => {
+        const p = new NotificationPreferences(memory({ 'clowdy:notifications-indicator': '"hidden"' }));
+        expect([p.indicator, p.menuBar]).toEqual(['hidden', false]);
+        p.setMenuBar(true);
+        expect(p.indicator).toBe('hidden');
     });
 
     it('keeps the old open chat switch as sound and notification', () => {

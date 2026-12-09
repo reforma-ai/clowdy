@@ -48,6 +48,7 @@ function storedChoice<T extends string>(
 
 /** Notification settings belong to this computer, not to a space. */
 export class NotificationPreferences {
+    menuBar: boolean;
     intermediateReply: boolean;
     indicator: IndicatorPlacement;
     scope: NotificationScope;
@@ -59,6 +60,7 @@ export class NotificationPreferences {
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
+        this.menuBar = readStored(storage, 'clowdy:notifications-menu-bar') === true;
         this.intermediateReply = readStored(storage, KEYS.intermediateReply) === true;
         this.indicator = storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header');
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
@@ -75,6 +77,10 @@ export class NotificationPreferences {
         makeAutoObservable(this);
     }
 
+    setMenuBar(value: boolean): void {
+        this.menuBar = value;
+        writeStored(this.#storage, 'clowdy:notifications-menu-bar', value);
+    }
     setIntermediateReply(value: boolean): void {
         this.intermediateReply = value;
         writeStored(this.#storage, KEYS.intermediateReply, value);

@@ -8,6 +8,7 @@ import { overrideTransport } from '../daemon/testing';
 import { dropDraft, saveDraft } from '../features/chats/composerDrafts';
 import { setFiles } from '../features/chats/composerFiles';
 import { dropReplyQuote, setReplyQuote } from '../features/chats/composerQuotes';
+import { nativeActivitySnapshot, openNativeActivity } from '../features/native-activity/nativeActivity';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { RootStore } from './RootStore';
 
@@ -65,6 +66,26 @@ function rootWith(chats: Chat[], runs: Run[], storage = memoryStorage()): RootSt
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('publishes native counts and navigation and removes stale activity on disconnect', async () => {
+        const active = run('native', 'running');
+        const target = chat('chat-native', active.id);
+        const root = rootWith([target], [active]);
+        await root.load();
+        const snapshot = nativeActivitySnapshot(root, true);
+        expect(snapshot.counts).toEqual({ working: 1, unread: 0, attention: 0, drafts: 0 });
+        const entry = snapshot.groups.flatMap(group => group.entries).find(entry => entry.id === active.id)!;
+        root.ui.openSettings('notifications');
+        openNativeActivity(root, entry.target);
+        expect(root.ui.forProject(projectId).chatId).toBe(target.id);
+        root.handleFeedStatus('reconnecting');
+        expect(nativeActivitySnapshot(root, true)).toMatchObject({
+            status: 'unavailable',
+            counts: { working: 0, unread: 0, attention: 0, drafts: 0 },
+            groups: [],
+        });
+        root.dispose();
+    });
+
     it('keeps one entry when an unfinished new-chat send has already created its working chat', async () => {
         const active = run('created-draft', 'running');
         const target = chat('chat-created-draft', active.id);
