@@ -19,6 +19,7 @@ export type TaskSort = 'updated' | 'created' | 'number';
 
 /** What a person or an agent asked a task listing for; `parentId`, `underId` and `roots` pick the structural scope, the other fields narrow what `scopeOf` picks. */
 export interface TaskQuery {
+    priority?: ReadonlySet<NonNullable<Task['priority']> | 'none'>;
     /** Only the tasks directly inside this task (an id). */
     parentId?: string;
     /** Only the tasks anywhere below this task (an id), its own children included. */
@@ -69,6 +70,8 @@ export interface TaskQueryContext {
 
 /** A task as a listing shows it: nothing that makes a row long, so a page of them stays small. */
 export interface TaskRow {
+    priority?: Task['priority'];
+    estimate?: Task['estimate'];
     key: string;
     title: string;
     status: string;
@@ -274,6 +277,7 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
             (!query.blocked || (open && unfinished(task).length > 0)) &&
             (!query.mine || context.linkedToChat(task.id)) &&
             (!query.labelIds || (task.labelIds ?? []).some(id => query.labelIds?.has(id))) &&
+            (query.priority === undefined || query.priority.has(task.priority ?? 'none')) &&
             (query.assigneeUserId === undefined || task.assigneeUserId === query.assigneeUserId) &&
             (!query.running || context.isRunning(task.id))
         );
@@ -295,6 +299,8 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
 
             return {
                 key: task.key,
+                priority: task.priority,
+                estimate: task.estimate,
                 title: task.title,
                 status: statusById.get(task.statusId)?.name ?? category,
                 category,

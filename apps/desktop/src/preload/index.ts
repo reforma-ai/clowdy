@@ -106,6 +106,7 @@ const speech: SpeechBridge = {
 };
 
 const desktop: DesktopBridge = {
+    taskAttachment: input => ipcRenderer.invoke(IPC_CHANNELS.taskAttachment, input),
     systemAccess: {
         status: () => ipcRenderer.invoke(IPC_CHANNELS.systemAccessStatus),
         open: kind => ipcRenderer.invoke(IPC_CHANNELS.systemAccessOpen, kind),

@@ -344,6 +344,7 @@ describe('tasks', () => {
             chatIds: [chat.id, chatId],
             runIds: [runId],
             artifacts: [],
+            attachments: [],
         });
         expect(detail.task).toMatchObject({ id: task.id, key: task.key, title: 'Detail' });
         expect((await h.fetch('/v1/tasks/tsk_nope/detail')).status).toBe(404);
@@ -368,6 +369,7 @@ describe('tasks', () => {
             chatIds: [],
             runIds: [],
             artifacts: [],
+            attachments: [],
         });
         expect(detail.task).toMatchObject({ id: stage.id, parentId: epic.id });
         expect(detail.task.archivedAt).toBeGreaterThan(0);
@@ -408,6 +410,7 @@ describe('tasks', () => {
                 chatIds: [],
                 runIds: [],
                 artifacts: [],
+                attachments: [],
             });
             expect(detail.task).toMatchObject({ key: stage.key, parentId: epic.id });
             expect(detail.task.archivedAt).toBeGreaterThan(0);

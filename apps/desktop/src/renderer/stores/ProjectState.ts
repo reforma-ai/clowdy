@@ -304,6 +304,12 @@ export class ProjectState implements TaskHost {
                 this.#bumpComments(data.taskId);
                 break;
             }
+            case 'task.attachment.upserted':
+                this.#bumpComments(data.attachment.taskId);
+                break;
+            case 'task.attachment.deleted':
+                this.#bumpComments(data.taskId);
+                break;
             case 'task.comment.upserted':
                 this.#bumpComments(data.comment.taskId);
                 break;

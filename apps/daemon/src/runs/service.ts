@@ -152,7 +152,7 @@ export class RunService {
         private store: Store,
         private config: Config,
         private engines: EngineRegistry,
-        private attachments: AttachmentsService,
+        readonly attachments: AttachmentsService,
         agents: AgentRegistry
     ) {
         this.limits = new EngineLimits(config.engineCaps, {

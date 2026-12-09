@@ -4,7 +4,15 @@ import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { sendEach } from './commands';
 import { sameReference } from './taskReferences';
 
-import type { CommandResult, Task, TaskId, TaskLabelId, TaskReference } from '@clowdy/protocol';
+import type {
+    CommandResult,
+    Task,
+    TaskEstimate,
+    TaskId,
+    TaskLabelId,
+    TaskPriority,
+    TaskReference,
+} from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, RootStore } from '../../stores';
 
@@ -20,6 +28,8 @@ const FIELDS = [
     'references',
     'labelIds',
     'assigneeUserId',
+    'priority',
+    'estimate',
 ] as const;
 
 type Field = (typeof FIELDS)[number];
@@ -28,10 +38,18 @@ type Field = (typeof FIELDS)[number];
  * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references` and `labelIds`
  * are `[]` for a task with none, since the command takes an absent list for "leave it".
  */
-type Fields = Partial<Pick<Task, Exclude<Field, 'parentId' | 'assigneeUserId'>>> & {
+type Fields = Partial<Pick<Task, Exclude<Field, NullableField>>> & {
     parentId?: TaskId | null;
     assigneeUserId?: string | null;
+    priority?: TaskPriority | null;
+    estimate?: TaskEstimate | null;
 };
+
+/** The fields a task holds as nothing and the command clears with `null`. */
+type NullableField = 'parentId' | 'assigneeUserId' | 'priority' | 'estimate';
+
+const isNullable = (field: Field): field is NullableField =>
+    field === 'parentId' || field === 'assigneeUserId' || field === 'priority' || field === 'estimate';
 
 /** How long the offer to undo stays: longer than a plain toast, because it is a button the person has to reach for. */
 const UNDO_TOAST_MS = 5000;
@@ -51,7 +69,7 @@ interface Change {
  * Labels are listed in the order they were put on, so their order counts too, and a task with none holds nothing where the command says `[]`. Other fields compare as they are.
  */
 function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
-    if (field === 'parentId' || field === 'assigneeUserId') return (a ?? null) === (b ?? null);
+    if (isNullable(field)) return (a ?? null) === (b ?? null);
 
     if (field === 'references') {
         const x = (a ?? []) as TaskReference[];
@@ -89,14 +107,13 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
         if (next === undefined || sameValue(field, task[field], next)) continue;
 
         // A root is `null`, so putting it back detaches the task: an absent `parentId` would leave it where it is. The same for the list of a task with no references.
-        const previous =
-            field === 'parentId' || field === 'assigneeUserId'
-                ? (task[field] ?? null)
-                : field === 'references'
-                  ? (task.references ?? [])
-                  : field === 'labelIds'
-                    ? (task.labelIds ?? [])
-                    : task[field];
+        const previous = isNullable(field)
+            ? (task[field] ?? null)
+            : field === 'references'
+              ? (task.references ?? [])
+              : field === 'labelIds'
+                ? (task.labelIds ?? [])
+                : task[field];
 
         // Copies, so the entry owns its lists: the store replaces a task on each event, and this must not depend on it never editing one in place.
         before[field] = Array.isArray(previous) ? [...previous] : previous;
@@ -133,6 +150,8 @@ function describeChanges(project: ProjectState, changes: readonly Change[]): str
     if (field === 'references') return `References of ${subject} changed`;
     if (field === 'labelIds') return `Labels of ${subject} changed`;
     if (field === 'assigneeUserId') return `Assignee of ${subject} changed`;
+    if (field === 'priority') return `Priority of ${subject} changed`;
+    if (field === 'estimate') return `Estimate of ${subject} changed`;
 
     // Every task moved to the same status, which is then worth naming. A selection that steps along the workflow ends in several.
     const targets = new Set(changes.map(change => change.after.statusId));

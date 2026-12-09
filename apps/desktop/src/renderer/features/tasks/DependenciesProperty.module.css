@@ -1,0 +1,4 @@
+/* Wide enough for a key and a short title on each row. */
+.popover {
+    width: 22rem;
+}
