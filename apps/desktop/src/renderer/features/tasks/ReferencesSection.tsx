@@ -7,7 +7,7 @@ import { Close, Plus } from '@clowdy/icons/14';
 import { folderNames, MAX_TASK_REFERENCES } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
 
-import { None, Section } from './DetailSections';
+import { Section } from './DetailSections';
 import { ReferencePicker } from './ReferencePicker';
 import styles from './ReferencesSection.module.css';
 import { isFolderReference, referenceDirectory, referenceName, relativeOf } from './taskReferences';
@@ -63,10 +63,11 @@ export function ReferencesSection({
         setAnchor(null);
     };
 
+    // Nothing linked and nothing to add: the section has nothing to say.
+    if (isReadOnly && references.length === 0) return null;
+
     return (
         <Section title="References" count={references.length}>
-            {references.length === 0 && <None>No files or documents linked yet</None>}
-
             {references.length > 0 && (
                 <GridList aria-label="References" className={styles.list}>
                     {references.map(reference => {
@@ -116,20 +117,19 @@ export function ReferencesSection({
             )}
 
             {!isReadOnly && (
-                <div className={styles.action}>
-                    <Button
-                        ref={trigger}
-                        variant="bordered"
-                        size="sm"
-                        aria-label="Add file or folder"
-                        isDisabled={isFull || (!canOpen && folders.length === 0)}
-                        disabledReason={`A task holds at most ${MAX_TASK_REFERENCES} files and folders`}
-                        onPress={() => setAnchor(trigger.current)}
-                    >
-                        <Plus />
-                        Add file or folder
-                    </Button>
-                </div>
+                <Button
+                    ref={trigger}
+                    variant="transparent"
+                    size="sm"
+                    className={styles.add}
+                    aria-label="Add file or folder"
+                    isDisabled={isFull || (!canOpen && folders.length === 0)}
+                    disabledReason={`A task holds at most ${MAX_TASK_REFERENCES} files and folders`}
+                    onPress={() => setAnchor(trigger.current)}
+                >
+                    <Plus />
+                    Add file or folder
+                </Button>
             )}
 
             {anchor && !canOpen && (

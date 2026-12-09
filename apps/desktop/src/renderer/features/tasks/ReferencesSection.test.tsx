@@ -153,10 +153,10 @@ describe('the list', () => {
         expect(section().querySelector('[title="src/booking"]')).not.toBeNull();
     });
 
-    it('says there is nothing linked for a task with no references, with no count', async () => {
+    it('offers only Add for a task with no references, with no count and no empty line', async () => {
         await mount();
 
-        expect(section().textContent).toContain('No files or documents linked yet');
+        expect(section().textContent).not.toContain('No files or documents linked yet');
         expect(section().textContent?.startsWith('References')).toBe(true);
         expect(section().textContent).not.toMatch(/References\d/);
         expect(rows()).toEqual([]);
@@ -267,13 +267,14 @@ describe('removing a reference', () => {
         expect(undoStack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
     });
 
-    it('sends [] for the last one, and the section says there is nothing linked', async () => {
+    it('sends [] for the last one, and the section keeps only Add', async () => {
         await mount({ references: [readme] });
         await click(buttonNamed('Remove reference README.md', section()));
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [] }]);
         expect(task().references).toBeUndefined();
-        expect(section().textContent).toContain('No files or documents linked yet');
+        expect(rows()).toEqual([]);
+        expect(buttonNamed('Add file or folder', section())).toBeDefined();
     });
 
     it('is taken back by the undo, which sends the list as it was', async () => {
