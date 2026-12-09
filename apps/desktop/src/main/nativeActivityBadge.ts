@@ -9,27 +9,52 @@ type Scale = 1 | 2;
 type Rgb = readonly [number, number, number];
 type Sprite = keyof typeof BADGE_SPRITES;
 
-/** The colors of the app's dark theme, because the capsule is always dark: the header's status dots and the icon's own
- * ink. A menu bar can be light or dark regardless of the system theme, so the capsule carries its own contrast. */
-const INK: Rgb = [0xf0, 0xec, 0xe8];
+export type MenuBarAppearance = 'dark' | 'light';
+
+/** The menu bar's own capsule, as macOS draws it behind a hovered or open status item: a light tint on a dark menu bar
+ * and a dark one on a light bar, no edge. The ink is the menu bar's, the dots are the header's tokens for that
+ * appearance, and the diamond is the icon's own orange. */
+const PALETTES = {
+    dark: {
+        tint: [0xff, 0xff, 0xff],
+        tintAlpha: 0.16,
+        ink: [0xff, 0xff, 0xff],
+        tones: { working: [0x5c, 0x9b, 0x6c], unread: [0xd9, 0xa4, 0x41], attention: [0x8c, 0x8a, 0xfa] },
+    },
+    light: {
+        tint: [0x00, 0x00, 0x00],
+        tintAlpha: 0.09,
+        ink: [0x1d, 0x1d, 0x1f],
+        tones: { working: [0x5c, 0x9b, 0x6c], unread: [0xd9, 0xa4, 0x41], attention: [0x6d, 0x6a, 0xf8] },
+    },
+    /** The menu bar's appearance is unknown (no addon, no status button found): a capsule that carries its own
+     * contrast, dark enough for light ink on a light, dark or opaque menu bar alike. */
+    unknown: {
+        tint: [0x1b, 0x1c, 0x1d],
+        tintAlpha: 0.74,
+        ink: [0xff, 0xff, 0xff],
+        tones: { working: [0x5c, 0x9b, 0x6c], unread: [0xd9, 0xa4, 0x41], attention: [0x8c, 0x8a, 0xfa] },
+    },
+} as const satisfies Record<
+    MenuBarAppearance | 'unknown',
+    { tint: Rgb; tintAlpha: number; ink: Rgb; tones: Record<'working' | 'unread' | 'attention', Rgb> }
+>;
 const DIAMOND: Rgb = [0xd9, 0x73, 0x48];
-const CAPSULE: Rgb = [0x1b, 0x1c, 0x1d];
-const CAPSULE_ALPHA = 0.74;
-const EDGE_ALPHA = 0.16;
-export const BADGE_TONES = {
-    working: [0x5c, 0x9b, 0x6c],
-    unread: [0xd9, 0xa4, 0x41],
-    attention: [0x8c, 0x8a, 0xfa],
-} as const satisfies Record<string, Rgb>;
+/** The dark menu's tones also color the dropdown's row dots. */
+export const BADGE_TONES = PALETTES.dark.tones;
+
+/** The system capsule's height on a 33pt menu bar, measured: 23.5pt. Shorter bars get a proportionally shorter one. */
+export const badgeHeight = (menuBarHeight: number | undefined) =>
+    Math.max(18, Math.min(BADGE_HEIGHT, Math.round((menuBarHeight || 24) * 0.72)));
 
 /** Layout in points, kept whole so the 1x image lands on pixels. */
-const PAD_START = 6;
-const PAD_END = 5;
-const MARK_GAP = 6;
-const COUNTER_GAP = 6;
-const DOT = 6;
-const DOT_GAP = 3;
-const PEN_GAP = 2;
+const PAD_START = 8;
+const PAD_END = 9;
+const MARK_GAP = 7;
+const COUNTER_GAP = 8;
+const DOT = 8;
+const DOT_GAP = 4;
+const PEN_GAP = 3;
 
 const decoded = new Map<string, Uint8Array>();
 function mask(name: Sprite, scale: Scale): { width: number; alpha: Uint8Array } {
@@ -46,24 +71,25 @@ function mask(name: Sprite, scale: Scale): { width: number; alpha: Uint8Array } 
 const digitsOf = (count: number): Sprite[] =>
     [...(count > 99 ? '99+' : String(count))].map(char => (char === '+' ? 'plus' : (char as Sprite)));
 
-type Part = { kind: 'mark' } | { kind: 'dot'; tone: Rgb } | { kind: 'pen' } | { kind: 'digits'; digits: Sprite[] };
+type Tone = keyof typeof BADGE_TONES;
+type Part = { kind: 'mark' } | { kind: 'dot'; tone: Tone } | { kind: 'pen' } | { kind: 'digits'; digits: Sprite[] };
 
 /** Nonzero counters in the menu's order; an empty list means the plain template logo is shown instead. */
 export function badgeParts(counts: Counts): Part[] {
     const counters: Part[][] = [];
     if (counts.working)
         counters.push([
-            { kind: 'dot', tone: BADGE_TONES.working },
+            { kind: 'dot', tone: 'working' },
             { kind: 'digits', digits: digitsOf(counts.working) },
         ]);
     if (counts.unread)
         counters.push([
-            { kind: 'dot', tone: BADGE_TONES.unread },
+            { kind: 'dot', tone: 'unread' },
             { kind: 'digits', digits: digitsOf(counts.unread) },
         ]);
     if (counts.attention)
         counters.push([
-            { kind: 'dot', tone: BADGE_TONES.attention },
+            { kind: 'dot', tone: 'attention' },
             { kind: 'digits', digits: digitsOf(counts.attention) },
         ]);
     if (counts.drafts) counters.push([{ kind: 'pen' }, { kind: 'digits', digits: digitsOf(counts.drafts) }]);
@@ -157,35 +183,44 @@ class Raster {
     }
 }
 
+export interface BadgeLook {
+    appearance: MenuBarAppearance | 'unknown';
+    /** Capsule height in points, from `badgeHeight`. */
+    height: number;
+    /** False while the system draws its own capsule behind the item (hover, open menu), so only one shows. An unknown
+     * appearance always draws its capsule: without it the ink could match the bar. */
+    capsule: boolean;
+}
+
 /** The badge at one scale, or undefined when every count is zero. */
-export function renderActivityBadge(counts: Counts, scale: Scale): Bitmap | undefined {
+export function renderActivityBadge(counts: Counts, scale: Scale, look: BadgeLook): Bitmap | undefined {
     const parts = badgeParts(counts);
     if (!parts.length) return;
+    const palette = PALETTES[look.appearance];
     const placed = measure(parts);
-    const raster = new Raster(placed.pop()!.x * scale, BADGE_HEIGHT * scale, scale);
+    const raster = new Raster(placed.pop()!.x * scale, look.height * scale, scale);
     const { width, height } = raster;
 
-    // The capsule and a one-pixel light edge inside it, so it still reads on a dark menu bar.
-    const radius = height / 2;
-    for (let y = 0; y < height; y++)
-        for (let x = 0; x < width; x++) {
-            const cx = Math.min(Math.max(x + 0.5, radius), width - radius);
-            const distance = Math.hypot(x + 0.5 - cx, y + 0.5 - radius) - radius;
-            const inside = clamp(0.5 - distance);
-            raster.paint(x, y, CAPSULE, inside * CAPSULE_ALPHA);
-            raster.paint(x, y, INK, (inside - clamp(-0.5 - distance)) * EDGE_ALPHA);
-        }
+    if (look.capsule || look.appearance === 'unknown') {
+        const radius = height / 2;
+        for (let y = 0; y < height; y++)
+            for (let x = 0; x < width; x++) {
+                const cx = Math.min(Math.max(x + 0.5, radius), width - radius);
+                const distance = Math.hypot(x + 0.5 - cx, y + 0.5 - radius) - radius;
+                raster.paint(x, y, palette.tint, clamp(0.5 - distance) * palette.tintAlpha);
+            }
+    }
 
     for (const { x, part } of placed) {
         const left = x * scale;
         if (part.kind === 'mark') {
-            raster.stamp('markC', left, INK);
+            raster.stamp('markC', left, palette.ink);
             raster.stamp('markDiamond', left, DIAMOND);
-        } else if (part.kind === 'pen') raster.stamp('pen', left, INK);
+        } else if (part.kind === 'pen') raster.stamp('pen', left, palette.ink);
         else if (part.kind === 'digits') {
             let offset = left;
-            for (const digit of part.digits) offset += raster.stamp(digit, offset, INK);
-        } else raster.dot(left, DOT, part.tone);
+            for (const digit of part.digits) offset += raster.stamp(digit, offset, palette.ink);
+        } else raster.dot(left, DOT, palette.tones[part.tone]);
     }
     return raster.bitmap();
 }

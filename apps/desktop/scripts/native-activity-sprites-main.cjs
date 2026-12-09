@@ -26,13 +26,13 @@ const paths = svg => [...svg.matchAll(/<path d="([^"]+)"/g)].map(match => match[
 const [, markC, markDiamond] = paths(logo);
 const [penPath] = paths(pen);
 
-/** Sizes in points; the badge is `HEIGHT` tall and the main process scales nothing. */
+/** Sizes in points. Columns are as tall as the tallest badge; shorter ones crop them around the middle. */
 const spec = {
-    height: 18,
-    digitSize: 11.5,
+    height: 24,
+    digitSize: 13,
     digitWeight: 600,
-    markHeight: 11,
-    penSize: 11,
+    markHeight: 13,
+    penSize: 13,
     scales: [1, 2],
 };
 

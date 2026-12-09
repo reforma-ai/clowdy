@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     BADGE_TONES,
+    badgeHeight,
     badgeParts,
     encodePng,
     nativeActivityLabel,
@@ -12,6 +13,8 @@ import {
 } from './nativeActivityBadge';
 
 const none = { working: 0, unread: 0, attention: 0, drafts: 0 };
+const dark = { appearance: 'dark', height: 24, capsule: true } as const;
+const light = { ...dark, appearance: 'light' } as const;
 const pixel = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>, x: number, y: number) => [
     ...badge.rgba.subarray((y * badge.width + x) * 4, (y * badge.width + x) * 4 + 4),
 ];
@@ -19,49 +22,68 @@ const pixel = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>, x: nu
 describe('native activity badge', () => {
     it('draws nothing when every count is zero, so the template logo stays', () => {
         expect(badgeParts(none)).toEqual([]);
-        expect(renderActivityBadge(none, 2)).toBeUndefined();
+        expect(renderActivityBadge(none, 2, dark)).toBeUndefined();
     });
 
     it('omits zero counters and keeps the menu order', () => {
         const kinds = badgeParts({ working: 0, unread: 2, attention: 0, drafts: 1 }).map(part =>
             part.kind === 'dot' ? part.tone : part.kind
         );
-        expect(kinds).toEqual(['mark', BADGE_TONES.unread, 'digits', 'pen', 'digits']);
+        expect(kinds).toEqual(['mark', 'unread', 'digits', 'pen', 'digits']);
     });
 
     it('lays the 2x image out exactly twice as large as the 1x one', () => {
         const counts = { working: 12, unread: 4, attention: 1, drafts: 2 };
-        const small = renderActivityBadge(counts, 1)!;
-        const large = renderActivityBadge(counts, 2)!;
-        expect(small.height).toBe(18);
+        const small = renderActivityBadge(counts, 1, dark)!;
+        const large = renderActivityBadge(counts, 2, dark)!;
+        expect(small.height).toBe(24);
         expect([large.width, large.height]).toEqual([small.width * 2, small.height * 2]);
     });
 
     it('widens with the count and caps it at 99+', () => {
-        const one = renderActivityBadge({ ...none, working: 1 }, 1)!.width;
-        const many = renderActivityBadge({ ...none, working: 42 }, 1)!.width;
+        const one = renderActivityBadge({ ...none, working: 1 }, 1, dark)!.width;
+        const many = renderActivityBadge({ ...none, working: 42 }, 1, dark)!.width;
         expect(many).toBeGreaterThan(one);
-        expect(renderActivityBadge({ ...none, working: 100 }, 1)!.width).toBe(
-            renderActivityBadge({ ...none, working: 5000 }, 1)!.width
+        expect(renderActivityBadge({ ...none, working: 100 }, 1, dark)!.width).toBe(
+            renderActivityBadge({ ...none, working: 5000 }, 1, dark)!.width
         );
     });
 
-    it('paints the working dot in the header green inside an opaque-enough dark capsule', () => {
-        const badge = renderActivityBadge({ ...none, working: 1 }, 2)!;
-        // The first dot starts after the start padding, the mark and its gap; find it by its color in the middle row.
-        const row = Array.from({ length: badge.width }, (_, x) => pixel(badge, x, badge.height / 2));
-        expect(row).toContainEqual([...BADGE_TONES.working, 255]);
-        const capsule = pixel(badge, badge.height / 2, 2);
-        expect(capsule[3]).toBeGreaterThan(170);
-        expect(Math.max(...capsule.slice(0, 3))).toBeLessThan(60);
+    it('tints like the system capsule: light on a dark menu bar, dark on a light one, none while it shows its own', () => {
+        const counts = { ...none, working: 1 };
+        const middleRow = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>) =>
+            Array.from({ length: badge.width }, (_, x) => pixel(badge, x, badge.height / 2));
+        const onDark = renderActivityBadge(counts, 2, dark)!;
+        expect(middleRow(onDark)).toContainEqual([...BADGE_TONES.working, 255]);
+        // Inside the capsule between the end and the mark: a translucent white, as macOS draws it.
+        expect(pixel(onDark, onDark.height / 2, 3)).toEqual([255, 255, 255, Math.round(0.16 * 255)]);
+        const onLight = renderActivityBadge(counts, 2, light)!;
+        expect(pixel(onLight, onLight.height / 2, 3)).toEqual([0, 0, 0, Math.round(0.09 * 255)]);
+        // The light bar's ink is dark, so the mark is legible there.
+        expect(middleRow(onLight).some(([r, g, b, a]) => a === 255 && r < 40 && g < 40 && b < 40)).toBe(true);
         // Rounded ends: the corner stays clear.
-        expect(pixel(badge, 0, 0)[3]).toBe(0);
+        expect(pixel(onDark, 0, 0)[3]).toBe(0);
+        // Unknown appearance: a dark capsule with white ink that reads on any bar, never dropped.
+        const unknown = renderActivityBadge(counts, 2, { appearance: 'unknown', height: 24, capsule: false })!;
+        expect(pixel(unknown, unknown.height / 2, 3)).toEqual([0x1b, 0x1c, 0x1d, Math.round(0.74 * 255)]);
+        expect(middleRow(unknown).some(([r, g, b, a]) => a === 255 && r === 255 && g === 255 && b === 255)).toBe(true);
+        const bare = renderActivityBadge(counts, 2, { ...dark, capsule: false })!;
+        expect(bare.width).toBe(onDark.width);
+        expect(pixel(bare, bare.height / 2, 3)[3]).toBe(0);
+    });
+
+    it('sizes the capsule like the system one for the menu bar it is in', () => {
+        expect(badgeHeight(33)).toBe(24);
+        expect(badgeHeight(24)).toBe(18);
+        expect(badgeHeight(undefined)).toBe(18);
+        expect(badgeHeight(0)).toBe(18);
+        expect(renderActivityBadge({ ...none, drafts: 1 }, 1, { ...dark, height: 18 })!.height).toBe(18);
     });
 
     it('keeps every sprite inside the capsule at both scales, with straight alpha', () => {
         const counts = { working: 100, unread: 99, attention: 88, drafts: 77 };
         for (const scale of [1, 2] as const) {
-            const badge = renderActivityBadge(counts, scale)!;
+            const badge = renderActivityBadge(counts, scale, dark)!;
             expect(badge.rgba.length).toBe(badge.width * badge.height * 4);
             // The ends are clear at the corners and no color is stored where the pixel is transparent.
             expect(pixel(badge, badge.width - 1, 0)[3]).toBe(0);
@@ -72,7 +94,7 @@ describe('native activity badge', () => {
     });
 
     it('encodes a PNG that round-trips its pixels', () => {
-        const badge = renderActivityBadge({ ...none, attention: 3 }, 1)!;
+        const badge = renderActivityBadge({ ...none, attention: 3 }, 1, dark)!;
         const png = encodePng(badge.width, badge.height, badge.rgba);
         expect([...png.subarray(1, 4)].map(byte => String.fromCharCode(byte)).join('')).toBe('PNG');
         expect(png.readUInt32BE(16)).toBe(badge.width);
@@ -91,30 +113,6 @@ describe('native activity badge', () => {
             '2 working, 1 waiting for you, 1 draft'
         );
         expect(nativeActivityLabel(none)).toBe('No activity');
-    });
-
-    it('picks one row dot as the header does', () => {
-        const row = { working: true, unread: true, attention: false, context: false };
-        expect(rowStatus(row)).toBe('unread');
-        expect(rowStatus({ ...row, attention: true })).toBe('attention');
-        expect(rowStatus({ ...row, context: true })).toBe('inside');
-        expect(rowStatus({ ...row, unread: false })).toBe('working');
-        expect(rowStatus({ working: false, unread: false, attention: false, context: false })).toBeUndefined();
-    });
-
-    it('draws row icons of one width per menu, with a hollow ring for agents working inside', () => {
-        const dot = renderActivityRowIcon('working', false, false, 2);
-        const pen = renderActivityRowIcon(undefined, true, true, 2);
-        expect([dot.width, dot.height]).toEqual([16, 32]);
-        expect(renderActivityRowIcon('unread', false, true, 2).width).toBe(pen.width);
-        const center = (icon: typeof dot) => [
-            ...icon.rgba.subarray((16 * icon.width + 8) * 4, (16 * icon.width + 8) * 4 + 4),
-        ];
-        expect(center(dot)).toEqual([...BADGE_TONES.working, 255]);
-        expect(center(renderActivityRowIcon('inside', false, false, 2))[3]).toBe(0);
-        // The pen sits after the dot's column, and a row with no state leaves the dot column clear.
-        expect(pen.rgba.some((value, index) => index % 4 === 3 && value > 0)).toBe(true);
-        expect(center(pen)[3]).toBe(0);
     });
 
     it('picks one row dot in the header order', () => {

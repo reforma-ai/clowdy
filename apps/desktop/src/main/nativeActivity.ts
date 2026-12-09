@@ -1,6 +1,8 @@
-import { Menu, nativeImage, Tray } from 'electron';
+import path from 'node:path';
+import { app, Menu, nativeImage, Tray } from 'electron';
 
 import {
+    badgeHeight,
     encodePng,
     nativeActivityLabel,
     renderActivityBadge,
@@ -11,7 +13,7 @@ import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
 
 import type { MenuItemConstructorOptions, NativeImage } from 'electron';
 import type { NativeActivitySnapshot, NativeActivityTarget } from '../shared/nativeActivity';
-import type { RowStatus } from './nativeActivityBadge';
+import type { BadgeLook, MenuBarAppearance, RowStatus } from './nativeActivityBadge';
 
 /** The real brand foreground is a template, so macOS chooses contrast independently of the app theme. */
 function clowdyTemplate() {
@@ -22,16 +24,35 @@ function clowdyTemplate() {
     return template;
 }
 
-/** The capsule with the mark and every nonzero counter, at 1x and 2x so it stays sharp on any display. Colored, so it
- * is not a template: the capsule's own dark fill gives the contrast on light and dark menu bars alike. */
-function badgeImage(counts: NativeActivitySnapshot['counts']) {
+/** The mark and every nonzero counter, at 1x and 2x so it stays sharp on any display. Colored, so not a template: the
+ * look follows the menu bar's own appearance, which the addon reads. */
+function badgeImage(counts: NativeActivitySnapshot['counts'], look: BadgeLook) {
     const image = nativeImage.createEmpty();
     for (const scaleFactor of [1, 2] as const) {
-        const badge = renderActivityBadge(counts, scaleFactor);
+        const badge = renderActivityBadge(counts, scaleFactor, look);
         if (!badge) return;
         image.addRepresentation({ scaleFactor, buffer: encodePng(badge.width, badge.height, badge.rgba) });
     }
     return image;
+}
+
+export type StatusAppearanceAddon = {
+    watch: (listener: (appearance: MenuBarAppearance) => void) => (() => void) | undefined;
+};
+
+/** `native/statusAppearance.mm`. Missing or failing (a build without it, an AppKit that refuses) leaves the appearance
+ * unknown, and the badge then draws a capsule with its own contrast rather than guess from a theme. */
+function loadStatusAppearance(): StatusAppearanceAddon | undefined {
+    if (process.platform !== 'darwin') return;
+    try {
+        return require(
+            app.isPackaged
+                ? path.join(process.resourcesPath, 'status-appearance.node')
+                : path.join(app.getAppPath(), 'runtime', `darwin-${process.arch}`, 'status-appearance.node')
+        ) as StatusAppearanceAddon;
+    } catch (error) {
+        console.warn('Menu bar appearance is unavailable; the badge carries its own contrast:', error);
+    }
 }
 
 /** A handful of combinations, drawn once each. */
@@ -63,13 +84,19 @@ const clean = (value: string) => value.replace(/[\r\n\t\u0000-\u001f]/g, ' ').sl
 export class NativeActivity {
     #tray: Tray | undefined;
     #snapshot: NativeActivitySnapshot | undefined;
-    /** The counts the tray image shows, so an unchanged badge is not redrawn. */
+    /** What the tray image shows, so an unchanged badge is not redrawn. */
     #shown: string | undefined;
+    #appearance: MenuBarAppearance | undefined;
+    #stopWatching: (() => void) | undefined;
+    /** The system draws its own capsule behind a hovered item and one whose menu is open. */
+    #hovered = false;
+    #menuOpen = false;
     constructor(
         private readonly actions: {
             open: (target?: NativeActivityTarget) => void;
             quit: () => void;
-        }
+        },
+        private readonly loadAddon: () => StatusAppearanceAddon | undefined = loadStatusAppearance
     ) {}
     get enabled(): boolean {
         return !!this.#tray;
@@ -80,14 +107,9 @@ export class NativeActivity {
             this.dispose();
             return;
         }
-        this.#tray ??= new Tray(clowdyTemplate());
-        const { working, unread, attention, drafts } = snapshot.counts;
-        const shown = `${working} ${unread} ${attention} ${drafts}`;
-        if (shown !== this.#shown) {
-            this.#shown = shown;
-            this.#tray.setImage(badgeImage(snapshot.counts) ?? clowdyTemplate());
-        }
-        this.#tray.setToolTip(
+        const tray = this.#tray ?? this.#create();
+        this.#draw();
+        tray.setToolTip(
             snapshot.status === 'ready'
                 ? `Clowdy: ${nativeActivityLabel(snapshot.counts)}`
                 : snapshot.status === 'loading'
@@ -123,7 +145,49 @@ export class NativeActivity {
             { label: 'Open Clowdy', click: () => this.actions.open() },
             { label: 'Quit Clowdy', click: () => this.actions.quit() }
         );
-        this.#tray.setContextMenu(Menu.buildFromTemplate(items));
+        const menu = Menu.buildFromTemplate(items);
+        menu.on('menu-will-show', () => this.#setState({ menuOpen: true }));
+        // The pointer usually leaves during the menu without a mouse-leave; the next hover sets it again.
+        menu.on('menu-will-close', () => this.#setState({ menuOpen: false, hovered: false }));
+        tray.setContextMenu(menu);
+    }
+    #create(): Tray {
+        const tray = new Tray(clowdyTemplate());
+        this.#tray = tray;
+        tray.on('mouse-enter', () => this.#setState({ hovered: true }));
+        tray.on('mouse-leave', () => this.#setState({ hovered: false }));
+        // The status item exists now, so the addon can find its button.
+        try {
+            this.#stopWatching = this.loadAddon()?.watch(appearance => {
+                this.#appearance = appearance;
+                this.#draw();
+            });
+        } catch (error) {
+            console.warn('Menu bar appearance is unavailable; the badge carries its own contrast:', error);
+        }
+        // The bar's height can read 0 until the item is laid out; look again once it has been.
+        setTimeout(() => this.#draw(), 300).unref();
+        return tray;
+    }
+    #setState(state: { hovered?: boolean; menuOpen?: boolean }): void {
+        this.#hovered = state.hovered ?? this.#hovered;
+        this.#menuOpen = state.menuOpen ?? this.#menuOpen;
+        this.#draw();
+    }
+    #draw(): void {
+        const tray = this.#tray;
+        const counts = this.#snapshot?.counts;
+        if (!tray || !counts) return;
+        const look: BadgeLook = {
+            appearance: this.#appearance ?? 'unknown',
+            height: badgeHeight(tray.getBounds().height),
+            capsule: !this.#hovered && !this.#menuOpen,
+        };
+        const { working, unread, attention, drafts } = counts;
+        const shown = `${working} ${unread} ${attention} ${drafts} ${look.appearance} ${look.height} ${look.capsule}`;
+        if (shown === this.#shown) return;
+        this.#shown = shown;
+        tray.setImage(badgeImage(counts, look) ?? clowdyTemplate());
     }
     unavailable(): void {
         if (!this.#snapshot?.enabled) return;
@@ -135,8 +199,13 @@ export class NativeActivity {
         });
     }
     dispose(): void {
+        this.#stopWatching?.();
+        this.#stopWatching = undefined;
         this.#tray?.destroy();
         this.#tray = undefined;
         this.#shown = undefined;
+        this.#appearance = undefined;
+        this.#hovered = false;
+        this.#menuOpen = false;
     }
 }
