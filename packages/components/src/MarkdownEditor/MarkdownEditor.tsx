@@ -34,7 +34,7 @@ export interface MarkdownEditorProps {
     resolveImageSrc?: ResolveImageSrc;
     /** `false` shows the file without the toolbar and takes no edits. */
     editable?: boolean;
-    /** Compact fields show formatting while focused; composers can hide it entirely. */
+    /** `compact` draws smaller buttons in one row, for a field in a panel; `none` leaves the formatting out, for a composer. */
     toolbar?: 'full' | 'compact' | 'none';
     /**
      * A hint the editor shows while it is empty and editable, in the first paragraph. It is drawn by CSS from the paragraph's `data-placeholder`, so it is never in the

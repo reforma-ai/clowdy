@@ -185,7 +185,7 @@ export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; c
             <For each={GROUPS}>
                 {(group, groupIndex) => (
                     <Fragment key={group[0]!.label}>
-                        {!compact && <Separator orientation="vertical" spacing="xxs" />}
+                        <Separator orientation="vertical" spacing="xxs" />
 
                         <For each={group}>
                             {(action, index) => (
@@ -208,7 +208,7 @@ export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; c
                 )}
             </For>
 
-            {!compact && <Separator orientation="vertical" spacing="xxs" />}
+            <Separator orientation="vertical" spacing="xxs" />
 
             <PopoverTrigger>
                 <Button
