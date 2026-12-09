@@ -12,8 +12,10 @@ import {
     draw,
     drawn,
     itemOf,
+    menuItemNamed,
     mountScreen,
     openPage,
+    openTaskActions,
     page,
     project,
     ui,
@@ -90,14 +92,19 @@ describe('Tasks screen of a linked Space', () => {
         expect(start!.hasAttribute('disabled') || start!.getAttribute('aria-disabled') === 'true').toBe(true);
         expect(buttonNamed('More task actions')).toBeDefined();
 
-        const remove = buttonNamed(/Delete/);
+        await openTaskActions(page.container);
 
-        expect(remove!.hasAttribute('disabled') || remove!.getAttribute('aria-disabled') === 'true').toBe(false);
+        // WEB-1 is open work, so it is canceled on the way to the archive.
+        const archive = menuItemNamed('Cancel and archive');
+        const remove = menuItemNamed('Delete');
+
+        expect(archive).toBeDefined();
+        expect(remove!.getAttribute('aria-disabled')).not.toBe('true');
         expect(project().source?.supports('external')).toBe(false);
         expect(project().source?.whyNot('external')).toBe('Linear sync is not available for tasks of a shared Space');
     });
 
-    it('names comment authors and offers Edit only on the own ones', async () => {
+    it('names comment authors and offers the comment actions only on the own ones', async () => {
         await mountLinked();
         await page.store.command({ type: 'task.comment.add', taskId: 'task_1', body: 'Mine' });
         await draw(() => ui().openTask('task_1'));
@@ -109,7 +116,7 @@ describe('Tasks screen of a linked Space', () => {
             expect.stringContaining('Ana'),
             expect.stringContaining('You'),
         ]);
-        expect(comments.map(comment => buttonNamed('Edit comment', comment) !== undefined)).toEqual([false, true]);
+        expect(comments.map(comment => buttonNamed('Comment actions', comment) !== undefined)).toEqual([false, true]);
     });
 
     it('lets a label be made from the picker', async () => {

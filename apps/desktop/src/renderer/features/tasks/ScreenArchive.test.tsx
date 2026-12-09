@@ -18,6 +18,7 @@ import {
     itemOf,
     mountScreen,
     openPage,
+    openTaskActions,
     page,
     press,
     pressOn,
@@ -269,12 +270,13 @@ describe('the key', () => {
 });
 
 describe('the panel', () => {
-    it('has Archive for a closed task, which archives it and closes the panel', async () => {
+    it('has Archive in the task actions of a closed task, which archives it and closes the panel', async () => {
         await mountScreen({ prepare: window => window.openTask('t-20'), transport: daemon });
 
         expect(panel('CAR-20')).not.toBeNull();
 
-        await click(buttonNamed('Archive', panel('CAR-20')!));
+        await openTaskActions(panel('CAR-20')!);
+        await choose('Archive');
         await wait(0);
         await draw();
 
@@ -284,11 +286,12 @@ describe('the panel', () => {
         expect(panel('CAR-20')).toBeNull();
     });
 
-    it('has Cancel and archive for an open task, which asks first with the count and archives the tree once the person agrees', async () => {
+    it('has Cancel and archive in the task actions of an open task, which asks first with the count and archives the tree once the person agrees', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
 
         // CAR-32 is active and holds CAR-33 (done) and CAR-34 (to do): two open tasks, itself and one inside it.
-        await click(buttonNamed('Cancel and archive', panel('CAR-32')!));
+        await openTaskActions(panel('CAR-32')!);
+        await choose('Cancel and archive');
 
         expect(archives()).toEqual([]);
         expect(asked().title).toBe('Cancel and archive CAR-32?');
@@ -304,7 +307,8 @@ describe('the panel', () => {
 
     it("keeps the panel and shows the daemon's reason when it refuses", async () => {
         await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
-        await click(buttonNamed('Cancel and archive', panel('CAR-24')!));
+        await openTaskActions(panel('CAR-24')!);
+        await choose('Cancel and archive');
         await agree();
         await draw();
 

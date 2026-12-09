@@ -183,6 +183,17 @@ export const buttonNamed = (name: string | RegExp, within: ParentNode = containe
             : name.test(button.getAttribute('aria-label') ?? button.textContent?.trim() ?? '')
     );
 
+/** An item of the menu that is open, by its text. */
+export const menuItemNamed = (name: string) =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        item => item.textContent?.trim() === name
+    );
+
+/** Opens the "…" menu of a task's panel ("Task actions"), where Open as board, Archive and Delete are. */
+export async function openTaskActions(within: ParentNode) {
+    await click(buttonNamed('Task actions', within));
+}
+
 /** Presses a button the way a person does, and draws what came of it. */
 export async function click(element: Element | undefined | null) {
     if (!element) throw new Error('Nothing to click');

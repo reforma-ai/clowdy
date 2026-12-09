@@ -16,8 +16,10 @@ import {
     focusTask,
     itemOf,
     lateTaskEvents,
+    menuItemNamed,
     mountScreen,
     openPage,
+    openTaskActions,
     page,
     pathText,
     press,
@@ -401,14 +403,24 @@ describe('the keys of the scope', () => {
 });
 
 describe('the detail panel of a task with tasks inside it', () => {
-    it('offers Open sub-tasks, which opens the scope of the task', async () => {
+    /** The items of the "…" menu of the task's panel. */
+    const taskActions = async (key: string) => {
+        await openTaskActions(panel(key)!);
+
+        const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item =>
+            item.textContent?.trim()
+        );
+
+        // The menu is open: what it lacks is left out, not unread.
+        expect(items).toContain('Copy key');
+
+        return items;
+    };
+
+    it('offers Open as board in its task actions, which opens the scope of the task', async () => {
         await mountScreen({ prepare: window => window.openTask('t-31') });
-
-        const button = buttonNamed('Open sub-tasks', panel('CAR-31')!);
-
-        expect(button).toBeDefined();
-
-        await click(button);
+        await openTaskActions(panel('CAR-31')!);
+        await click(menuItemNamed('Open as board'));
 
         expect(ui().tasksScope).toBe('t-31');
         expect(pathText()).toEqual(['Tasks', 'CAR-31']);
@@ -417,19 +429,28 @@ describe('the detail panel of a task with tasks inside it', () => {
     it('offers nothing for a task with nothing inside it', async () => {
         await mountScreen({ prepare: window => window.openTask('t-28') });
 
-        expect(buttonNamed('Open sub-tasks', panel('CAR-28')!)).toBeUndefined();
+        expect(await taskActions('CAR-28')).not.toContain('Open as board');
     });
 
     it('offers nothing for the task the screen is inside already, whose sub-tasks are what is drawn', async () => {
-        await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('Details', scopeHeader('CAR-31')!));
+        await mountScreen({
+            prepare: window => {
+                window.setTasksScope('t-31');
+                window.openTask('t-31', { reveal: false });
+            },
+        });
 
-        expect(panel('CAR-31')).not.toBeNull();
-        expect(buttonNamed('Open sub-tasks', panel('CAR-31')!)).toBeUndefined();
+        expect(await taskActions('CAR-31')).not.toContain('Open as board');
+    });
 
-        // A task inside it that has tasks of its own still offers them.
-        await click(itemOf('t-32')!.querySelector('button'));
+    it('offers it for a task inside the scope that has tasks of its own', async () => {
+        await mountScreen({
+            prepare: window => {
+                window.setTasksScope('t-31');
+                window.openTask('t-32', { reveal: false });
+            },
+        });
 
-        expect(buttonNamed('Open sub-tasks', panel('CAR-32')!)).toBeDefined();
+        expect(await taskActions('CAR-32')).toContain('Open as board');
     });
 });

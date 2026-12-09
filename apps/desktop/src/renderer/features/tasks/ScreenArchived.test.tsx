@@ -58,7 +58,7 @@ const panel = (key: string) => page.container.querySelector<HTMLElement>(`aside[
 const archiveRows = () =>
     [...page.container.querySelectorAll<HTMLElement>('[data-archived-task]')].map(row => row.dataset.archivedTask);
 const rowOf = (taskId: string) => page.container.querySelector<HTMLElement>(`[data-archived-task="${taskId}"]`)!;
-const titleOf = (taskId: string) => rowOf(taskId).querySelector<HTMLButtonElement>('button[title]')!;
+const titleOf = (taskId: string) => rowOf(taskId).querySelector<HTMLElement>('[data-archive-open]')!;
 const openArchive = () => ui().setTasksArchive(true);
 const sectionOf = (key: string, title: string) =>
     [...panel(key)!.querySelectorAll<HTMLElement>('section')].find(section => section.textContent?.startsWith(title))!;

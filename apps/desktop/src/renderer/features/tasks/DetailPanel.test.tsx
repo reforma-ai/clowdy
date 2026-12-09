@@ -393,7 +393,7 @@ describe('the Sub-tasks section', () => {
         expect(chip?.textContent).toBe('1/5');
     });
 
-    it('opens a sub-task in the panel, which moves the board to where its card is', async () => {
+    it('opens a sub-task in the panel, and leaves the board where it is', async () => {
         await mountScreen({ prepare: window => window.openTask('t-31'), transport: daemon });
 
         const open = rowsOf('CAR-31').find(row => row.textContent?.includes('CAR-32'))!;
@@ -401,8 +401,8 @@ describe('the Sub-tasks section', () => {
         await click(open);
 
         expect(ui().taskId).toBe('t-32');
-        // The roots draw no card for a task inside another, so the screen goes to the task it is in.
-        expect(ui().tasksScope).toBe('t-31');
+        // Opening a task never changes the scope: the task opens over the roots.
+        expect(ui().tasksScope).toBeNull();
         expect(panel('CAR-32')).not.toBeNull();
         expect(sectionOf('CAR-32', 'Sub-tasks').textContent).toContain('CAR-33');
     });
@@ -412,7 +412,7 @@ describe('the Sub-tasks section', () => {
         await click(rowsOf('CAR-32').find(row => row.textContent?.includes('CAR-34')));
 
         expect(ui().taskId).toBe('t-34');
-        expect(ui().tasksScope).toBe('t-32');
+        expect(ui().tasksScope).toBeNull();
         expect(rowsOf('CAR-34')).toEqual([]);
     });
 
