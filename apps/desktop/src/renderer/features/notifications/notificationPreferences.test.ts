@@ -42,29 +42,24 @@ describe('notification preferences', () => {
         ]).toEqual(['hidden', 'chats-and-threads', 'none', 'senpai', 'sound']);
     });
 
-    it('preserves the existing hidden header without opting into the menu bar', () => {
-        const p = new NotificationPreferences(memory({ 'clowdy:notifications-indicator': '"hidden"' }));
-        expect(p.indicator).toBe('hidden');
+    it('ignores obsolete local preference keys', () => {
+        const p = new NotificationPreferences(
+            memory({
+                'clowdy:notifications-menu-bar': 'true',
+                'clowdy:notifications-indicator': '"hidden"',
+                'clowdy:notifications-play-in-open-chat': 'true',
+            })
+        );
+        expect([p.indicator, p.openChat]).toEqual(['header', 'off']);
     });
 
-    it.each(['header', 'hidden'] as const)(
-        'migrates legacy menu bar over %s and preserves its unsupported fallback',
-        header => {
-            const storage = memory({
-                'clowdy:notifications-menu-bar': 'true',
-                'clowdy:notifications-indicator': JSON.stringify(header),
-            });
-            const p = new NotificationPreferences(storage);
-            expect([p.indicator, p.effectiveIndicator(true), p.effectiveIndicator(false)]).toEqual([
-                'menu-bar',
-                'menu-bar',
-                header,
-            ]);
-            expect(new NotificationPreferences(storage).indicator).toBe('menu-bar');
-            p.setIndicator('hidden');
-            expect(new NotificationPreferences(storage).indicator).toBe('hidden');
-        }
-    );
+    it.each(['header', 'hidden', 'menu-bar'] as const)('restores current placement %s', placement => {
+        const p = new NotificationPreferences(memory({ 'clowdy:activity-placement': JSON.stringify(placement) }));
+        expect([p.indicator, p.effectiveIndicator(false)]).toEqual([
+            placement,
+            placement === 'menu-bar' ? 'header' : placement,
+        ]);
+    });
 
     it('restores menu bar after temporarily using an unsupported shell', () => {
         const storage = memory();
@@ -74,22 +69,13 @@ describe('notification preferences', () => {
         expect(new NotificationPreferences(storage).effectiveIndicator(true)).toBe('menu-bar');
     });
 
-    it('keeps the old open chat switch as sound and notification', () => {
-        expect(new NotificationPreferences(memory({ 'clowdy:notifications-play-in-open-chat': 'true' })).openChat).toBe(
-            'sound-and-notification'
-        );
-        expect(
-            new NotificationPreferences(memory({ 'clowdy:notifications-play-in-open-chat': 'false' })).openChat
-        ).toBe('off');
-        expect(
-            new NotificationPreferences(
-                memory({
-                    'clowdy:notifications-play-in-open-chat': 'true',
-                    'clowdy:notifications-open-chat': '"notification"',
-                })
-            ).openChat
-        ).toBe('notification');
-    });
+    it.each(['sound-and-notification', 'sound', 'notification', 'off'] as const)(
+        'restores current open chat choice %s',
+        choice => {
+            const p = new NotificationPreferences(memory({ 'clowdy:notifications-open-chat': JSON.stringify(choice) }));
+            expect(p.openChat).toBe(choice);
+        }
+    );
 
     it('says whether the open chat gets a sound and a notification', () => {
         const p = new NotificationPreferences(memory());
@@ -107,7 +93,7 @@ describe('notification preferences', () => {
 
     it('falls back from unknown stored choices and ignores removed sounds', () => {
         const storage = memory({
-            'clowdy:notifications-indicator': '"macos"',
+            'clowdy:activity-placement': '"macos"',
             'clowdy:notifications-scope': '"everywhere"',
             'clowdy:notifications-completion-sound': '"interface-back"',
             'clowdy:notifications-attention-sound': '"koto-hit"',
