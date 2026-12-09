@@ -473,7 +473,7 @@ export const CornerMascot = observer(function CornerMascot() {
                                     strokeWidth="2"
                                     strokeLinecap="round"
                                 >
-                                    <path d="M36 42l8 1 M56 43l8-1" />
+                                    <path d="M36 36l8 3 M56 39l8-3" />
                                 </g>
                                 <path
                                     className={styles.startMouth}
