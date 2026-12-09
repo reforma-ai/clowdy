@@ -65,6 +65,11 @@
     gap: var(--spacing-md);
 }
 
+/* Puts the task's menu at the right end of the foot, away from Start. */
+.spacer {
+    flex: 1;
+}
+
 /* Under the title: what the description says about the work, as the cards say it. */
 .chips {
     display: flex;

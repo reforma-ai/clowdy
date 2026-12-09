@@ -1073,12 +1073,15 @@ describe('Start in new chat', () => {
 });
 
 describe('the detail composition', () => {
-    it('keeps only Start in the footer and exposes task actions in the menu', async () => {
+    it('keeps Start and the task actions menu in the footer, and only the path and Close in the head', async () => {
         await mountScreen({ prepare: window => window.openTask('t-31'), transport: daemon });
         const detail = panel('CAR-31');
+        const head = detail.firstElementChild!;
         const footer = detail.lastElementChild!;
         expect(footer.textContent).toBe('Start in new chat');
-        await click(detail.querySelector('button[aria-label="Task actions"]'));
+        expect(head.querySelector('button[aria-label="Task actions"]')).toBeNull();
+        expect(buttonNamed('Close', head)).toBeDefined();
+        await click(footer.querySelector('button[aria-label="Task actions"]'));
         expect(document.querySelector('[role="menu"]')?.textContent).toContain('Copy key');
         expect(document.querySelector('[role="menu"]')?.textContent).toContain('Open as board');
         expect(document.querySelector('[role="menu"]')?.textContent).toContain('Delete');

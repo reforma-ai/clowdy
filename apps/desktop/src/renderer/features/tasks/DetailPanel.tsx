@@ -127,54 +127,6 @@ export function DetailPanel({
                 <span className={styles.condensed} data-visible={condensed || undefined}>
                     {task.title}
                 </span>
-                <MenuTrigger>
-                    <Button iconOnly size="sm" variant="filling" aria-label="Task actions" tooltip="Task actions">
-                        <More />
-                    </Button>
-                    <Popover placement="bottom end" spacing="xs">
-                        <Menu aria-label="Task actions" size="sm">
-                            <MenuItem
-                                id="copy"
-                                text="Copy key"
-                                onAction={() => copyWithToast(task.key, 'Task key copied')}
-                            />
-                            {onOpenSubtasks && (
-                                <MenuItem id="board" text="Open as board" icon={<Layers />} onAction={onOpenSubtasks} />
-                            )}
-                            {link && (
-                                <MenuItem
-                                    id="external"
-                                    text={`Open in ${link.label}`}
-                                    href={link.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                />
-                            )}
-                            {canArchive && (
-                                <MenuItem
-                                    id="archive"
-                                    text={archiveLabel}
-                                    icon={<Archive />}
-                                    onAction={() => void archive()}
-                                />
-                            )}
-                            <MenuItem
-                                id="delete"
-                                text="Delete"
-                                isDisabled={!canDelete}
-                                onAction={() =>
-                                    openConfirmModal({
-                                        title: 'Delete task',
-                                        message: `Delete ${task.key}? This cannot be undone.`,
-                                        confirmLabel: 'Delete task',
-                                        destructive: true,
-                                        onConfirm: remove,
-                                    })
-                                }
-                            />
-                        </Menu>
-                    </Popover>
-                </MenuTrigger>
                 <Button
                     iconOnly
                     size="sm"
@@ -310,6 +262,60 @@ export function DetailPanel({
                     >
                         Start in new chat
                     </Button>
+                    <span className={styles.spacer} />
+                    <MenuTrigger>
+                        <Button iconOnly size="sm" variant="filling" aria-label="Task actions" tooltip="Task actions">
+                            <More />
+                        </Button>
+                        <Popover placement="top end" spacing="xs">
+                            <Menu aria-label="Task actions" size="sm">
+                                <MenuItem
+                                    id="copy"
+                                    text="Copy key"
+                                    onAction={() => copyWithToast(task.key, 'Task key copied')}
+                                />
+                                {onOpenSubtasks && (
+                                    <MenuItem
+                                        id="board"
+                                        text="Open as board"
+                                        icon={<Layers />}
+                                        onAction={onOpenSubtasks}
+                                    />
+                                )}
+                                {link && (
+                                    <MenuItem
+                                        id="external"
+                                        text={`Open in ${link.label}`}
+                                        href={link.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    />
+                                )}
+                                {canArchive && (
+                                    <MenuItem
+                                        id="archive"
+                                        text={archiveLabel}
+                                        icon={<Archive />}
+                                        onAction={() => void archive()}
+                                    />
+                                )}
+                                <MenuItem
+                                    id="delete"
+                                    text="Delete"
+                                    isDisabled={!canDelete}
+                                    onAction={() =>
+                                        openConfirmModal({
+                                            title: 'Delete task',
+                                            message: `Delete ${task.key}? This cannot be undone.`,
+                                            confirmLabel: 'Delete task',
+                                            destructive: true,
+                                            onConfirm: remove,
+                                        })
+                                    }
+                                />
+                            </Menu>
+                        </Popover>
+                    </MenuTrigger>
                 </div>
             </div>
         </aside>
