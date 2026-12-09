@@ -14,7 +14,7 @@ import type { DictationTarget } from './useDictationTarget';
 
 /**
  * The microphone among the message box's controls. With the model installed a press records at once; without it the press opens the popover that
- * downloads it. A right click (or the context menu key) opens microphone preferences at any time. Absent in a
+ * downloads it. A right click opens microphone preferences at any time. Absent in a
  * shell without dictation and on a computer that cannot run it; hidden in the box that is dictating, whose strip has Stop and Cancel.
  */
 export function DictationButton({ target, isDisabled = false }: { target: DictationTarget; isDisabled?: boolean }) {
@@ -55,14 +55,7 @@ export function DictationButton({ target, isDisabled = false }: { target: Dictat
                 aria-label="Dictate"
                 aria-haspopup="dialog"
                 aria-expanded={open || microphoneOpen}
-                tooltip="Dictate (right-click or Shift+F10 for microphone preferences)"
-                onKeyDown={event => {
-                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                        event.preventDefault();
-                        setOpen(false);
-                        setMicrophoneOpen(true);
-                    }
-                }}
+                tooltip="Dictate (right-click for microphone preferences)"
                 isDisabled={elsewhere || isDisabled}
                 disabledReason={elsewhere ? 'Dictation is running in another message box' : undefined}
                 onPress={() => {
