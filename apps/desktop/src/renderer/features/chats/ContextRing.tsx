@@ -133,7 +133,7 @@ function ContextRingReadout({
                     <ContextReadout fill={fill}>
                         {available && (
                             <Button
-                                variant="bordered"
+                                variant="ghost"
                                 size="xs"
                                 className={styles.summarize}
                                 isDisabled={queued}

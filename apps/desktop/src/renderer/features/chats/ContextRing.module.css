@@ -61,7 +61,7 @@
 .contextPopover {
     background: var(--color-tooltip);
     color: var(--color-tooltip-foreground);
-    border-color: transparent;
+    border: 0;
     min-width: auto;
 }
 
@@ -69,16 +69,14 @@
     width: 100%;
     --clowdy-button-color: currentColor;
     --clowdy-button-color--hover: currentColor;
-    --clowdy-button-border: color-mix(in oklab, currentColor 35%, transparent);
-    --clowdy-button-border--hover: currentColor;
-    --clowdy-button-bg: transparent;
-    --clowdy-button-bg--hover: color-mix(in oklab, currentColor 12%, transparent);
+    --clowdy-button-bg: color-mix(in oklab, currentColor 12%, transparent);
+    --clowdy-button-bg--hover: color-mix(in oklab, currentColor 20%, transparent);
 }
 
 .figures {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-md);
     min-width: var(--spacing-160);
 }
 
