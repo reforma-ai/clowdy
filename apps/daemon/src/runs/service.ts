@@ -943,6 +943,7 @@ export class RunService {
     }
 
     unregister(runId: string): void {
+        this.limits.consumeRetry(runId);
         this.controllers.delete(runId);
     }
 

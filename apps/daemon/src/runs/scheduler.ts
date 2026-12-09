@@ -36,7 +36,9 @@ export class Scheduler {
         private promote: (runId: string) => void,
         /** Says why a queued run still waits. */
         private hold: (runId: string, reason: string, usageLimitUntil?: number) => void
-    ) {}
+    ) {
+        limits.changes.add(() => this.tick());
+    }
 
     /** Resolves once the run has been promoted to `running`; rejects when `signal` aborts first. */
     wait(runId: string, projectId: string, signal: AbortSignal): Promise<void> {
@@ -105,7 +107,7 @@ export class Scheduler {
             const pausedUntil = this.limits.pausedUntil(run.engine);
             const projectLimit = getProject(this.store.db, waiter.projectId)?.settings.maxParallelRuns;
             const fits =
-                pausedUntil === undefined &&
+                (pausedUntil === undefined || this.limits.canRetry(run.id)) &&
                 total.all < this.config.maxRuns &&
                 (total.engines.get(run.engine) ?? 0) < this.limits.capOf(run.engine) &&
                 (projectLimit === undefined || (total.projects.get(waiter.projectId) ?? 0) < projectLimit);
@@ -123,6 +125,7 @@ export class Scheduler {
             this.remove(waiter);
 
             try {
+                this.limits.consumeRetry(waiter.runId);
                 this.promote(waiter.runId);
             } catch (error) {
                 // The run's driver hears of it and fails the run; one broken run must not strand the others.

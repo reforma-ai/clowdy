@@ -312,6 +312,23 @@ export class RunDriver {
         this.snapshots = new TurnSnapshots(deps.store);
         deps.runs.stopNative = (child, reason) => this.stopSubagent(child, reason);
         deps.runs.stopCommand = (runId, itemId) => this.stopCommand(runId, itemId);
+        deps.runs.limits.changes.add(engine => {
+            const until = deps.runs.limits.pausedUntil(engine);
+            for (const [id, live] of this.live) {
+                const run = deps.runs.require(id);
+                if (run.engine !== engine) continue;
+                // Keep the interruption marker until the aborted turn has unwound.
+                if (live.pausedUntil !== undefined && until !== undefined) live.pausedUntil = until;
+                if (run.status === 'blocked' && run.usageLimitUntil !== undefined) {
+                    deps.runs.setStatus(id, 'blocked', {
+                        usageLimitUntil: until,
+                        reason: until
+                            ? `${engineName(engine, deps.agents)} is at its usage limit; retrying at ${formatMoment(until, deps.runs.limits.now())}`
+                            : 'Retrying after usage refresh',
+                    });
+                }
+            }
+        });
         deps.runs.onDurableAnswer = runId => this.launch(runId);
         deps.store.assertIdleSessionsStopped = target => {
             let pending = false;
@@ -1901,7 +1918,7 @@ export class RunDriver {
         });
 
         if (retry.kind === 'limit') {
-            await runs.limits.untilResumed(run.engine, signal);
+            await runs.limits.untilResumed(run.engine, signal, runId);
         } else {
             await sleep(retry.delayMs, signal);
         }

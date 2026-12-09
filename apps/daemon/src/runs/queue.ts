@@ -144,7 +144,10 @@ export class ChatQueue {
         saveChat(store, withQueue(chat, placeQueued(queueOf(chat), item), chat.queuePaused));
 
         if (item.mode === 'steer') {
-            store.afterCommit(() => this.steerAll(chat.id));
+            store.afterCommit(() => {
+                if (!input.from) this.deps.runs.limits.retry(run.engine, run.id);
+                this.steerAll(chat.id);
+            });
         }
 
         return item;
@@ -325,6 +328,7 @@ export class ChatQueue {
             const item = this.requireItem(chat, itemId);
             const run = runs.require(chat.orchestratorRunId as string);
             requireEnabled(this.deps.agents, run.engine);
+            store.afterCommit(() => runs.limits.retry(run.engine, run.id));
 
             if (!isAtRest(run)) {
                 if (isCompact(item)) {
