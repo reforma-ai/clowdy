@@ -4,6 +4,7 @@ import { TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
+import { dictation } from './features/chats/dictation/dictationStore';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
@@ -74,6 +75,18 @@ const backendsStarted = backends.start(desktopBackends() ?? fixtureBackendsBridg
 
 void backendsStarted.loaded.then(() => backends.refresh());
 
+// Dictation on this computer, from the desktop's bridge (or in memory on a development page with `?fixtures&speech=<scenario>`). A shell without it shows no microphone.
+let fixtureSpeechParts: import('./features/chats/dictation/fixtureSpeech').FixtureSpeech | undefined;
+
+if (import.meta.env.DEV && config.kind === 'fixtures') {
+    fixtureSpeechParts = (await import('./features/chats/dictation/fixtureSpeech')).fixtureSpeech(location.search);
+}
+
+const stopDictation = dictation.start(window.desktop?.speech ?? fixtureSpeechParts?.bridge, {
+    ...(fixtureSpeechParts && { recorder: fixtureSpeechParts.recorder }),
+    notify: ({ tone, message }) => toast[tone]({ message }),
+});
+
 const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notification => {
     if (notification?.projectId === TEST_NOTIFICATION_ID && notification.chatId === TEST_NOTIFICATION_ID) {
         reportTestNotificationFailure();
@@ -105,7 +118,7 @@ void root.load();
 
 if (import.meta.env.DEV) {
     // For the console and for scripted checks: `__clowdy.root.projects`, `__clowdy.root.handleFeedStatus('reconnecting')`.
-    (window as Window & { __clowdy?: unknown }).__clowdy = { root };
+    (window as Window & { __clowdy?: unknown }).__clowdy = { root, dictation };
 }
 
 // A replaced module must not leave its event feed open next to the new one.
@@ -115,6 +128,7 @@ import.meta.hot?.dispose(() => {
     stopNotificationFailures?.();
     stopUpdates?.();
     stopWatchingInstallation?.();
+    stopDictation();
     remote.stop();
     backendsStarted.stop();
     stopWatchingLinks();

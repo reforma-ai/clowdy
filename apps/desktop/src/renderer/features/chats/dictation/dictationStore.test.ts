@@ -1,0 +1,511 @@
+import { describe, expect, it, type Mock, vi } from 'vitest';
+
+import { SPEECH_CANCELLED, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
+import {
+    DISCARDED,
+    Dictation,
+    type DictationOwner,
+    HIDDEN,
+    MICROPHONE_DENIED,
+    NO_MICROPHONE,
+    NOTHING_HEARD,
+} from './dictationStore';
+
+import type { MicrophoneAccess, SpeechBridge, SpeechModelStatus, SpeechState } from '../../../../shared/speech';
+import type { Recording } from './recorder';
+
+const MODEL = { id: 'm', name: 'Model', credit: 'Someone, CC BY 4.0', url: 'https://example.com', size: 1_000_000 };
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((yes, no) => {
+        resolve = yes;
+        reject = no;
+    });
+
+    return { promise, resolve, reject };
+}
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+/** A dictation over a bridge and a recorder in memory, its clock moved by hand. */
+function setup(options: { status?: SpeechModelStatus; microphone?: MicrophoneAccess; samples?: number } = {}) {
+    let state: SpeechState = { model: MODEL, install: options.status ?? { status: 'ready' } };
+    const listeners = new Set<(next: SpeechState) => void>();
+    const transcriptions: { id: string; samples: Float32Array; answer: ReturnType<typeof deferred<string>> }[] = [];
+    const bridge = {
+        state: vi.fn(async () => state),
+        onChange: (listener: (next: SpeechState) => void) => {
+            listeners.add(listener);
+
+            return () => void listeners.delete(listener);
+        },
+        install: vi.fn(async () => undefined),
+        cancelInstall: vi.fn(async () => undefined),
+        remove: vi.fn(async () => undefined),
+        requestMicrophone: vi.fn(async () => options.microphone ?? 'granted'),
+        transcribe: vi.fn((id: string, samples: Float32Array) => {
+            const answer = deferred<string>();
+
+            transcriptions.push({ id, samples, answer });
+
+            return answer.promise;
+        }),
+        cancelTranscription: vi.fn(async (id: string) => {
+            transcriptions.find(item => item.id === id)?.answer.reject(new Error(SPEECH_CANCELLED));
+        }),
+    } satisfies SpeechBridge;
+    const recordings: (Recording & { cancel: Mock<() => void>; stop: Mock<() => Promise<Blob>> })[] = [];
+    const open = vi.fn(async () => {
+        const recording = {
+            level: () => 0.5,
+            stop: vi.fn(async () => new Blob(['clip'])),
+            cancel: vi.fn(),
+        };
+
+        recordings.push(recording);
+
+        return recording;
+    });
+    const decode = vi.fn(async () => new Float32Array(options.samples ?? 16_000));
+    let now = 0;
+    let tick: (() => void) | undefined;
+    const notify = vi.fn();
+    let ids = 0;
+    const dictation = new Dictation();
+
+    dictation.start(bridge, {
+        recorder: { open, decode },
+        notify,
+        now: () => now,
+        setInterval: callback => {
+            tick = callback;
+
+            return 1;
+        },
+        clearInterval: () => {
+            tick = undefined;
+        },
+        newId: () => `clip-${++ids}`,
+    });
+
+    const owner = (
+        key = 'chat-1',
+        result: 'inserted' | 'discarded' = 'inserted'
+    ): DictationOwner & {
+        append: Mock<(text: string) => 'inserted' | 'discarded'>;
+        finished: Mock<() => void>;
+    } => ({ instance: {}, key, append: vi.fn((_text: string) => result), finished: vi.fn<() => void>() });
+
+    return {
+        dictation,
+        bridge,
+        recordings,
+        open,
+        decode,
+        notify,
+        transcriptions,
+        owner,
+        setState: (install: SpeechModelStatus) => {
+            state = { model: MODEL, install };
+            listeners.forEach(listener => listener(state));
+        },
+        advance: (ms: number) => {
+            now += ms;
+            tick?.();
+        },
+    };
+}
+
+describe('model state', () => {
+    it('follows the state main sends and offers dictation only where the model can run', async () => {
+        const kit = setup({ status: { status: 'missing' } });
+
+        await flush();
+        expect(kit.dictation.offered).toBe(true);
+        expect(kit.dictation.ready).toBe(false);
+
+        kit.setState({ status: 'downloading', received: 10, total: 100 });
+        expect(kit.dictation.state?.install).toEqual({ status: 'downloading', received: 10, total: 100 });
+
+        kit.setState({ status: 'unsupported', detail: 'No runtime' });
+        expect(kit.dictation.offered).toBe(false);
+    });
+
+    it('offers nothing without a bridge', () => {
+        const dictation = new Dictation();
+
+        dictation.start(undefined);
+        expect(dictation.offered).toBe(false);
+    });
+
+    it('does not record before the model is installed', async () => {
+        const kit = setup({ status: { status: 'missing' } });
+
+        await flush();
+        expect(await kit.dictation.begin(kit.owner())).toBe(false);
+        expect(kit.bridge.requestMicrophone).not.toHaveBeenCalled();
+    });
+
+    it('passes install, cancel and remove to main', async () => {
+        const kit = setup({ status: { status: 'missing' } });
+
+        kit.dictation.install();
+        kit.dictation.cancelInstall();
+        kit.dictation.remove();
+        expect(kit.bridge.install).toHaveBeenCalledOnce();
+        expect(kit.bridge.cancelInstall).toHaveBeenCalledOnce();
+        expect(kit.bridge.remove).toHaveBeenCalledOnce();
+    });
+});
+
+describe('a dictation', () => {
+    it('asks for the microphone, records, transcribes and hands the text to its box', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        const begun = kit.dictation.begin(owner);
+
+        expect(kit.dictation.phaseFor(owner.instance, 'chat-1')).toEqual({ kind: 'permission' });
+        expect(await begun).toBe(true);
+        expect(kit.bridge.requestMicrophone).toHaveBeenCalledOnce();
+        expect(kit.dictation.phase.kind).toBe('recording');
+
+        kit.advance(3_400);
+        expect(kit.dictation.elapsed).toBe(3);
+
+        const finished = kit.dictation.finish();
+
+        expect(kit.dictation.phase.kind).toBe('transcribing');
+        await flush();
+        expect(kit.transcriptions).toHaveLength(1);
+        expect(kit.transcriptions[0]!.samples).toHaveLength(16_000);
+
+        kit.transcriptions[0]!.answer.resolve('  Hello there  ');
+        await finished;
+
+        expect(owner.append).toHaveBeenCalledWith('Hello there');
+        expect(owner.finished).toHaveBeenCalledOnce();
+        expect(kit.dictation.phase.kind).toBe('idle');
+        expect(kit.dictation.owner).toBeUndefined();
+        expect(kit.dictation.announcement).toEqual({ instance: owner.instance, text: 'Dictated text added' });
+    });
+
+    it('shows its phase only to the box and the draft it belongs to', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+
+        expect(kit.dictation.phaseFor(owner.instance, 'chat-1').kind).toBe('recording');
+        expect(kit.dictation.phaseFor(owner.instance, 'chat-2').kind).toBe('idle');
+        expect(kit.dictation.phaseFor({}, 'chat-1').kind).toBe('idle');
+    });
+
+    it('runs one at a time per window', async () => {
+        const kit = setup();
+
+        await flush();
+        await kit.dictation.begin(kit.owner('chat-1'));
+
+        expect(await kit.dictation.begin(kit.owner('chat-2'))).toBe(false);
+        expect(kit.open).toHaveBeenCalledOnce();
+    });
+
+    it('says to allow the microphone when the system refuses it, and opens nothing', async () => {
+        for (const access of ['denied', 'restricted'] as const) {
+            const kit = setup({ microphone: access });
+
+            await flush();
+            expect(await kit.dictation.begin(kit.owner())).toBe(false);
+            expect(kit.dictation.phase).toEqual({ kind: 'error', message: MICROPHONE_DENIED });
+            expect(kit.open).not.toHaveBeenCalled();
+        }
+    });
+
+    it('says why the microphone did not open', async () => {
+        const kit = setup();
+
+        kit.open.mockRejectedValueOnce(Object.assign(new Error('none'), { name: 'NotFoundError' }));
+        await flush();
+        await kit.dictation.begin(kit.owner());
+
+        expect(kit.dictation.phase).toEqual({ kind: 'error', message: NO_MICROPHONE });
+
+        // Another try is allowed from the error.
+        expect(await kit.dictation.begin(kit.owner())).toBe(true);
+    });
+
+    it('stops by itself at the limit and transcribes', async () => {
+        const kit = setup();
+
+        await flush();
+        await kit.dictation.begin(kit.owner());
+        kit.advance((SPEECH_MAX_SECONDS - 1) * 1000);
+        expect(kit.dictation.phase.kind).toBe('recording');
+
+        kit.advance(1000);
+        expect(kit.dictation.phase.kind).toBe('transcribing');
+        await flush();
+        expect(kit.recordings[0]!.stop).toHaveBeenCalledOnce();
+        expect(kit.transcriptions).toHaveLength(1);
+    });
+
+    it('never sends more than the limit, even when the stop came late', async () => {
+        const kit = setup({ samples: (SPEECH_MAX_SECONDS + 5) * SPEECH_SAMPLE_RATE });
+
+        await flush();
+        await kit.dictation.begin(kit.owner());
+        void kit.dictation.finish();
+        await flush();
+
+        expect(kit.transcriptions[0]!.samples).toHaveLength(SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE);
+    });
+
+    it('notes an empty transcript and leaves the draft alone', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('');
+        await finished;
+
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: NOTHING_HEARD });
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('does not send an empty clip', async () => {
+        const kit = setup({ samples: 0 });
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+        await kit.dictation.finish();
+
+        expect(kit.bridge.transcribe).not.toHaveBeenCalled();
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: NOTHING_HEARD });
+    });
+
+    it('says the text was discarded when its box cannot take it', async () => {
+        const kit = setup();
+        const owner = kit.owner('chat-1', 'discarded');
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.transcriptions[0]!.answer.resolve('Hello');
+        await finished;
+
+        expect(owner.append).toHaveBeenCalledWith('Hello');
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: DISCARDED });
+    });
+
+    it('shows a recognizer failure as an error', async () => {
+        const kit = setup();
+
+        await flush();
+        await kit.dictation.begin(kit.owner());
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.transcriptions[0]!.answer.reject(new Error('The model is not installed'));
+        await finished;
+
+        expect(kit.dictation.phase).toEqual({ kind: 'error', message: 'The model is not installed' });
+    });
+});
+
+describe('cancel', () => {
+    it('drops the audio of a recording and turns the microphone off', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+        kit.dictation.cancel();
+
+        expect(kit.recordings[0]!.cancel).toHaveBeenCalledOnce();
+        expect(kit.recordings[0]!.stop).not.toHaveBeenCalled();
+        expect(kit.bridge.transcribe).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('idle');
+        expect(owner.finished).toHaveBeenCalledOnce();
+
+        // The clock no longer runs.
+        kit.advance(SPEECH_MAX_SECONDS * 1000);
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('while asking for the microphone closes the recording that opens afterwards', async () => {
+        const kit = setup();
+        const access = deferred<MicrophoneAccess>();
+
+        kit.bridge.requestMicrophone.mockReturnValueOnce(access.promise);
+        await flush();
+        const begun = kit.dictation.begin(kit.owner());
+
+        kit.dictation.cancel();
+        access.resolve('granted');
+
+        expect(await begun).toBe(false);
+        expect(kit.open).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('while the microphone opens closes it as soon as it is open', async () => {
+        const kit = setup();
+        const opened = deferred<Recording>();
+        const recording = { level: () => 0, stop: vi.fn(), cancel: vi.fn() };
+
+        kit.open.mockReturnValueOnce(opened.promise as never);
+        await flush();
+        const begun = kit.dictation.begin(kit.owner());
+
+        await flush();
+        kit.dictation.cancel();
+        opened.resolve(recording);
+
+        expect(await begun).toBe(false);
+        expect(recording.cancel).toHaveBeenCalledOnce();
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('during transcription asks main to drop the clip and ignores its answer', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.dictation.cancel();
+
+        expect(kit.bridge.cancelTranscription).toHaveBeenCalledWith('clip-1');
+        await finished;
+        expect(kit.dictation.phase.kind).toBe('idle');
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.notify).not.toHaveBeenCalled();
+    });
+
+    it('ignores a late result that comes after cancel, even when a new dictation runs', async () => {
+        const kit = setup();
+        const first = kit.owner();
+
+        kit.bridge.cancelTranscription.mockImplementation(async () => undefined);
+        await flush();
+        await kit.dictation.begin(first);
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.dictation.cancel();
+
+        const second = kit.owner('chat-2');
+
+        await kit.dictation.begin(second);
+        kit.transcriptions[0]!.answer.resolve('Too late');
+        await finished;
+
+        expect(first.append).not.toHaveBeenCalled();
+        expect(second.append).not.toHaveBeenCalled();
+        expect(kit.dictation.phaseFor(second.instance, 'chat-2').kind).toBe('recording');
+    });
+
+    it('while decoding drops the clip before it reaches main', async () => {
+        const kit = setup();
+        const decoding = deferred<Float32Array>();
+
+        kit.decode.mockReturnValueOnce(decoding.promise as never);
+        await flush();
+        await kit.dictation.begin(kit.owner());
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.dictation.cancel();
+        decoding.resolve(new Float32Array(16_000));
+        await finished;
+
+        expect(kit.bridge.transcribe).not.toHaveBeenCalled();
+    });
+});
+
+describe('the window', () => {
+    it('hiding it turns the microphone off', async () => {
+        const target = new EventTarget() as EventTarget & { visibilityState: string };
+
+        target.visibilityState = 'visible';
+        vi.stubGlobal('document', target);
+
+        try {
+            const kit = setup();
+            const owner = kit.owner();
+
+            await flush();
+            await kit.dictation.begin(owner);
+            target.visibilityState = 'hidden';
+            target.dispatchEvent(new Event('visibilitychange'));
+            expect(kit.recordings[0]!.cancel).toHaveBeenCalledOnce();
+            expect(kit.dictation.phase.kind).toBe('idle');
+            expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: HIDDEN });
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe('the box', () => {
+    it('leaving the page ends its dictation', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+        kit.dictation.release({});
+        expect(kit.dictation.phase.kind).toBe('recording');
+
+        kit.dictation.release(owner.instance);
+        expect(kit.recordings[0]!.cancel).toHaveBeenCalledOnce();
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('showing another draft stops a recording', async () => {
+        const kit = setup();
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+        kit.dictation.keyChanged(owner.instance, 'chat-1');
+        expect(kit.dictation.phase.kind).toBe('recording');
+
+        kit.dictation.keyChanged(owner.instance, 'chat-2');
+        expect(kit.recordings[0]!.cancel).toHaveBeenCalledOnce();
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('showing another draft lets a transcription finish, and the box decides on the text', async () => {
+        const kit = setup();
+        const owner = kit.owner('chat-1', 'discarded');
+
+        await flush();
+        await kit.dictation.begin(owner);
+        const finished = kit.dictation.finish();
+
+        await flush();
+        kit.dictation.keyChanged(owner.instance, 'chat-2');
+        expect(kit.dictation.phase.kind).toBe('transcribing');
+
+        kit.transcriptions[0]!.answer.resolve('Hello');
+        await finished;
+        expect(owner.append).toHaveBeenCalledWith('Hello');
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: DISCARDED });
+    });
+});

@@ -12,6 +12,7 @@ export async function buildMain(outdir: string, define: Record<string, string> =
         entrypoints: [
             path.join(src, 'main/index.ts'),
             path.join(src, 'main/browser/browser-import/firefoxStorageWorker.ts'),
+            path.join(src, 'main/speech/speechWorker.ts'),
             path.join(src, 'preload/index.ts'),
             path.join(src, 'preload/browserPopup.ts'),
             path.join(src, 'preload/browserCapture.ts'),
