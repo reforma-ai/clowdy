@@ -53,7 +53,7 @@
 }
 
 /* Folded to the icon: a round pill as wide as it is tall. The text stays in the accessible name and the tooltip. */
-@container property-pills (width < 32rem) {
+@container property-pills (width < 40rem) {
     .pill[data-empty] .text,
     .static[data-empty] .text {
         display: none;

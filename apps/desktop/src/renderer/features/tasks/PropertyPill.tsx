@@ -102,7 +102,7 @@ export function PropertyPill({
 
 /**
  * The task's properties side by side, wrapping onto a second line when they do not fit. A row with little room folds pills to their icon, which keeps the tooltip and
- * the name a screen reader hears: under 32rem the pills that only say their property's name, under 24rem every pill but the one that `keepsText`.
+ * the name a screen reader hears: under 40rem the pills that only say their property's name, under 24rem every pill but the one that `keepsText`.
  */
 export function PropertyPills({ children }: { children: ReactNode }) {
     return (
