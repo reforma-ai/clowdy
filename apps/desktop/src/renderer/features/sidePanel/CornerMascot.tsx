@@ -515,6 +515,13 @@ export const CornerMascot = observer(function CornerMascot() {
                                     strokeLinecap="round"
                                 />
                                 <path
+                                    className={styles.neutralMouth}
+                                    d="M47 59h6"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                />
+                                <path
                                     className={styles.workingSmile}
                                     d="M46 59q4 4 8-1"
                                     fill="none"

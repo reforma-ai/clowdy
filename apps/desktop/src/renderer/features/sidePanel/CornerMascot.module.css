@@ -39,6 +39,7 @@
 .openMouth,
 .happyMouth,
 .workingSmile,
+.neutralMouth,
 .squint {
     transition:
         opacity 240ms ease,
@@ -51,6 +52,7 @@
 .openMouth,
 .happyMouth,
 .workingSmile,
+.neutralMouth,
 .squint {
     opacity: 0;
     transform: scale(0.8);
@@ -93,6 +95,9 @@
     transition: none;
     animation: mascotSmileCycle 24s steps(1) infinite;
 }
+.host[data-expression='working'] .neutralMouth {
+    animation: neutral-mouth 24s steps(1) infinite;
+}
 .host[data-expression='working'] .smallMouth {
     transition: none;
     animation: working-mouth 24s steps(1) infinite;
@@ -111,15 +116,31 @@
         transform: scale(1);
     }
 }
+/* Switch at the midpoint of the brow fades. The brief working smile keeps its own phase. */
 @keyframes working-mouth {
     0%,
-    86%,
+    40%,
+    72%,
+    100% {
+        opacity: 0;
+    }
+    15%,
+    55% {
+        opacity: 1;
+    }
+}
+@keyframes neutral-mouth {
+    0%,
+    40%,
+    72%,
     96%,
     100% {
         opacity: 1;
+        transform: scale(1);
     }
-    87%,
-    95% {
+    15%,
+    55%,
+    87% {
         opacity: 0;
     }
 }
@@ -183,8 +204,14 @@
         transition: none;
         animation: none;
     }
-    .host[data-expression='working'] .brows {
+    .host[data-expression='working'] .brows,
+    .host[data-expression='working'] .smallMouth {
         opacity: 0;
+    }
+    .host[data-expression='working'] .neutralMouth {
+        animation: none;
+        opacity: 1;
+        transform: scale(1);
     }
     .face {
         transform: none !important;
@@ -206,7 +233,8 @@
 .smallMouth,
 .openMouth,
 .happyMouth,
-.workingSmile {
+.workingSmile,
+.neutralMouth {
     transition: none;
 }
 
@@ -241,7 +269,8 @@
 .host[data-expression='working'][data-high-load] .smallMouth,
 .host[data-expression='working'][data-high-load] .openMouth,
 .host[data-expression='working'][data-high-load] .happyMouth,
-.host[data-expression='working'][data-high-load] .workingSmile {
+.host[data-expression='working'][data-high-load] .workingSmile,
+.host[data-expression='working'][data-high-load] .neutralMouth {
     opacity: 0;
     animation: none;
 }
