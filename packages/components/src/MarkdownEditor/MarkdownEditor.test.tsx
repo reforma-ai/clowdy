@@ -70,6 +70,7 @@ const FEATURES: Record<string, string> = {
     'task list': '- [ ] todo\n- [x] done',
     blockquote: '> quoted',
     'horizontal rule': 'above\n\n---\n\nbelow',
+    'mermaid diagram': '```mermaid\nflowchart TD\nA --> B\n```',
     'code block': '```ts\nconst answer = 42;\n```',
     image: '![Diagram](./images/diagram.png)',
 };
@@ -80,6 +81,13 @@ describe('MarkdownEditor', () => {
         await render({ value: markdown });
 
         expect(mountedEditor().getMarkdown()).toBe(markdown);
+    });
+
+    it('keeps the original source DOM when a diagram becomes a regular code block', async () => {
+        await render({ value: '```mermaid\nflowchart TD\nA --> B\n```' });
+        await render({ value: '```ts\nconst a = 1;\n```' });
+
+        expect(host.querySelector('pre > code.language-ts')?.textContent).toBe('const a = 1;');
     });
 
     // Tables come back padded, so the check is on the cells instead of the text.

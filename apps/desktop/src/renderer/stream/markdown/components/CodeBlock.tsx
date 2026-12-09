@@ -1,5 +1,6 @@
 import { CodeHighlighter } from '@clowdy/components/CodeHighlighter';
 import { CopyButton } from '@clowdy/components/CopyButton';
+import { MermaidDiagram } from '@clowdy/components/MermaidDiagram';
 import { Show } from '@clowdy/components/Show';
 import { getLanguageFromPath } from '@clowdy/lib';
 
@@ -28,6 +29,16 @@ export function StreamdownCodeBlock(props: ExtraProps) {
     const file = parsed.kind === 'file' ? parsed : undefined;
     const language = file ? getLanguageFromPath(file.path) : parsed.kind === 'language' ? parsed.language : 'text';
     const lines = file?.startLine != null && file.endLine != null ? `${file.startLine}-${file.endLine}` : undefined;
+
+    if (language === 'mermaid' && !file) {
+        return (
+            <div data-streamdown="code-block">
+                <MermaidDiagram source={code}>
+                    <CodeHighlighter language="mermaid" code={code} />
+                </MermaidDiagram>
+            </div>
+        );
+    }
 
     return (
         <div data-streamdown="code-block">
