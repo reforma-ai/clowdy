@@ -10,6 +10,7 @@ import type {
     BackendMachineView,
     BackendTask,
     BackendTaskBoard,
+    BackendTaskChatActivity,
     BackendTaskComment,
     BackendTaskDetail,
     BackendTaskInput,
@@ -482,6 +483,18 @@ export class BackendTaskSource {
         const tasks = await this.#request<BackendTask[]>('GET', `/chats/${encodeURIComponent(chatId)}/tasks`);
 
         return tasks.map(task => mapTask(task, this.target.uiProjectId));
+    }
+
+    /** The chats working on a task, as the backend lets this member see them: another member's private chat comes without its title. */
+    taskChats(taskId: string): Promise<BackendTaskChatActivity[]> {
+        return this.#request<BackendTaskChatActivity[]>('GET', `/tasks/${encodeURIComponent(taskId)}/chats`);
+    }
+
+    /** A member's name: `You` for the member this computer acts as, or the name the Space lists. */
+    memberName(userId: string): string {
+        if (userId === this.connection?.user?.id) return 'You';
+
+        return this.assignees.find(user => user.id === userId)?.name ?? 'Member';
     }
 
     #labelNames(labelIds: readonly string[] | undefined): string[] | undefined {

@@ -39,6 +39,8 @@ export const SharedChatStart = observer(function SharedChatStart({
     const [folderError, setFolderError] = useState('');
     const [folderId, setFolderId] = useState<string>();
     const [worktree, setWorktree] = useState(false);
+    // A new chat is its creator's alone until they choose the team, here or later with Share.
+    const [visibility, setVisibility] = useState<'private' | 'team'>('private');
     const [machineId, setMachineId] = useState<string | undefined>(initialMachineId);
     const [text, setText] = useState('');
     const [sending, setSending] = useState(false);
@@ -117,6 +119,7 @@ export const SharedChatStart = observer(function SharedChatStart({
             machineId: selected.machine.id,
             folderId: folder.id,
             workspace: worktree && folder.git ? { mode: 'worktree' } : { mode: 'root' },
+            visibility,
             text: text.trim(),
         };
         const gitFolders = (folders ?? []).filter(item => item.git);
@@ -224,6 +227,26 @@ export const SharedChatStart = observer(function SharedChatStart({
                         {item => <ListBoxItem id={item.id} text={item.label} />}
                     </Select>
                 )}
+                <Select
+                    aria-label="Who can read the chat"
+                    size="sm"
+                    items={[
+                        { id: 'private', label: 'Private' },
+                        { id: 'team', label: 'Team' },
+                    ]}
+                    selectedKey={visibility}
+                    onSelectionChange={(key: unknown) => {
+                        if (key === 'private' || key === 'team') setVisibility(key);
+                    }}
+                >
+                    {item => (
+                        <ListBoxItem
+                            id={item.id}
+                            text={item.label}
+                            description={item.id === 'private' ? 'Only you' : 'Everyone in the team'}
+                        />
+                    )}
+                </Select>
                 <Button size="sm" variant="filled" color="primary" isDisabled={!canSend} onPress={() => void send()}>
                     {sending ? 'Starting…' : 'Start chat'}
                 </Button>

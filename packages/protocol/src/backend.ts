@@ -391,7 +391,41 @@ export interface BackendChatRoutes {
     'POST /v1/spaces/:space/chats/:chat/cancel': { body: { commandId: string }; response: BackendChatCommand };
     /** Links a task of the Space to the chat, without claiming it. */
     'POST /v1/spaces/:space/chats/:chat/tasks': { body: { taskId: string }; response: BackendChat };
+    /**
+     * Its creator makes a private chat a team chat: every member of the Space's team then reads it, its earlier history included.
+     * One way only; a team chat answers as it is. Anyone else's private chat reads as missing (`404`).
+     */
+    'POST /v1/spaces/:space/chats/:chat/share': { response: BackendChat };
+    /** The chats working on or linked to a task, as the caller may see them (`BackendTaskChatActivity`). */
+    'GET /v1/spaces/:space/tasks/:task/chats': { response: BackendTaskChatActivity[] };
 }
+
+/**
+ * A chat linked to a task (or holding its claim), as a member of the Space sees it. A chat the caller reads carries its ID, title
+ * and machine; another member's private chat shows only who works in it and how far it is, never its title, text or history.
+ */
+export type BackendTaskChatActivity =
+    | {
+          readable: true;
+          chatId: string;
+          title: string;
+          machineId: BackendMachineId;
+          visibility: 'private' | 'team';
+          creatorUserId: BackendUserId;
+          state: BackendChat['state'];
+          runStatus: string | null;
+          /** The chat holds the task's live claim. */
+          claim: boolean;
+          updatedAt: number;
+      }
+    | {
+          readable: false;
+          visibility: 'private';
+          creatorUserId: BackendUserId;
+          state: BackendChat['state'];
+          runStatus: string | null;
+          claim: boolean;
+      };
 
 /** Who wrote a task row: a member through a client, or an agent run on a granted machine. */
 export type BackendActor =

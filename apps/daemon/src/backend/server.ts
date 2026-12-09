@@ -661,6 +661,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             ({ actor, params: [space, chat] }) => chats.linkedTasks(actor, space, chat),
         ],
         [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/share$/,
+            ({ actor, params: [space, chat] }) => chats.share(actor, space, chat),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/chats$/,
+            ({ actor, params: [space, task] }) => chats.taskActivity(actor, space, task),
+        ],
+        [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/archive$/,
             ({ actor, params: [space], query }) =>

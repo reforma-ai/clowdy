@@ -15,6 +15,7 @@ import type {
     BackendPrincipal,
     BackendSpace,
     BackendTask,
+    BackendTaskChatActivity,
     BackendTranscriptEntry,
     StreamItem,
 } from '@clowdy/protocol';
@@ -835,6 +836,71 @@ export class BackendChats {
     linkedTasks(actor: BackendPrincipal, spaceId: string, chatId: string): BackendTask[] {
         this.chatOf(actor, spaceId, chatId);
         return this.tasks.chatTasks(spaceId, chatId);
+    }
+
+    /**
+     * Its creator shares a private chat with the Space's team, earlier history included. Only that way round: a team chat may hold
+     * other members' messages, so it never becomes one person's again. Repeating the share returns the team chat.
+     */
+    share(actor: BackendPrincipal, spaceId: string, chatId: string): BackendChat {
+        return this.db
+            .transaction(() => {
+                const { row, userId } = this.readRow(actor, spaceId, chatId);
+                if (row.visibility === 'team') return this.chat(row);
+                if (row.creatorUserId !== userId)
+                    throw new BackendError('forbidden', 'Only its creator shares a private chat');
+                this.store.assertSpaceWritable(spaceId);
+                this.db.run(
+                    "UPDATE chats SET visibility='team', updatedAt=? WHERE id=? AND visibility='private' AND creatorUserId=?",
+                    [Date.now(), chatId, userId]
+                );
+                return this.chat(this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow);
+            })
+            .immediate();
+    }
+
+    /**
+     * The chats working on a task as a member sees them. A chat the member reads comes whole (ID, title, machine, state); another
+     * member's private chat comes as who works in it, its state and run status only, so the task shows that work goes on without
+     * its title, messages or history.
+     */
+    taskActivity(actor: BackendPrincipal, spaceId: string, taskRef: string): BackendTaskChatActivity[] {
+        const { userId } = this.member(actor, spaceId);
+        this.tasks.prepare(actor, spaceId);
+        this.reconcile();
+        const { chatIds, claimChatId } = this.tasks.taskChats(spaceId, printable(taskRef, 'task'));
+        return chatIds.flatMap((chatId): BackendTaskChatActivity[] => {
+            const row = this.db
+                .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
+                .get(chatId, spaceId) as ChatRow | null;
+            if (!row) return [];
+            const claim = row.id === claimChatId;
+            if (!this.readable(row, userId))
+                return [
+                    {
+                        readable: false as const,
+                        visibility: 'private' as const,
+                        creatorUserId: row.creatorUserId,
+                        state: row.state,
+                        runStatus: row.runStatus,
+                        claim,
+                    },
+                ];
+            return [
+                {
+                    readable: true as const,
+                    chatId: row.id,
+                    title: row.title,
+                    machineId: row.machineId,
+                    visibility: row.visibility,
+                    creatorUserId: row.creatorUserId,
+                    state: row.state,
+                    runStatus: row.runStatus,
+                    claim,
+                    updatedAt: row.updatedAt,
+                },
+            ];
+        });
     }
 
     private chatOf(actor: BackendPrincipal, spaceId: string, chatId: string): void {

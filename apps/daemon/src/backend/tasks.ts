@@ -1228,6 +1228,28 @@ export class BackendTasks {
         });
     }
 
+    /**
+     * The chats of the Space linked to the task or holding its live claim, and which one holds the claim. The caller checked
+     * the actor's membership and decides what of each chat the actor may see.
+     */
+    taskChats(spaceId: string, reference: string): { chatIds: string[]; claimChatId: string | null } {
+        const row = this.row(spaceId, reference);
+        const claim = this.db
+            .query("SELECT chatId FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(row.id) as { chatId: string } | null;
+        const chatIds = (
+            this.db
+                .query(
+                    `SELECT chats.id FROM chats WHERE chats.spaceId=? AND chats.id IN (
+                        SELECT chatId FROM chat_tasks WHERE taskId=?
+                        UNION SELECT chatId FROM task_claims WHERE taskId=? AND state IN ('pending','accepted'))
+                    ORDER BY chats.createdAt, chats.id`
+                )
+                .all(spaceId, row.id, row.id) as { id: string }[]
+        ).map(chat => chat.id);
+        return { chatIds, claimChatId: claim?.chatId ?? null };
+    }
+
     /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */
     chatTasks(spaceId: string, chatId: string): BackendTask[] {
         return (

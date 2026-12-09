@@ -54,3 +54,48 @@ class LinkedSharedChats {
 }
 
 export const linkedSharedChats = new LinkedSharedChats();
+
+/**
+ * A shared chat another screen asked to open (a task's Chats section), by project: the shared chat screen selects it once it
+ * shows that project, then clears the request. The backend still decides whether the member reads the chat.
+ */
+class SharedChatRequests {
+    // Public so MobX observes it.
+    pending = new Map<string, string>();
+
+    constructor() {
+        makeAutoObservable(this);
+    }
+
+    of(projectId: string): string | undefined {
+        return this.pending.get(projectId);
+    }
+
+    request(projectId: string, chatId: string): void {
+        this.pending.set(projectId, chatId);
+    }
+
+    clear(projectId: string, chatId: string): void {
+        if (this.pending.get(projectId) === chatId) this.pending.delete(projectId);
+    }
+}
+
+export const sharedChatRequests = new SharedChatRequests();
+
+/**
+ * Opens a shared chat of the project's Space: a Space without a local folder shows its shared chats already; a linked project
+ * switches to them while its backend account is signed in. Returns false when the shared chats cannot be shown.
+ */
+export function openSharedChat(
+    project: { id: string; name: string; backendOnly: boolean },
+    chatId: string,
+    store: Backends = backends
+): boolean {
+    if (!project.backendOnly) {
+        const choice = linkedSpaceChoice(project.id, project.name, store);
+        if (!choice) return false;
+        if (!linkedSharedChats.of(project.id, choice)) linkedSharedChats.show(project.id, choice);
+    }
+    sharedChatRequests.request(project.id, chatId);
+    return true;
+}

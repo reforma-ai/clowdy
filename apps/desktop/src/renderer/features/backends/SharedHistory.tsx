@@ -1,8 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ListBox, ListBoxItem } from '@clowdy/components/List';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { PanelContent, PanelLoadingState } from '@clowdy/components/Panel';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -18,10 +20,11 @@ import header from '../chats/ConversationHeader.module.css';
 import { Screen as TasksScreen } from '../tasks/Screen';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
+import { sharedChatRequests } from './linkedSharedChats';
 import { useMachinesPolling } from './MachinesPage';
 import { SharedChatReply } from './SharedChatReply';
 import { SharedChatStart } from './SharedChatStart';
-import { useSharedResponses } from './sharedChatActions';
+import { chatPath, failureText, useSharedResponses } from './sharedChatActions';
 import { keyOf } from './sharedSpaceDirectory';
 
 import type { BackendChat, BackendChatCommand, BackendChatItem } from '@clowdy/protocol';
@@ -62,6 +65,15 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
     const [commands, setCommands] = useState<{ chatId: string; list: BackendChatCommand[] }>();
     const path = `/v1/spaces/${encodeURIComponent(choice.space.id)}/chats`;
     const { id, backendId, user } = choice.connection;
+    // A chat another screen asked for (a task's Chats section) is selected once, then the request is spent.
+    const requested = sharedChatRequests.of(project.id);
+    useEffect(() => {
+        if (!requested) return;
+        setChatId(requested);
+        setTasks(false);
+        setStarting(false);
+        sharedChatRequests.clear(project.id, requested);
+    }, [requested, project.id]);
 
     useMachinesPolling(backends);
     useEffect(() => project.source?.watch(), [project.source]);
@@ -168,6 +180,23 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
         ui.openTask(taskId);
         setTasks(true);
     };
+    // Its creator makes a private chat the team's, after saying plainly that the earlier messages become readable too.
+    const share = (target: BackendChat) =>
+        openConfirmModal({
+            title: 'Share chat with the team',
+            message:
+                'Everyone in the team of this Space will be able to read this chat, including all its earlier messages. Members allowed on its machine can also continue it. This cannot be undone.',
+            confirmLabel: 'Share with team',
+            onConfirm: async () => {
+                try {
+                    const shared = await backends.request<BackendChat>(id, 'POST', `${chatPath(target)}/share`);
+                    setChats(list => list.map(item => (item.id === shared.id ? shared : item)));
+                    toast.success({ message: 'The chat is shared with the team' });
+                } catch (failure) {
+                    toast.error({ message: failureText(failure) });
+                }
+            },
+        });
 
     return (
         <SidebarLayout
@@ -213,7 +242,12 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                             }}
                         >
                             {chats.map(chat => (
-                                <ListBoxItem key={chat.id} id={chat.id} text={chat.title} />
+                                <ListBoxItem
+                                    key={chat.id}
+                                    id={chat.id}
+                                    text={chat.title}
+                                    description={chat.visibility === 'private' ? 'Private' : undefined}
+                                />
                             ))}
                         </ListBox>
                     </PanelContent>
@@ -245,10 +279,24 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                                 <div className={styles.title}>
                                     <Chip tooltip="Machine">{machineName}</Chip>
                                     <Chip tooltip="Created by">{userName(chat.creatorUserId)}</Chip>
+                                    <Chip
+                                        tooltip={
+                                            chat.visibility === 'private'
+                                                ? 'Only you can read this chat'
+                                                : 'Everyone in the team can read this chat'
+                                        }
+                                    >
+                                        {chat.visibility === 'private' ? 'Private' : 'Team'}
+                                    </Chip>
                                     {chat.taskIds?.map(id => {
                                         const task = project.taskById(id);
                                         return task && <TaskChip key={id} task={task} onPress={() => openTask(id)} />;
                                     })}
+                                    {chat.visibility === 'private' && chat.creatorUserId === user?.id && (
+                                        <Button size="xs" variant="bordered" onPress={() => share(chat)}>
+                                            Share with team
+                                        </Button>
+                                    )}
                                 </div>
                             </div>
                             {rows ? (
