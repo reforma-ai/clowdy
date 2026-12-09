@@ -2,7 +2,7 @@ import { Box } from '@clowdy/icons/14';
 import { memo } from 'react';
 
 import { AgentChip } from '../../shared';
-import { TaskAssigneeChip } from './AssigneeSection';
+import { TaskAssigneeChip } from './AssigneeProperty';
 import { LabelChips, useTaskLabels } from './LabelChips';
 import styles from './TaskCard.module.css';
 import { ChecklistChip, RollUpChip } from './TaskChips';

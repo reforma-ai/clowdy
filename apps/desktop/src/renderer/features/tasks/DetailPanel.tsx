@@ -1,8 +1,7 @@
 import { Button } from '@clowdy/components/Button';
-import { ListBoxItem, Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
-import { Select } from '@clowdy/components/Select';
 import { Archive, Close, Layers, More } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
@@ -10,22 +9,23 @@ import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
-import { AssigneeSection } from './AssigneeSection';
+import { AssigneeProperty } from './AssigneeProperty';
 import { archiveTasks } from './archiveActions';
 import { archiveWording, openWork } from './archiveRules';
 import { CommentsSection } from './CommentsSection';
 import { copyWithToast, sendCommand, startTask } from './commands';
-import { DependencyList } from './DependencyList';
+import { DependenciesProperty } from './DependenciesProperty';
 import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
 import { LatestActivity, Results, Section, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
-import { LabelsSection } from './LabelsSection';
+import { LabelsProperty } from './LabelsProperty';
 import { LocationsSection } from './LocationsSection';
-import { ParentRow } from './ParentRow';
+import { ParentProperty } from './ParentProperty';
+import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
+import { StatusProperty } from './StatusProperty';
 import { SubtasksSection } from './SubtasksSection';
-import { StatusIcon } from './status';
 import { ChecklistChip } from './TaskChips';
 import { taskChatRows } from './taskChats';
 import { taskNav } from './taskNav';
@@ -83,7 +83,6 @@ export function DetailPanel({
     // A dependency that is archived is not on the board: it is read, and shown as one that is done.
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
-    const status = project.statuses.find(candidate => candidate.id === task.statusId);
     const { source } = project;
     // The backend's words for what a Space of it cannot do yet; the local project can do everything.
     const whyNotStart = source?.whyNot('start');
@@ -211,56 +210,32 @@ export function DetailPanel({
                             <ChecklistChip checklist={checklist} />
                         </div>
                     )}
-                </div>
-                <div className={styles.properties}>
-                    <Section title="Status">
-                        {' '}
-                        <Select
-                            aria-label="Status"
-                            size="sm"
-                            variant="transparent"
-                            className={styles.status}
-                            popoverClassName={styles.statusList}
-                            icon={status && <StatusIcon category={status.category} />}
-                            items={project.statuses}
-                            selectedKey={task.statusId}
-                            onSelectionChange={(key: unknown) =>
-                                typeof key === 'string' && key !== task.statusId && void update({ statusId: key })
-                            }
-                        >
-                            {item => (
-                                <ListBoxItem
-                                    id={item.id}
-                                    text={item.name}
-                                    icon={<StatusIcon category={item.category} />}
-                                />
-                            )}
-                        </Select>
-                    </Section>
-                    <AssigneeSection
-                        task={task}
-                        source={source}
-                        settings={project.project.settings}
-                        onChange={assigneeUserId => update({ assigneeUserId })}
-                    />
-
-                    <LabelsSection
-                        task={task}
-                        onChange={labelIds => void update({ labelIds })}
-                        canAdminister={source?.supports('labelAdmin') ?? true}
-                    />
-
-                    <ParentRow
-                        task={task}
-                        parent={tree.parentOf(task)}
-                        candidates={parentCandidates(project.taskList, task)}
-                        statuses={project.statuses}
-                        onOpen={id => nav.openTask(id)}
-                        onChange={parentId => void update({ parentId })}
-                    />
-
-                    <Section title="Dependencies" count={task.dependsOn.length}>
-                        <DependencyList
+                    <PropertyPills>
+                        <StatusProperty
+                            statusId={task.statusId}
+                            statuses={project.statuses}
+                            onChange={statusId => void update({ statusId })}
+                        />
+                        <AssigneeProperty
+                            task={task}
+                            source={source}
+                            settings={project.project.settings}
+                            onChange={assigneeUserId => update({ assigneeUserId })}
+                        />
+                        <LabelsProperty
+                            task={task}
+                            onChange={labelIds => void update({ labelIds })}
+                            canAdminister={source?.supports('labelAdmin') ?? true}
+                        />
+                        <ParentProperty
+                            task={task}
+                            parent={tree.parentOf(task)}
+                            candidates={parentCandidates(project.taskList, task)}
+                            statuses={project.statuses}
+                            onOpen={id => nav.openTask(id)}
+                            onChange={parentId => void update({ parentId })}
+                        />
+                        <DependenciesProperty
                             ids={task.dependsOn}
                             tasks={project.tasks}
                             readings={dependencies}
@@ -275,7 +250,7 @@ export function DetailPanel({
                             }
                             onOpen={id => nav.openTask(id)}
                         />
-                    </Section>
+                    </PropertyPills>
                 </div>
                 <Section title="Description">
                     <DescriptionField value={task.description} onSave={description => update({ description })} />

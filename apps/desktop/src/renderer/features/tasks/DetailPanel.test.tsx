@@ -14,9 +14,11 @@ import {
     click,
     closePage,
     draw,
+    menuItemNamed,
     mountScreen,
     openPage,
     page,
+    pillOf,
     press,
     project,
     ui,
@@ -76,6 +78,8 @@ const sectionOf = (key: string, title: string) =>
 
 const updates = () => sent.filter(input => input.type === 'task.update');
 
+const parentPill = (key: string) => pillOf('Parent', panel(key))!;
+
 const task = (taskId: string) => project().tasks.get(taskId)!;
 
 describe('work locations', () => {
@@ -114,30 +118,58 @@ describe('work locations', () => {
     });
 });
 
-describe('the Parent row', () => {
-    it('names the parent by its key and title, and opens it', async () => {
+describe('the Parent pill', () => {
+    it('names the parent by its status, key and title, and opens it from its menu', async () => {
         await mountScreen({ prepare: window => window.openTask('t-34'), transport: daemon });
 
-        const row = sectionOf('CAR-34', 'Parent');
+        const pill = parentPill('CAR-34');
 
-        expect(row.textContent).toContain('CAR-32');
-        expect(row.textContent).toContain('Card checkout');
-        expect(row.textContent).not.toContain('No parent');
+        expect(pill.textContent).toBe('CAR-32 Card checkout');
+        expect(pill.hasAttribute('data-empty')).toBe(false);
 
-        await click(row.querySelector('[role="row"]'));
+        await click(pill);
+        await wait(50);
+
+        expect(menuItemNamed('Change parent')).toBeDefined();
+        expect(menuItemNamed('Remove parent')).toBeDefined();
+
+        await click(menuItemNamed('Open CAR-32'));
 
         expect(ui().taskId).toBe('t-32');
         expect(panel('CAR-32')).not.toBeNull();
     });
 
-    it('says "No parent" for a root, and offers to set one', async () => {
+    it('says "Parent" quietly for a root, and opens the picker without a menu', async () => {
         await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
 
-        const row = sectionOf('CAR-28', 'Parent');
+        const pill = parentPill('CAR-28');
 
-        expect(row.textContent).toContain('No parent');
-        expect(buttonNamed('Set parent', row)).toBeDefined();
-        expect(buttonNamed('Change parent', row)).toBeUndefined();
+        expect(pill.textContent).toBe('Parent');
+        expect(pill.getAttribute('aria-label')).toBe('Parent, None');
+        expect(pill.hasAttribute('data-empty')).toBe(true);
+
+        await openPicker('CAR-28', 'Set parent');
+
+        expect(menuItemNamed('Remove parent')).toBeUndefined();
+        expect(labels()[0]).toBe('No parent');
+
+        await closePicker();
+    });
+
+    it('takes the task out of its parent from the menu, and the undo moves it back', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-34'), transport: daemon });
+        await click(parentPill('CAR-34'));
+        await wait(50);
+        await click(menuItemNamed('Remove parent'));
+        await draw();
+
+        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-34', parentId: null }]);
+        expect(task('t-34').parentId).toBeUndefined();
+        expect(parentPill('CAR-34').textContent).toBe('Parent');
+
+        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
+
+        expect(task('t-34').parentId).toBe('t-32');
     });
 });
 
@@ -145,9 +177,18 @@ describe('the Parent row', () => {
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
 const labels = () => options().map(option => option.textContent);
 
-/** Presses the button that opens the picker, and waits for it to place itself (it takes a frame, and focus goes to its field after 50 ms). */
+/**
+ * Opens the parent picker, and waits for it to place itself (it takes a frame, and focus goes to its field after 50 ms): a root's pill opens it, a pill with a parent opens a menu
+ * whose "Change parent" does.
+ */
 async function openPicker(key: string, name: 'Set parent' | 'Change parent') {
-    await click(buttonNamed(name, sectionOf(key, 'Parent')));
+    await click(parentPill(key));
+
+    if (name === 'Change parent') {
+        await wait(50);
+        await click(menuItemNamed('Change parent'));
+    }
+
     await wait(100);
 }
 
@@ -172,19 +213,82 @@ const closePicker = () =>
 describe('human assignee', () => {
     it('assigns a local task to Me and clears it through the same picker', async () => {
         await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
-        const section = () => sectionOf('CAR-28', 'Assignee');
-        expect(section().textContent).toContain('Unassigned');
-        await click(buttonNamed(/^Change assignee/, section()));
+        const pill = () => pillOf('Assignee', panel('CAR-28'))!;
+        expect(pill().getAttribute('aria-label')).toBe('Assignee, Unassigned');
+        expect(pill().textContent).toBe('Assignee');
+        await click(pill());
         await wait(100);
         await pick('Me');
         expect(updates().at(-1)).toMatchObject({ assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
         expect(task('t-28').assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
-        expect(section().textContent).toContain('Me');
-        await click(buttonNamed(/^Change assignee/, section()));
+        expect(pill().textContent).toBe('Me');
+        await click(pill());
         await wait(100);
         await pick('Unassigned');
         expect(updates().at(-1)).toMatchObject({ assigneeUserId: null });
         expect(task('t-28').assigneeUserId).toBeUndefined();
+    });
+});
+
+describe('the Status pill', () => {
+    it('shows the status, changes it from the list, and the undo puts it back', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
+
+        const pill = () => pillOf('Status', panel('CAR-28'))!;
+        const done = project().statuses.find(status => status.category === 'done')!;
+
+        expect(pill().getAttribute('aria-label')).toBe('Status, Backlog');
+
+        await click(pill());
+        await wait(100);
+        await pick(done.name);
+
+        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-28', statusId: done.id }]);
+        expect(pill().textContent).toBe(done.name);
+
+        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
+
+        expect(task('t-28').statusId).toBe('backlog');
+    });
+});
+
+describe('the Dependencies pill', () => {
+    it('says "Dependencies" quietly for none, and adds one from the picker of its popover', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
+
+        const pill = () => pillOf('Dependencies', panel('CAR-28'))!;
+
+        expect(pill().textContent).toBe('Dependencies');
+        expect(pill().hasAttribute('data-empty')).toBe(true);
+
+        await click(pill());
+        await wait(50);
+        await click(buttonNamed('Add dependency', document.body));
+        await wait(100);
+        await pick('CAR-24');
+
+        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-28', dependsOn: ['t-24'] }]);
+        expect(pill().textContent).toBe('1 dependency');
+    });
+
+    it('counts the dependencies in the warning tone while one is open, and opens one from its row', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-26'), transport: daemon });
+
+        const pill = pillOf('Dependencies', panel('CAR-26'))!;
+
+        expect(pill.textContent).toBe('2 dependencies');
+        expect(pill.getAttribute('data-color')).toBe('warning');
+        expect(pill.getAttribute('aria-label')).toBe('Dependencies, 2 dependencies, 2 open');
+
+        await click(pill);
+        await wait(50);
+        await click(
+            [...document.querySelectorAll<HTMLElement>('[aria-label="Dependencies"] [role="row"]')].find(row =>
+                row.textContent?.includes('CAR-25')
+            )
+        );
+
+        expect(ui().taskId).toBe('t-25');
     });
 });
 
@@ -259,8 +363,7 @@ describe('the Parent picker', () => {
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-28', parentId: 't-31' }]);
         expect(task('t-28').parentId).toBe('t-31');
-        expect(sectionOf('CAR-28', 'Parent').textContent).toContain('CAR-31');
-        expect(buttonNamed('Change parent', sectionOf('CAR-28', 'Parent'))).toBeDefined();
+        expect(parentPill('CAR-28').textContent).toContain('CAR-31');
         expect(undoStack.entries.map(entry => entry.label)).toEqual(['Parent of CAR-28 changed']);
 
         await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
@@ -269,7 +372,7 @@ describe('the Parent picker', () => {
         // A root is put back by detaching it: an absent parent would have left it where it is.
         expect(updates().at(-1)).toEqual({ type: 'task.update', taskId: 't-28', parentId: null });
         expect(task('t-28').parentId).toBeUndefined();
-        expect(sectionOf('CAR-28', 'Parent').textContent).toContain('No parent');
+        expect(parentPill('CAR-28').textContent).toBe('Parent');
     });
 
     it('changes the parent to another task, and the undo puts the first one back', async () => {
@@ -280,7 +383,7 @@ describe('the Parent picker', () => {
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-34', parentId: 't-35' }]);
         expect(task('t-34').parentId).toBe('t-35');
-        expect(sectionOf('CAR-34', 'Parent').textContent).toContain('Refund flow');
+        expect(parentPill('CAR-34').textContent).toContain('Refund flow');
 
         await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
 
@@ -296,7 +399,7 @@ describe('the Parent picker', () => {
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-34', parentId: null }]);
         expect(task('t-34').parentId).toBeUndefined();
-        expect(sectionOf('CAR-34', 'Parent').textContent).toContain('No parent');
+        expect(parentPill('CAR-34').textContent).toBe('Parent');
 
         await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
 
@@ -333,7 +436,7 @@ describe('the Parent picker', () => {
 
         expect(error).toHaveBeenCalledWith({ message: 'CAR-31 is archived, restore it first' });
         expect(task('t-28').parentId).toBeUndefined();
-        expect(sectionOf('CAR-28', 'Parent').textContent).toContain('No parent');
+        expect(parentPill('CAR-28').textContent).toBe('Parent');
         expect(undoStack.entries).toEqual([]);
     });
 
@@ -347,7 +450,7 @@ describe('the Parent picker', () => {
         await draw();
 
         expect(project().tasks.size).toBe(1);
-        expect(buttonNamed('Set parent', sectionOf('CAR-28', 'Parent'))?.hasAttribute('disabled')).toBe(true);
+        expect(parentPill('CAR-28').querySelector('button') ?? parentPill('CAR-28')).toHaveProperty('disabled', true);
     });
 });
 
