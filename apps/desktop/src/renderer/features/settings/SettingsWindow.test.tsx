@@ -69,6 +69,7 @@ describe('Settings', () => {
         expect(sidebarPages()).toEqual([
             'Appearance',
             'Chat',
+            'Dictation',
             'Notifications',
             'Files',
             'Browser',
@@ -270,6 +271,29 @@ describe('Settings', () => {
 
         await pick('Off');
         expect(commitMessageAgent(await store.transport.getAgents())).toBeUndefined();
+    });
+
+    it('omits disabled and missing Git text providers while keeping the saved preference', async () => {
+        const data = createFixtureData();
+        data.agents.find(agent => agent.id === 'codex')!.enabled = false;
+        data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data }), { storage: undefined });
+        await store.load();
+        store.ui.openSettings('source-control');
+        await draw();
+
+        const select = named(container, 'button', 'Git text provider');
+        expect(select?.textContent).toBe('Codex (unavailable)');
+        await press(select);
+        const options = [...document.body.querySelectorAll('[role="listbox"]')].find(list =>
+            [...list.querySelectorAll('[role="option"]')].some(item => item.textContent === 'Off')
+        )!;
+        expect([...options.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual([
+            'Off',
+            'Claude Code',
+        ]);
+        expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('codex');
     });
 
     it('says what a run costs under the Git text provider when the chosen agent bills it', async () => {

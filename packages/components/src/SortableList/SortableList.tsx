@@ -23,6 +23,8 @@ export type SortableListDragHandleEdgeOffset = 'none' | 'sm' | 'md' | '10';
 export type SortableListDragHandleVariant = 'plain' | 'surface';
 
 export interface SortableListDragHandleOptions {
+    /** Disables sorting this item and hides its grip. */
+    disabled?: boolean;
     alignment?: SortableListDragHandleAlignment;
     edgeOffset?: SortableListDragHandleEdgeOffset;
     variant?: SortableListDragHandleVariant;
@@ -208,7 +210,7 @@ export function SortableList<T>({
 
         const sourceNode = nodeData<T>(source)?.node;
 
-        if (!sourceNode) {
+        if (!sourceNode || getDragHandleOptions?.(sourceNode.value, itemContext(sourceNode))?.disabled) {
             return;
         }
 
@@ -356,12 +358,14 @@ function SortableItem<T>({
 }: SortableItemProps<T>) {
     const context = itemContext(node);
     const {
+        disabled = false,
         alignment = 'center',
         edgeOffset = 'none',
         variant = 'plain',
     } = getDragHandleOptions?.(node.value, context) ?? {};
     const { handleRef, ref, targetRef, isDragging, isDropTarget } = useSortable<SortableNodeData<T>>({
         id: node.id,
+        disabled,
         index: node.index,
         group: collectionIdFromParentKey(nodeParentKey(rootNodes, node)),
         type: SORTABLE_ITEM_TYPE,
@@ -395,6 +399,7 @@ function SortableItem<T>({
             ref={ref}
             role="listitem"
             className={styles.item}
+            aria-disabled={disabled || undefined}
             data-level={node.level}
             data-dragging={isDragging || undefined}
             data-drop-target={isDropTarget || undefined}
@@ -406,7 +411,7 @@ function SortableItem<T>({
                 aria-hidden
             />
 
-            <Show when={handle}>
+            <Show when={handle && !disabled}>
                 <span
                     ref={handleRef}
                     className={styles.dragHandle}

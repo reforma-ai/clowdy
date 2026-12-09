@@ -99,7 +99,7 @@ async function pinnedBun(): Promise<string> {
 }
 
 /** The bytes of `url`, cached at `file` and downloaded first when missing. A stalled download would hang the build, so each attempt has a time limit. */
-async function download(url: string, file: string): Promise<Uint8Array> {
+export async function download(url: string, file: string): Promise<Uint8Array> {
     for (let attempt = 1; !(await Bun.file(file).exists()); attempt++) {
         console.log(`Downloading ${url}`);
 
@@ -138,7 +138,7 @@ async function fetchVerified(url: string, name: string, sha256: string): Promise
 }
 
 /** Unpacks `archive` into a new folder of the cache, hands it to `use`, and deletes it. */
-async function withUnpacked(archive: string, use: (unpacked: string) => Promise<void>): Promise<void> {
+export async function withUnpacked(archive: string, use: (unpacked: string) => Promise<void>): Promise<void> {
     const work = await mkdtemp(path.join(cacheDir, 'unpack-'));
 
     try {

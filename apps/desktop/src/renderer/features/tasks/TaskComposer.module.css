@@ -1,0 +1,54 @@
+@reference '@clowdy/styles/rulesets';
+
+.composer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+/* The title is the page's own heading while it is written: no plate, no border, the hint in the muted tone. */
+.title {
+    @ruleset typography-heading-3;
+
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: none;
+    color: var(--color-text);
+}
+
+.title::placeholder {
+    color: var(--color-secondary-muted-text);
+}
+
+.composer[data-variant='card'] .title {
+    @ruleset typography-text-md;
+
+    font-weight: 500;
+}
+
+/* The editor fills a page by default: here the text decides the height, from a few lines up, and scrolls past a bound. */
+.description {
+    --clowdy-markdown-height: auto;
+    --clowdy-markdown-page-padding: 0;
+    --clowdy-markdown-page-width: none;
+
+    min-height: var(--spacing-64);
+    max-height: 18rem;
+}
+
+.composer[data-variant='card'] .description {
+    min-height: var(--spacing-36);
+    max-height: 12rem;
+}
+
+.foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+    min-width: 0;
+}

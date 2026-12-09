@@ -5,6 +5,7 @@ export const FILES_SCOPE = 'files';
 
 /** The id of the command that shows or hides the hidden files (the names that start with a dot, and `node_modules`). */
 export const SHOW_HIDDEN_COMMAND = 'files.showHidden';
+export const SHOW_HIDDEN_KEYS = '$mod+Shift+.';
 
 export interface FilesCommandsDeps {
     toggleHidden: () => void;
@@ -22,7 +23,7 @@ export function filesCommands({ toggleHidden }: FilesCommandsDeps): Command[] {
             id: SHOW_HIDDEN_COMMAND,
             title: 'Show or hide hidden files',
             group: 'Files',
-            keys: '$mod+Shift+.',
+            keys: SHOW_HIDDEN_KEYS,
             scope: FILES_SCOPE,
             handler: () => toggleHidden(),
         },

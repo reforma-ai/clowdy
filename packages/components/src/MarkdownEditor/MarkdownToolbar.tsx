@@ -130,7 +130,16 @@ const GROUPS: FormatAction[][] = [
 ];
 
 /** Block and inline formatting for {@link MarkdownEditor}, with the state at the cursor. */
-export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; compact?: boolean }) {
+export function MarkdownToolbar({
+    editor,
+    compact = false,
+    onOverlayChange,
+}: {
+    editor: Editor;
+    compact?: boolean;
+    /** Hears the text style menu or the link form open and close: a toolbar that floats stays while one is open. */
+    onOverlayChange?: (isOpen: boolean) => void;
+}) {
     const state = useEditorState({
         editor,
         selector: ({ editor: current }) => ({
@@ -143,7 +152,7 @@ export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; c
 
     return (
         <Toolbar aria-label="Formatting" className={styles.toolbar}>
-            <MenuTrigger>
+            <MenuTrigger onOpenChange={onOverlayChange}>
                 <Button
                     variant="filling"
                     color="secondary"
@@ -185,7 +194,7 @@ export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; c
             <For each={GROUPS}>
                 {(group, groupIndex) => (
                     <Fragment key={group[0]!.label}>
-                        {!compact && <Separator orientation="vertical" spacing="xxs" />}
+                        <Separator orientation="vertical" spacing="xxs" />
 
                         <For each={group}>
                             {(action, index) => (
@@ -208,9 +217,9 @@ export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; c
                 )}
             </For>
 
-            {!compact && <Separator orientation="vertical" spacing="xxs" />}
+            <Separator orientation="vertical" spacing="xxs" />
 
-            <PopoverTrigger>
+            <PopoverTrigger onOpenChange={onOverlayChange}>
                 <Button
                     variant="filling"
                     color="secondary"

@@ -3,7 +3,9 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 
+import { commandPresses, PressesHotkey } from '../../hotkeys';
 import { treeLayout } from '../files';
+import { SHOW_HIDDEN_KEYS } from '../files/filesCommands';
 import { AppIcon, chosenApp, openWithPreferences, useOpenApps } from '../openWith';
 import { thisComputerInSentence } from '../remote/remoteView';
 import { useRemoteMode } from '../remote/useRemoteMode';
@@ -56,6 +58,7 @@ export function FilesPage() {
                         title="Show hidden files"
                         description="Files that start with a dot, and node_modules"
                     >
+                        <PressesHotkey presses={commandPresses({ keys: SHOW_HIDDEN_KEYS })} />
                         <Switch
                             size="sm"
                             isSelected={treeLayout.showHidden}

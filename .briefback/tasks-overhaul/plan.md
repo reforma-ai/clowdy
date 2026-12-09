@@ -36,10 +36,10 @@
 
 ## Stages (run in parallel, each in its own worktree branched from this branch; the orchestrator merges)
 
-- [ ] **Stage 1 — Shell, layout and navigation** (CLO task below). Owns: `stores/UiStore.ts` (side panel and tasks parts), `stores/NavHistory.ts` and its tests, `features/sidePanel/**`, `features/tasks/Screen.tsx`, `Screen.module.css`, `TasksHeader.*`, `ScopeHeader.*`, `ScopeEmpty.tsx`, `TasksUnavailable.*`, `useTasksScope.ts` only for the archive/scope navigation (not perf), `taskCommands.ts`, `taskNav.ts`, `commands.ts`, `Screen*.test.tsx`, `screenHarness.tsx`, new `DisplayPopover.*`, `TasksMoreMenu.*`. Decisions 1–7.
-- [ ] **Stage 2 — Task detail redesign.** Owns: `DetailPanel.*`, `DetailSections.*`, `EditableText.*`, `DescriptionField.*`, `descriptionSave.ts`, `MarkdownPlate.*`, `LabelsSection.*`, `LabelChips.*`, `LabelPicker.*`, `AssigneeSection.tsx`, `ParentRow.*`, `SubtasksSection.*`, `DependencyList.*`, `LocationsSection.*`, `ReferencesSection.*`, `ReferencePicker.tsx`, `CommentsSection.*`, `Comment.*`, `CommentEditor.*`, `ArchivedPanel.*`, `OpeningTask.*`, `TaskChips.*`, `status.*`, `packages/components/src/MarkdownEditor/**`, a new shared avatar if needed, and their tests. Decisions 8, 9, 14.
-- [ ] **Stage 3 — List, board, filter and performance.** Owns: `TaskList.*`, `Board.*`, `TaskCard.*`, `ArchiveDropTarget.*`, `taskView.ts`, `taskTree.ts`, `scopeView.ts`, `useTasksScope.ts` for memoization only, `FilterPopover.*`, `packages/components/src/List/**` and `packages/components/src/Table/**` if they need extending, and their tests. Decisions 9–11.
-- [ ] **Stage 4 — Archive view and label management.** Owns: `ArchiveView.*`, `archiveBatches.ts`, `useArchivedTasks.ts`, `archiveActions.ts`, `archiveRules.ts`, `ArchiveMenu.tsx`, `useArchiveMenu.tsx`, `LabelForm.*`, new `ManageLabelsDialog.*`, `taskLabels.ts`, and their tests. Decisions 12, 13.
+- [x] **Stage 1 — Shell, layout and navigation** (CLO task below). Owns: `stores/UiStore.ts` (side panel and tasks parts), `stores/NavHistory.ts` and its tests, `features/sidePanel/**`, `features/tasks/Screen.tsx`, `Screen.module.css`, `TasksHeader.*`, `ScopeHeader.*`, `ScopeEmpty.tsx`, `TasksUnavailable.*`, `useTasksScope.ts` only for the archive/scope navigation (not perf), `taskCommands.ts`, `taskNav.ts`, `commands.ts`, `Screen*.test.tsx`, `screenHarness.tsx`, new `DisplayPopover.*`, `TasksMoreMenu.*`. Decisions 1–7.
+- [x] **Stage 2 — Task detail redesign.** Owns: `DetailPanel.*`, `DetailSections.*`, `EditableText.*`, `DescriptionField.*`, `descriptionSave.ts`, `MarkdownPlate.*`, `LabelsSection.*`, `LabelChips.*`, `LabelPicker.*`, `AssigneeSection.tsx`, `ParentRow.*`, `SubtasksSection.*`, `DependencyList.*`, `LocationsSection.*`, `ReferencesSection.*`, `ReferencePicker.tsx`, `CommentsSection.*`, `Comment.*`, `CommentEditor.*`, `ArchivedPanel.*`, `OpeningTask.*`, `TaskChips.*`, `status.*`, `packages/components/src/MarkdownEditor/**`, a new shared avatar if needed, and their tests. Decisions 8, 9, 14.
+- [x] **Stage 3 — List, board, filter and performance.** Owns: `TaskList.*`, `Board.*`, `TaskCard.*`, `ArchiveDropTarget.*`, `taskView.ts`, `taskTree.ts`, `scopeView.ts`, `useTasksScope.ts` for memoization only, `FilterPopover.*`, `packages/components/src/List/**` and `packages/components/src/Table/**` if they need extending, and their tests. Decisions 9–11.
+- [x] **Stage 4 — Archive view and label management.** Owns: `ArchiveView.*`, `archiveBatches.ts`, `useArchivedTasks.ts`, `archiveActions.ts`, `archiveRules.ts`, `ArchiveMenu.tsx`, `useArchiveMenu.tsx`, `LabelForm.*`, new `ManageLabelsDialog.*`, `taskLabels.ts`, and their tests. Decisions 12, 13.
 
 Shared files with two owners: `useTasksScope.ts` (stage 1 navigation, stage 3 memoization: stage 3 edits only the computation of `content`/`keep`/`notesOf`, stage 1 only scope/archive handling). Anything else a stage needs outside its list goes into its report.
 
@@ -51,3 +51,16 @@ Shared files with two owners: `useTasksScope.ts` (stage 1 navigation, stage 3 me
 ## Tools
 
 `tools/shot.sh <name> <width> <height> '<js>'` with `REPO=<checkout root> PORT=<dev server port> SHOTS=<dir>`: opens the Tasks tab on the fixture renderer, exposes `window.__ui` (project UI store) and `window.__ps` (project state), runs the JS, saves `<name>.png` and a 1440-wide `<name>-s.png`. `tools/perf.sh` + `tools/mk3.js` (replace `NNN` with the count and `MODEV` with `board` or `list`) create tasks through the fixture transport and time search keystrokes. Start the fixture renderer per `apps/desktop/AGENTS.md` ("Checking the UI without a person") with your own port and `CLOWDY_VITE_CACHE_DIR`.
+
+## Landed (2026-12-09)
+
+- Stage 1 (CLO-700): `bbe5b3ff2`, merge `d5d8fe9a7`. Stage 2 (CLO-701): `52a246961`, `e4ad4adb1`, merge `264fb601d`. Stage 3 (CLO-702): `44de660be`, `566ec8ca7`, `4a1769b7d`, `2096369de`, `498252181`, `73b93a466`, merge `bdac0a8a8`. Stage 4 (CLO-703): `20087d47a`, `739ef3eb9`, merge `85c3f6ae3`.
+- Integration: polish `d5cbe2cd8`, `d1c38b913`, `001b9c6cb`; tests `fee2a0b69`; archive regression `27400b314`; review fixes `fbc376a4e`, `27e503461`, `6c637ab16`, `aa6d3344e`, `bd5dccb01`, `7ff776941`.
+- Checks at `001b9c6cb`: desktop lint, typecheck exit 0; Vitest tasks/sidePanel/stores/shell 78 files, 1620 tests exit 0; components test exit 0. List search at 1018 tasks 40–54 ms per key (was ~5 s), Board→List 61–100 ms (was ~800 ms). Back/Forward walked open Tasks → task → scope → archive and back. End/Home/J reveal rows of the virtualized list at 1018 tasks.
+
+## Left
+
+- Not run in the real Electron app or against a real daemon or backend Space (fixture renderer only); Windows not checked.
+- "Task updated" in Activity has no actor (the model does not store who updated).
+- Empty References and Results sections still show their empty line; the plan wanted them hidden or behind one "Add" menu.
+- Dependencies keep a full-width select as their add control.

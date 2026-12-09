@@ -7,3 +7,11 @@
 .check {
     pointer-events: none;
 }
+
+/* The add row reads as the last row of the list, as "New sub-task" does under the sub-tasks. */
+.add {
+    --clowdy-button-justify: flex-start;
+
+    align-self: stretch;
+    color: var(--color-secondary-muted-text);
+}

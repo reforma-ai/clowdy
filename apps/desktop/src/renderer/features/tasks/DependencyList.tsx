@@ -1,9 +1,12 @@
+import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { GridList, GridListItem, ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
-import { Select } from '@clowdy/components/Select';
+import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Close, Plus } from '@clowdy/icons/14';
+import { useRef, useState } from 'react';
 
+import { PickerPopover } from '../../shared/PickerPopover';
 import styles from './DependencyList.module.css';
+import { taskOptions } from './pickerOptions';
 import { dependencyState } from './taskView';
 
 import type { Task, TaskId, TaskStatus } from '@clowdy/protocol';
@@ -47,6 +50,9 @@ export function DependencyList({
     readings,
     isReadOnly = false,
 }: DependencyListProps) {
+    const trigger = useRef<HTMLButtonElement>(null);
+    const [anchor, setAnchor] = useState<Element | null>(null);
+
     return (
         <div className={styles.list}>
             {ids.length > 0 && (
@@ -93,21 +99,29 @@ export function DependencyList({
             )}
 
             {!isReadOnly && (
-                <Select
-                    aria-label="Add dependency"
+                <Button
+                    ref={trigger}
                     size="sm"
                     variant="transparent"
-                    icon={<Plus />}
-                    placeholder="Add dependency"
-                    showSearch
-                    searchPlaceholder="Find a task…"
+                    className={styles.add}
                     isDisabled={candidates.length === 0}
-                    items={candidates}
-                    selectedKey={null}
-                    onSelectionChange={(key: unknown) => typeof key === 'string' && onAdd(key)}
+                    disabledReason="No task left to depend on"
+                    onPress={() => setAnchor(trigger.current)}
                 >
-                    {task => <ListBoxItem id={task.id} text={`${task.key}  ${task.title}`} />}
-                </Select>
+                    <Plus />
+                    Add dependency
+                </Button>
+            )}
+
+            {anchor && (
+                <PickerPopover
+                    anchor={anchor}
+                    options={taskOptions(candidates, statuses)}
+                    aria-label="Add dependency"
+                    placeholder="Find a task…"
+                    onPick={id => onAdd(id)}
+                    onClose={() => setAnchor(null)}
+                />
             )}
         </div>
     );

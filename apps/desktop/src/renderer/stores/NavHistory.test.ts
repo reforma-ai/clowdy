@@ -419,6 +419,52 @@ describe('NavHistory recording', () => {
         expect(root.history.canGoForward).toBe(false);
     });
 
+    it('keeps the entry of another project when it leaves an archive for a Space that cannot archive', async () => {
+        root.selectProject(FIXTURE_EMPTY_PROJECT_ID);
+        await settle();
+        const space = root.selectedProject!;
+        runInAction(() => {
+            space.source = { supports: () => false, dispose: () => {} } as unknown as NonNullable<typeof space.source>;
+        });
+        ui().openSidePanelTab('tasks');
+        root.selectProject(FIXTURE_PROJECT_ID);
+        ui().openSidePanelTab('tasks');
+        ui().setTasksArchive(true);
+        root.selectProject(FIXTURE_EMPTY_PROJECT_ID);
+        root.history.back();
+        expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        expect(ui().tasksArchive).toBe(true);
+    });
+
+    it('records the stored scope while the tasks are not in yet', () => {
+        const state = root.selectedProject!;
+        runInAction(() => {
+            state.source = { supports: () => true, loaded: false, dispose: () => {} } as unknown as NonNullable<
+                typeof state.source
+            >;
+            state.tasks.clear();
+        });
+        ui().openSidePanelTab('tasks');
+        ui().setTasksScope('t-24');
+        ui().openChat('c-1');
+        root.history.back();
+        expect(ui().tasksScope).toBe('t-24');
+    });
+
+    it('returns to an archived task opened from a link', () => {
+        const state = root.selectedProject!;
+        ui().openSidePanelTab('tasks');
+        ui().openTask('t-24', { reveal: false });
+        runInAction(() => {
+            const task = state.tasks.get('t-24')!;
+            state.tasks.delete('t-24');
+            state.archivedKnown.set('t-24', { ...task, archivedAt: 1 });
+        });
+        ui().openChat('c-1');
+        root.history.back();
+        expect(ui().taskId).toBe('t-24');
+    });
+
     it('does not record display settings or other panel tabs', () => {
         ui().showSidePanelTab('files');
         ui().toggleSidePanel();

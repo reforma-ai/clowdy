@@ -35,6 +35,10 @@ export type OpenConfirmModalOptions = {
     /** Keeps Confirm off (a choice in the message is still missing); Enter does not confirm either. */
     isConfirmDisabled?: boolean;
     onConfirm: () => void | Promise<void>;
+    /**
+     * A third way out, drawn at the start of the row, apart from Cancel and Confirm at its end: Discard beside Save. Pressing it runs `onPress` and closes the dialog.
+     */
+    secondaryAction?: { label: string; onPress: () => void };
 };
 
 const DEFAULT_MODAL_OPTIONS: ModalOptionsRaw = {
@@ -113,6 +117,7 @@ export function ConfirmModalContent({
     errorIn = 'toast',
     isConfirmDisabled = false,
     onConfirm,
+    secondaryAction,
 }: OpenConfirmModalOptions) {
     const { modal } = useModalContext();
     const titleId = useModalTitleId();
@@ -146,6 +151,31 @@ export function ConfirmModalContent({
             }
         }
     };
+
+    const buttons = (
+        <>
+            <Show when={showCancel}>
+                <Button
+                    variant={cancelVariant}
+                    autoFocus={initialFocus === 'cancel'}
+                    isDisabled={isPending}
+                    onPress={() => modal.cancel()}
+                >
+                    {cancelLabel}
+                </Button>
+            </Show>
+
+            <Button
+                autoFocus={initialFocus === 'confirm' || !showCancel}
+                color={destructive ? 'danger' : 'primary'}
+                isPending={isPending}
+                isDisabled={isPending || isConfirmDisabled}
+                onPress={() => void handleConfirm()}
+            >
+                {confirmLabel}
+            </Button>
+        </>
+    );
 
     return (
         <Box
@@ -198,29 +228,28 @@ export function ConfirmModalContent({
                 direction="row"
                 gap="md"
                 fullWidth
-                justify={showCancel ? undefined : 'end'}
-                equalWidth={showCancel || undefined}
+                justify={secondaryAction ? 'between' : showCancel ? undefined : 'end'}
+                equalWidth={(showCancel && !secondaryAction) || undefined}
             >
-                <Show when={showCancel}>
+                {secondaryAction && (
                     <Button
-                        variant={cancelVariant}
-                        autoFocus={initialFocus === 'cancel'}
+                        variant="bordered"
                         isDisabled={isPending}
-                        onPress={() => modal.cancel()}
+                        onPress={() => {
+                            secondaryAction.onPress();
+                            modal.cancel();
+                        }}
                     >
-                        {cancelLabel}
+                        {secondaryAction.label}
                     </Button>
-                </Show>
-
-                <Button
-                    autoFocus={initialFocus === 'confirm' || !showCancel}
-                    color={destructive ? 'danger' : 'primary'}
-                    isPending={isPending}
-                    isDisabled={isPending || isConfirmDisabled}
-                    onPress={() => void handleConfirm()}
-                >
-                    {confirmLabel}
-                </Button>
+                )}
+                {secondaryAction ? (
+                    <Box direction="row" gap="md">
+                        {buttons}
+                    </Box>
+                ) : (
+                    buttons
+                )}
             </Box>
         </Box>
     );

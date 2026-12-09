@@ -23,6 +23,14 @@ function daemonResources(platform: 'darwin' | 'win32'): FileSet[] {
     ];
 }
 
+/**
+ * The speech recognizer dictation runs on (`scripts/speech-runtime.ts`), loaded from the install folder by a utility
+ * process (`src/main/speech/`). Not part of the daemon's runtime: the app never copies it out.
+ */
+function speechResources(platform: 'darwin' | 'win32'): FileSet {
+    return { from: `runtime/speech/${platform}-\${arch}`, to: 'speech' };
+}
+
 // Packages the app/ folder that scripts/build.ts lays out. The identity below should be settled
 // before the first release: updates, the Keychain item behind cookie encryption, and userData depend on it.
 export default {
@@ -74,7 +82,13 @@ export default {
             ...daemonResources('darwin'),
             { from: 'runtime/darwin-${arch}/scroll.node', to: 'scroll.node' },
             { from: 'runtime/darwin-${arch}/computer-use', to: 'computer-use' },
+            speechResources('darwin'),
         ],
+        // The system shows it when dictation first asks for the microphone.
+        extendInfo: {
+            NSMicrophoneUsageDescription:
+                'Clowdy listens only while you dictate a message, and recognizes speech on this Mac',
+        },
     },
 
     // Signed with the app's Developer ID (on a runner without one, the ad-hoc build leaves them unsigned). The release
@@ -90,7 +104,7 @@ export default {
     win: {
         icon: 'build/icon.png',
         target: ['nsis-web'],
-        extraResources: daemonResources('win32'),
+        extraResources: [...daemonResources('win32'), speechResources('win32')],
     },
 
     // Per user under %LOCALAPPDATA%\Programs, so neither the install nor an update asks for an administrator.

@@ -7,6 +7,7 @@ import { chatTitleAgent } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { isUsableProvider } from './providerView';
 
 import type { AgentInfo } from '@clowdy/protocol';
 
@@ -33,7 +34,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
     const options = [
         { id: FIRST_WORDS, label: 'First words of the message', provider: null },
         ...agents
-            .filter(agent => agent.chatTitles)
+            .filter(agent => agent.chatTitles && isUsableProvider(agent))
             .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
     ];
     const problem = selected && problemOf(selected);
@@ -85,7 +86,8 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                 size="sm"
                 isDisabled={saving || isDisabled}
                 items={options}
-                selectedKey={selected?.id ?? FIRST_WORDS}
+                selectedKey={selected ? (isUsableProvider(selected) ? selected.id : null) : FIRST_WORDS}
+                placeholder={selected ? `${selected.name} (unavailable)` : undefined}
                 onSelectionChange={(key: unknown) => {
                     const choice = options.find(option => option.id === key);
 

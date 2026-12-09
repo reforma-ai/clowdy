@@ -1,7 +1,7 @@
 import { clean } from './json';
 
 import type { Database } from 'bun:sqlite';
-import type { Attachment } from '@clowdy/protocol';
+import type { Actor, Attachment } from '@clowdy/protocol';
 
 /** What the daemon knows about an uploaded file: the part clients see, and where it belongs. */
 export interface AttachmentRecord extends Attachment {
@@ -11,6 +11,10 @@ export interface AttachmentRecord extends Attachment {
     runId?: string;
     createdAt: number;
     annotationDraftId?: string;
+    /** The task that holds the file; a row may have a chat and a task at once (a chat's file linked to a task). */
+    taskId?: string;
+    /** Who put the file on the task; set with `taskId`. */
+    taskCreatedBy?: Actor;
 }
 
 interface AttachmentRow {
@@ -23,6 +27,8 @@ interface AttachmentRow {
     run_id: string | null;
     created_at: number;
     annotation_draft_id: string | null;
+    task_id: string | null;
+    task_created_by: string | null;
 }
 
 const toRecord = (row: AttachmentRow): AttachmentRecord =>
@@ -36,6 +42,8 @@ const toRecord = (row: AttachmentRow): AttachmentRecord =>
         runId: row.run_id,
         createdAt: row.created_at,
         annotationDraftId: row.annotation_draft_id,
+        taskId: row.task_id,
+        taskCreatedBy: row.task_created_by ? (JSON.parse(row.task_created_by) as Actor) : null,
     }) as AttachmentRecord;
 
 export function getAttachment(db: Database, id: string): AttachmentRecord | undefined {
@@ -46,7 +54,7 @@ export function getAttachment(db: Database, id: string): AttachmentRecord | unde
 
 export function insertAttachment(db: Database, record: AttachmentRecord): void {
     db.query(
-        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id, task_id, task_created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
         record.id,
         record.projectId,
@@ -56,7 +64,9 @@ export function insertAttachment(db: Database, record: AttachmentRecord): void {
         record.chatId ?? null,
         record.runId ?? null,
         record.createdAt,
-        record.annotationDraftId ?? null
+        record.annotationDraftId ?? null,
+        record.taskId ?? null,
+        record.taskCreatedBy ? JSON.stringify(record.taskCreatedBy) : null
     );
 }
 
@@ -78,15 +88,27 @@ export function deleteAttachment(db: Database, id: string): void {
     db.query('DELETE FROM attachments WHERE id = ?').run(id);
 }
 
-/** Removes the rows of the files sent in a chat and returns their ids. */
+/**
+ * Removes the rows of the files sent in a chat and returns their ids. A file a task holds stays, with the task alone: its row loses the chat and the
+ * run, and its folder is not among the ids.
+ */
 export function deleteAttachmentsOfChat(db: Database, chatId: string): string[] {
+    db.query('UPDATE attachments SET chat_id = NULL, run_id = NULL WHERE chat_id = ? AND task_id IS NOT NULL').run(
+        chatId
+    );
+
     const ids = (
-        db.query('SELECT id FROM attachments WHERE chat_id = ? OR annotation_draft_id = ?').all(chatId, chatId) as {
+        db
+            .query('SELECT id FROM attachments WHERE (chat_id = ? OR annotation_draft_id = ?) AND task_id IS NULL')
+            .all(chatId, chatId) as {
             id: string;
         }[]
     ).map(row => row.id);
 
-    db.query('DELETE FROM attachments WHERE chat_id = ? OR annotation_draft_id = ?').run(chatId, chatId);
+    db.query('DELETE FROM attachments WHERE (chat_id = ? OR annotation_draft_id = ?) AND task_id IS NULL').run(
+        chatId,
+        chatId
+    );
 
     return ids;
 }
@@ -107,10 +129,37 @@ export function unsentAttachmentIdsBefore(db: Database, before: number): string[
     return (
         db
             .query(
-                'SELECT id FROM attachments WHERE chat_id IS NULL AND annotation_draft_id IS NULL AND created_at < ?'
+                'SELECT id FROM attachments WHERE chat_id IS NULL AND annotation_draft_id IS NULL AND task_id IS NULL AND created_at < ?'
             )
             .all(before) as { id: string }[]
     ).map(row => row.id);
+}
+
+/** The files a task holds, oldest first. */
+export function listTaskAttachments(db: Database, taskId: string): AttachmentRecord[] {
+    return (
+        db.query('SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at, id').all(taskId) as AttachmentRow[]
+    ).map(toRecord);
+}
+
+export function countTaskAttachments(db: Database, taskId: string): number {
+    return (db.query('SELECT COUNT(*) AS n FROM attachments WHERE task_id = ?').get(taskId) as { n: number }).n;
+}
+
+/**
+ * Links the file to a task, or (`taskId` null) takes it off its task. `now` also stamps `created_at`: when a task takes the file, and when a file no chat
+ * holds goes back to being an unsent upload, so the sweep of unsent files gives it a full day.
+ */
+export function setAttachmentTask(
+    db: Database,
+    id: string,
+    taskId: string | null,
+    now?: number,
+    createdBy?: Actor
+): void {
+    db.query(
+        'UPDATE attachments SET task_id = ?, task_created_by = ?, created_at = COALESCE(?, created_at) WHERE id = ?'
+    ).run(taskId, taskId && createdBy ? JSON.stringify(createdBy) : null, now ?? null, id);
 }
 
 export function allAttachmentIds(db: Database): Set<string> {

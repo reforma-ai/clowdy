@@ -14,7 +14,7 @@ afterEach(() => {
 
 it('shows macOS access and opens the selected settings pane without requesting access', async () => {
     const open = vi.fn().mockResolvedValue(undefined);
-    const status = vi.fn().mockResolvedValue({ accessibility: 'unknown', screen: 'allowed' });
+    const status = vi.fn().mockResolvedValue({ accessibility: 'unknown', screen: 'allowed', microphone: 'denied' });
     Object.defineProperty(window, 'desktop', {
         configurable: true,
         value: { platform: 'darwin', systemAccess: { open, status } },
@@ -29,6 +29,12 @@ it('shows macOS access and opens the selected settings pane without requesting a
         'Unknown',
         'Unknown',
     ]);
+    expect(element.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+    const microphone = [...element.querySelectorAll('button')].find(
+        item => item.textContent === 'Open Microphone settings'
+    )!;
+    await act(async () => microphone.click());
+    expect(open).toHaveBeenCalledWith('microphone');
     const button = [...element.querySelectorAll('button')].find(
         item => item.textContent === 'Open Accessibility settings'
     )!;

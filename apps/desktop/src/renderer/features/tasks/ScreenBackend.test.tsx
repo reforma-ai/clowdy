@@ -12,9 +12,12 @@ import {
     draw,
     drawn,
     itemOf,
+    menuItemNamed,
     mountScreen,
     openPage,
+    openTaskActions,
     page,
+    pillOf,
     project,
     ui,
     wait,
@@ -90,14 +93,19 @@ describe('Tasks screen of a linked Space', () => {
         expect(start!.hasAttribute('disabled') || start!.getAttribute('aria-disabled') === 'true').toBe(true);
         expect(buttonNamed('More task actions')).toBeDefined();
 
-        const remove = buttonNamed(/Delete/);
+        await openTaskActions(page.container);
 
-        expect(remove!.hasAttribute('disabled') || remove!.getAttribute('aria-disabled') === 'true').toBe(false);
+        // WEB-1 is open work, so it is canceled on the way to the archive.
+        const archive = menuItemNamed('Cancel and archive');
+        const remove = menuItemNamed('Delete');
+
+        expect(archive).toBeDefined();
+        expect(remove!.getAttribute('aria-disabled')).not.toBe('true');
         expect(project().source?.supports('external')).toBe(false);
         expect(project().source?.whyNot('external')).toBe('Linear sync is not available for tasks of a shared Space');
     });
 
-    it('names comment authors and offers Edit only on the own ones', async () => {
+    it('names comment authors and offers the comment actions only on the own ones', async () => {
         await mountLinked();
         await page.store.command({ type: 'task.comment.add', taskId: 'task_1', body: 'Mine' });
         await draw(() => ui().openTask('task_1'));
@@ -109,13 +117,13 @@ describe('Tasks screen of a linked Space', () => {
             expect.stringContaining('Ana'),
             expect.stringContaining('You'),
         ]);
-        expect(comments.map(comment => buttonNamed('Edit comment', comment) !== undefined)).toEqual([false, true]);
+        expect(comments.map(comment => buttonNamed('Comment actions', comment) !== undefined)).toEqual([false, true]);
     });
 
     it('lets a label be made from the picker', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));
-        await click(buttonNamed('Add label'));
+        await click(pillOf('Labels'));
         await wait(100);
 
         expect(document.querySelector<HTMLInputElement>('[data-picker-popover] input')?.placeholder).toBe(
@@ -177,7 +185,7 @@ describe('Tasks screen of a linked Space', () => {
         await project().source?.refresh();
         await wait();
         await draw(() => ui().openTask('task_1'));
-        await click(buttonNamed(/^Change assignee/));
+        await click(pillOf('Assignee'));
         await wait(100);
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
         expect(options.map(item => item.textContent)).toContain('Maya');
@@ -191,7 +199,7 @@ describe('Tasks screen of a linked Space', () => {
     it('offers Me and team members and shows the assigned person on the board', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));
-        const assignee = () => buttonNamed(/^Change assignee/);
+        const assignee = () => pillOf('Assignee');
         await click(assignee());
         await wait(100);
         const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
@@ -255,7 +263,7 @@ describe('Tasks screen of a backend-only Space', () => {
         await draw(() => ui().openTask('task_1'));
         const start = buttonNamed('Start in new chat')!;
         expect(start.hasAttribute('disabled') || start.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(buttonNamed('Add label')).toBeDefined();
+        expect(pillOf('Labels')?.tagName).toBe('BUTTON');
         const captured = project();
         const result = await page.store.commandForProject(captured, {
             type: 'task.update',

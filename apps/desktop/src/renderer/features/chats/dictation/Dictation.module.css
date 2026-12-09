@@ -1,0 +1,88 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The microphone's wrapper only takes the right click: it is not a box of its own in the row. */
+.trigger {
+    display: contents;
+}
+
+.dialog {
+    outline: none;
+}
+
+/* The popover's body: what is downloaded, the credit, the error, then the actions at the end. */
+.setup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+/* The heading and the line under it read as one block, closer than the popover's other parts. */
+.intro {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.actions {
+    display: flex;
+    justify-content: flex-start;
+    gap: var(--spacing-xs);
+}
+
+/* A download's bar with its legend right under it. */
+.progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+/* The line of the box while it dictates: what goes on at the start, its actions at the end. It stands at the field's inset, above the controls. */
+.strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    min-height: var(--spacing-32);
+    margin: var(--spacing-sm) var(--spacing-sm) 0;
+    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted);
+    cursor: default;
+}
+
+.status {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+/* The recording light: the one red mark of the strip. */
+.dot {
+    flex-shrink: 0;
+    width: var(--spacing-sm);
+    height: var(--spacing-sm);
+    border-radius: var(--radius-full);
+    background: var(--color-danger);
+}
+
+.meter {
+    flex-shrink: 0;
+    width: 72px;
+}
+
+.time {
+    font-variant-numeric: tabular-nums;
+}
+
+.stripActions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.live {
+    @ruleset visually-hidden;
+}

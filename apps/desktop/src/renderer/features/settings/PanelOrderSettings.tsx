@@ -13,6 +13,8 @@ import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
 
 /** The rail's order and the digit assigned to each position. */
 export function PanelOrderSettings() {
+    const alwaysShow = alwaysShowInfo.enabled;
+
     return (
         <SettingsLayout.Section title="Side panel">
             <SettingsLayout.Card>
@@ -23,7 +25,7 @@ export function PanelOrderSettings() {
                     <Switch
                         aria-label="Always show chat info"
                         size="sm"
-                        isSelected={alwaysShowInfo.enabled}
+                        isSelected={alwaysShow}
                         onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
                     />
                 </SettingsLayout.Row>
@@ -37,7 +39,11 @@ export function PanelOrderSettings() {
                 getKey={tab => tab}
                 getTextValue={tab => SIDE_PANEL_TAB_LABELS[tab]}
                 onChange={items => panelOrder.setOrder(items)}
-                getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                getDragHandleOptions={tab => ({
+                    variant: 'surface',
+                    edgeOffset: '10',
+                    disabled: tab === 'info' && alwaysShow,
+                })}
             >
                 {tab => {
                     const { icon: Icon, size } = SIDE_PANEL_TAB_ICONS[tab];

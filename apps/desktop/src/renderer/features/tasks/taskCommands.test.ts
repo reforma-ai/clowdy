@@ -172,6 +172,9 @@ function setup(
         setView,
         scope: () => state.scope,
         isArchive: () => state.archive,
+        leaveArchive: () => {
+            state.archive = false;
+        },
         rows: () => state.rows,
         setFolded: (taskId, folded) => void folds.push([taskId, folded]),
         openScope: taskId => void scoped.opened.push(taskId),
@@ -466,6 +469,16 @@ describe('Escape', () => {
         press('Escape');
 
         expect(reveal).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the archive when nothing is open or selected, wherever the focus is', () => {
+        const { state } = setup(list, 'list');
+
+        state.archive = true;
+
+        expect(press('Escape')).toBe(true);
+        expect(state.archive).toBe(false);
+        expect(press('Escape')).toBe(false);
     });
 
     it('clears a stale open id and the selection in one press', () => {

@@ -145,6 +145,11 @@ const confirmDelete = () =>
     });
 const editorOf = (label: string) =>
     (container.querySelector(`[contenteditable][aria-label="${label}"]`) as HTMLElement & { editor: Editor }).editor;
+/** Selects the editor's text, and waits for the formatting toolbar that floats over a selection to come out, on the page's body. */
+const selectText = async (label: string) => {
+    await act(async () => void editorOf(label).chain().focus().selectAll().run());
+    await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+};
 const type = (label: string, text: string) =>
     act(async () => void editorOf(label).chain().focus('end').insertContent(text).run());
 
@@ -432,7 +437,8 @@ describe('editing a comment', () => {
     it('is not given up by Escape in the link field of the toolbar: that closes the field and the edit goes on', async () => {
         await show(ready([MINE]));
         await editComment();
-        await press(named('Link'));
+        await selectText('Edit comment');
+        await press(named('Link', document.body));
 
         const url = document.querySelector<HTMLInputElement>('input[aria-label="URL"]')!;
 
@@ -451,7 +457,8 @@ describe('editing a comment', () => {
         await show(ready([MINE]));
         await editComment();
         await type('Edit comment', '!');
-        await press(named('Link'));
+        await selectText('Edit comment');
+        await press(named('Link', document.body));
         await act(
             async () =>
                 void document

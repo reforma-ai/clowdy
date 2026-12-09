@@ -1,0 +1,48 @@
+import { reaction } from 'mobx';
+import { useEffect, useState } from 'react';
+
+import { useProjectState, useRootStore } from '../../stores';
+import { FETCH_DELAY_MS } from './useTaskArtifacts';
+
+import type { TaskAttachment, TaskId } from '@clowdy/protocol';
+
+export function useTaskAttachments(taskId: TaskId) {
+    const { transport } = useRootStore();
+    const project = useProjectState();
+    const [revision, setRevision] = useState(0);
+    useEffect(
+        () =>
+            reaction(
+                () => project.commentsRevision(taskId),
+                () => setRevision(value => value + 1)
+            ),
+        [project, taskId]
+    );
+    const [result, setResult] = useState<{ taskId: TaskId; attachments: TaskAttachment[]; error?: string }>();
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+        let current = true;
+        const timer = setTimeout(() => {
+            transport.getTaskDetail(taskId).then(
+                detail => current && setResult({ taskId, attachments: detail.attachments ?? [] }),
+                error =>
+                    current &&
+                    setResult(previous => ({
+                        taskId,
+                        attachments: previous?.taskId === taskId ? previous.attachments : [],
+                        error: error instanceof Error ? error.message : String(error),
+                    }))
+            );
+        }, FETCH_DELAY_MS);
+        return () => {
+            current = false;
+            clearTimeout(timer);
+        };
+    }, [transport, taskId, revision, attempt]);
+    return {
+        attachments: result?.taskId === taskId ? result.attachments : [],
+        error: result?.taskId === taskId ? result.error : undefined,
+        loading: result?.taskId !== taskId,
+        refresh: () => setAttempt(value => value + 1),
+    };
+}

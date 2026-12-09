@@ -4,7 +4,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { LAST_USED } from '@clowdy/protocol';
 
 import { useAgents } from '../../stores';
-import { providerAgents } from './providers/providerView';
+import { isUsableProvider, providerAgents } from './providers/providerView';
 
 import type { ChatMode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -31,17 +31,12 @@ export interface NewChatChoicesProps {
 export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, children }: NewChatChoicesProps) {
     const { agents } = useAgents();
     const providers = providerAgents(agents);
-    // An agent that is gone still shows, so what is saved is never hidden.
-    const unlisted = engine !== LAST_USED && !providers.some(agent => agent.id === engine) ? engine : undefined;
     const agentChoices = [
-        { id: LAST_USED, label: 'Last used', disabled: false },
-        ...providers.map(agent => ({
-            id: agent.id,
-            label: agent.name,
-            disabled: agent.status !== 'ready' && agent.id !== engine,
-        })),
-        ...(unlisted ? [{ id: unlisted, label: unlisted, disabled: false }] : []),
+        { id: LAST_USED, label: 'Last used' },
+        ...providers.filter(isUsableProvider).map(agent => ({ id: agent.id, label: agent.name })),
     ];
+    const selected = agentChoices.some(choice => choice.id === engine);
+    const unavailableName = providers.find(agent => agent.id === engine)?.name ?? engine;
     const modeChoices = [{ id: LAST_USED, label: 'Last used' }, ...MODES];
 
     return (
@@ -55,12 +50,13 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                         aria-label="Agent"
                         size="sm"
                         items={agentChoices}
-                        selectedKey={engine}
+                        selectedKey={selected ? engine : null}
+                        placeholder={selected ? undefined : `${unavailableName} (unavailable)`}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string' && key !== engine) onEngineChange(key);
                         }}
                     >
-                        {choice => <ListBoxItem id={choice.id} text={choice.label} isDisabled={choice.disabled} />}
+                        {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                     </Select>
                 </SettingsLayout.Row>
 

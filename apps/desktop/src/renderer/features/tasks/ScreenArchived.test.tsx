@@ -20,6 +20,7 @@ import {
     openPage,
     page,
     pathText,
+    pillOf,
     press,
     project,
     ui,
@@ -58,13 +59,25 @@ const panel = (key: string) => page.container.querySelector<HTMLElement>(`aside[
 const archiveRows = () =>
     [...page.container.querySelectorAll<HTMLElement>('[data-archived-task]')].map(row => row.dataset.archivedTask);
 const rowOf = (taskId: string) => page.container.querySelector<HTMLElement>(`[data-archived-task="${taskId}"]`)!;
-const titleOf = (taskId: string) => rowOf(taskId).querySelector<HTMLButtonElement>('button[title]')!;
+const titleOf = (taskId: string) => rowOf(taskId).querySelector<HTMLElement>('[data-archive-open]')!;
 const openArchive = () => ui().setTasksArchive(true);
 const sectionOf = (key: string, title: string) =>
     [...panel(key)!.querySelectorAll<HTMLElement>('section')].find(section => section.textContent?.startsWith(title))!;
+/** Opens the Dependencies pill of a task's panel: its rows are in a popover. */
+async function openDependencies(key: string) {
+    await click(pillOf('Dependencies', panel(key)!));
+    await wait(0);
+    await draw();
+}
+/** The dependency rows of the open popover, with what stands under them. */
+const dependencyList = () =>
+    document.querySelector<HTMLElement>('[role="grid"][aria-label="Dependencies"]')!.parentElement!;
 /** The labels of the buttons in a part of the page: a button with a second press (Delete asks again) has the words of both. */
+/** The buttons of a panel, its path left out: a crumb of the path is a place, not an action on the task. */
 const buttonTexts = (within: ParentNode) =>
-    [...within.querySelectorAll('button')].map(button => button.textContent ?? '');
+    [...within.querySelectorAll('button')]
+        .filter(button => !button.closest('nav'))
+        .map(button => button.textContent ?? '');
 const recording = (base: Parameters<NonNullable<Parameters<typeof mountScreen>[0]>['transport'] & {}>[0]) =>
     overrideTransport(base, {
         command: async input => {
@@ -116,6 +129,61 @@ describe('the archive page', () => {
     });
 });
 
+describe('the archive page with a task open', () => {
+    /** The screen measures itself narrow, so the open task covers the section, its path in the task's head. */
+    const narrow = () =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(private readonly report: ResizeObserverCallback) {}
+                observe() {
+                    this.report([{ contentRect: { width: 500 } } as ResizeObserverEntry], this as never);
+                }
+                disconnect() {}
+            }
+        );
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('goes back to the archive list by its crumb, with the focus on the row of the task', async () => {
+        narrow();
+        await mountScreen({ prepare: openArchive });
+        await settleArchive();
+        await click(titleOf('t-38'));
+        await draw();
+
+        expect(pathText()).toEqual(['Tasks', 'Archive', 'CAR-38']);
+
+        const crumb = panel('CAR-38')!.querySelectorAll('nav[aria-label="Task path"] li')[1];
+        await click(crumb.querySelector<HTMLElement>('a, [role="link"], button, span[tabindex]'));
+        await wait(0);
+
+        expect([ui().taskId, ui().tasksArchive]).toEqual([null, true]);
+        expect(document.activeElement).toBe(rowOf('t-38'));
+    });
+
+    it('puts the focus back on the row when the panel is closed by its button', async () => {
+        await mountScreen({ prepare: openArchive });
+        await settleArchive();
+        await click(titleOf('t-38'));
+        await draw();
+        await click(buttonNamed('Close', panel('CAR-38')!));
+        await wait(0);
+
+        expect(document.activeElement).toBe(rowOf('t-38'));
+    });
+
+    it('leaves the archive with Escape when nothing has the focus', async () => {
+        await mountScreen({ prepare: openArchive });
+        await settleArchive();
+        await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+        press('Escape', {}, document.body);
+        await draw();
+
+        expect(ui().tasksArchive).toBe(false);
+    });
+});
+
 describe('the panel of an archived task', () => {
     it('opens read only when a task of the archive is pressed, with its archive status and Restore, and nothing to edit', async () => {
         await mountScreen({ prepare: openArchive });
@@ -150,9 +218,9 @@ describe('the panel of an archived task', () => {
         expect(aside.textContent).toContain('It was archived with CAR-38. Restore CAR-38 to bring it back');
         expect(buttonNamed('Restore', aside)!.hasAttribute('disabled')).toBe(true);
         // The parent opens, which is where the restore is.
-        expect(sectionOf('CAR-39', 'Parent').textContent).toContain('CAR-38');
+        expect(pillOf('Parent', panel('CAR-39')!)!.textContent).toContain('CAR-38');
 
-        await click(sectionOf('CAR-39', 'Parent').querySelector('[role="row"]'));
+        await click(pillOf('Parent', panel('CAR-39')!));
         await wait(0);
         await draw();
 
@@ -330,6 +398,8 @@ describe('the panel of an archived task', () => {
 
         expect(panel('CAR-40')).toBeNull();
         expect(page.container.querySelector('aside')).toBeNull();
+        expect(page.container.querySelector('[data-task-open]')).toBeNull();
+        expect(page.container.querySelector('[inert]')).toBeNull();
     });
 
     it('follows a change of the archived task from elsewhere, such as a new title', async () => {
@@ -501,9 +571,10 @@ describe('a dependency on an archived task', () => {
         await change({ type: 'task.archive', taskId: 't-21' });
         await wait(0);
         await draw();
+        await openDependencies('CAR-26');
     }
 
-    const dependencies = () => sectionOf('CAR-26', 'Dependencies');
+    const dependencies = dependencyList;
     const dependencyRow = (key: string) =>
         [...dependencies().querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes(key)
@@ -545,6 +616,7 @@ describe('a dependency on an archived task', () => {
         await page.store.command({ type: 'task.update', taskId: 't-26', dependsOn: ['t-24', 't-38'] });
         await wait(0);
         await draw();
+        await openDependencies('CAR-26');
 
         expect(dependencies().textContent).toContain('Loading…');
 
@@ -573,6 +645,7 @@ describe('a dependency on an archived task', () => {
         await page.store.command({ type: 'task.update', taskId: 't-26', dependsOn: ['t-24', 't-38'] });
         await wait(0);
         await draw();
+        await openDependencies('CAR-26');
 
         expect(dependencies().textContent).toContain("Couldn't read the task");
         expect(dependencies().textContent).not.toContain('Removed task');
@@ -599,12 +672,16 @@ describe('a dependency on an archived task', () => {
         await wait(0);
         await draw();
 
-        const dependsOn = sectionOf('CAR-39', 'Dependencies');
+        expect(pillOf('Dependencies', panel('CAR-39')!)!.textContent).toBe('1 dependency');
+
+        await openDependencies('CAR-39');
+
+        const dependsOn = dependencyList();
 
         expect(dependsOn.textContent).toContain('CAR-40');
         expect(dependsOn.textContent).toContain('Drop the admin theme switch');
         expect(dependsOn.querySelector('button[aria-label^="Remove dependency"]')).toBeNull();
-        expect(dependsOn.querySelector('[aria-label="Add dependency"]')).toBeNull();
+        expect(buttonNamed('Add dependency', dependsOn)).toBeUndefined();
     });
 });
 

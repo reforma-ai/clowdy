@@ -134,6 +134,7 @@ async function mount(refuse: (input: CommandInput) => string | undefined = () =>
         setView: view => ui().setTasksView(view),
         scope: () => null,
         isArchive: () => false,
+        leaveArchive: () => undefined,
         rows: () => [],
         setFolded: () => undefined,
         openScope: () => undefined,

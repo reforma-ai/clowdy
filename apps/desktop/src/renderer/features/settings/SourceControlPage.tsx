@@ -17,6 +17,7 @@ import {
 } from '../changes/sourceControlPreferences';
 import { BranchPrefixRow } from './BranchPrefixRow';
 import { GitHubSection } from './github/GitHubSection';
+import { isUsableProvider } from './providers/providerView';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
@@ -34,7 +35,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
     const options = [
         { id: '$off', label: 'Off', provider: null },
         ...agents
-            .filter(agent => agent.gitTextPriority !== undefined)
+            .filter(agent => agent.gitTextPriority !== undefined && isUsableProvider(agent))
             .slice()
             .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.name.localeCompare(b.name))
             .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
@@ -132,7 +133,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             size="sm"
                             isDisabled={saving || status !== 'ready'}
                             items={options}
-                            selectedKey={selected?.id ?? '$off'}
+                            selectedKey={selected ? (isUsableProvider(selected) ? selected.id : null) : '$off'}
+                            placeholder={selected ? `${selected.name} (unavailable)` : undefined}
                             onSelectionChange={(key: unknown) => {
                                 const choice = options.find(option => option.id === key);
 

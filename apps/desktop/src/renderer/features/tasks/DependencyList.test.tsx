@@ -110,3 +110,37 @@ describe('DependencyList', () => {
         expect(container.textContent).toContain('Removed task');
     });
 });
+
+describe('adding a dependency', () => {
+    it('opens a task picker from the Add dependency row and adds the task picked', async () => {
+        const added: string[] = [];
+
+        await act(async () => {
+            root.render(
+                <DependencyList
+                    ids={[]}
+                    tasks={new Map(TASKS.map(item => [item.id, item]))}
+                    statuses={DEFAULT_STATUSES}
+                    candidates={[TASKS[2], TASKS[3]]}
+                    onAdd={id => void added.push(id)}
+                    onRemove={() => undefined}
+                />
+            );
+        });
+
+        // Nothing is listed yet: the add row is all there is, with no empty list before it.
+        expect(container.querySelector('[role="grid"]')).toBeNull();
+
+        const add = [...container.querySelectorAll('button')].find(button => button.textContent === 'Add dependency');
+
+        await act(async () => add?.click());
+
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(candidate =>
+            candidate.textContent?.includes('CAR-4')
+        );
+
+        expect(option).toBeDefined();
+        await act(async () => option?.click());
+        expect(added).toEqual(['t-4']);
+    });
+});

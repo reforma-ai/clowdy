@@ -7,14 +7,23 @@ import { useEffect, useState } from 'react';
 
 import type { SystemAccessKind, SystemAccessStatus } from '../../../shared/bridge';
 
-function AccessTitle({ title, status }: { title: string; status?: SystemAccessStatus['accessibility'] }) {
-    const allowed = status === 'allowed';
+const accessLabels = {
+    allowed: 'Allowed',
+    denied: 'Denied',
+    restricted: 'Restricted',
+    'not-determined': 'Not requested',
+    unknown: 'Unknown',
+} as const;
+
+function AccessTitle({ title, status = 'unknown' }: { title: string; status?: SystemAccessStatus['microphone'] }) {
+    const tone =
+        status === 'allowed' ? 'success' : status === 'denied' || status === 'restricted' ? 'danger' : 'neutral';
 
     return (
-        <Box as="span" align="center" gap="sm" wrap>
+        <Box as="span" direction="row" align="center" gap="sm" wrap>
             <span>{title}</span>
-            <Chip tone={allowed ? 'success' : 'neutral'} shape="pill">
-                {allowed ? 'Allowed' : 'Unknown'}
+            <Chip tone={tone} shape="pill">
+                {accessLabels[status]}
             </Chip>
         </Box>
     );
@@ -110,6 +119,19 @@ export function SystemAccessPage() {
             )}
             <SettingsLayout.Section title="Other access">
                 <SettingsLayout.Card divided>
+                    <SettingsLayout.Row
+                        title={<AccessTitle title="Microphone" status={status?.microphone} />}
+                        description="Lets voice dictation record audio on this computer"
+                    >
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            isDisabled={!bridge || status?.microphone === undefined}
+                            onPress={() => open('microphone')}
+                        >
+                            Open Microphone settings
+                        </Button>
+                    </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title={<AccessTitle title="Notifications" />}
                         description="Allow system notifications for agent activity; test delivery in Notifications settings"

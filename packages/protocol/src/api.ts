@@ -145,6 +145,11 @@ export interface RunPromptSuggestion {
  *                                            it until the message it is sent with is deleted. Refused above `MAX_ATTACHMENT_BYTES`.
  *                                            A file that is never sent is removed after a day)
  * GET  /v1/projects/:id/attachments/:attachmentId -> the file's bytes, with its media type
+ * POST /v1/tasks/:taskId/attachments?name= -> TaskAttachment (the raw request body is the file, `Content-Type` its media type, under the same rules as
+ *                                            `POST /v1/projects/:id/attachments`; the task keeps it until the file is removed from it or the task is deleted.
+ *                                            `invalid` for no name, an empty body, a task that holds `MAX_TASK_ATTACHMENTS` already and a task of a space linked
+ *                                            to a collaboration backend; `not_found` for no such task; `too_large` (413) above `MAX_ATTACHMENT_BYTES`)
+ * GET  /v1/tasks/:taskId/attachments/:attachmentId -> the file's bytes, with the same headers as a chat file; `not_found` for a file the task does not hold
  * GET, PUT, DELETE /v1/projects/:id/annotation-capture-pins/:pinId?draftId= -> read its image, acquire, or cancel an empty pin
  *                                            DELETE refuses an uploading pin or one that already has an image
  * POST /v1/projects/:id/annotation-images?draftId=&pinId=&name= -> Attachment; durable marked screenshot for that draft
@@ -201,6 +206,9 @@ export const ROUTES = {
     projectTaskDetail: (projectId: string, key: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(key)}/detail`,
     taskComments: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/comments`,
+    taskAttachments: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/attachments`,
+    taskAttachment: (taskId: string, attachmentId: string) =>
+        `/v1/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
     projectWorkflowRuns: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/workflow-runs`,
     workflowRun: (runId: string) => `/v1/workflow-runs/${encodeURIComponent(runId)}`,
     projectArchivedTasks: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/archived-tasks`,
@@ -416,6 +424,8 @@ export interface ProjectFileMatch {
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const MAX_ATTACHMENTS_BYTES_PER_MESSAGE = 100 * 1024 * 1024;
+/** How many files one task may hold; each is at most `MAX_ATTACHMENT_BYTES`. */
+export const MAX_TASK_ATTACHMENTS = 50;
 
 export interface Health {
     ok: true;
@@ -459,6 +469,8 @@ export interface TaskDetail {
     chatIds: string[];
     runIds: string[];
     artifacts: import('./domain').Artifact[];
+    /** The files the task holds, oldest first; `[]` when none. */
+    attachments: import('./domain').TaskAttachment[];
     /** Live checkout state, resolved from the space's registered Git worktrees. */
     locationStates?: TaskLocationState[];
 }

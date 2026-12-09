@@ -15,6 +15,8 @@ import {
     mountScreen,
     openPage,
     page,
+    pillOf,
+    pillValue,
     project,
     ui,
     wait,
@@ -65,19 +67,18 @@ afterEach(() => {
 });
 
 const panel = (key: string) => page.container.querySelector<HTMLElement>(`aside[aria-label="Task ${key}"]`)!;
-const sectionOf = (key: string) =>
-    [...panel(key).querySelectorAll<HTMLElement>('section')].find(section =>
-        section.textContent?.startsWith('Labels')
-    )!;
+/** The Labels pill of the panel of a task, and the names of the labels it carries, which the pill's accessible name lists. */
+const labelsPill = (key: string) => pillOf('Labels', panel(key))!;
+const pillLabels = (key: string) => {
+    const value = pillValue('Labels', panel(key));
+
+    return value === 'None' ? [] : (value?.split(', ') ?? []);
+};
 /** The label chips inside a card, a row or a part of the panel, by their names, in order; the `+N` chip is told apart by its own mark. */
 const chipNames = (within: ParentNode | null) =>
     [...(within?.querySelectorAll<HTMLElement>('[data-label-id], [data-label-more]') ?? [])].map(
         chip => chip.textContent ?? ''
     );
-const removeLabel = (name: string, within: ParentNode) =>
-    [...within.querySelectorAll<HTMLElement>('[data-label-id]')]
-        .find(tag => tag.textContent?.trim() === name)
-        ?.querySelector<HTMLElement>('button') ?? undefined;
 const updates = () => sent.filter(input => input.type === 'task.update');
 const sentLabels = () => sent.filter(input => input.type.startsWith('task.label.'));
 const task = (taskId: string) => project().tasks.get(taskId)!;
@@ -149,88 +150,10 @@ describe('the chips of a task', () => {
 
         expect(chipNames(row)).toEqual(['Design']);
 
-        const labels = [...panel('CAR-38').querySelectorAll<HTMLElement>('section')].find(section =>
-            section.textContent?.startsWith('Labels')
-        )!;
-
-        expect(chipNames(labels)).toEqual(['Design']);
-        expect(buttonNamed('Add label', labels)).toBeUndefined();
-        expect(removeLabel('Design', labels)).toBeUndefined();
-    });
-});
-
-describe('the Labels section of the details', () => {
-    it('lists every label of the task with a button to take each off, and Add label', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-32') });
-
-        const section = sectionOf('CAR-32');
-
-        expect(chipNames(section)).toEqual(['Payments', 'Bug', 'Design']);
-        expect(removeLabel('Bug', section)).toBeDefined();
-        expect(buttonNamed('Add label', section)).toBeDefined();
-        // The details list them all, past the cap of a card.
-        expect(section.textContent).toContain('3');
-    });
-
-    it('lists all four labels of a task that its card cuts at three', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-35') });
-
-        expect(chipNames(sectionOf('CAR-35'))).toEqual(['Payments', LONG, 'Bug', 'Design']);
-    });
-
-    it('offers adding a label for a task that has none', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-28') });
-
-        expect(chipNames(sectionOf('CAR-28'))).toEqual([]);
-        expect(buttonNamed('Add label', sectionOf('CAR-28'))).toBeDefined();
-    });
-
-    it('takes a label off with its button: the whole new list is sent, the chip goes when the daemon says so, and the undo puts it back', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
-        await click(removeLabel('Bug', sectionOf('CAR-32')));
-        await wait(0);
-        await draw();
-
-        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-32', labelIds: [payments, design] }]);
-        expect(task('t-32').labelIds).toEqual([payments, design]);
-        expect(chipNames(sectionOf('CAR-32'))).toEqual(['Payments', 'Design']);
-        expect(undoStack.entries.map(entry => entry.label)).toEqual(['Labels of CAR-32 changed']);
-
-        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
-        await draw();
-
-        expect(updates().at(-1)).toEqual({
-            type: 'task.update',
-            taskId: 't-32',
-            labelIds: [payments, bug, design],
-        });
-        expect(task('t-32').labelIds).toEqual([payments, bug, design]);
-    });
-
-    it('takes the last label off with an empty list, and the undo puts it on again', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
-        await click(removeLabel('Design', sectionOf('CAR-24')));
-        await wait(0);
-        await draw();
-
-        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-24', labelIds: [] }]);
-        expect(task('t-24').labelIds).toBeUndefined();
-
-        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
-        await draw();
-
-        expect(task('t-24').labelIds).toEqual([design]);
-    });
-
-    it('says a refusal of the daemon in a toast and changes nothing', async () => {
-        refuse = input => (input.type === 'task.update' ? 'Label lbl-x does not belong to this space' : undefined);
-        await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
-        await click(removeLabel('Design', sectionOf('CAR-24')));
-        await wait(0);
-        await draw();
-
-        expect(task('t-24').labelIds).toEqual([design]);
-        expect(undoStack.entries).toEqual([]);
+        expect(pillLabels('CAR-38')).toEqual(['Design']);
+        // Only read: the pill is no button and opens no picker.
+        expect(labelsPill('CAR-38').tagName).not.toBe('BUTTON');
+        expect(labelsPill('CAR-38').textContent).toBe('Design');
     });
 });
 
@@ -244,7 +167,7 @@ const marked = () =>
 const pickerText = () => document.querySelector('[data-picker-popover]')?.textContent ?? '';
 
 async function openPicker(key: string) {
-    await click(buttonNamed('Add label', sectionOf(key)));
+    await click(labelsPill(key));
     await wait(100);
 }
 
@@ -269,6 +192,73 @@ async function pickRow(id: string) {
     await draw();
 }
 
+describe('the Labels pill of the details', () => {
+    it('says "Labels" in the muted tone for a task with none, and opens the picker', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-28') });
+
+        expect(pillLabels('CAR-28')).toEqual([]);
+        expect(labelsPill('CAR-28').textContent).toBe('Labels');
+        expect(labelsPill('CAR-28').hasAttribute('data-empty')).toBe(true);
+
+        await openPicker('CAR-28');
+
+        expect(document.querySelector('[data-picker-popover]')).not.toBeNull();
+    });
+
+    it('shows the one label of a task by its name, and the count of several, naming every label past the cap of a card', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-24') });
+
+        expect(labelsPill('CAR-24').textContent).toBe('Design');
+
+        await act(async () => ui().openTask('t-35'));
+        await draw();
+
+        expect(labelsPill('CAR-35').textContent).toBe('4 labels');
+        expect(pillLabels('CAR-35')).toEqual(['Payments', LONG, 'Bug', 'Design']);
+    });
+
+    it('takes a label off when its row is unticked: the whole new list is sent, the pill follows the daemon, and the undo puts it back', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
+        await openPicker('CAR-32');
+        await pickRow(bug);
+
+        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-32', labelIds: [payments, design] }]);
+        expect(task('t-32').labelIds).toEqual([payments, design]);
+        expect(pillLabels('CAR-32')).toEqual(['Payments', 'Design']);
+        expect(undoStack.entries.map(entry => entry.label)).toEqual(['Labels of CAR-32 changed']);
+
+        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
+        await draw();
+
+        expect(updates().at(-1)).toEqual({ type: 'task.update', taskId: 't-32', labelIds: [payments, bug, design] });
+        expect(task('t-32').labelIds).toEqual([payments, bug, design]);
+    });
+
+    it('takes the last label off with an empty list, and the undo puts it on again', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
+        await openPicker('CAR-24');
+        await pickRow(design);
+
+        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-24', labelIds: [] }]);
+        expect(task('t-24').labelIds).toBeUndefined();
+
+        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
+        await draw();
+
+        expect(task('t-24').labelIds).toEqual([design]);
+    });
+
+    it('says a refusal of the daemon in a toast and changes nothing', async () => {
+        refuse = input => (input.type === 'task.update' ? 'Label lbl-x does not belong to this space' : undefined);
+        await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
+        await openPicker('CAR-24');
+        await pickRow(design);
+
+        expect(task('t-24').labelIds).toEqual([design]);
+        expect(undoStack.entries).toEqual([]);
+    });
+});
+
 describe('the Add label picker', () => {
     it('lists the project’s labels in the order they were made, with Blocked first, a check on the ones the task has, and an edit button on each row', async () => {
         await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
@@ -292,7 +282,7 @@ describe('the Add label picker', () => {
         await pickRow(payments);
 
         expect(updates().at(-1)).toEqual({ type: 'task.update', taskId: 't-24', labelIds: [design, bug, payments] });
-        expect(chipNames(sectionOf('CAR-24'))).toEqual(['Design', 'Bug', 'Payments']);
+        expect(pillLabels('CAR-24')).toEqual(['Design', 'Bug', 'Payments']);
     });
 
     it('takes a label off with a second press on its row', async () => {
@@ -310,7 +300,7 @@ describe('the Add label picker', () => {
         await pickRow(blocked);
 
         expect(task('t-28').labelIds).toEqual([blocked]);
-        expect(chipNames(sectionOf('CAR-28'))).toEqual(['Blocked']);
+        expect(pillLabels('CAR-28')).toEqual(['Blocked']);
     });
 
     it('filters the labels by what is typed, and offers no new label for a name a label has, in any case', async () => {
@@ -345,7 +335,7 @@ describe('the Add label picker', () => {
         // The color is the daemon's: the next of the palette after the four labels the project has besides Blocked.
         expect(made).toMatchObject({ name: 'Research', color: TASK_LABEL_COLORS[4] });
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-24', labelIds: [design, made.id] }]);
-        expect(chipNames(sectionOf('CAR-24'))).toEqual(['Design', 'Research']);
+        expect(pillLabels('CAR-24')).toEqual(['Design', 'Research']);
         expect(marked()).toContain('Research');
     });
 
@@ -494,7 +484,7 @@ describe('the form of a label', () => {
         expect(sentLabels()).toEqual([
             { type: 'task.label.update', labelId: bug, name: 'Defect', color: TASK_LABEL_COLORS[2] },
         ]);
-        expect(chipNames(sectionOf('CAR-23'))).toEqual(['Payments', 'Defect']);
+        expect(pillLabels('CAR-23')).toEqual(['Payments', 'Defect']);
     });
 
     it('says the daemon’s refusal in the form and stays: a name another label has', async () => {
@@ -545,7 +535,7 @@ describe('the form of a label', () => {
         expect(task('t-32').labelIds).toEqual([payments, bug]);
         // The picker is back on the list, without the label.
         expect(rowNames()).toEqual(['Blocked', 'Payments', 'Bug', LONG]);
-        expect(chipNames(sectionOf('CAR-24'))).toEqual([]);
+        expect(pillLabels('CAR-24')).toEqual([]);
     });
 
     it('says no task carries a label that nothing has', async () => {
@@ -621,7 +611,7 @@ describe('Enter in the picker', () => {
 
         expect(sentLabels()).toEqual([{ type: 'task.label.create', projectId: FIXTURE_PROJECT_ID, name: 'Research' }]);
         expect(updates()).toHaveLength(1);
-        expect(chipNames(sectionOf('CAR-28'))).toEqual(['Research']);
+        expect(pillLabels('CAR-28')).toEqual(['Research']);
     });
 });
 

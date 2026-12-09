@@ -2,7 +2,7 @@ import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/compone
 import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { AttentionCircle, Close } from '@clowdy/icons/14';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import panelStyles from './DetailPanel.module.css';
 import styles from './OpeningTask.module.css';
@@ -15,6 +15,8 @@ export interface OpeningTaskProps {
     reading: { status: 'loading' } | { status: 'failed'; message: string };
     onRetry: () => void;
     onClose: () => void;
+    /** Where the task is, in the panel's head (see `DetailPanel`). */
+    crumbs?: ReactNode;
 }
 
 /**
@@ -22,7 +24,7 @@ export interface OpeningTaskProps {
  * lasts a moment (`OPENING_DELAY_MS`), so a task that comes at once does not make the page jump; a failure is drawn at once. The panel of a task that comes in is the next thing
  * drawn here.
  */
-export function OpeningTask({ reading, onRetry, onClose }: OpeningTaskProps) {
+export function OpeningTask({ reading, onRetry, onClose, crumbs }: OpeningTaskProps) {
     const [isLate, setIsLate] = useState(false);
 
     useEffect(() => {
@@ -36,16 +38,8 @@ export function OpeningTask({ reading, onRetry, onClose }: OpeningTaskProps) {
     return (
         <aside className={panelStyles.panel} aria-label="Task" aria-busy={reading.status === 'loading'}>
             <div className={panelStyles.head}>
-                <span />
-                <Button
-                    iconOnly
-                    size="sm"
-                    variant="filling"
-                    aria-label="Close"
-                    tooltip="Close"
-                    data-detail-close=""
-                    onPress={onClose}
-                >
+                <div className={panelStyles.crumbs}>{crumbs}</div>
+                <Button iconOnly size="sm" variant="filling" aria-label="Close" tooltip="Close" onPress={onClose}>
                     <Close />
                 </Button>
             </div>

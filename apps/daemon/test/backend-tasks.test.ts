@@ -714,3 +714,32 @@ test('a newly added linked project has one task authority and switching keeps bo
         count: 0,
     });
 });
+
+test('priority and estimate persist on the backend and null clears them', async () => {
+    const { call, alice, space } = await fixture();
+    const base = `spaces/${space.id}/tasks`;
+    const created = await call(alice.token, 'POST', base, {
+        title: 'Estimate backend work',
+        priority: 'urgent',
+        estimate: 'xl',
+    });
+    expect(created.status).toBe(200);
+    expect(created.body).toMatchObject({ priority: 'urgent', estimate: 'xl' });
+    const updated = await call(alice.token, 'PATCH', `${base}/${created.body.id}`, {
+        priority: 'low',
+        estimate: 'xs',
+    });
+    expect(updated.status).toBe(200);
+    expect((await call(alice.token, 'GET', base)).body.tasks[0]).toMatchObject({
+        priority: 'low',
+        estimate: 'xs',
+    });
+    const cleared = await call(alice.token, 'PATCH', `${base}/${created.body.id}`, {
+        priority: null,
+        estimate: null,
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.priority).toBeUndefined();
+    expect(cleared.body.estimate).toBeUndefined();
+    expect((await call(alice.token, 'PATCH', `${base}/${created.body.id}`, { priority: 'none' })).status).toBe(400);
+});

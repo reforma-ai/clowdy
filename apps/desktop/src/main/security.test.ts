@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { PREFERRED_BROWSER_TARGET } from '../shared/browser';
-import { hasLaunchSwitches, lockNavigation, routeAppLink } from './security';
+import { hasLaunchSwitches, lockNavigation, permissionAllowed, restrictPermissions, routeAppLink } from './security';
 
 test.each([
     ['_blank', true, false],
@@ -86,4 +86,65 @@ test('web links can open a local development server', () => {
     );
     handler?.({ url: 'http://localhost:3000/' });
     expect(open).toHaveBeenCalledExactlyOnceWith('http://localhost:3000/');
+});
+
+describe('permissions', () => {
+    const origin = 'app://clowdy';
+    const page = 'app://clowdy/index.html';
+
+    test('grants the microphone only for audio, to the app top frame', () => {
+        expect(permissionAllowed('media', true, page, origin, ['audio'])).toBe(true);
+        expect(permissionAllowed('media', true, page, origin, ['audio', 'video'])).toBe(false);
+        expect(permissionAllowed('media', true, page, origin, ['video'])).toBe(false);
+        expect(permissionAllowed('media', true, page, origin, [])).toBe(false);
+        expect(permissionAllowed('media', true, page, origin)).toBe(false);
+        expect(permissionAllowed('media', false, page, origin, ['audio'])).toBe(false);
+        expect(permissionAllowed('media', true, 'https://example.com/', origin, ['audio'])).toBe(false);
+        expect(permissionAllowed('media', true, undefined, origin, ['audio'])).toBe(false);
+    });
+
+    test('keeps clipboard writes and refuses the rest', () => {
+        expect(permissionAllowed('clipboard-sanitized-write', true, page, origin)).toBe(true);
+        expect(permissionAllowed('clipboard-sanitized-write', false, page, origin)).toBe(false);
+        expect(permissionAllowed('display-capture', true, page, origin, ['audio'])).toBe(false);
+        expect(permissionAllowed('geolocation', true, page, origin)).toBe(false);
+        expect(permissionAllowed('notifications', true, page, origin)).toBe(false);
+    });
+
+    test('the session handlers pass the media types through', () => {
+        const handlers: {
+            request?: (...args: unknown[]) => void;
+            check?: (...args: unknown[]) => boolean;
+            device?: () => boolean;
+        } = {};
+
+        restrictPermissions(
+            {
+                setPermissionRequestHandler: handler => void (handlers.request = handler as never),
+                setPermissionCheckHandler: handler => void (handlers.check = handler as never),
+                setDevicePermissionHandler: handler => void (handlers.device = handler as never),
+            },
+            origin
+        );
+
+        const answer = vi.fn();
+
+        handlers.request!({}, 'media', answer, { isMainFrame: true, requestingUrl: page, mediaTypes: ['audio'] });
+        handlers.request!({}, 'media', answer, {
+            isMainFrame: true,
+            requestingUrl: page,
+            mediaTypes: ['audio', 'video'],
+        });
+        handlers.request!({}, 'media', answer, { isMainFrame: false, requestingUrl: page, mediaTypes: ['audio'] });
+        expect(answer.mock.calls).toEqual([[true], [false], [false]]);
+
+        expect(
+            handlers.check!({}, 'media', origin, { isMainFrame: true, requestingUrl: page, mediaType: 'audio' })
+        ).toBe(true);
+        expect(
+            handlers.check!({}, 'media', origin, { isMainFrame: true, requestingUrl: page, mediaType: 'video' })
+        ).toBe(false);
+        expect(handlers.check!({}, 'media', origin, { isMainFrame: true, requestingUrl: page })).toBe(false);
+        expect(handlers.device!()).toBe(false);
+    });
 });

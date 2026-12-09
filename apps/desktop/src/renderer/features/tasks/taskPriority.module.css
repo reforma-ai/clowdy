@@ -1,0 +1,16 @@
+/* The bars a priority does not fill: the same mark, faint. */
+.empty {
+    opacity: 0.3;
+}
+
+.urgent {
+    color: var(--color-danger);
+}
+
+/* On a card or a row: as tall as a line of small text, in the muted tone unless urgent. */
+.mark {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    color: var(--color-secondary-muted-text);
+}
