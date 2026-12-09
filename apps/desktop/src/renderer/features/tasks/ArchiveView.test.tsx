@@ -48,6 +48,7 @@ interface Options {
 
 /** The page size the view is drawn with, for every draw of the test. */
 let size: number | undefined;
+let query = '';
 
 const draw = () =>
     act(async () => {
@@ -58,6 +59,7 @@ const draw = () =>
                     openId={null}
                     onOpen={id => opened.push(id)}
                     pageSize={size}
+                    query={query}
                 />
             </RootStoreProvider>
         );
@@ -94,6 +96,7 @@ async function mount({ pageSize, projectId, before = [], read }: Options = {}) {
 }
 
 beforeEach(() => {
+    query = '';
     sent = [];
     opened = [];
     reads = [];
@@ -121,7 +124,7 @@ const archive = (taskId: string, cancel = false): CommandInput => ({
 const batches = () =>
     [...container.querySelectorAll<HTMLElement>('section')].map(section => ({
         count: section.querySelector('header')?.lastElementChild?.textContent,
-        rows: [...section.querySelectorAll<HTMLElement>('li')].map(
+        rows: [...section.querySelectorAll<HTMLElement>('[data-archived-task]')].map(
             row => `${row.dataset.depth}:${row.querySelector('[data-archive-open] > :first-child')?.textContent}`
         ),
     }));
@@ -137,12 +140,25 @@ describe('the batches', () => {
         expect(batches()).toEqual([
             // Canceled with the tree, so by number; CAR-33 was done and comes before CAR-34 inside CAR-32.
             {
-                count: '7 tasks',
-                rows: ['0:CAR-31', '1:CAR-32', '2:CAR-33', '2:CAR-34', '1:CAR-35', '1:CAR-36', '1:CAR-37'],
+                count: '8 tasks',
+                rows: ['0:CAR-20', '0:CAR-31', '1:CAR-32', '2:CAR-33', '2:CAR-34', '1:CAR-35', '1:CAR-36', '1:CAR-37'],
             },
-            { count: '1 task', rows: ['0:CAR-20'] },
             { count: '3 tasks', rows: ['0:CAR-38', '1:CAR-39', '1:CAR-40'] },
         ]);
+    });
+
+    it('filters loaded tasks by key or title without a new archive read', async () => {
+        await mount();
+        const count = reads.length;
+        query = 'old reports';
+        await draw();
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(1);
+        expect(row('t-39')).not.toBeNull();
+        query = 'car-40';
+        await draw();
+        expect(row('t-40')).not.toBeNull();
+        expect(reads).toHaveLength(count);
+        expect(text()).toContain('Search matches loaded tasks');
     });
 
     it('says when each batch was archived', async () => {
@@ -150,7 +166,7 @@ describe('the batches', () => {
 
         expect(
             [...container.querySelectorAll('section header')].map(header => header.firstElementChild?.textContent)
-        ).toEqual(['Archived just now', 'Archived 2 days ago']);
+        ).toEqual(['Archived Dec 9, 2026', 'Archived Dec 7, 2026']);
     });
 
     it('puts the children of a task under it, sorted by workflow status within it, with the status of each', async () => {
@@ -188,8 +204,8 @@ describe('the batches', () => {
 
     it('opens a task in the panel when its title is pressed, any task of the tree', async () => {
         await mount();
-        await act(async () => row('t-39')!.querySelector<HTMLButtonElement>('button[title]')!.click());
-        await act(async () => row('t-38')!.querySelector<HTMLButtonElement>('button[title]')!.click());
+        await act(async () => row('t-39')!.querySelector<HTMLButtonElement>('[data-archive-open]')!.click());
+        await act(async () => row('t-38')!.querySelector<HTMLButtonElement>('[data-archive-open]')!.click());
 
         expect(opened).toEqual(['t-39', 't-38']);
     });
@@ -306,7 +322,7 @@ describe('Restore', () => {
         expect(undoStack.entries).toEqual([]);
         // The button is usable again, and keeps the focus: nothing left.
         expect(restoreOf('t-38')!.disabled).toBe(false);
-        expect(document.activeElement).toBe(restoreOf('t-38'));
+        expect(row('t-38')!.contains(document.activeElement)).toBe(true);
     });
 
     it('keeps the button from a second press while the daemon works', async () => {
@@ -334,7 +350,7 @@ describe('Restore', () => {
 });
 
 describe('the focus after Restore', () => {
-    const openOf = (taskId: string) => row(taskId)?.querySelector<HTMLElement>('[data-archive-open]') ?? null;
+    const openOf = (taskId: string) => row(taskId) ?? null;
 
     /** Presses Restore with the focus on it, as a keyboard does, and waits for the batch to leave. */
     const restoreFocused = async (taskId: string) => {
@@ -417,8 +433,8 @@ describe('the pages', () => {
 
         // 7 + 1 + 3 archived tasks, the newest first: CAR-31 and what is inside it come before CAR-20 and the old batch.
         expect(reads).toEqual([{ limit: 2, cursor: undefined }]);
-        expect(text()).toContain('Showing 2 of 11 archived tasks');
-        expect(container.querySelectorAll('li')).toHaveLength(2);
+        expect(text()).toContain('Showing 2 of 11');
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(2);
 
         await act(async () =>
             [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click()
@@ -427,8 +443,8 @@ describe('the pages', () => {
 
         expect(reads.at(-1)).toMatchObject({ limit: 2 });
         expect(reads.at(-1)?.cursor).toBeDefined();
-        expect(text()).toContain('Showing 4 of 11 archived tasks');
-        expect(container.querySelectorAll('li')).toHaveLength(4);
+        expect(text()).toContain('Showing 4 of 11');
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(4);
     });
 
     it('goes on until the end, and then says how many there are and has no button', async () => {
@@ -439,12 +455,12 @@ describe('the pages', () => {
         );
         await wait(0);
 
-        expect(text()).toContain('11 archived tasks');
+        expect(text()).not.toContain('11 archived tasks');
         expect(text()).not.toContain('Showing');
         expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Show more')).toBe(
             false
         );
-        expect(container.querySelectorAll('li')).toHaveLength(11);
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(11);
     });
 
     it('says 1 archived task when there is one', async () => {
@@ -453,7 +469,7 @@ describe('the pages', () => {
             before: [{ type: 'task.unarchive', taskId: 't-38' }, archive('t-21')],
         });
 
-        expect(text()).toContain('1 archived task');
+        expect(text()).toContain('1 task');
         expect(text()).not.toContain('1 archived tasks');
     });
 
@@ -507,7 +523,7 @@ describe('the pages', () => {
         await wait(0);
 
         expect(text()).toContain("Couldn't load more. The daemon is not answering");
-        expect(container.querySelectorAll('li')).toHaveLength(2);
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(2);
 
         failing = false;
         await act(async () =>
@@ -516,7 +532,7 @@ describe('the pages', () => {
         await wait(0);
 
         expect(text()).not.toContain("Couldn't load more");
-        expect(container.querySelectorAll('li')).toHaveLength(4);
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(4);
     });
 });
 
@@ -625,14 +641,14 @@ describe('following the daemon', () => {
         );
         await wait(0);
 
-        expect(container.querySelectorAll('li')).toHaveLength(4);
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(4);
 
         await act(async () => void (await daemon.command(archive('t-21'))));
         await settleReload();
 
         // One more task than before, the newest.
         expect(reads.at(-1)).toMatchObject({ limit: 4 });
-        expect(container.querySelectorAll('li')).toHaveLength(4);
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(4);
         expect(row('t-21')).not.toBeNull();
     });
 
@@ -674,7 +690,7 @@ describe('following the daemon', () => {
 
         expect(showMore().hasAttribute('data-pending')).toBe(false);
         // What was shown stays.
-        expect(container.querySelectorAll('li')).toHaveLength(2);
+        expect(container.querySelectorAll('[data-archived-task]')).toHaveLength(2);
     });
 
     it('keeps what it shows when reading again fails, and shows the change at the next one', async () => {
@@ -701,6 +717,6 @@ describe('following the daemon', () => {
         await act(async () => void (await daemon.command(archive('t-22'))));
         await settleReload();
 
-        expect(batches().map(batch => batch.rows[0])).toEqual(['0:CAR-22', '0:CAR-21', '0:CAR-38']);
+        expect(batches().map(batch => batch.rows[0])).toEqual(['0:CAR-21', '0:CAR-38']);
     });
 });

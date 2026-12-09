@@ -80,11 +80,6 @@
     transition: background-color var(--transition-duration-fast) ease-out;
 }
 
-.row:hover,
-.row:focus-within {
-    background-color: var(--color-secondary-muted-light);
-}
-
 .row[data-open] {
     outline: 1px solid var(--color-primary);
     outline-offset: -1px;
@@ -107,8 +102,8 @@
 /* The press that opens the task: its key and title, filling the row up to the status. */
 .open {
     display: flex;
-    flex: 1;
-    align-items: baseline;
+    flex: 0 1 auto;
+    align-items: center;
     gap: var(--spacing-md);
     min-width: 0;
     padding: 0;
@@ -132,6 +127,7 @@
 }
 
 .title {
+    max-width: 26rem;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -140,7 +136,6 @@
 
 .status {
     flex-shrink: 0;
-    width: 9.5rem;
 }
 
 /* The room of Restore, there or not: only the top of a batch has it. */
@@ -148,17 +143,6 @@
     display: flex;
     flex-shrink: 0;
     justify-content: flex-end;
-    width: 6rem;
-}
-
-.restore {
-    opacity: 0;
-}
-
-.row:hover .restore,
-.row:focus-within .restore,
-.restore:focus-visible {
-    opacity: 1;
 }
 
 .foot {
