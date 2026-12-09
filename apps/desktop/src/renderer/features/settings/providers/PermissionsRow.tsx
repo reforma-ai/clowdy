@@ -86,19 +86,21 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
             title="Agent permissions"
             description="What agents may do without asking you"
             footer={
-                <>
-                    {fallbackGroups.map(({ preset, names }) => (
-                        <Text key={preset} as="p" variant="sm" color="secondary">
-                            Not available in {listOf(names)}, which {names.length === 1 ? 'runs' : 'run'} on{' '}
-                            {PERMISSION_PRESET_NAMES[preset]}
-                        </Text>
-                    ))}
-                    {overrides.length > 0 && (
-                        <Text as="p" variant="sm" color="secondary">
-                            Saved provider permissions still apply to {listOf(overrides)}
-                        </Text>
-                    )}
-                </>
+                (fallbackGroups.length > 0 || overrides.length > 0) && (
+                    <>
+                        {fallbackGroups.map(({ preset, names }) => (
+                            <Text key={preset} as="p" variant="sm" color="secondary">
+                                Not available in {listOf(names)}, which {names.length === 1 ? 'runs' : 'run'} on{' '}
+                                {PERMISSION_PRESET_NAMES[preset]}
+                            </Text>
+                        ))}
+                        {overrides.length > 0 && (
+                            <Text as="p" variant="sm" color="secondary">
+                                Saved provider permissions still apply to {listOf(overrides)}
+                            </Text>
+                        )}
+                    </>
+                )
             }
         >
             <Select
