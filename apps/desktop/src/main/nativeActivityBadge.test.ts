@@ -158,7 +158,8 @@ describe('native activity badge', () => {
                 Array.from({ length: icon.width * icon.height }, (_, i) => i).filter(
                     i => i % icon.width >= from && icon.rgba[i * 4 + 3] > 0
                 );
-            expect(inked(padded, 8 * scale).length).toBeGreaterThan(0);
+            expect(inked(padded, 0).some(i => i % padded.width < 8 * scale)).toBe(true);
+            expect(inked(renderActivityRowIcon('working', true, true, scale), 12 * scale).length).toBeGreaterThan(0);
             // Without a draft the pen column stays empty, and the dot column never reaches into it.
             expect(inked(renderActivityRowIcon('attention', false, true, scale), 8 * scale)).toEqual([]);
         }

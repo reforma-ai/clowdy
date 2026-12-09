@@ -241,7 +241,7 @@ export function renderActivityRowIcon(status: RowStatus, draft: boolean, withPen
     );
     if (status === 'inside') raster.dot(0, ROW_DOT, BADGE_TONES.working, true);
     else if (status) raster.dot(0, ROW_DOT, BADGE_TONES[status]);
-    if (draft && withPen) raster.stamp('pen', ROW_PEN_AT * scale, ROW_PEN);
+    if (draft && withPen) raster.stamp('pen', (status ? ROW_PEN_AT : 0) * scale, ROW_PEN);
     return raster.bitmap();
 }
 
