@@ -9,6 +9,7 @@ import type { BackendStore } from './store';
 interface Row extends Omit<BackendInvitation, 'spaceIds'> {
     spaceIds: string;
     hash: string;
+    issuer: string | null;
 }
 const metadata = (row: Row): BackendInvitation => ({
     id: row.id,
@@ -89,16 +90,22 @@ export class BackendInvitations {
                     state: 'pending',
                     acceptedUserId: null,
                 } as Row;
-                this.store.db.run('INSERT INTO invitations VALUES (?,?,?,?,?,?,?,?,NULL)', [
-                    row.id,
-                    row.hash,
-                    row.teamId,
-                    row.role,
-                    row.spaceAccess,
-                    row.spaceIds,
-                    row.expiresAt,
-                    row.state,
-                ]);
+                this.store.db.run(
+                    'INSERT INTO invitations (id,hash,teamId,role,spaceAccess,spaceIds,expiresAt,state,issuer) VALUES (?,?,?,?,?,?,?,?,?)',
+                    [
+                        row.id,
+                        row.hash,
+                        row.teamId,
+                        row.role,
+                        row.spaceAccess,
+                        row.spaceIds,
+                        row.expiresAt,
+                        row.state,
+                        JSON.stringify(
+                            actor.kind === 'client' ? { kind: 'user', userId: actor.userId } : { kind: 'admin' }
+                        ),
+                    ]
+                );
                 this.store.audit(actor, 'invitation.issued', row.teamId, null, {
                     id: row.id,
                     role: row.role,
@@ -131,6 +138,16 @@ export class BackendInvitations {
             .query("SELECT * FROM invitations WHERE hash=? AND state='pending' AND expiresAt>?")
             .get(digest(token), Date.now()) as Row | null;
         if (!row) throw new BackendError('conflict');
+        const issuer = row.issuer ? (JSON.parse(row.issuer) as { kind: string; userId?: string }) : null;
+        if (
+            !issuer ||
+            (issuer.kind !== 'admin' &&
+                (issuer.kind !== 'user' ||
+                    !issuer.userId ||
+                    !this.store.isActiveUser(issuer.userId) ||
+                    !this.store.access.isAdmin(row.teamId, issuer.userId)))
+        )
+            throw new BackendError('conflict');
         return row;
     }
     inspect(token: string) {

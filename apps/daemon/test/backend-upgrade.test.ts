@@ -87,7 +87,7 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(13);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(14);
     // The backup is a readable v9 database, private to the owner, with the original rows.
     const [backup] = backupsIn(directory);
     expect(store.upgradeBackup).toBe(join(directory, backup!));
@@ -163,22 +163,22 @@ test('a failed upgrade leaves the v9 database untouched beside its backup', () =
     expect(backupsIn(directory)).toHaveLength(1);
 });
 
-test('databases of other versions are refused, and v13 is refused by earlier binaries', () => {
-    for (const version of [8, 14]) {
+test('databases of other versions are refused, and v14 is refused by earlier binaries', () => {
+    for (const version of [8, 15]) {
         const { directory } = v9Fixture();
         const db = new Database(join(directory, 'backend.sqlite'));
         db.exec(`PRAGMA user_version=${version}`);
         db.close();
-        expect(() => new BackendStore(directory)).toThrow(version > 13 ? /newer version/ : /earlier version/);
+        expect(() => new BackendStore(directory)).toThrow(version > 14 ? /newer version/ : /earlier version/);
         expect(backupsIn(directory)).toEqual([]);
     }
-    // A v9 binary opens only `user_version` 9; an upgraded database reports 13, so that binary refuses it at start.
+    // A v9 binary opens only `user_version` 9; an upgraded database reports 14, so that binary refuses it at start.
     const { directory } = v9Fixture();
     new BackendStore(directory).close();
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(13);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(14);
 });
 
-test('populated v10 upgrades through v13 with a recoverable v10 copy and legacy credential revocation metadata', () => {
+test('populated v10 upgrades through v14 with a recoverable v10 copy and legacy credential revocation metadata', () => {
     const { directory, backendId } = v9Fixture();
     const current = new BackendStore(directory);
     current.close();
@@ -190,7 +190,7 @@ test('populated v10 upgrades through v13 with a recoverable v10 copy and legacy 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(13);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(14);
     expect(versionOf(store.upgradeBackup!)).toBe(10);
     expect(store.authenticate('ada-token').kind).toBe('client');
     const backup = new Database(store.upgradeBackup!, { readonly: true });
@@ -208,7 +208,7 @@ test('populated v11 upgrades transactionally with a private recoverable backup a
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(13);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(14);
     expect(versionOf(store.upgradeBackup!)).toBe(11);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.authenticate('ada-token')).toMatchObject({ userId: 'usr_ada' });
@@ -236,7 +236,7 @@ test('populated v12 preserves Space identity history profiles and settings with 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(13);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(14);
     expect(versionOf(store.upgradeBackup!)).toBe(12);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     const ada = store.authenticate('ada-token');

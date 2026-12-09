@@ -194,9 +194,15 @@ export class BackendMachines {
                 // Same answer for an unknown, spent and expired code.
                 if (!pairing) throw new BackendError('unauthorized', 'The pairing code is not valid');
                 const owner = pairing.ownerUserId;
-                const existing = this.db
+                if (!this.store.isActiveUser(owner)) throw new BackendError('unauthorized');
+                let existing = this.db
                     .query('SELECT * FROM machines WHERE machineKey=?')
                     .get(machineKey) as MachineRow | null;
+                if (existing?.revokedAt && existing.ownerUserId !== owner) {
+                    // Preserve the former account's identity and history; the new account gets a fresh record.
+                    this.db.run('UPDATE machines SET machineKey=? WHERE id=?', [crypto.randomUUID(), existing.id]);
+                    existing = null;
+                }
                 let machineId: string;
                 if (existing && !existing.revokedAt && existing.ownerUserId !== owner)
                     throw new BackendError(

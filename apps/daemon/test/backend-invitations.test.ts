@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { BackendAuth } from '../src/backend/auth';
 import { BackendInvitations } from '../src/backend/invitations';
@@ -248,4 +248,53 @@ test('invitation expiry and its lifecycle audit commit together after a failed w
     } finally {
         clock.mockRestore();
     }
+});
+
+test.each(['demoted', 'removed', 'disabled'] as const)(
+    'pending invitation requires current issuer authority: %s',
+    state => {
+        const { store, local, invites } = fixture();
+        const issuer = store.createUser(local.admin.principal, 'Issuer');
+        const recipient = store.createUser(local.admin.principal, 'Recipient');
+        store.setMembership(local.admin.principal, local.team.id, issuer.user.id, 'admin');
+        const invitation = invites.issue(issuer.credential.principal, {
+            teamId: local.team.id,
+            role: 'member',
+            spaceAccess: 'all',
+        });
+        if (state === 'disabled') store.setUserDisabled(local.admin.principal, issuer.user.id, true);
+        else
+            store.setMembership(
+                local.admin.principal,
+                local.team.id,
+                issuer.user.id,
+                state === 'removed' ? null : 'member'
+            );
+        expect(() => invites.accept(recipient.user.id, invitation.token)).toThrow();
+        expect(store.access.membership(local.team.id, recipient.user.id)).toBeNull();
+        expect(invites.list(local.admin.principal, local.team.id).find(row => row.id === invitation.id)?.state).toBe(
+            'pending'
+        );
+    }
+);
+
+test('v13 upgrade recovers invitation authority without changing accepted memberships or records', () => {
+    const { store, local, owner, invites } = fixture();
+    const member = store.createUser(local.admin.principal, 'Member');
+    const input = { teamId: local.team.id, role: 'member' as const, spaceAccess: 'all' as const };
+    const accepted = invites.issue(owner, input);
+    invites.accept(member.user.id, accepted.token);
+    const pending = invites.issue(owner, input);
+    const directory = dirname(store.db.filename);
+    store.db.exec('ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13');
+    store.close();
+    const upgraded = new BackendStore(directory);
+    cleanup.push(() => upgraded.close());
+    const recovered = new BackendInvitations(upgraded);
+    expect(recovered.inspect(pending.token).role).toBe('member');
+    expect(recovered.list(owner, local.team.id).find(row => row.id === accepted.id)).toMatchObject({
+        state: 'accepted',
+        acceptedUserId: member.user.id,
+    });
+    expect(upgraded.access.membership(local.team.id, member.user.id)?.role).toBe('member');
 });

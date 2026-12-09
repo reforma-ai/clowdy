@@ -25,7 +25,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -141,7 +141,7 @@ export class BackendStore {
             this.upgradeBackup ??= backup;
         } else if (existing && version > SCHEMA_VERSION)
             throw new Error('The backend database was made by a newer version; run that version or restore its backup');
-        else if (existing && version !== SCHEMA_VERSION && version !== 11 && version !== 12)
+        else if (existing && version !== SCHEMA_VERSION && version !== 11 && version !== 12 && version !== 13)
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
             );
@@ -181,6 +181,29 @@ export class BackendStore {
                         JSON.stringify({ from: 12, to: 13, backup: basename(backup) }),
                     ]);
                     this.db.exec('PRAGMA user_version=13');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 13) {
+            const backup = join(directory, `backend.v13-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 13)
+                        return;
+                    if (
+                        !(this.db.query('PRAGMA table_info(invitations)').all() as { name: string }[]).some(
+                            column => column.name === 'issuer'
+                        )
+                    )
+                        this.db.exec('ALTER TABLE invitations ADD COLUMN issuer TEXT');
+                    // Recover issuing authority from the transactional audit; unknown provenance stays unusable.
+                    this.db.exec(`UPDATE invitations SET issuer=(SELECT actor FROM audit_events
+                    WHERE action='invitation.issued' AND teamId=invitations.teamId
+                    AND json_extract(detail,'$.id')=invitations.id ORDER BY seq LIMIT 1)`);
+                    this.db.exec('PRAGMA user_version=14');
                 })
                 .immediate();
             this.upgradeBackup ??= backup;

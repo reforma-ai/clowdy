@@ -719,3 +719,20 @@ test('real processes: two backends, two workers, restarts of each, and access is
         receipts.close();
     }
 }, 60_000);
+
+test('pairing after removal keeps identity within an account and separates different accounts', async () => {
+    const b = backend();
+    const w = worker();
+    const first = await pair(b, w);
+    expect((await b.call(b.alice.token, 'DELETE', `machines/${first.machine.id}`)).status).toBe(200);
+    const same = await pair(b, w);
+    expect(same.machine.id).toBe(first.machine.id);
+    expect((await b.call(b.alice.token, 'DELETE', `machines/${same.machine.id}`)).status).toBe(200);
+    const next = await pair(b, w, b.bob);
+    expect(next.machine.id).not.toBe(first.machine.id);
+    expect((await machineOf(b, b.bob.token, first.machine.id)).status).toBe(404);
+    expect((await machineOf(b, b.alice.token, next.machine.id)).status).toBe(404);
+    expect(b.store.db.query('SELECT ownerUserId FROM machines WHERE id=?').get(first.machine.id)).toEqual({
+        ownerUserId: first.machine.ownerUserId,
+    });
+});

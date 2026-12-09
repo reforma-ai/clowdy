@@ -191,3 +191,18 @@ before transactional migration. Older binaries refuse schema 12. No execution op
 ## Shared Space lifecycle (v13)
 
 Organization administrators create, rename, archive and restore their shared Spaces. An archived Space is omitted from the native Space directory but retains its stable ID, authorized history, settings and profiles. The browser administration directory includes permitted archived Spaces. Archive prevents new shared edits and dispatch; validated completion, claim settlement and cancellation of already-dispatched work remain available. Restore re-enables work without recreating records. Browser routes reuse the existing revisioned Organization, Space and personal settings documents. Schema 13 adds the archive timestamp.
+
+### Shared worker trust and lifecycle
+
+Agents on a shared machine act under the worker's OS account. Organization membership
+and Space grants control Clowdy access; they do not isolate members at the OS level.
+Share only dedicated or disposable team environments, such as containers, without
+personal credentials or production access.
+
+Invitation acceptance requires the issuer to remain an active Organization administrator.
+Server-administrator invitations retain server authority. Schema 14 preserves existing
+invitation records and recovers issuer identity from their issuance audit entries; pending
+invitations without verifiable provenance must be reissued. Existing memberships are unchanged.
+Re-pairing within one account preserves machine identity. After removal, pairing with a
+different account creates a fresh identity and leaves the former account's history attached
+to its original machine record. Pairing requires an active account.

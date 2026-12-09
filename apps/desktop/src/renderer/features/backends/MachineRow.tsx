@@ -162,6 +162,10 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
         >
             <FormField layout="vertical">
                 <FormField.Label>Access</FormField.Label>
+                <Text variant="sm" color="secondary">
+                    Agents act under the machine’s OS account. Share only dedicated or disposable team environments,
+                    such as containers, without personal credentials or production access.
+                </Text>
                 {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
                     <Text variant="sm" color="secondary">
                         Only you
