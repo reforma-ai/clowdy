@@ -36,7 +36,7 @@ export function microphoneConstraints(deviceId?: string): MediaStreamConstraints
 }
 
 /** The errors of a device that is not there (unplugged, or an id from another computer), as opposed to a refused permission. */
-function deviceMissing(error: unknown): boolean {
+export function deviceMissing(error: unknown): boolean {
     const name = typeof error === 'object' && error !== null ? (error as Error).name : '';
 
     return name === 'OverconstrainedError' || name === 'NotFoundError';

@@ -1,0 +1,40 @@
+/* The voice's line: as wide as its place, as tall as a control. The bars take the text colour of the place they stand in. */
+.waveform {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: var(--spacing-24);
+    color: var(--color-text);
+    transition: opacity 0.2s ease;
+}
+
+/* The mark next to a chat's title: four bars in the room of an icon. */
+.compact {
+    flex: none;
+    width: var(--spacing-16);
+    height: var(--spacing-14);
+    color: var(--color-danger);
+}
+
+.canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* The microphone is off (the clip is being transcribed): the bars stay where they were and breathe. */
+.waveform:not([data-active]) {
+    opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .waveform:not([data-active]) {
+        animation: waveform-wait 1.4s ease-in-out infinite;
+    }
+}
+
+@keyframes waveform-wait {
+    50% {
+        opacity: 0.2;
+    }
+}

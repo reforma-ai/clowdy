@@ -36,7 +36,7 @@
     gap: var(--spacing-xs);
 }
 
-/* The line of the box while it dictates: what goes on at the start, its actions at the end. It stands at the field's inset, above the controls. */
+/* Why a dictation failed, above the box's controls: the reason at the start, Dismiss at the end. It stands at the field's inset. */
 .strip {
     display: flex;
     align-items: center;
@@ -52,35 +52,31 @@
 }
 
 .status {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
     min-width: 0;
 }
 
-/* The recording light: the one red mark of the strip. */
-.dot {
-    flex-shrink: 0;
-    width: var(--spacing-sm);
-    height: var(--spacing-sm);
-    border-radius: var(--radius-full);
-    background: var(--color-danger);
+/* The line that takes the place of the box's controls while it dictates, at their height and margins: Cancel, the voice, the time, Stop and Send. */
+.bar {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    margin: var(--spacing-sm);
+    cursor: default;
 }
 
-.meter {
-    flex-shrink: 0;
-    width: 72px;
+/* The voice fills the line between Cancel and the time. */
+.voice {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    padding-inline: var(--spacing-xs);
 }
 
 .time {
-    font-variant-numeric: tabular-nums;
-}
-
-.stripActions {
-    display: flex;
     flex-shrink: 0;
-    align-items: center;
-    gap: var(--spacing-xs);
+    margin-inline-end: var(--spacing-xs);
+    font-variant-numeric: tabular-nums;
 }
 
 .live {
