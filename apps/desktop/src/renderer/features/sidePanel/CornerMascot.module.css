@@ -154,20 +154,20 @@
 }
 @keyframes concentrate {
     0%,
-    69%,
-    100% {
-        opacity: 1;
-        transform: translateY(2px);
-    }
+    12%,
+    43%,
+    52%,
     74%,
-    81% {
-        opacity: 0.35;
-        transform: translateY(0);
-    }
-    87%,
-    95% {
+    100% {
         opacity: 0;
         transform: translateY(0);
+    }
+    18%,
+    36%,
+    58%,
+    69% {
+        opacity: 1;
+        transform: translateY(2px);
     }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -184,7 +184,7 @@
         animation: none;
     }
     .host[data-expression='working'] .brows {
-        opacity: 1;
+        opacity: 0;
     }
     .face {
         transform: none !important;
@@ -217,6 +217,16 @@
 .host[data-expression='starting'] .startMouth,
 .host[data-expression='working'][data-high-load] .waveMouth {
     display: block;
+}
+.host[data-expression='working'][data-high-load] .openEyes,
+.host[data-expression='working'][data-high-load] .brows {
+    opacity: 0;
+    animation: none;
+    transform: scale(0.8);
+}
+.host[data-expression='working'][data-high-load] .squint {
+    opacity: 1;
+    transform: scale(1);
 }
 .host[data-expression='working'][data-high-load] .smallMouth,
 .host[data-expression='working'][data-high-load] .openMouth,
