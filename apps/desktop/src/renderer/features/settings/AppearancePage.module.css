@@ -220,7 +220,6 @@
     background: var(--color-secondary-border);
 }
 .spaceDots i:first-child {
-    width: 9px;
     background: var(--color-primary);
 }
 
