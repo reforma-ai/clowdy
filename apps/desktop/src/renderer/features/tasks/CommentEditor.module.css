@@ -1,11 +1,26 @@
 .editor {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: flex-end;
     gap: var(--spacing-md);
+}
+
+.editor > :first-child {
+    flex: 1;
+    min-width: 0;
+}
+
+.editor:focus-within {
+    --clowdy-markdown-page-padding: var(--spacing-lg);
+}
+
+.editor:focus-within > :first-child {
+    min-height: 5rem;
 }
 
 .actions {
     display: flex;
+    flex: none;
     justify-content: flex-end;
     gap: var(--spacing-md);
 }

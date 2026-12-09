@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { useRef, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
@@ -43,16 +44,15 @@ export function ParentRow({ task, parent, candidates, statuses, onOpen, onChange
         <Section title="Parent">
             <div className={styles.row}>
                 {parent ? (
-                    <button
-                        type="button"
-                        className={styles.open}
-                        onClick={() => onOpen(parent.id)}
-                        title={parent.title}
-                    >
-                        {status && <StatusIcon category={status.category} />}
-                        <span className={styles.key}>{parent.key}</span>
-                        <span className={styles.title}>{parent.title}</span>
-                    </button>
+                    <GridList aria-label="Parent task" className={styles.parentList}>
+                        <GridListItem
+                            key={parent.id}
+                            id={parent.id}
+                            text={`${parent.key}  ${parent.title}`}
+                            icon={status && <StatusIcon category={status.category} />}
+                            onAction={() => onOpen(parent.id)}
+                        />
+                    </GridList>
                 ) : (
                     <span className={styles.none}>{isMissing ? 'Parent is not on the board' : 'No parent'}</span>
                 )}

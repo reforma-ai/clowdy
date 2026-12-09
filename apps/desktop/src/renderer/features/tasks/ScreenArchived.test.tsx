@@ -247,7 +247,7 @@ describe('the panel of an archived task', () => {
         // The parent opens, which is where the restore is.
         expect(sectionOf('CAR-39', 'Parent').textContent).toContain('CAR-38');
 
-        await click(sectionOf('CAR-39', 'Parent').querySelector('button'));
+        await click(sectionOf('CAR-39', 'Parent').querySelector('[role="row"]'));
         await wait(0);
         await draw();
 
@@ -298,7 +298,7 @@ describe('the panel of an archived task', () => {
         expect(sent).toEqual([{ type: 'task.unarchive', taskId: 't-38' }]);
         expect(project().tasks.has('t-38')).toBe(true);
         expect(panel('CAR-38')!.hasAttribute('data-archived')).toBe(false);
-        expect(buttonTexts(panel('CAR-38')!).some(label => label.includes('Delete'))).toBe(true);
+        expect(buttonNamed('Task actions', panel('CAR-38')!)).toBeDefined();
         expect(undoStack.entries.map(entry => entry.label)).toEqual(['Restored CAR-38']);
     });
 
@@ -382,7 +382,7 @@ describe('the panel of an archived task', () => {
 
         expect(references.textContent).toContain('price.ts');
         expect(references.textContent).toContain('docs');
-        expect(references.querySelector('button[title="src/booking/price.ts"]')).not.toBeNull();
+        expect(references.querySelector('[title="src/booking/price.ts"]')).not.toBeNull();
         expect(buttonNamed('Add file or folder', references)).toBeUndefined();
         expect(buttonNamed(/^Remove reference/, references)).toBeUndefined();
     });
@@ -600,11 +600,10 @@ describe('a dependency on an archived task', () => {
 
     const dependencies = () => sectionOf('CAR-26', 'Dependencies');
     const dependencyRow = (key: string) =>
-        [...dependencies().querySelectorAll<HTMLElement>('button[title]')].find(button =>
+        [...dependencies().querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes(key)
         )!;
-    const tickOf = (key: string) =>
-        dependencyRow(key).parentElement!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const tickOf = (key: string) => dependencyRow(key).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 
     it('is shown as resolved, with its key and title, and not as a removed task', async () => {
         await archivedDependency();

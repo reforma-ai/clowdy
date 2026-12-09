@@ -1,11 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
-import { ListBoxItem } from '@clowdy/components/List';
+import { ListBoxItem, Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
+import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
-import { Text } from '@clowdy/components/Text';
-import { Archive, ArrowUpRight, Box, Close, Layers } from '@clowdy/icons/14';
+import { Archive, Box, Close, Layers, More } from '@clowdy/icons/14';
 import { type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -16,7 +15,7 @@ import { AssigneeSection } from './AssigneeSection';
 import { archiveTasks } from './archiveActions';
 import { archiveWording, openWork } from './archiveRules';
 import { CommentsSection } from './CommentsSection';
-import { sendCommand, startTask } from './commands';
+import { copyWithToast, sendCommand, startTask } from './commands';
 import { DependencyList } from './DependencyList';
 import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
@@ -66,6 +65,7 @@ type TaskChanges = Partial<
  * its comments, start, archive or delete it. This only puts the pieces together and gives each its commands.
  */
 export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, onCreateSubtask }: DetailPanelProps) {
+    const [condensed, setCondensed] = useState(false);
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -115,7 +115,60 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     return (
         <aside className={styles.panel} aria-label={`Task ${task.key}`}>
             <div className={styles.head}>
-                <Chip icon={<Box width={12} height={12} />}>{task.key}</Chip>
+                <Chip icon={<Box width={12} height={12} />} onPress={() => copyWithToast(task.key, 'Task key copied')}>
+                    {task.key}
+                </Chip>
+                <span className={styles.condensed} data-visible={condensed || undefined}>
+                    {task.title}
+                </span>
+                <MenuTrigger>
+                    <Button iconOnly size="sm" variant="filling" aria-label="Task actions" tooltip="Task actions">
+                        <More />
+                    </Button>
+                    <Popover placement="bottom end" spacing="xs">
+                        <Menu aria-label="Task actions" size="sm">
+                            <MenuItem
+                                id="copy"
+                                text="Copy key"
+                                onAction={() => copyWithToast(task.key, 'Task key copied')}
+                            />
+                            {onOpenSubtasks && (
+                                <MenuItem id="board" text="Open as board" icon={<Layers />} onAction={onOpenSubtasks} />
+                            )}
+                            {link && (
+                                <MenuItem
+                                    id="external"
+                                    text={`Open in ${link.label}`}
+                                    href={link.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                />
+                            )}
+                            {canArchive && (
+                                <MenuItem
+                                    id="archive"
+                                    text={archiveLabel}
+                                    icon={<Archive />}
+                                    onAction={() => void archive()}
+                                />
+                            )}
+                            <MenuItem
+                                id="delete"
+                                text="Delete"
+                                isDisabled={!canDelete}
+                                onAction={() =>
+                                    openConfirmModal({
+                                        title: 'Delete task',
+                                        message: `Delete ${task.key}? This cannot be undone`,
+                                        confirmLabel: 'Delete task',
+                                        destructive: true,
+                                        onConfirm: remove,
+                                    })
+                                }
+                            />
+                        </Menu>
+                    </Popover>
+                </MenuTrigger>
                 <Button
                     iconOnly
                     size="sm"
@@ -128,7 +181,15 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                 </Button>
             </div>
 
-            <div className={styles.body}>
+            <div
+                className={styles.body}
+                onScroll={event =>
+                    setCondensed(
+                        event.currentTarget.scrollTop >
+                            (event.currentTarget.querySelector('textarea')?.offsetHeight ?? 48) + 12
+                    )
+                }
+            >
                 <div className={styles.top}>
                     <EditableText
                         ref={titleRef}
@@ -143,60 +204,75 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                             <ChecklistChip checklist={checklist} />
                         </div>
                     )}
-                    <Select
-                        aria-label="Status"
-                        size="sm"
-                        variant="bordered"
-                        className={styles.status}
-                        popoverClassName={styles.statusList}
-                        icon={status && <StatusIcon category={status.category} />}
-                        items={project.statuses}
-                        selectedKey={task.statusId}
-                        onSelectionChange={(key: unknown) =>
-                            typeof key === 'string' && key !== task.statusId && void update({ statusId: key })
-                        }
-                    >
-                        {item => (
-                            <ListBoxItem id={item.id} text={item.name} icon={<StatusIcon category={item.category} />} />
-                        )}
-                    </Select>
-                    <DescriptionField value={task.description} onSave={description => update({ description })} />
-                    {onOpenSubtasks && (
-                        <Button
-                            variant="bordered"
-                            size="sm"
-                            className={styles.subtasks}
-                            tooltip={commandTooltip('Open sub-tasks', 'tasks.subtasks.open')}
-                            onPress={onOpenSubtasks}
-                        >
-                            <Layers />
-                            Open sub-tasks
-                        </Button>
-                    )}
                 </div>
+                <div className={styles.properties}>
+                    <Section title="Status">
+                        {' '}
+                        <Select
+                            aria-label="Status"
+                            size="sm"
+                            variant="bordered"
+                            className={styles.status}
+                            popoverClassName={styles.statusList}
+                            icon={status && <StatusIcon category={status.category} />}
+                            items={project.statuses}
+                            selectedKey={task.statusId}
+                            onSelectionChange={(key: unknown) =>
+                                typeof key === 'string' && key !== task.statusId && void update({ statusId: key })
+                            }
+                        >
+                            {item => (
+                                <ListBoxItem
+                                    id={item.id}
+                                    text={item.name}
+                                    icon={<StatusIcon category={item.category} />}
+                                />
+                            )}
+                        </Select>
+                    </Section>
+                    <AssigneeSection
+                        task={task}
+                        source={source}
+                        settings={project.project.settings}
+                        onChange={assigneeUserId => update({ assigneeUserId })}
+                    />
 
-                <LabelsSection
-                    task={task}
-                    onChange={labelIds => void update({ labelIds })}
-                    canAdminister={source?.supports('labelAdmin') ?? true}
-                />
+                    <LabelsSection
+                        task={task}
+                        onChange={labelIds => void update({ labelIds })}
+                        canAdminister={source?.supports('labelAdmin') ?? true}
+                    />
 
-                <AssigneeSection
-                    task={task}
-                    source={source}
-                    settings={project.project.settings}
-                    onChange={assigneeUserId => update({ assigneeUserId })}
-                />
+                    <ParentRow
+                        task={task}
+                        parent={tree.parentOf(task)}
+                        candidates={parentCandidates(project.taskList, task)}
+                        statuses={project.statuses}
+                        onOpen={id => nav.openTask(id)}
+                        onChange={parentId => void update({ parentId })}
+                    />
 
-                <ParentRow
-                    task={task}
-                    parent={tree.parentOf(task)}
-                    candidates={parentCandidates(project.taskList, task)}
-                    statuses={project.statuses}
-                    onOpen={id => nav.openTask(id)}
-                    onChange={parentId => void update({ parentId })}
-                />
-
+                    <Section title="Dependencies" count={task.dependsOn.length}>
+                        <DependencyList
+                            ids={task.dependsOn}
+                            tasks={project.tasks}
+                            readings={dependencies}
+                            statuses={project.statuses}
+                            candidates={dependencyCandidates(project.taskList, {
+                                taskId: task.id,
+                                taken: task.dependsOn,
+                            })}
+                            onAdd={id => void update({ dependsOn: [...task.dependsOn, id] })}
+                            onRemove={id =>
+                                void update({ dependsOn: task.dependsOn.filter(candidate => candidate !== id) })
+                            }
+                            onOpen={id => nav.openTask(id)}
+                        />
+                    </Section>
+                </div>
+                <Section title="Description">
+                    <DescriptionField value={task.description} onSave={description => update({ description })} />
+                </Section>
                 <SubtasksSection
                     task={task}
                     subtasks={tree.childrenOf(task.id)}
@@ -214,22 +290,13 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     />
                 )}
 
-                <Section title="Dependencies" count={task.dependsOn.length}>
-                    <DependencyList
-                        ids={task.dependsOn}
-                        tasks={project.tasks}
-                        readings={dependencies}
-                        statuses={project.statuses}
-                        candidates={dependencyCandidates(project.taskList, { taskId: task.id, taken: task.dependsOn })}
-                        onAdd={id => void update({ dependsOn: [...task.dependsOn, id] })}
-                        onRemove={id =>
-                            void update({ dependsOn: task.dependsOn.filter(candidate => candidate !== id) })
-                        }
-                        onOpen={id => nav.openTask(id)}
+                {!source && (
+                    <Results
+                        taskId={task.id}
+                        expectChecks={activeExecutors(taskRuns).length > 0}
+                        onOpenDoc={path => nav.openDoc(path)}
                     />
-                </Section>
-
-                {!source && <LocationsSection task={task} />}
+                )}
 
                 <ReferencesSection
                     references={references}
@@ -241,13 +308,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     onRemove={reference => void update({ references: withoutReference(references, reference) })}
                 />
 
-                {!source && (
-                    <Results
-                        taskId={task.id}
-                        expectChecks={activeExecutors(taskRuns).length > 0}
-                        onOpenDoc={path => nav.openDoc(path)}
-                    />
-                )}
+                {!source && <LocationsSection task={task} />}
 
                 <LatestActivity activity={taskActivity(task, taskRuns, project.runs, labelOf)} />
 
@@ -255,50 +316,18 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
             </div>
 
             <div className={styles.foot}>
-                {blocked && !project.backendOnly && <Text color="secondary">{blocked}</Text>}
                 <div className={styles.actions}>
                     {/* The keys act on the cursor task, which is this one while the panel follows the cursor. A task that cannot start has no hint (the command is off). */}
                     <Button
                         color="primary"
                         size="sm"
                         isDisabled={blocked !== null}
-                        disabledReason={whyNotStart}
+                        disabledReason={blocked ?? undefined}
                         tooltip={commandTooltip('Start in new chat', 'tasks.start')}
                         onPress={start}
                     >
                         Start in new chat
                     </Button>
-                    {link && (
-                        <Button variant="bordered" size="sm" href={link.url} target="_blank" rel="noreferrer">
-                            {`Open in ${link.label}`}
-                            <ArrowUpRight />
-                        </Button>
-                    )}
-                    <span className={styles.spacer} />
-                    {canArchive && (
-                        <Button
-                            variant="bordered"
-                            size="sm"
-                            tooltip={commandTooltip(archiveLabel, 'tasks.archive')}
-                            onPress={archive}
-                        >
-                            <Archive />
-                            {archiveLabel}
-                        </Button>
-                    )}
-                    <ConfirmButton
-                        variant="filling"
-                        color="danger"
-                        size="sm"
-                        confirmColor="danger"
-                        confirmVariant="filled"
-                        isDisabled={!canDelete}
-                        disabledReason={source?.whyNot('delete')}
-                        tooltip={commandTooltip('Delete task', 'tasks.delete')}
-                        onConfirm={remove}
-                    >
-                        Delete
-                    </ConfirmButton>
                 </div>
             </div>
         </aside>

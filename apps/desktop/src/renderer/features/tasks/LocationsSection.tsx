@@ -1,10 +1,11 @@
 import { Button } from '@clowdy/components/Button';
+import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat } from '../chats/archiveChat';
-import { None, Section } from './DetailSections';
+import { Section } from './DetailSections';
 import styles from './LocationsSection.module.css';
 
 import type { Task, TaskLocationState } from '@clowdy/protocol';
@@ -29,6 +30,8 @@ export function LocationsSection({ task }: { task: Task }) {
     const identity = JSON.stringify(locations.map(location => [location.id, location.path]));
 
     useEffect(() => {
+        if (locations.length === 0) return;
+
         let active = true;
         let sequence = 0;
         const refresh = () => {
@@ -53,63 +56,70 @@ export function LocationsSection({ task }: { task: Task }) {
         };
     }, [root.transport, task.id, identity]);
 
+    if (locations.length === 0) return null;
+
     return (
         <Section title="Work locations" count={locations.length}>
-            {locations.length === 0 ? (
-                <None>No current work locations</None>
-            ) : (
-                <div className={styles.locations}>
+            {
+                <GridList aria-label="Work locations" className={styles.locations}>
                     {locations.map(location => {
                         const state = states.find(item => item.id === location.id && item.path === location.path);
                         const chat = project.chats.get(location.chatId);
                         const url = safePullRequestUrl(location.prUrl);
                         return (
-                            <div className={styles.location} key={location.id}>
-                                <Text>
-                                    {state?.branch
-                                        ? state.detached
-                                            ? `Detached at ${state.branch}`
-                                            : state.branch
-                                        : 'Checkout unavailable'}
-                                </Text>
-                                <div className={styles.actions}>
-                                    {chat ? (
-                                        <Button
-                                            size="xs"
-                                            variant="bordered"
-                                            onPress={() => void openChat(root, project, ui, chat.id)}
-                                        >
-                                            {chat.title}
-                                        </Button>
-                                    ) : (
-                                        <Text color="secondary">Chat unavailable</Text>
-                                    )}
-                                    {url && (
-                                        <Button
-                                            size="xs"
-                                            variant="bordered"
-                                            href={url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                        >
-                                            Open pull request
-                                        </Button>
-                                    )}
-                                    {location.prUrl && !url && (
-                                        <Text color="secondary">Pull request link unavailable</Text>
-                                    )}
-                                </div>
-                                <details>
-                                    <summary>Checkout path</summary>
-                                    <Text wrap="anywhere" select="text">
-                                        {location.path}
+                            <GridListItem
+                                className={styles.location}
+                                key={location.id}
+                                id={location.id}
+                                textValue={location.path}
+                                stacked
+                            >
+                                <div>
+                                    <Text>
+                                        {state?.branch
+                                            ? state.detached
+                                                ? `Detached at ${state.branch}`
+                                                : state.branch
+                                            : 'Checkout unavailable'}
                                     </Text>
-                                </details>
-                            </div>
+                                    <RowControls className={styles.actions}>
+                                        {chat ? (
+                                            <Button
+                                                size="xs"
+                                                variant="bordered"
+                                                onPress={() => void openChat(root, project, ui, chat.id)}
+                                            >
+                                                {chat.title}
+                                            </Button>
+                                        ) : (
+                                            <Text color="secondary">Chat unavailable</Text>
+                                        )}
+                                        {url && (
+                                            <Button
+                                                size="xs"
+                                                variant="bordered"
+                                                href={url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                            >
+                                                Open pull request
+                                            </Button>
+                                        )}
+                                        {location.prUrl && !url && (
+                                            <Text color="secondary">Pull request link unavailable</Text>
+                                        )}
+                                    </RowControls>
+                                    <div className={styles.path}>
+                                        <Text wrap="anywhere" select="text">
+                                            {location.path}
+                                        </Text>
+                                    </div>
+                                </div>
+                            </GridListItem>
                         );
                     })}
-                </div>
-            )}
+                </GridList>
+            }
         </Section>
     );
 }
