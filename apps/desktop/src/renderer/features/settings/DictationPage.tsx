@@ -175,7 +175,11 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
                                 </Box>
                             }
                             description={<ModelDescription state={state} />}
-                            footer={<ModelFooter state={state} />}
+                            footer={
+                                state.install.status === 'downloading' || state.install.status === 'failed' ? (
+                                    <ModelFooter state={state} />
+                                ) : undefined
+                            }
                         >
                             <ModelAction state={state} />
                         </SettingsLayout.Row>
