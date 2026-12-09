@@ -18,6 +18,9 @@ interface NavSnapshot extends ProjectView {
     tasks: { scope: TaskId | null; archive: boolean; taskId: TaskId | null } | null;
 }
 
+/** Whether the project's tasks are in: a Space's from its backend, a local project's with its snapshot. */
+const tasksLoaded = (state: ProjectState) => (state.source ? state.source.loaded : state.status === 'ready');
+
 /** What the history needs of the root store. */
 interface NavHost {
     readonly projects: readonly Project[];
@@ -138,7 +141,11 @@ export class NavHistory {
             tasks:
                 projectUi.sidePanelOpen && projectUi.sidePanelTab === 'tasks'
                     ? {
-                          scope: state ? projectUi.resolveTasksScope(state.tasks) : projectUi.tasksScope,
+                          // Until the project's tasks are in, the stored scope: resolved against an empty board it would read as the roots.
+                          scope:
+                              state && tasksLoaded(state)
+                                  ? projectUi.resolveTasksScope(state.tasks)
+                                  : projectUi.tasksScope,
                           archive: projectUi.tasksArchive && state?.source?.supports('archive') !== false,
                           taskId: projectUi.taskId,
                       }
@@ -152,10 +159,12 @@ export class NavHistory {
         // Going back or forward just made this the current entry.
         if (current && compareStructural(current, snapshot)) return;
 
+        // The archive of a Space that cannot archive is not a place: leaving it replaces the entry, as long as nothing else of the place changed.
         if (
             current?.tasks?.archive &&
             snapshot.tasks &&
             !snapshot.tasks.archive &&
+            compareStructural({ ...current, tasks: { ...current.tasks, archive: false } }, snapshot) &&
             this.host.projectState(snapshot.projectId)?.source?.supports('archive') === false
         ) {
             this.entries[this.index] = snapshot;
@@ -259,11 +268,11 @@ export class NavHistory {
     /** Whether what the entry shows is still there: its project, and the chat or run it had open. */
     #tasksExist(entry: NavSnapshot): boolean {
         const state = this.host.projectState(entry.projectId);
-        if (!entry.tasks || state?.status !== 'ready') return true;
+        if (!entry.tasks || !state || !tasksLoaded(state)) return true;
         const { scope, taskId, archive } = entry.tasks;
         if (archive && state.source?.supports('archive') === false) return false;
         if (scope && (!state.tasks.has(scope) || state.tasks.get(scope)?.archivedAt !== undefined)) return false;
-        return !taskId || archive || state.tasks.has(taskId);
+        return !taskId || archive || state.tasks.has(taskId) || state.archivedKnown.has(taskId);
     }
 
     #exists(entry: NavSnapshot): boolean {
