@@ -20,3 +20,9 @@ Surveyed explicit legacy, migration and compatibility markers in desktop, daemon
 ## Removed in this slice
 
 `apps/desktop/src/renderer/stores/UiStore.ts` no longer reads the old `sidePanelExpanded` boolean. Current writes use `sidePanelExpandedTabs` per tab. An old-only preference returns to the default width; chat and task data are unaffected. The current getter and setter remain in use. Independent review found no defects; it did not inspect the user's storage. `bunx vitest run src/renderer/stores/UiStore.test.ts` passed 98 tests after building the icons package in this worktree. Remote deployments and unmarked aliases remain unexamined.
+
+## Further local preference audit
+
+`UiStore.ts` already ignores project-wide agent folding keys; the current per-chat map remains active. Saved chat layouts now require both current grouping fields and a valid combination. Incomplete or obsolete worktree-only settings use the default layout; URL overrides still enforce the current nested layout invariant. The focused UiStore suite passed 98 tests, and independent review found no functional defects after this change.
+
+`features/browser/browserPreference.ts` still reads the old `clowdy:browser:internal-links` key when `clowdy:browser:link-destinations` is absent. Current writes use the latter. This affects link routing rather than display, so it remains for a separate decision. `panelOrder.ts` normalizes current tabs and `sidebarWidth.ts` clamps current widths; both enforce live invariants. Draft attachments, source-control attribution, completion history and delegation choices remain untouched. This survey did not inspect private storage or remote deployments.
