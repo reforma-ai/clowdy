@@ -8,6 +8,7 @@ import { reaction } from 'mobx';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Dialog } from 'react-aria-components';
 
+import styles from './Dictation.module.css';
 import { dictation } from './dictationStore';
 import { microphoneChoice } from './microphoneChoice';
 import { type MicrophonePreview, openMicrophonePreview } from './microphonePreview';
@@ -84,13 +85,12 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
     const unlisted = chosen && !devices.some(device => device.id === chosen.id);
     const missing = !!unlisted && list.kind === 'listed';
     return (
-        <Box gap="xs">
-            <Box paddingX="md" paddingY="xs">
-                <Text as="h2" weight="medium">
-                    Microphone
-                </Text>
-            </Box>
+        <Box>
+            <div className={styles.microphoneHead}>
+                <Text variant="heading-6">Microphone</Text>
+            </div>
             <ListBox
+                className={styles.microphoneList}
                 aria-label="Microphone"
                 selectionMode="single"
                 selectedKeys={[chosen?.id ?? 'default']}
@@ -118,9 +118,6 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
             </ListBox>
             <Separator spacing={0} />
             <Box paddingX="md" paddingY="sm" gap="xs">
-                <Text variant="xs" color="secondary">
-                    Live preview
-                </Text>
                 <VoiceWaveform level={preview?.level ?? silent} active={!!preview} />
                 {busy && (
                     <Text variant="xs" color="secondary">
@@ -155,7 +152,7 @@ export function MicrophonePopover({
 }) {
     return (
         open && (
-            <Popover triggerRef={anchor} isOpen onOpenChange={onOpenChange} placement="top" spacing="xs" width={320}>
+            <Popover triggerRef={anchor} isOpen onOpenChange={onOpenChange} placement="top" spacing="none" width={320}>
                 <Dialog aria-label="Microphone preferences" style={{ outline: 'none' }}>
                     <MicrophoneChooser microphones={microphones} />
                 </Dialog>

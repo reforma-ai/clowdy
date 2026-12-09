@@ -98,3 +98,13 @@
 .live {
     @ruleset visually-hidden;
 }
+
+/* Match the model picker's heading and list insets. */
+.microphoneHead {
+    padding: var(--spacing-lg) var(--spacing-sm) var(--spacing-sm);
+    padding-inline-start: calc(var(--spacing-sm) + var(--spacing-lg));
+}
+
+.microphoneList {
+    padding: 0 var(--spacing-sm) var(--spacing-sm);
+}
