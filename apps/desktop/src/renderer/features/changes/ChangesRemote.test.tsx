@@ -2883,7 +2883,14 @@ describe('publishing a repository from the sync button', () => {
         return document.getElementById(label!.htmlFor) as HTMLInputElement;
     };
     const checkbox = () => dialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    const select = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]');
+    /** The select the label names: the destination choice comes first, so the order alone does not tell them apart. */
+    const selectNamed = (label: string) =>
+        [...dialog()!.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]')].find(candidate =>
+            (candidate.getAttribute('aria-labelledby') ?? '')
+                .split(' ')
+                .some(id => document.getElementById(id)?.getAttribute('aria-label') === label)
+        ) ?? null;
+    const select = () => selectNamed('Organization');
     const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
     const failure = () => dialog()?.querySelector('[role="alert"]:not([data-slot="error"])');
     const hint = () => dialog()?.querySelector('[data-slot="error"]')?.textContent;
@@ -3259,5 +3266,152 @@ describe('publishing a repository from the sync button', () => {
         await settle();
 
         expect(document.querySelectorAll('[data-modal-window][role="dialog"]')).toHaveLength(1);
+    });
+});
+
+describe('publishing a repository to GitLab', () => {
+    const dialog = () => document.querySelector<HTMLElement>('[data-modal-window][role="dialog"]');
+    const buttons = () => [...(dialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+    const buttonIn = (name: string) => buttons().find(candidate => candidate.textContent?.trim() === name);
+    const input = (name: string) => {
+        const label = [...dialog()!.querySelectorAll('label')].find(candidate => candidate.textContent === name);
+
+        return document.getElementById(label!.htmlFor) as HTMLInputElement;
+    };
+    const selects = () => [...dialog()!.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]')];
+    const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    const choose = async (trigger: HTMLButtonElement, option: string) => {
+        await press(trigger);
+        await settle();
+        await press(options().find(candidate => candidate.textContent?.trim() === option)!);
+        await settle();
+        await settle();
+    };
+    const open = async (setup?: () => void) => {
+        await start({ gitWrites: { remote: 'no_origin' }, key: CHECKOUT });
+        setup?.();
+        await press(syncButton());
+        await settle();
+        await settle();
+    };
+
+    it('offers GitHub, then each signed-in GitLab host, and keeps GitHub as the default', async () => {
+        await open();
+
+        expect(input('Account').value).toBe('@dev - GitHub.com');
+        await press(selects()[0]!);
+        await settle();
+        expect(options().map(candidate => candidate.textContent?.trim())).toEqual([
+            'GitHub',
+            'GitLab.com',
+            'gitlab.acme.dev',
+        ]);
+    });
+
+    it('shows no destination choice when no GitLab host is signed in', async () => {
+        await open(() => {
+            vi.spyOn(transport, 'getGitLabSetup').mockResolvedValue({
+                glab: { id: 'glab', name: 'GitLab CLI', installed: true, installGuide: '' },
+                hosts: [
+                    {
+                        host: 'gitlab.com',
+                        builtIn: true,
+                        signInMethod: 'device',
+                        signIn: { status: 'signed-out', checkedAt: 0 },
+                    },
+                ],
+            });
+        });
+
+        expect(dialog()!.textContent).not.toContain('Destination');
+        expect(selects().map(candidate => candidate.textContent)).toEqual(['None']);
+    });
+
+    it('leaves GitHub usable when the GitLab read fails', async () => {
+        await open(() => {
+            vi.spyOn(transport, 'getGitLabSetup').mockRejectedValue(new Error('GitLab CLI did not answer in time'));
+        });
+
+        expect(dialog()!.textContent).not.toContain('Destination');
+        expect(buttonIn('Publish Repository')!.disabled).toBe(false);
+    });
+
+    it('shows the GitLab account and its groups, and publishes to the chosen group', async () => {
+        await open();
+        const publishGit = vi.spyOn(transport, 'publishGit');
+
+        await choose(selects()[0]!, 'GitLab.com');
+
+        expect(input('Account').value).toBe('@dev - GitLab.com');
+        expect(dialog()!.textContent).toContain('Group');
+        expect(dialog()!.textContent).not.toContain('Organization');
+
+        const group = selects()[1]!;
+
+        await press(group);
+        await settle();
+        expect(options().map(candidate => candidate.textContent?.trim())).toEqual(['None', 'acme', 'acme/platform']);
+        await press(options().find(candidate => candidate.textContent?.trim() === 'acme/platform')!);
+        await settle();
+        await press(buttonIn('Publish Repository')!);
+        await settle();
+        await settle();
+
+        expect(publishGit).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: 'fld_car_rental' },
+            { name: 'car-rental', private: true, provider: 'gitlab', host: 'gitlab.com', namespace: 'acme/platform' }
+        );
+        expect(dialog()).toBeNull();
+    });
+
+    it('sends no namespace for the personal namespace and names a self-managed host by its hostname', async () => {
+        await open();
+        const publishGit = vi.spyOn(transport, 'publishGit');
+
+        await choose(selects()[0]!, 'gitlab.acme.dev');
+
+        expect(input('Account').value).toBe('@dana - gitlab.acme.dev');
+        await press(buttonIn('Publish Repository')!);
+        await settle();
+        await settle();
+
+        expect(publishGit).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: 'fld_car_rental' },
+            { name: 'car-rental', private: true, provider: 'gitlab', host: 'gitlab.acme.dev' }
+        );
+    });
+
+    it('says GitLab CLI is not signed in on the host, and reads the account again on Try again', async () => {
+        await open();
+        vi.spyOn(transport, 'getGitLabAccount').mockResolvedValueOnce({ state: 'not_signed_in', host: 'gitlab.com' });
+        await choose(selects()[0]!, 'GitLab.com');
+
+        expect(dialog()!.textContent).toContain('GitLab CLI is not signed in to GitLab.com');
+        expect(buttonIn('Open Settings')).toBeDefined();
+        expect(buttonIn('Publish Repository')!.disabled).toBe(true);
+    });
+
+    it('says GitLab CLI is not installed', async () => {
+        await open();
+        vi.spyOn(transport, 'getGitLabAccount').mockResolvedValueOnce({ state: 'no_gh', host: 'gitlab.com' });
+        await choose(selects()[0]!, 'GitLab.com');
+
+        expect(dialog()!.textContent).toContain('GitLab CLI is not installed');
+        expect(buttonIn('Publish Repository')!.disabled).toBe(true);
+    });
+
+    it('shows the daemon’s reason when the account cannot be read, with Try again', async () => {
+        await open();
+        vi.spyOn(transport, 'getGitLabAccount').mockRejectedValueOnce(new Error('GitLab CLI did not answer in time'));
+        await choose(selects()[0]!, 'GitLab.com');
+
+        expect(dialog()!.textContent).toContain("Couldn't read your GitLab account");
+        expect(dialog()!.textContent).toContain('GitLab CLI did not answer in time');
+        await press(buttonIn('Try again')!);
+        await settle();
+
+        expect(input('Account').value).toBe('@dev - GitLab.com');
     });
 });

@@ -1,7 +1,8 @@
 import { refreshFolderGit } from '../openWith';
+import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import { gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
 
-import type { GitPublishRequest, GitPublishResult } from '@clowdy/protocol';
+import type { GitLabSetup, GitPublishRequest, GitPublishResult } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 /** The most characters GitHub takes in the name of a repository and in its description, as the protocol says (`GitPublishRequest`). */
@@ -19,7 +20,14 @@ export const PUBLISH_DIALOG_TEXT = {
     private: 'Keep this code private',
     organization: 'Organization',
     noOrganization: 'None',
+    destination: 'Destination',
+    group: 'Group',
+    noGroup: 'None',
     loading: 'Loading your GitHub account…',
+    loadingGitLab: 'Loading your GitLab account…',
+    noGlab: 'GitLab CLI is not installed',
+    notSignedInGitLab: (host: string) => `GitLab CLI is not signed in to ${host}`,
+    accountFailedGitLab: "Couldn't read your GitLab account",
     noGh: 'GitHub CLI is not installed',
     noGhHint: 'Install it in Settings, then publish',
     notSignedIn: 'GitHub CLI is not signed in',
@@ -32,6 +40,48 @@ export const PUBLISH_DIALOG_TEXT = {
 
 /** How the active account is shown in the dialog: GitHub Desktop's `@login - GitHub.com`. */
 export const accountWords = (login: string): string => `@${login} - GitHub.com`;
+
+/** Where a repository is published: GitHub, or a GitLab host `glab` is signed in to. */
+export type PublishDestination = { kind: 'github' } | { kind: 'gitlab'; host: string };
+
+export const GITHUB_DESTINATION: PublishDestination = { kind: 'github' };
+
+/** The destination's name in the destination choice and in the dialog's words. */
+export const destinationLabel = (destination: PublishDestination): string =>
+    destination.kind === 'github' ? 'GitHub' : gitLabHostName(destination.host);
+
+/** The key of a destination in the destination select. */
+export const destinationKey = (destination: PublishDestination): string =>
+    destination.kind === 'github' ? 'github' : `gitlab:${destination.host}`;
+
+/** The GitLab destinations of a setup: the hosts `glab` is signed in to, in the setup's order. */
+export const gitLabDestinations = (setup: GitLabSetup): PublishDestination[] =>
+    setup.hosts.filter(host => host.signIn?.status === 'signed-in').map(host => ({ kind: 'gitlab', host: host.host }));
+
+/** How the active account of a destination is shown: `@dev - GitLab.com`, `@dana - gitlab.acme.dev`. */
+export const destinationAccountWords = (destination: PublishDestination, login: string): string =>
+    destination.kind === 'github' ? accountWords(login) : `@${login} - ${gitLabHostName(destination.host)}`;
+
+/** What the person filled in. `group` is a GitLab group's full path or a GitHub organization, absent for the account itself. */
+export interface PublishFields {
+    name: string;
+    description?: string;
+    private: boolean;
+    group?: string;
+}
+
+/** The request for a destination: GitHub's is what it always was, GitLab's names the host and the group (`namespace`). */
+export function publishRequestOf(
+    destination: PublishDestination,
+    fields: PublishFields
+): Omit<GitPublishRequest, 'folderId' | 'workspaceId'> {
+    const { name, description, private: isPrivate, group } = fields;
+    const common = { name, ...(description !== undefined && { description }), private: isPrivate };
+
+    return destination.kind === 'github'
+        ? { ...common, ...(group !== undefined && { organization: group }) }
+        : { ...common, provider: 'gitlab', host: destination.host, ...(group !== undefined && { namespace: group }) };
+}
 
 /**
  * The name a repository is offered under for a folder: the last part of its path with spaces turned into `-` and the characters GitHub does not take dropped, cut to the longest name it takes.

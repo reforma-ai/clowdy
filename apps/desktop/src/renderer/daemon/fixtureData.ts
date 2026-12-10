@@ -1014,12 +1014,16 @@ export function fixtureGitPullRequest(
 
     if (script === 'no_remote' || !repo) return { isRepository: true, access: 'no_remote' };
 
-    // A repository on a GitLab host (the page's `&forge=`) has merge requests: `!12` on `/-/merge_requests/12`, and the app may push before it creates one.
+    // A repository on a GitLab host (the page's `&forge=`) has merge requests: `!12` on `/-/merge_requests/12`, read through `glab`, and the app may push before it creates one. The two
+    // scripts of the old answer (`unsupported`, `unknown_host`) stay what they were: no provider.
     const gitlab = isFixtureGitLabHost(repo.host);
-    const provider = gitlab ? ({ provider: 'gitlab', gitLabCreate: true } as const) : {};
 
-    if (script === 'no_gh' || script === 'not_signed_in' || script === 'unsupported' || script === 'unknown_host')
-        return { isRepository: true, access: script, repo, ...provider };
+    if (script === 'unsupported' || script === 'unknown_host') return { isRepository: true, access: script, repo };
+
+    if (script === 'no_gh' || script === 'not_signed_in')
+        return { isRepository: true, access: script, repo, ...(gitlab && { provider: 'gitlab' as const }) };
+
+    const provider = gitlab ? ({ provider: 'gitlab', gitLabCreate: true } as const) : {};
 
     const pullRequest = (
         number: number,
