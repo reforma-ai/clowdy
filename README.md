@@ -158,9 +158,13 @@ Keep specifications, research, plans and technical documents close to the work t
 
 Clowdy is not tied to one framework. Briefback is particularly well integrated, with support for its plans, research and workflow. The Docs view also recognizes documents from Spec Kit, OpenSpec and Kiro, alongside Clowdy's own documents.
 
-### Development that doesn't stop
+### Never stop coding — even when your laptop is closed
 
-Remote execution over SSH and self-hosted collaboration backends are in preview. Run agents on a Linux server, share tasks across Spaces and connect execution machines. Remote and team capabilities are still evolving.
+Run Clowdy on a remote Linux machine and connect to it from your desktop app. Your agents, chats, worktrees and terminals live on the server, not on the laptop you're using to supervise them. Start a job, close your laptop, and reconnect from Clowdy later to follow its progress and continue where you left off.
+
+Use managed SSH connections to your own server, or pair execution machines with a self-hosted collaboration backend and share Spaces and tasks with your team. You choose where your work runs, which machines are accessible and which agents to use.
+
+Remote execution and team collaboration are currently in preview; end-to-end remote operation and cross-device workflows are not yet fully verified. See the [Linux server guide](./apps/daemon/server/README.md) to get started.
 
 On the roadmap:
 
