@@ -96,7 +96,7 @@ The main Git action adapts to your branch. Start a sync, fetch and integrate ups
 
 Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Managed branch stashes preserve unfinished changes while you switch branches.
 
-Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. GitLab merge requests can be opened in the browser; native GitLab integration is implemented and awaiting integration.
+Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. GitLab merge requests can be opened in the browser. Native GitLab support through the GitLab CLI (`glab`) is implemented and awaiting integration: sign in to GitLab.com or self-managed hosts you add, see merge request status and history, create merge requests and publish repositories.
 
 ### Multi-agent workflows
 
