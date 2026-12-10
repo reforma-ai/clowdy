@@ -122,3 +122,19 @@ When asking is disabled the report adds a `Decided for you` line. When decisions
 ## Example
 
 A worked run, from the request to the report: [example](references/example.md).
+
+## Independent task starts
+
+When the user authorizes starting an existing task in a separate root chat, use
+`clowdy task start <task-key> --prompt "<complete assignment>" --worktree --base <branch>`.
+Omit worktree and base to share the current workspace. Use `--engine`, `--model`
+and `--effort` only for overrides; the default is the caller's actual selection.
+Pass scope, settled decisions, checks, commit restrictions and attribution
+overrides in prompt. The new chat receives no conversation history, has no
+parent and sends no parent reports. This command does not authorize delegation
+that the current session forbids.
+
+The result contains chatId, runId and the planned worktree location. Pending
+preparation is not proof that a worktree exists: its first turn prepares it,
+and failures stay visible and retryable through the existing chat flow.
+An active task refuses another start; backend-linked task starts are unsupported.

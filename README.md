@@ -65,6 +65,7 @@ The table describes the development tree; some features require a newer desktop 
 | Git Management | Manage commits, diffs, branches, stashes, merges and GitHub pull requests. Open GitLab merge requests in the browser. | Available |
 | GitLab Integration | Native GitLab sign-in, repository publishing and merge request management. | In development |
 | Worktree Management | Organize parallel development with connected chats, worktrees and repositories. | Available |
+| Independent Task Chats | Agents can start local tasks in separate root chats with optional worktrees using `clowdy task start`. | Awaiting integration |
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
 | Developer Tools | Browse and edit files, use a terminal and search across your work. | Available |
 | Ask | Open side chats alongside your work, or ask about a specific message or selection. | Available |
@@ -85,9 +86,11 @@ The table describes the development tree; some features require a newer desktop 
 
 ## What makes Clowdy different
 
-### A workspace worthy of the work
+### A polished interface, down to the smallest detail
 
-Building software with agents should feel as good as the software you want to build. Inspired by Linear, Clowdy keeps navigation fast and interactions consistent.
+Building software with agents should feel as good as the software you want to build. Clowdy takes its design inspiration from Linear: thoughtful typography, precise spacing, smooth transitions, responsive controls and consistent keyboard navigation. Every little interaction matters, from moving between chats to reviewing a diff or picking a model.
+
+We care about how Clowdy feels just as much as what it can do. It's designed to be a beautiful, fast, genuinely pleasant app to spend your whole working day in.
 
 Instead of turning every tool into another top-level tab, Clowdy gives your conversation a permanent home. Chats stay on the left, the conversation stays in the center, and dedicated panels on the right put Git changes, files, documents, the browser, the terminal and tasks within reach. Open what you need alongside the agent, then close it without losing your place. Keyboard shortcuts make switching between tools just as natural.
 
@@ -109,7 +112,7 @@ Bring the agents you already use and choose the right one for each task. Work wi
 
 ### See what your agents are doing — and what they're spending
 
-You don't have to open every conversation to see which agents are busy, finished or waiting for your input. Clowdy gives you an activity overview across Spaces, with configurable notifications and a native macOS menu bar indicator.
+Let a dozen agents work while you focus on something else. Clowdy's activity overview shows who's working, which chats have new replies, and which agents need your attention — across all your Spaces. Jump directly into the relevant chat from the activity list or the native macOS menu bar indicator, even when you're working in another app. Choose which events trigger notifications or sounds so you never miss a completed task or a question that needs you.
 
 See available subscription usage and reset times at a glance, alongside the context usage and measured prompt cache hit rate of supported agents. Clowdy also bundles RTK for agent sessions to reduce unnecessary terminal output in their context. It's easier to decide when to continue a conversation, compact it, or delegate work to another model.
 
@@ -170,6 +173,7 @@ Most coding agents can launch sub-agents within their own ecosystem. Clowdy take
 
 - **Specialized roles.** Configure researchers, developers, reviewers, designers and your own roles, each with its own model pool, instructions and tool access. Agents can delegate work to the specialists best suited to the job.
 - **Make the most of your subscriptions.** Clowdy can balance delegation across configured models and providers using available subscription limits and reset windows. When one agent is approaching its limit, another can take on the work.
+- **Keep working when subscriptions reset.** If an agent hits a recognized usage limit, Clowdy can pause its work, wait for the quota to refill and resume automatically. Even if the entire team runs into subscription limits, you do not have to sit there waiting to restart every chat.
 - **Agents that actually talk to each other.** Agents can discover other chats, read relevant conversations and send messages across the team when authorized, even outside the parent-child hierarchy. A shared, temporary coordination board lets them exchange discoveries, report progress and avoid stepping on each other's changes.
 - **Full visibility.** Each delegated thread is a real chat. Open it to see its progress, inspect its decisions and outputs, or take over the conversation. Give independent workers their own worktrees when you need to keep changes separate.
 - **No provider lock-in.** Hand off a conversation, even from a specific earlier answer, to a different model or provider. The new agent can pick up the work with the previous conversation as context, rather than starting from scratch.

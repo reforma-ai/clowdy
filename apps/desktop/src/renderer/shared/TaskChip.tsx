@@ -3,6 +3,7 @@ import { Chip } from '@clowdy/components/Chip';
 import { StatusIcon, statusTone } from '../features/tasks/status';
 import { useProjectState, useProjectUi } from '../stores';
 import { TaskPreview } from './TaskPreview';
+import { useTaskPreviewStart } from './useTaskPreviewStart';
 
 import type { Task, TaskStatus } from '@clowdy/protocol';
 import type { PressEvent } from 'react-aria-components';
@@ -24,11 +25,16 @@ export function taskChipIcon(status: TaskStatus | undefined) {
 export function TaskChipButton({ task, onPress, onPressStart, className }: TaskChipProps) {
     const project = useProjectState();
     const current = project.taskById(task.id);
+    const previewStart = useTaskPreviewStart();
     const statusId = current?.statusId ?? task.statusId;
     const status = project.statuses.find(candidate => candidate.id === statusId);
 
     return (
-        <TaskPreview title={current?.title ?? task.title} description={current?.description}>
+        <TaskPreview
+            title={current?.title ?? task.title}
+            description={current?.description}
+            start={previewStart(task.id)}
+        >
             {previewId => (
                 <Chip
                     className={className}
