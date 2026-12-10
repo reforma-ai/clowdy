@@ -48,6 +48,16 @@ it('opens the task list, updates progress, and navigates to a selected task', as
     expect(JSON.parse(payload.get(TASK_REFERENCE_DRAG_TYPE)!)).toEqual({ key: tasks[0].key, title: tasks[0].title });
     expect(row.textContent).toContain(tasks[0].key);
     expect(row.textContent).toContain(project.statuses.find(status => status.id === tasks[0].statusId)!.name);
+    const todo = tasks.find(task => project.statuses.find(status => status.id === task.statusId)?.category === 'todo')!;
+    const todoRow = container.querySelector<HTMLElement>(`[data-reference-task="${todo.id}"]`)!;
+    await act(async () => todoRow.focus());
+    const start = document.querySelector<HTMLButtonElement>('[data-start]')!;
+    expect(start.dataset.color).toBe('contrast');
+    await act(async () => start.click());
+    const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+    expect(ui.newChatDrafts.drafts.map(draft => draft.taskId)).toEqual([todo.id]);
+    expect(ui.taskId).toBeNull();
+    expect(document.querySelector('[data-start]')).toBeNull();
     const done = project.statuses.find(status => status.category === 'done')!;
     const completed = chatProgress(
         tasks.map(task => ({ ...task, statusId: done.id })),
