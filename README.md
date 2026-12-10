@@ -99,7 +99,16 @@ A monorepo, a frontend and backend in separate repositories, or a dozen unrelate
 
 You can see which agents are working where, jump straight to their changes and pull requests, and manage the entire development process from one window. Few things make working with multiple agents feel as natural as having a workspace built around them.
 
-Clowdy replaces your Git client: review diffs and commits, create branches, merge changes, and manage stashes and GitHub pull requests. GitLab repositories can open merge requests in the browser; native GitLab integration is in development.
+### Git, without the busywork
+
+Clowdy makes everyday Git operations remarkably easy. The main action adapts to the state of your branch, so you don't have to remember a sequence of commands. One button can start a sync, fetch and integrate upstream changes, or bring a finished feature back into your main worktree.
+
+- **Bring work together.** Merge a feature into the main worktree or merge changes from your base branch without leaving the current chat. Clowdy also supports syncing the resulting branch after a merge.
+- **Stay up to date.** Fetch, pull, push, publish and sync from the same panel, with clear ahead/behind counts and progress.
+- **Review and ship.** Inspect diffs and commit history, generate commit messages and pull request descriptions with AI, and create GitHub pull requests without switching apps.
+- **Switch branches confidently.** Managed branch stashes preserve unfinished work so you can move between tasks and return to your changes later.
+
+It's a full Git workspace built into the place where you're already working with agents. GitLab repositories can open merge requests in the browser; native GitLab integration is in development.
 
 ### Your entire project, within reach
 
