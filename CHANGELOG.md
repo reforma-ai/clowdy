@@ -6,6 +6,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 - Native GitLab integration: sign in to GitLab.com or self-managed hosts, publish repositories, view and create merge requests directly in Clowdy (implemented, awaiting integration into the development branch).
 - Managed branch stashes preserve uncommitted work when switching branches and can be inspected in the native diff viewer.
+- Reopen recently closed browser tabs with a keyboard shortcut.
 
 ## 2026-12-09
 
@@ -14,6 +15,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 - Live compact browser preview beside agent conversations.
 - Recall, edit and browse previous prompts using the arrow keys.
 - Native macOS menu bar activity indicator and configurable activity placement.
+- Measured prompt cache hit rate in chat context usage.
+- Smarter cross-provider delegation balancing when an agent approaches its subscription limit.
 
 ## 2026-12-08
 
