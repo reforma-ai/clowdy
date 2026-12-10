@@ -48,7 +48,9 @@ describe('HttpTransport.getGitCloneTarget', () => {
             controller.signal
         );
 
-        expect(signals[0]).toBe(controller.signal);
+        controller.abort();
+        expect(signals[0]?.aborted).toBe(true);
+        expect(signals[0]?.reason).toBe(controller.signal.reason);
     });
 
     it("rejects with the daemon's reason", async () => {

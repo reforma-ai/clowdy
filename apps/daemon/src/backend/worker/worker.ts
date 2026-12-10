@@ -16,6 +16,12 @@ import type { TranscriptRow, WorkerMembership, WorkerStore } from './store';
 
 export const MAX_WORKER_MESSAGE_BYTES = 1024 * 1024;
 export const MAX_WORKER_IN_FLIGHT = 32;
+/**
+ * Ephemeral Git transfers share the ceiling above but may hold only this many slots, so background Git traffic always
+ * leaves room for durable machine, control and chat requests. It matches the backend channel's pending limit per socket;
+ * transfers the backend has already timed out, or that outlive a reconnect, still count until they settle.
+ */
+export const MAX_WORKER_GIT_IN_FLIGHT = 16;
 
 function validMessage(value: unknown): boolean {
     if (!value || typeof value !== 'object') return false;
@@ -67,7 +73,9 @@ class BackendConnection {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private delay: number;
     private stopped = false;
+    /** Every running operation, Git included; kept across reconnects until each one settles. */
     private inFlight = 0;
+    private gitInFlight = 0;
     connected = false;
 
     constructor(
@@ -168,13 +176,15 @@ class BackendConnection {
         }
         if (!this.connected) return;
         if (message.type === 'github.git') {
-            if (this.inFlight >= MAX_WORKER_IN_FLIGHT) {
+            if (this.inFlight >= MAX_WORKER_IN_FLIGHT || this.gitInFlight >= MAX_WORKER_GIT_IN_FLIGHT) {
                 this.send({ type: 'github.git.result', id: message.id, ok: false });
                 return;
             }
             this.inFlight++;
+            this.gitInFlight++;
             void Promise.resolve(this.github?.receive(message)).finally(() => {
                 this.inFlight--;
+                this.gitInFlight--;
             });
             return;
         }
