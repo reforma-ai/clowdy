@@ -54,10 +54,20 @@
     inset-block: var(--spacing-40) 0;
     inset-inline-end: 0;
     max-width: 100%;
-    z-index: 2;
+    z-index: var(--z-raised);
     display: flex;
-    box-shadow: var(--shadow-lg);
+    background: var(--color-surface-float);
+    border-start-start-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    border-end-start-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
     animation: tree-slide-in var(--transition-duration-fast) var(--ease-in-out);
+}
+
+.preview .sidebar {
+    background: inherit;
+    border-inline-start: none;
 }
 
 @keyframes tree-slide-in {
