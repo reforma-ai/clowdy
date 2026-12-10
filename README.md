@@ -86,9 +86,11 @@ The table describes the development tree; some features require a newer desktop 
 
 ## What makes Clowdy different
 
-### A workspace worthy of the work
+### A polished interface, down to the smallest detail
 
-Building software with agents should feel as good as the software you want to build. Inspired by Linear, Clowdy keeps navigation fast and interactions consistent.
+Building software with agents should feel as good as the software you want to build. Clowdy takes its design inspiration from Linear: thoughtful typography, precise spacing, smooth transitions, responsive controls and consistent keyboard navigation. Every little interaction matters, from moving between chats to reviewing a diff or picking a model.
+
+We care about how Clowdy feels just as much as what it can do. It's designed to be a beautiful, fast, genuinely pleasant app to spend your whole working day in.
 
 Instead of turning every tool into another top-level tab, Clowdy gives your conversation a permanent home. Chats stay on the left, the conversation stays in the center, and dedicated panels on the right put Git changes, files, documents, the browser, the terminal and tasks within reach. Open what you need alongside the agent, then close it without losing your place. Keyboard shortcuts make switching between tools just as natural.
 
