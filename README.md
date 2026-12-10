@@ -54,8 +54,8 @@ The table describes the development tree; some features require a newer desktop 
 | Computer Use | Give supported agents shared browser and local macOS application control through Clowdy. | Alpha |
 | Voice Dictation | Compose prompts by speaking, with live offline transcription and microphone selection. | Available |
 | Preview Servers | Start and stop development servers, run project commands and open configured links. | Available |
-| Agent Orchestration | Delegate work to accessible child threads and let agents collaborate on complex tasks. | Available |
-| Agent Workflows | Coordinate repeatable multi-agent work with scripts run by an agent through the Clowdy CLI. | Available |
+| Agent Orchestration | Build cross-provider teams with specialized roles, quota-aware delegation, shared tasks and inter-agent communication. | Available |
+| Agent Workflows | Run recoverable, repeatable multi-agent workflows with parallel workers, structured results and visible activity. | Available |
 | Task Management | Track work on a Kanban board or list with assignees, priorities, estimates, attachments, labels and dependencies. | Available |
 | Agent Management | Install, sign in to and update supported agent CLIs; monitor usage limits and configure delegation roles. | Available |
 | Spec-driven Development | Browse specifications, research, plans and documentation alongside tasks. | Available |
@@ -109,17 +109,33 @@ Start project commands and preview servers from the workspace, then open their U
 
 For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: the code, commands and changes you need are right next to the agents doing the work.
 
-### One goal. A team of agents.
+### One goal. A whole team of agents.
 
-Give an agent a goal and let it delegate independent work to child threads, each with its own agent, context and, when needed, worktree. One can build while another reviews. Each reports back to the parent, and you can open any thread to follow along or step in.
+Most coding agents can launch sub-agents within their own ecosystem. Clowdy takes orchestration across providers. Give one agent a goal and it can assemble a team of specialists, coordinate their work, and bring the results together. Imagine Codex implementing a feature, Claude reviewing the architecture, and another agent independently checking the result — all working on the same project.
 
-Turn **Autopilot** off to weigh in on significant decisions, or on to let agents proceed independently and involve you when needed. Steer a running agent or queue a follow-up whenever you have something to add.
+- **Specialized roles.** Configure researchers, developers, reviewers, designers and your own roles, each with its own model pool, instructions and tool access. Agents can delegate work to the specialists best suited to the job.
+- **Make the most of your subscriptions.** Clowdy can balance delegation across configured models and providers using available subscription limits and reset windows. When one agent is approaching its limit, another can take on the work.
+- **Agents that actually talk to each other.** Agents can discover other chats, read relevant conversations and send messages across the team when authorized, even outside the parent-child hierarchy. A shared, temporary coordination board lets them exchange discoveries, report progress and avoid stepping on each other's changes.
+- **Full visibility.** Each delegated thread is a real chat. Open it to see its progress, inspect its decisions and outputs, or take over the conversation. Give independent workers their own worktrees when you need to keep changes separate.
+- **No provider lock-in.** Hand off a conversation, even from a specific earlier answer, to a different model or provider. The new agent can pick up the work with the previous conversation as context, rather than starting from scratch.
 
-For repeatable multi-agent work, agents can run scripted workflows that coordinate workers and record their results. Workflows can resume after a daemon restart; running calls may be retried. See the [workflow guide](./packages/system-skills/skills/workflows/SKILL.md).
+### Multi-agent workflows, without the provider lock-in
+
+For work that follows a repeatable pattern, Clowdy lets agents create and run scripted workflows using the providers and models you choose. Fan out research, run implementations in parallel, send them through independent review, collect structured results, or build a pipeline that moves each item through a series of stages.
+
+Unlike a one-off prompt telling an agent to do everything, a workflow defines the actual sequence of work. Clowdy records every worker call and shows activity in the chat. If the daemon restarts, completed calls are preserved and the workflow can recover without repeating finished work. See the [workflow guide](./packages/system-skills/skills/workflows/SKILL.md).
+
+### Better decisions, better software
+
+In the default guided mode, Clowdy encourages agents to work like experienced engineers: investigate the existing project, ask you about meaningful design and scope decisions, agree on a plan for complex work, implement it, review the result and verify it. You decide what matters instead of having to micromanage how every change is made.
+
+When you want to hand off the whole job, turn **Autopilot** on. The orchestrator can plan the work, delegate it, track tasks, review changes and carry the job through verification and delivery, stopping when it needs something only you can provide. You can still follow every step, steer a running agent or queue a follow-up.
+
+The combination of a spec-driven process, independent review and visible task ownership makes Clowdy much more than a collection of chat windows.
 
 ### Know where the work stands
 
-Tasks live alongside the agents doing the work. You and your agents share the same tasks, checklists and comments, with dependencies to keep larger efforts moving in order.
+Tasks live alongside the agents doing the work. You and your agents share the same tasks, checklists and comments, with dependencies, responsibilities and completion criteria to keep larger efforts moving in order. When an agent hands off work or a conversation runs out of context, the task and its linked documents remain available. The next agent can see what was decided, what has been verified and what is still outstanding.
 
 Follow progress on the Kanban board or filtered list. Assign tasks to people or AI members, attach files, set priorities and estimates, and link the chats and documents where the work happens. File attachments are currently supported for local tasks.
 
