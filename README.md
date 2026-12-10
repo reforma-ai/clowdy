@@ -112,7 +112,7 @@ Bring the agents you already use and choose the right one for each task. Work wi
 
 ### See what your agents are doing — and what they're spending
 
-You don't have to open every conversation to see which agents are busy, finished or waiting for your input. Clowdy gives you an activity overview across Spaces, with configurable notifications and a native macOS menu bar indicator.
+Let a dozen agents work while you focus on something else. Clowdy's activity overview shows who's working, which chats have new replies, and which agents need your attention — across all your Spaces. Jump directly into the relevant chat from the activity list or the native macOS menu bar indicator, even when you're working in another app. Choose which events trigger notifications or sounds so you never miss a completed task or a question that needs you.
 
 See available subscription usage and reset times at a glance, alongside the context usage and measured prompt cache hit rate of supported agents. Clowdy also bundles RTK for agent sessions to reduce unnecessary terminal output in their context. It's easier to decide when to continue a conversation, compact it, or delegate work to another model.
 
