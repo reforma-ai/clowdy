@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Box } from '../Box';
 import { For } from '../For';
@@ -43,7 +43,7 @@ const LONG_IMAGE_SCROLL_STEP = 80;
 /**
  * Image preview over a frosted backdrop via Clowdy modal overlay (`Dialog` + `reactHost`, portaled to `body`).
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
- * A very tall image scrolls inside the viewer; up and down then scroll it instead of stepping.
+ * A very tall image scrolls with the overlay; up and down then scroll it instead of stepping.
  */
 export function Lightbox({
     src,
@@ -83,6 +83,16 @@ export function Lightbox({
     const index = images.findIndex(image => image.src === selected);
     const current = images[index] ?? { src, alt, label, description };
     const show = useCallback((next: string) => setStepped({ from: src, src: next }), [src]);
+
+    useLayoutEffect(() => {
+        if (isOpen) {
+            const overlay = viewerRef.current?.closest<HTMLElement>('[data-modal-overlay]');
+
+            if (overlay) {
+                overlay.scrollTop = 0;
+            }
+        }
+    }, [isOpen, current.src]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -184,9 +194,9 @@ export function Lightbox({
 
 Lightbox.displayName = 'Lightbox';
 
-/** The scrolling stage of the image on show, when it is a long one. */
+/** The overlay scrolls vertically when the selected image is long. */
 function longImage(viewer: HTMLElement | null): HTMLElement | null {
-    return viewer?.querySelector<HTMLElement>('[data-long]') ?? null;
+    return viewer?.querySelector('[data-long]') ? viewer.closest<HTMLElement>('[data-modal-overlay]') : null;
 }
 
 /**
