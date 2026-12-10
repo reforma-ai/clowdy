@@ -931,6 +931,54 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/gitlab$/,
+            handle: async () => json(await services.gitlab.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/install$/,
+            handle: async () => {
+                await services.gitlab.install();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/sign-in$/,
+            handle: async request => {
+                const { host } = await readJson(request, z.object({ host: z.string().max(300) }));
+
+                await services.gitlab.signIn(host);
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/sign-in\/cancel$/,
+            handle: () => {
+                services.gitlab.cancelSignIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/hosts$/,
+            handle: async request => {
+                const { host } = await readJson(request, z.object({ host: z.string().max(300) }));
+
+                return json(await services.gitlab.addHost(host));
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/gitlab\/hosts$/,
+            handle: async (_request, url) => json(await services.gitlab.removeHost(url.searchParams.get('host') ?? '')),
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/github$/,
             handle: async () => json(await services.github.read()),
         },

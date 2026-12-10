@@ -19,6 +19,9 @@ import type { GitSwitch } from '../git/switch';
 import type { GitHubAppAuth } from '../github/appAuth';
 import type { GitHubConnection } from '../github/connection';
 import type { GitHubSetupService } from '../github/setup';
+import type { Glab } from '../gitlab/glab';
+import type { GitLabHosts } from '../gitlab/hosts';
+import type { GitLabSetupService } from '../gitlab/setup';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
@@ -89,6 +92,12 @@ export interface Services {
     gitPublish: Pick<GitPublish, 'account' | 'publish' | 'stop' | 'forgetAccount'>;
     /** The install of `git` and `gh` and the sign-in to GitHub, for Settings > Source control. */
     github: GitHubSetupService;
+    /** The install of `glab`, the GitLab hosts and the sign-ins to them, for Settings > Source control. */
+    gitlab: GitLabSetupService;
+    /** The user's own `glab`, the one door to GitLab. */
+    glab: Glab;
+    /** GitLab.com and the self-managed GitLab hosts the user added. */
+    gitLabHosts: GitLabHosts;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
 }

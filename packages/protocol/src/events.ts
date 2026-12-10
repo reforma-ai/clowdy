@@ -91,6 +91,8 @@ export type EventData =
     | { type: 'agents.changed' }
     /** What Settings > Source control > GitHub shows changed (a program installed or being installed, a sign-in that printed its code or ended). Clients refetch `GET /v1/github`. */
     | { type: 'github.changed' }
+    /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */
+    | { type: 'gitlab.changed' }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string };
 
 export type EventType = EventData['type'];

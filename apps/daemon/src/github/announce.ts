@@ -14,3 +14,12 @@ export function announceGitHubChanged(store: Store): void {
         }
     });
 }
+
+/** Tells every project's clients that what Settings > Source control > GitLab shows changed, so they fetch `GET /v1/gitlab` again. */
+export function announceGitLabChanged(store: Store): void {
+    store.tx(() => {
+        for (const project of listProjects(store.db)) {
+            store.emit(project.id, { type: 'gitlab.changed' });
+        }
+    });
+}

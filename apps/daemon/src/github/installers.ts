@@ -1,5 +1,8 @@
 import type { GitHubToolId } from '@clowdy/protocol';
 
+/** The programs Settings > Source control installs: `git` and `gh` for GitHub, `glab` for GitLab. */
+export type ToolId = GitHubToolId | 'glab';
+
 /** What runs when the person presses Install: a program with its arguments, and the line they would type for it. */
 export interface InstallPlan {
     program: string;
@@ -22,13 +25,13 @@ export interface Machine {
     which: (name: string) => string | undefined;
 }
 
-/** The names a tool has in a package manager, where they are not `gh` and `git`. */
-const PACKAGES: Record<string, Record<GitHubToolId, string>> = {
-    'apt-get': { gh: 'gh', git: 'git' },
-    dnf: { gh: 'gh', git: 'git' },
-    pacman: { gh: 'github-cli', git: 'git' },
-    zypper: { gh: 'gh', git: 'git' },
-    apk: { gh: 'github-cli', git: 'git' },
+/** The names a tool has in a package manager. */
+const PACKAGES: Record<string, Record<ToolId, string>> = {
+    'apt-get': { gh: 'gh', git: 'git', glab: 'glab' },
+    dnf: { gh: 'gh', git: 'git', glab: 'glab' },
+    pacman: { gh: 'github-cli', git: 'git', glab: 'glab' },
+    zypper: { gh: 'gh', git: 'git', glab: 'glab' },
+    apk: { gh: 'github-cli', git: 'git', glab: 'glab' },
 };
 
 /** The package manager's install line without the `sudo`, as each documents it for a script: no question asked. */
@@ -40,11 +43,11 @@ const LINUX_INSTALL: Record<string, (name: string) => string> = {
     apk: name => `apk add ${name}`,
 };
 
-/** winget's ids of the two programs (`winget search GitHub.cli`, `Git.Git`). */
-const WINGET: Record<GitHubToolId, string> = { gh: 'GitHub.cli', git: 'Git.Git' };
+/** winget's ids of the programs (`winget search GitHub.cli`, `Git.Git`, `glab.glab` as GitLab's install page names it). */
+const WINGET: Record<ToolId, string> = { gh: 'GitHub.cli', git: 'Git.Git', glab: 'glab.glab' };
 
-/** Homebrew's formulae: both have one of the same name. */
-const BREW: Record<GitHubToolId, string> = { gh: 'gh', git: 'git' };
+/** Homebrew's formulae: each has one of the same name. */
+const BREW: Record<ToolId, string> = { gh: 'gh', git: 'git', glab: 'glab' };
 
 /**
  * How `tool` is installed on this machine, with what the machine has: Homebrew on macOS (and the command line tools of the system for `git` where there is no Homebrew), winget on
@@ -52,7 +55,7 @@ const BREW: Record<GitHubToolId, string> = { gh: 'gh', git: 'git' };
  * package source is added. A package manager that the distribution's repositories do not serve the package from (an old release without `gh`) fails in the terminal the person
  * watches, with its own words.
  */
-export function installPlan(tool: GitHubToolId, machine: Machine): InstallPlan | undefined {
+export function installPlan(tool: ToolId, machine: Machine): InstallPlan | undefined {
     const { platform, root, which } = machine;
 
     if (platform === 'darwin') {

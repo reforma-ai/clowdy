@@ -111,6 +111,14 @@ export interface RunPromptSuggestion {
  * POST /v1/projects/:id/git/discard      -> GitDiscardResult (discards the changes of the files named in `paths`, without keeping recovery copies)
  * POST /v1/projects/:id/git/init         -> GitInitResult (makes a folder that is no repository one: `git init -b main` and an empty first commit, as a new space's folder is made; body `GitInitRequest`, described in `git.ts`)
  * GET  /v1/git/github/account      -> GitHubAccountResult (the connected GitHub account on github.com and its organizations, for the Publish repository dialog)
+ * GET  /v1/git/gitlab/account?host= -> GitLabAccountResult (who `glab` is signed in as on a GitLab host and their groups, for the Publish repository dialog)
+ * GET  /v1/gitlab -> GitLabSetup (the GitLab CLI, the GitLab hosts and their sign-ins; described in `gitlab.ts`)
+ * POST /v1/gitlab/install          -> { ok: true } (runs the machine's installer for `glab` in a terminal; 409 while one runs, 400 without an installer or when it is there)
+ * POST /v1/gitlab/sign-in          -> { ok: true } (body `GitLabSignInRequest`: a device sign-in for GitLab.com, `glab auth login` in a terminal for a self-managed host; 400 for a host
+ *                                            that is not a GitLab host or without `glab`, 409 while one runs)
+ * POST /v1/gitlab/sign-in/cancel   -> { ok: true } (ends the sign-in that runs)
+ * POST /v1/gitlab/hosts            -> GitLabSetup (body `GitLabHostRequest`: adds a self-managed GitLab host; 400 for a hostname that is not one, GitLab.com or GitHub's)
+ * DELETE /v1/gitlab/hosts?host=    -> GitLabSetup (removes a self-managed host; 400 for GitLab.com)
  * GET  /v1/github -> GitHubSetup (Git installation and maintenance on the daemon machine)
  * POST /v1/github/install          -> { ok: true } (body `GitHubInstallRequest`: runs the machine's installer for `git` in a terminal; answers at once, the progress is `GitHubTool.maintenance`.
  *                                            409 while one runs, 400 where this machine has no installer or the tool is there already)
@@ -230,6 +238,12 @@ export const ROUTES = {
     projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,
     gitHubAccount: '/v1/git/github/account',
+    gitLabAccount: '/v1/git/gitlab/account',
+    gitlab: '/v1/gitlab',
+    gitlabInstall: '/v1/gitlab/install',
+    gitlabSignIn: '/v1/gitlab/sign-in',
+    gitlabSignInCancel: '/v1/gitlab/sign-in/cancel',
+    gitlabHosts: '/v1/gitlab/hosts',
     github: '/v1/github',
     githubInstall: '/v1/github/install',
     githubSignIn: '/v1/github/sign-in',
