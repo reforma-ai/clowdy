@@ -5,13 +5,24 @@
   </picture>
   <h1>Clowdy</h1>
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
-  <p><strong>The best desktop workspace for building software with agents.</strong></p>
-  <p>Clowdy is an open-source Agentic Development Environment (ADE) where you can run a team of coding agents with your own accounts and subscriptions, alongside your code, Git, tasks and documents.</p>
+  <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
+  <p>Clowdy is an open-source Agentic Development Environment (ADE) that puts you in control of your agents, engineering process, Git worktrees and workspace — with the models and subscriptions you already use.</p>
   <p>This version works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
 ![Clowdy workspace showing a chat, Git changes, tasks and agents](./assets/readme-workspace.png)
+
+## More agents. More control.
+
+Running one coding agent is easy. Running a team of them across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
+
+- **Control your agents:** Choose providers and models, define roles, allocate work across subscriptions, and see what every agent is doing. Step in whenever you want.
+- **Control the process:** Decide when agents should ask you for input, how they plan and review work, or when to let Autopilot take a job from start to finish. Keep responsibilities and progress visible through shared tasks.
+- **Control your code:** Organize repositories inside Spaces, isolate parallel changes in worktrees, review the results and bring them together with integrated Git actions.
+- **Control your workspace:** Keep your conversation in view, open the tools you need beside it, and configure how the app looks, behaves and notifies you.
+
+Clowdy gives you the freedom to delegate more work without giving up control of how your software gets built.
 
 ## Installation
 
@@ -233,6 +244,6 @@ Clowdy is licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOT
 
 Hi, I'm [Maksim Kachurin](https://github.com/kachurun), the creator of Clowdy and co-founder of Reforma.
 
-I'm building Clowdy because I wanted a better way to develop software with AI agents — a workspace that's powerful enough for complex engineering tasks, but still feels fast, simple and enjoyable to use.
+I'm building Clowdy because I want to work with more agents without feeling like I've handed over control of my project. I want to choose the agents, shape how they work, understand what they're doing, manage their changes, and make the workspace feel like mine. Clowdy is the development environment I wanted for that.
 
 If you like Clowdy, you might also want to check out [Reforma](https://reforma.ai), our AI-powered platform for building web projects.
