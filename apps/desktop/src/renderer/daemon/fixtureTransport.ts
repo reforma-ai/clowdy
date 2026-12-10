@@ -52,6 +52,7 @@ import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
 import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
+import { FixtureGitLab } from './fixtureGitLabSetup';
 import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
@@ -119,6 +120,8 @@ import type {
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
+    GitLabAccountResult,
+    GitLabSetup,
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
@@ -174,6 +177,7 @@ import type {
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
+import type { FixtureGitLabScript } from './fixtureGitLabSetup';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface FixtureTransportOptions {
@@ -189,6 +193,8 @@ export interface FixtureTransportOptions {
     clone?: FixtureCloneScript;
     /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
+    /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
+    gitLab?: FixtureGitLabScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
 }
@@ -364,6 +370,8 @@ export class FixtureTransport implements Transport {
     /** The account `gh` is signed in to, and what publishing a repository to GitHub does (`fixtureGitPublish.ts`). */
     readonly #gitPublish: FixtureGitPublish;
     readonly #gitHub: FixtureGitHubSetup;
+    /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
+    readonly #gitLab: FixtureGitLab;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -378,6 +386,7 @@ export class FixtureTransport implements Transport {
         branches,
         clone,
         gitHub,
+        gitLab,
         servers,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
@@ -409,6 +418,9 @@ export class FixtureTransport implements Transport {
         this.#gitPublish = new FixtureGitPublish(gitWrites, machine);
         this.#gitHub = new FixtureGitHubSetup(machine, { github: gitWrites?.github, ...gitHub }, () =>
             this.#data.projects.forEach(project => this.#emit(project.id, { type: 'github.changed' }))
+        );
+        this.#gitLab = new FixtureGitLab({ gitlab: gitLab, ...gitHub, publish: gitWrites?.publish }, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'gitlab.changed' }))
         );
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
@@ -1257,6 +1269,34 @@ export class FixtureTransport implements Transport {
         this.#gitHub.cancelSignIn();
     }
 
+    getGitLabSetup(): Promise<GitLabSetup> {
+        return this.#gitLab.read();
+    }
+
+    async installGitLab(): Promise<void> {
+        this.#gitLab.install();
+    }
+
+    async startGitLabSignIn(host: string): Promise<void> {
+        this.#gitLab.signIn(host);
+    }
+
+    async cancelGitLabSignIn(): Promise<void> {
+        this.#gitLab.cancelSignIn();
+    }
+
+    addGitLabHost(host: string): Promise<GitLabSetup> {
+        return this.#gitLab.addHost(host);
+    }
+
+    removeGitLabHost(host: string): Promise<GitLabSetup> {
+        return this.#gitLab.removeHost(host);
+    }
+
+    async getGitLabAccount(host: string): Promise<GitLabAccountResult> {
+        return structuredClone(await this.#gitLab.account(host));
+    }
+
     async publishGit(
         projectId: ProjectId,
         place: PlaceRef,
@@ -1281,15 +1321,19 @@ export class FixtureTransport implements Transport {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
         const remotePlace = this.#remotePlace(head, workspace, place);
 
-        const result = await this.#gitPublish.publish(request, {
+        const target = {
             folderPath: folder.path,
             branch: position.name,
-            // The repository is on GitHub: the folder has `origin` from here on, whether the push goes through or not.
-            onCreated: remote => {
+            // The repository is on GitHub or GitLab: the folder has `origin` from here on, whether the push goes through or not.
+            onCreated: (remote: string) => {
                 this.#data.git[folder.path] = { ...this.#data.git[folder.path], remoteUrl: remote };
                 this.#gitRemote.originAdded();
             },
-        });
+        };
+        const result =
+            request.provider === 'gitlab'
+                ? await this.#gitLab.publish(request, target)
+                : await this.#gitPublish.publish(request, target);
 
         this.#gitRemote.published(remotePlace);
 
@@ -1331,12 +1375,23 @@ export class FixtureTransport implements Transport {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
         const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
         if (!info || !info.isRepository || info.access !== 'ready')
-            throw new TransportError('Sign in to GitHub with gh and try again', 503);
+            throw new TransportError(
+                info?.isRepository && info.provider === 'gitlab'
+                    ? 'Sign in to GitLab with glab and try again'
+                    : 'Sign in to GitHub with gh and try again',
+                503
+            );
         if (info.pullRequest?.state === 'open' || info.pullRequest?.state === 'draft')
-            throw new TransportError('A pull request already exists for this branch', 409);
+            throw new TransportError(
+                info.provider === 'gitlab'
+                    ? 'A merge request already exists for this branch'
+                    : 'A pull request already exists for this branch',
+                409
+            );
         const scripts = this.#data.pullRequests[folder.path] ?? {};
         this.#data.pullRequests[folder.path] = { ...scripts, [workspace ? 'worktree' : 'checkout']: 'open' };
-        return { url: `https://${info.repo!.host}/${info.repo!.owner}/${info.repo!.name}/pull/128` };
+        const path = info.provider === 'gitlab' ? '-/merge_requests' : 'pull';
+        return { url: `https://${info.repo!.host}/${info.repo!.owner}/${info.repo!.name}/${path}/128` };
     }
 
     /** The paths the place's uncommitted changes list now (the fixture's checkout is clean; the worktree has files, less what was committed or discarded). */
@@ -1379,7 +1434,7 @@ export class FixtureTransport implements Transport {
         if (!answer) throw new TransportError(FIXTURE_PULL_REQUEST_UNAVAILABLE, 503);
         if (!answer.isRepository) return { branch, access: 'no_remote', pullRequests: [] };
 
-        const { access, repo, pullRequest } = answer;
+        const { access, repo, pullRequest, provider } = answer;
         const explicit = this.#data.branchPullRequests?.[folder.path]?.[branch];
         const history = explicit ?? (pullRequest ? [pullRequest] : []);
         const pullRequests =
@@ -1414,7 +1469,7 @@ export class FixtureTransport implements Transport {
                       .sort((a, b) => b.number - a.number)
                 : [];
 
-        return structuredClone({ branch, access, repo, pullRequests });
+        return structuredClone({ branch, ...(provider && { provider }), access, repo, pullRequests });
     }
 
     async setGitPullRequestArchived(

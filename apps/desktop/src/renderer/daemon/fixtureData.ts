@@ -16,6 +16,7 @@ import {
     turnScopeTrees,
 } from '@clowdy/protocol';
 
+import { isFixtureGitLabHost } from './fixtureGitLabSetup';
 import { FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
 
 import type {
@@ -1013,8 +1014,12 @@ export function fixtureGitPullRequest(
 
     if (script === 'no_remote' || !repo) return { isRepository: true, access: 'no_remote' };
 
+    // A repository on a GitLab host (the page's `&forge=`) has merge requests: `!12` on `/-/merge_requests/12`, and the app may push before it creates one.
+    const gitlab = isFixtureGitLabHost(repo.host);
+    const provider = gitlab ? ({ provider: 'gitlab', gitLabCreate: true } as const) : {};
+
     if (script === 'no_gh' || script === 'not_signed_in' || script === 'unsupported' || script === 'unknown_host')
-        return { isRepository: true, access: script, repo };
+        return { isRepository: true, access: script, repo, ...provider };
 
     const pullRequest = (
         number: number,
@@ -1023,7 +1028,7 @@ export function fixtureGitPullRequest(
     ): GitPullRequest => ({
         number,
         title,
-        url: `https://${repo.host}/${repo.owner}/${repo.name}/pull/${number}`,
+        url: `https://${repo.host}/${repo.owner}/${repo.name}/${gitlab ? '-/merge_requests' : 'pull'}/${number}`,
         base: 'main',
         head: branch,
         headCommit,
@@ -1062,6 +1067,7 @@ export function fixtureGitPullRequest(
         isRepository: true,
         access: 'ready',
         repo,
+        ...provider,
         ...(script !== 'none' && { pullRequest: structuredClone(found[script]) }),
     };
 }
