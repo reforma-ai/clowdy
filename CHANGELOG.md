@@ -1,9 +1,10 @@
 # Feature changelog
 
-Major product additions by date, newest first. Dates describe development milestones rather than desktop shell releases. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
+Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
 ## 2026-12-10
 
+- Native GitLab integration: sign in to GitLab.com or self-managed hosts, publish repositories, view and create merge requests directly in Clowdy (implemented, awaiting integration into the development branch).
 - Managed branch stashes preserve uncommitted work when switching branches and can be inspected in the native diff viewer.
 
 ## 2026-12-09
