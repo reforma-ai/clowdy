@@ -13,7 +13,7 @@
 
 ![Clowdy workspace showing a chat, Git changes, tasks and agents](./assets/readme-workspace.png)
 
-## More agents. More control.
+## More agents. More control. Less friction.
 
 Running one coding agent is easy. Running a team of them across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
@@ -22,7 +22,9 @@ Running one coding agent is easy. Running a team of them across several projects
 - **Control your code:** Organize repositories inside Spaces, isolate parallel changes in worktrees, review the results and bring them together with integrated Git actions.
 - **Control your workspace:** Keep your conversation in view, open the tools you need beside it, and configure how the app looks, behaves and notifies you.
 
-Clowdy gives you the freedom to delegate more work without giving up control of how your software gets built.
+And all of this is just convenient. Switch projects, inspect an agent's work, pull in terminal output, open a preview or merge a finished branch without juggling apps, tabs and terminal windows. The things you do dozens of times a day are right where you need them.
+
+Clowdy gives you the freedom to delegate more work without giving up control of how your software gets built — and makes the everyday work genuinely enjoyable.
 
 ## Installation
 
@@ -246,6 +248,6 @@ Clowdy is licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOT
 
 Hi, I'm [Maksim Kachurin](https://github.com/kachurun), the creator of Clowdy and co-founder of Reforma.
 
-I'm building Clowdy because I want to work with more agents without feeling like I've handed over control of my project. I want to choose the agents, shape how they work, understand what they're doing, manage their changes, and make the workspace feel like mine. Clowdy is the development environment I wanted for that.
+I'm building Clowdy because I want to work with more agents without feeling like I've handed over control of my project. I want to choose the agents, shape how they work, understand what they're doing, manage their changes, and make the workspace feel like mine. And I want all of that to feel easy, even on an ordinary day when I’m only working with one agent. Clowdy is the development environment I wanted for that.
 
 If you like Clowdy, you might also want to check out [Reforma](https://reforma.ai), our AI-powered platform for building web projects.
