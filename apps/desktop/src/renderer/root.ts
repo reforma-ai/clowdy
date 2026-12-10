@@ -9,6 +9,7 @@ import { gitFactsOf } from './features/changes/gitFacts';
 import { configureGitHubPolicy, guardGitHubIdentity } from './features/changes/gitHubIdentityGate';
 import { WindowGitHubPolicy } from './features/changes/gitHubPolicy';
 import { dictation } from './features/chats/dictation/dictationStore';
+import { watchNativeActivity } from './features/native-activity/nativeActivity';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
@@ -116,12 +117,7 @@ const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notific
 });
 const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
     if (projectId === TEST_NOTIFICATION_ID && chatId === TEST_NOTIFICATION_ID) return;
-    root.selectProject(projectId, {
-        after: () => {
-            root.ui.closeSettings();
-            root.ui.forProject(projectId).openChat(chatId);
-        },
-    });
+    root.activity.open(projectId, chatId);
 });
 
 // A change of environment from Settings > Machines reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
@@ -135,6 +131,8 @@ if (outcome !== 'unknown' && takeReopen(undefined, Date.now(), outcome === 'pend
     root.ui.openSettings('machines');
 }
 
+const stopNativeActivity = watchNativeActivity(root);
+
 void root.load();
 
 if (import.meta.env.DEV) {
@@ -144,6 +142,7 @@ if (import.meta.env.DEV) {
 
 // A replaced module must not leave its event feed open next to the new one.
 import.meta.hot?.dispose(() => {
+    stopNativeActivity();
     stopFollowing?.();
     stopNotificationClicks?.();
     stopNotificationFailures?.();

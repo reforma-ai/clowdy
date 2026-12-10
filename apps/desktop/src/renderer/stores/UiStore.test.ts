@@ -1225,7 +1225,7 @@ describe('UiStore', () => {
         expect([ui.groupByFolder, ui.groupByWorktree]).toEqual([true, false]);
     });
 
-    it('migrates the old worktree-only layout to folders with worktrees', () => {
+    it('uses the default layout for the old worktree-only layout', () => {
         const storage = memoryStorage({ 'clowdy:ui:p1': '{"groupByFolder":false,"groupByWorktree":true}' });
 
         expect(new UiStore(storage).forProject('p1')).toMatchObject({ groupByFolder: true, groupByWorktree: true });
@@ -1242,7 +1242,7 @@ describe('UiStore', () => {
             groupByFolder: true,
             groupByWorktree: false,
         });
-        expect(read('{"groupByFolder":false}')).toMatchObject({ groupByFolder: false, groupByWorktree: false });
+        expect(read('{"groupByFolder":false}')).toMatchObject({ groupByFolder: true, groupByWorktree: true });
         expect(read('{"chatId":"c1"}')).toMatchObject({ groupByFolder: true, groupByWorktree: true });
     });
 
@@ -1270,7 +1270,9 @@ describe('UiStore', () => {
         expect(initialUiFromSearch('?group=0')).toEqual({ groupByFolder: false });
         // A choice that was kept stays, and what is not a choice reads as the default, grouped.
         expect(
-            new UiStore(memoryStorage({ 'clowdy:ui:p1': '{"groupByFolder":false}' })).forProject('p1').groupByFolder
+            new UiStore(
+                memoryStorage({ 'clowdy:ui:p1': '{"groupByFolder":false,"groupByWorktree":false}' })
+            ).forProject('p1').groupByFolder
         ).toBe(false);
         expect(
             new UiStore(

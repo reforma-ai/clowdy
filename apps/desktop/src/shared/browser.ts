@@ -40,6 +40,8 @@ export interface BrowserState {
     tabs: BrowserTabState[];
     selectedId: string | null;
     sessionRestoreAvailable?: boolean;
+    /** The space on show has a tab the person closed a moment ago that Reopen can bring back. */
+    reopenable?: boolean;
 }
 
 export interface BrowserBounds {
@@ -51,13 +53,19 @@ export interface BrowserBounds {
 
 export type BrowserCommand =
     | { type: 'state' }
+    | { type: 'reopen'; space: string }
     | { type: 'new'; url?: string }
+    | { type: 'revealOrOpen'; space: string; url: string; id?: string }
     | { type: 'select' | 'close'; id: string }
     | { type: 'navigate'; url: string }
     | { type: 'openExternal'; id: string }
     | { type: 'back' | 'forward' | 'reload' | 'stop' | 'agentPause' | 'agentResume' | 'agentDone' }
     | { type: 'agentRetry' | 'agentClose'; id: string }
-    | { type: 'bounds'; bounds: BrowserBounds | null }
+    /**
+     * Where the selected page is on screen, or nothing while it must be hidden. `preview` marks the compact preview: the page keeps the size it had in the panel and is drawn
+     * scaled down into these bounds, so neither the person's nor the agent's layout changes under it.
+     */
+    | { type: 'bounds'; bounds: BrowserBounds | null; preview?: true }
     /** The selected page's zoom: a step in or out along Chrome's zoom levels, or back to 100%. */
     | { type: 'zoom'; step: 'in' | 'out' | 'reset' }
     /** Opens the selected tab's find bar, or puts the focus back in it. */

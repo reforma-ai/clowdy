@@ -64,7 +64,8 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             delete env.ELECTRON_RUN_AS_NODE;
             child = Bun.spawn([electron, join(dir, 'socket.cjs'), `--user-data-dir=${join(dir, 'profile')}`], {
                 env,
-                stdout: 'ignore',
+                stdin: 'pipe',
+                stdout: 'pipe',
                 stderr: 'pipe',
             });
             const broker = h.daemon.services.browser;
@@ -126,7 +127,29 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             expect(resultFromScript.image).toBeUndefined();
             const ref = resultFromScript.text.match(/(\d+) button "Ref action"/);
             expect(ref).not.toBeNull();
-            const refClicked = await repl.execute(`return await tab.click(${ref![1]});`, AbortSignal.timeout(5_000));
+            // Same URL, same tab, new document: the fixture performs the user's reload independently.
+            child.stdin.write('reload\n');
+            child.stdin.flush();
+            await Bun.sleep(1000);
+            await expect(
+                repl.execute(`return await tab.click(${ref![1]});`, AbortSignal.timeout(5_000))
+            ).rejects.toThrow('stale');
+            await expect(
+                repl.execute('return await tab.click({x:10,y:10});', AbortSignal.timeout(5_000))
+            ).rejects.toThrow('Read the current page accessibility state');
+            const recovered = await repl.execute(
+                'return await tab.getAXState({full:true});',
+                AbortSignal.timeout(5_000)
+            );
+            expect(recovered.text).toContain('Before');
+            const reloadOutput = await child.stdout.getReader().read();
+            expect(new TextDecoder().decode(reloadOutput.value).trim()).toBe(navigated.navigation?.tabId);
+            const freshRef = recovered.text.match(/(\d+) button "Ref action"/);
+            expect(freshRef).not.toBeNull();
+            const refClicked = await repl.execute(
+                `return await tab.click(${freshRef![1]});`,
+                AbortSignal.timeout(5_000)
+            );
             expect(refClicked.text).toContain('Ref clicked');
             const captured = await repl.execute('await tab.screenshot({fullPage:true});', AbortSignal.timeout(5_000));
             expect(captured.image?.mimeType).toBe('image/jpeg');

@@ -49,10 +49,11 @@ function activitySnapshot(store: Store): ActivitySnapshot {
             WHERE c.parent_chat_id IS NOT NULL
         )
         SELECT id, project_id AS projectId, title, engine, orchestrator_run_id AS orchestratorRunId,
-               parent_chat_id AS parentChatId, archived_at AS archivedAt, completion, intermediate_reply AS intermediateReply
+               parent_chat_id AS parentChatId, side_chat AS sideChat, archived_at AS archivedAt, completion, intermediate_reply AS intermediateReply
         FROM chats WHERE id IN (SELECT id FROM visible)
     `)
-        .all() as (Omit<ActivityChat, 'completion' | 'intermediateReply'> & {
+        .all() as (Omit<ActivityChat, 'completion' | 'intermediateReply' | 'sideChat'> & {
+        sideChat: number;
         completion: string | null;
         intermediateReply: string | null;
     })[];
@@ -73,6 +74,7 @@ function activitySnapshot(store: Store): ActivitySnapshot {
         chats: chats.map(chat =>
             clean({
                 ...chat,
+                sideChat: chat.sideChat ? true : undefined,
                 completion: parseJson<ActivityChat['completion']>(chat.completion),
                 intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
             })

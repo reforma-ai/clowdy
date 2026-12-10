@@ -90,11 +90,19 @@ export function getRunStatus(db: Database, id: string): Run['status'] | undefine
 /** What writing to a run's stream needs of it: where its events go and what its items may offer (`role`, `chatId`, `engine`). */
 export type StreamOwner = Pick<Run, 'id' | 'projectId' | 'role' | 'chatId' | 'engine'>;
 
-export function getStreamOwner(db: Database, id: string): StreamOwner | undefined {
-    const row = db.query('SELECT id, project_id, role, chat_id, engine FROM runs WHERE id = ?').get(id) as Pick<
-        RunRow,
-        'id' | 'project_id' | 'role' | 'chat_id' | 'engine'
-    > | null;
+export function getStreamOwner(
+    db: Database,
+    id: string
+): (StreamOwner & { stoppedPendingEditItemId?: string }) | undefined {
+    const row = db
+        .query(
+            "SELECT id, project_id, role, chat_id, engine, CASE WHEN status = 'cancelled' THEN pending_edit_item_id END AS stopped_pending_edit_item_id FROM runs WHERE id = ?"
+        )
+        .get(id) as
+        | (Pick<RunRow, 'id' | 'project_id' | 'role' | 'chat_id' | 'engine'> & {
+              stopped_pending_edit_item_id: string | null;
+          })
+        | null;
 
     return row
         ? {
@@ -103,6 +111,9 @@ export function getStreamOwner(db: Database, id: string): StreamOwner | undefine
               role: row.role,
               engine: row.engine,
               ...(row.chat_id !== null && { chatId: row.chat_id }),
+              ...(row.stopped_pending_edit_item_id !== null && {
+                  stoppedPendingEditItemId: row.stopped_pending_edit_item_id,
+              }),
           }
         : undefined;
 }
@@ -321,6 +332,8 @@ export interface RunWork {
     cwd?: string;
     /** The user message or assignment of the turn that has not started yet. */
     nextPrompt?: string;
+    /** The single own message queued for a turn on an existing session, when the previous turn left no rewind point. */
+    pendingEditItemId?: string;
     /** Attachment IDs for the pending prompt, kept across restarts. */
     nextAttachments?: string[];
     process?: RunProcess;
@@ -332,6 +345,7 @@ interface WorkRow {
     strict_model: number | null;
     cwd: string | null;
     next_prompt: string | null;
+    pending_edit_item_id: string | null;
     next_attachments: string | null;
     pid: number | null;
     pgid: number | null;
@@ -342,7 +356,7 @@ interface WorkRow {
 export function getRunWork(db: Database, runId: string): RunWork {
     const row = db
         .query(
-            'SELECT cwd, next_prompt, next_attachments, pid, pgid, process_started_at, lost_background, strict_model FROM runs WHERE id = ?'
+            'SELECT cwd, next_prompt, pending_edit_item_id, next_attachments, pid, pgid, process_started_at, lost_background, strict_model FROM runs WHERE id = ?'
         )
         .get(runId) as WorkRow | null;
 
@@ -354,6 +368,7 @@ export function getRunWork(db: Database, runId: string): RunWork {
         cwd: row.cwd,
         strictModel: row.strict_model === 1 || undefined,
         nextPrompt: row.next_prompt,
+        pendingEditItemId: row.pending_edit_item_id,
         nextAttachments: parseJson<string[]>(row.next_attachments),
         process:
             row.pid === null ? undefined : clean({ pid: row.pid, pgid: row.pgid, startedAt: row.process_started_at }),
@@ -370,6 +385,7 @@ export function setRunWork(db: Database, runId: string, work: WorkPatch): void {
     for (const [key, column] of [
         ['cwd', 'cwd'],
         ['nextPrompt', 'next_prompt'],
+        ['pendingEditItemId', 'pending_edit_item_id'],
     ] as const) {
         if (work[key] !== undefined) {
             columns.push([column, work[key]]);

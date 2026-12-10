@@ -52,15 +52,19 @@ export function InfoTab() {
                     <Scrollable className={styles.scroll} contentClass={styles.content}>
                         <SummaryContent key={chat.id} chat={chat} run={run} stream={stream} />
                     </Scrollable>
-                    {run?.context && run.context.size > 0 && (
-                        <div className={styles.footer}>
-                            <SummaryContext chat={chat} run={run} />
-                        </div>
-                    )}
                 </ComposerBannerVariantContext>
             ) : (
                 <PanelEmptyState label="Select a chat to see its info" fill />
             )}
+            <ComposerBannerVariantContext value="popover">
+                <div
+                    className={styles.footer}
+                    data-has-context={(!!chat && !!run?.context && run.context.size > 0) || undefined}
+                >
+                    <div className={styles.previewDock} data-browser-preview-dock="" />
+                    {chat && run?.context && run.context.size > 0 && <SummaryContext chat={chat} run={run} />}
+                </div>
+            </ComposerBannerVariantContext>
         </div>
     );
 }

@@ -1,0 +1,79 @@
+@reference '@clowdy/styles/rulesets';
+
+/* Float beside the rail, clear of its mascot; rise above the current toast stack. */
+:global([data-toast-region]:has([data-toast])) {
+    anchor-name: --browser-preview-toasts;
+}
+.card {
+    position: fixed;
+    z-index: var(--z-popover);
+    bottom: max(
+        calc(var(--plate-inset) + var(--spacing-sm)),
+        calc(100% - anchor(--browser-preview-toasts top, 100%) + var(--spacing-sm))
+    );
+    right: calc(var(--side-rail-width) + var(--spacing-sm));
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-4);
+    padding: var(--spacing-4);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--plate-radius);
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-surface);
+    box-shadow: var(--shadow-float);
+    app-region: no-drag;
+}
+
+.card[data-docked] {
+    position: relative;
+    inset: auto;
+    align-self: flex-end;
+    width: max-content;
+    box-shadow: none;
+}
+
+/* The room for the page: 144 by 90 at most, the page centred in it at its own shape. */
+.stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* The native page is drawn here, above the window, with the rounded corners of the browser panel's page. */
+.page {
+    border-radius: 12px;
+    background: var(--color-secondary-light);
+}
+
+.bar {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+}
+
+.status {
+    --clowdy-button-padding-inline: 0;
+    --clowdy-button-justify: flex-start;
+    flex: 1;
+    min-width: 0;
+    justify-content: flex-start;
+    gap: var(--spacing-4);
+}
+
+/* The state at a glance, beside its word: green while the agent works, amber while it waits on the person. */
+.dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-secondary);
+}
+
+.dot[data-phase='active'] {
+    background: var(--color-success);
+}
+
+.dot[data-phase='paused'],
+.dot[data-phase='handed_off'] {
+    background: var(--color-warning);
+}

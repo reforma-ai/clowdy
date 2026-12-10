@@ -11,6 +11,7 @@ import { SharedHistory } from '../features/backends/SharedHistory';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
+import { BrowserPreview } from '../features/browser/BrowserPreview';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
@@ -85,6 +86,7 @@ export function Shell() {
             <BrowserLinks />
             <BrowserDownloads />
             <FloatingSideChats />
+            <BrowserPreview />
             <SyncBanner />
             <ChordHud />
             <FindBar />

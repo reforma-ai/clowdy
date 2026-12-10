@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { ApprovalCard } from './ApprovalCard';
 import { AssistantMessage } from './AssistantMessage';
 import { BrowserSitePreview } from './BrowserSitePreview';
-import { browserNavigationUrl, browserPageTitle } from './browserTool';
+import { browserNavigationUrl, browserPageTabId, browserPageTitle } from './browserTool';
 import { CompactionLine } from './CompactionLine';
 import { COMPACT_TOOL } from './compaction';
 import { EditMessage } from './EditMessage';
@@ -179,6 +179,7 @@ function BrowserNavigationRow({
             <BrowserSitePreview
                 url={url}
                 title={browserPageTitle(call)}
+                tabId={browserPageTabId(call)}
                 image={call.images?.[0] && <ToolImage image={call.images[0]} item={item} index={0} thumbnail plain />}
             />
             {more && <ToolImages call={call} item={item} skipFirstImage />}

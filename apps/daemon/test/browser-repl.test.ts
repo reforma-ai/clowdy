@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 const VIEWPORT_READ = '{"width":393,"height":852,"deviceScaleFactor":3,"mobile":true,"emulated":true}';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
-function setup(silentActions = false, approved = true, selectedFile = false) {
+function setup(silentActions = false, approved = true, selectedFile = false, includeUiImage = true) {
     const broker = new BrowserBroker();
     brokers.push(broker);
     const messages: BrowserRequest[] = [];
@@ -115,7 +115,7 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
                             ? {}
                             : { text: message.action.type }),
                     ...(message.action.type === 'screenshot' ? { image: { mimeType: 'image/png', data: png } } : {}),
-                    uiImage: { mimeType: 'image/png', data: png },
+                    ...(includeUiImage && { uiImage: { mimeType: 'image/png', data: png } }),
                 })
             );
         },
@@ -628,7 +628,7 @@ test('a call reports what it did and the page it opened', async () => {
         'Open and act'
     );
     expect(opened.operations).toEqual(['navigate', 'click', 'scroll', 'read']);
-    expect(opened.navigation).toEqual({ url: 'https://example.test/', title: 'Example' });
+    expect(opened.navigation).toEqual({ url: 'https://example.test/', title: 'Example', tabId: 'tab-1' });
     const read = await repl.execute('await tab.getAXState()', signal(), 'Read');
     expect(read.operations).toEqual(['read']);
     expect(read.navigation).toBeUndefined();
@@ -1528,4 +1528,22 @@ test('a blank tab has no size to set until it is navigated', async () => {
         repl.execute('await blank.setViewport({width:800,height:600})', signal(), 'Size', true)
     ).rejects.toThrow('Blank tabs expose no content');
     expect(browserActions(messages).some(action => action.type === 'viewport')).toBe(false);
+});
+
+test('only automatic navigation thumbnails carry the daemon capture fallback', async () => {
+    const { repl, messages } = setup(false, true, false, false);
+    await repl.execute('await tab.goto("https://example.test/")', signal());
+    const navigationCapture = messages.filter(
+        message => message.type === 'action' && message.action.type === 'screenshot'
+    );
+    expect(navigationCapture).toHaveLength(1);
+    expect(navigationCapture[0]).toMatchObject({ navigationThumbnail: true });
+    messages.length = 0;
+    await repl.execute('await tab.screenshot()', signal());
+    const explicitCapture = messages.filter(
+        message => message.type === 'action' && message.action.type === 'screenshot'
+    );
+    expect(explicitCapture).toHaveLength(2);
+    expect(explicitCapture.every(message => !('navigationThumbnail' in message))).toBe(true);
+    await expect(repl.execute('await tab.screenshot({navigationThumbnail:true})', signal())).rejects.toThrow();
 });

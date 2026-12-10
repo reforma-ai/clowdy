@@ -19,6 +19,7 @@ export class SideChatsStore {
     tabs: string[] = [];
     selected: string | undefined;
     visible = false;
+    focused = false;
     pending = 0;
     docked = false;
     width = 480;
@@ -97,6 +98,10 @@ export class SideChatsStore {
 
     isCurrentSelection(version: number): boolean {
         return this.selectionVersion === version;
+    }
+
+    setFocused(focused: boolean): void {
+        this.focused = focused;
     }
 
     toggle(): void {

@@ -453,13 +453,14 @@ export class FixtureTransport implements Transport {
             activity: {
                 chats: this.#data.chats
                     .filter(chat => visible.has(chat.id))
-                    .map(({ id, projectId, title, engine, orchestratorRunId, parentChatId, archivedAt }) => ({
+                    .map(({ id, projectId, title, engine, orchestratorRunId, parentChatId, sideChat, archivedAt }) => ({
                         id,
                         projectId,
                         title,
                         engine,
                         orchestratorRunId,
                         parentChatId,
+                        sideChat,
                         archivedAt,
                     })),
                 runs: this.#data.runs

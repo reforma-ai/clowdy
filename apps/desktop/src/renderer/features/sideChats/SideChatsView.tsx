@@ -6,6 +6,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { Close, Message } from '@clowdy/icons/14';
 import { Dock, Plus, Undock } from '@clowdy/icons/16';
+import { useEffect, useRef } from 'react';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { ChatView } from '../chats/ChatView';
@@ -31,8 +32,48 @@ export function SideChatsView({
     const closed = [...project.chats.values()].filter(
         item => isSideChat(item) && item.archivedAt === undefined && !store.tabs.includes(item.id)
     );
+    const view = useRef<HTMLDivElement>(null);
+    const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
+    const ui = root.selectedProjectUi;
+    const visible =
+        root.selectedProjectId === project.id &&
+        store.visible &&
+        root.showsProjectScreen &&
+        !root.ui.settingsOpen &&
+        (!docked || (!!ui?.sidePanelOpen && ui.sidePanelTab === 'sideChats')) &&
+        !!chat &&
+        chat.archivedAt === undefined &&
+        store.tabs.includes(chat.id);
+    useEffect(() => {
+        if (!visible || !chat || !ui) return;
+        const doc = view.current?.ownerDocument ?? document;
+        const win = doc.defaultView;
+        const markSeen = () => {
+            const focused = doc.visibilityState === 'visible' && doc.hasFocus();
+            store.setFocused(focused);
+            if (!focused) return;
+            ui.markChatCompletionSeen(chat, run, root.activity.chatCompletions);
+            if (chat.intermediateReply)
+                ui.markChatCompletionSeen(
+                    { id: `reply:${chat.id}`, completion: chat.intermediateReply },
+                    undefined,
+                    true
+                );
+        };
+        markSeen();
+        win?.addEventListener('focus', markSeen);
+        const blur = () => store.setFocused(false);
+        win?.addEventListener('blur', blur);
+        doc.addEventListener('visibilitychange', markSeen);
+        return () => {
+            store.setFocused(false);
+            win?.removeEventListener('blur', blur);
+            win?.removeEventListener('focus', markSeen);
+            doc.removeEventListener('visibilitychange', markSeen);
+        };
+    }, [visible, chat, run, ui, store, root.activity.chatCompletions]);
     return (
-        <div className={styles.view}>
+        <div ref={view} className={styles.view}>
             <TabStrip
                 aria-label="Ask"
                 afterTabs={

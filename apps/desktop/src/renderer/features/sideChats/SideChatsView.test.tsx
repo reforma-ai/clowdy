@@ -246,3 +246,62 @@ it('offers side chats created by another client for reopening', async () => {
     await press(item);
     expect(side.selected).toBe('c-2');
 });
+
+it.each([false, true])('marks a visible Ask completion read (docked: %s)', async docked => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    root.activity.chatCompletions = true;
+    const project = root.selectedProject!;
+    const ui = root.selectedProjectUi!;
+    const side = sideChatsOf(project.id);
+    const chat = {
+        ...project.chats.get('c-1')!,
+        sideChat: true,
+        completion: { runId: 'ask-run', id: `ask-done-${docked}`, at: Date.now() + 1000 },
+    };
+    act(() => {
+        project.chats.set(chat.id, chat);
+        side.add(chat.id);
+        side.setDocked(docked);
+        if (docked) ui.openSidePanelTab('sideChats');
+    });
+    expect(ui.hasUnreadChatCompletion(chat, undefined, true)).toBe(true);
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={docked} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    expect(ui.hasUnreadChatCompletion(chat, undefined, true)).toBe(false);
+    vi.restoreAllMocks();
+});
+
+it.each(['closed', 'archived', 'covered', 'blurred'])('does not read an Ask completion while %s', async state => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(state !== 'blurred');
+    root.activity.chatCompletions = true;
+    const project = root.selectedProject!;
+    const ui = root.selectedProjectUi!;
+    const side = sideChatsOf(project.id);
+    const chat = {
+        ...project.chats.get('c-1')!,
+        sideChat: true,
+        completion: { runId: 'hidden-run', id: `hidden-${state}`, at: Date.now() + 1000 },
+        ...(state === 'archived' && { archivedAt: 5 }),
+    };
+    act(() => {
+        project.chats.set(chat.id, chat);
+        side.add(chat.id);
+        side.setDocked(true);
+        ui.openSidePanelTab(state === 'covered' ? 'files' : 'sideChats');
+        if (state === 'closed') side.visible = false;
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    expect(ui.hasUnreadChatCompletion(chat, undefined, true)).toBe(true);
+    vi.restoreAllMocks();
+});

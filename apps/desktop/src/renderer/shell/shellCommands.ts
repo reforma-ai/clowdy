@@ -39,6 +39,7 @@ const FORWARD_KEYS = '$mod+BracketRight';
 export interface ShellCommandsRoot
     extends Pick<
         RootStore,
+        | 'browserSettings'
         | 'phase'
         | 'projects'
         | 'selectedProject'
@@ -91,10 +92,36 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             inInputs: true,
             when: () => root.selectedProjectId !== null && !root.sharedChatsShown,
             handler: () => {
-                if (!root.selectedProjectId) return;
-
-                root.ui.closeSettings();
-                openNewChat(root.selectedProject, root.ui.forProject(root.selectedProjectId));
+                newChatFromShell(root);
+            },
+        },
+        {
+            id: 'browser.reopen',
+            title: 'Reopen closed browser tab',
+            group: 'Browser',
+            keys: '$mod+Shift+t',
+            inInputs: true,
+            when: () => root.browserSettings.enabled && root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            // In the browser panel the key belongs to its chrome; elsewhere it only reaches a tab the person just closed (the panel may have shut with the last one).
+            focus: () => {
+                const ui = root.selectedProjectUi;
+                const shown = ui?.sidePanelOpen === true && ui.sidePanelTab === 'browser';
+                return !shown || !!document.activeElement?.closest('[data-browser-toast-anchor]');
+            },
+            handler: () => {
+                const space = root.selectedProjectId;
+                const browser = window.desktop?.browser;
+                const ui = root.selectedProjectUi;
+                if (!space || !browser || !ui) return;
+                const shown = ui.sidePanelOpen && ui.sidePanelTab === 'browser';
+                void (async () => {
+                    if (!shown) {
+                        const state = await browser.command({ type: 'state' });
+                        if (!state.reopenable || root.selectedProjectId !== space) return;
+                        ui.openSidePanelTab('browser');
+                    }
+                    await browser.command({ type: 'reopen', space });
+                })().catch(() => undefined);
             },
         },
         {
@@ -212,4 +239,11 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             handler: () => root.history.forward(),
         },
     ];
+}
+
+/** Starts the shell's New chat action from a registered key or a focused native page. */
+export function newChatFromShell(root: ShellCommandsRoot) {
+    if (!root.selectedProjectId || root.selectedProject?.backendOnly) return;
+    root.ui.closeSettings();
+    openNewChat(root.selectedProject, root.ui.forProject(root.selectedProjectId));
 }

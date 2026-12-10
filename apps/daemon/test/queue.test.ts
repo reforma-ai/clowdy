@@ -512,6 +512,26 @@ describe('steering', () => {
         expect(queue().map(brief)).toEqual([['queue', 'queued first']]);
     });
 
+    test('pending steers become one next turn if the current turn cannot take them', async () => {
+        const { engine, send, queue, people, start, release } = await setup();
+        engine.steerAnswer = () => false;
+
+        const runId = await start();
+        send('First clarification', { mode: 'steer' });
+        send('Second clarification', { mode: 'steer' });
+        send('Third clarification', { mode: 'steer' });
+        send('Later task', { mode: 'queue' });
+
+        release(1);
+        await waitFor(() => engine.turns.length === 2, 'the combined next turn');
+
+        expect(engine.turns[1].prompt).toBe(
+            withAttribution('First clarification\n\nSecond clarification\n\nThird clarification')
+        );
+        expect(people(runId)).toEqual(['Start', 'First clarification', 'Second clarification', 'Third clarification']);
+        expect(queue().map(brief)).toEqual([['queue', 'Later task']]);
+    });
+
     test('does not publish completion while an accepted steer is still being handed over', async () => {
         const { h, engine, chat, send, chatNow, start, release } = await setup();
         let answer!: (taken: boolean) => void;
@@ -641,7 +661,7 @@ describe('steering', () => {
         expect(getChat(h.store.db, chat.id)?.queue?.map(item => item.mode)).toEqual(['queue', 'queue']);
     });
 
-    test('a steer while the orchestrator waits for an answer reaches its turn once the answer puts it back to work', async () => {
+    test('steers waiting for an answer reach the resumed turn together in order', async () => {
         const gate = latch();
         const engine = new ScriptEngine(async function* (turn) {
             yield { type: 'session', sessionId: 's1' };
@@ -660,6 +680,8 @@ describe('steering', () => {
 
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         h.ok('chat.send', { chatId: chat.id, text: 'Prefer dark tones', mode: 'steer' });
+        h.ok('chat.send', { chatId: chat.id, text: 'Use a small palette', mode: 'steer' });
+        h.ok('chat.send', { chatId: chat.id, text: 'Keep the contrast', mode: 'steer' });
         await Bun.sleep(30);
 
         // A question holds the turn: a steer would push the agent past it.
@@ -672,7 +694,10 @@ describe('steering', () => {
         h.ok('run.answer', { runId, questionId: question.questionId, answer: 'blue' });
         await waitFor(() => getChat(h.store.db, chat.id)?.queue === undefined, 'the steer to be taken');
 
-        expect(engine.steered).toEqual(['Prefer dark tones']);
+        expect(engine.steered).toEqual(['Prefer dark tones\n\nUse a small palette\n\nKeep the contrast']);
+        expect(
+            listItems(h.store.db, runId, 0).flatMap(item => (item.body.kind === 'user' ? [item.body.text] : []))
+        ).toEqual(['Pick a colour', 'Prefer dark tones', 'Use a small palette', 'Keep the contrast']);
         gate.release();
     });
 

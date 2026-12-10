@@ -56,6 +56,7 @@ beforeEach(() => {
             get phase() {
                 return loading.phase;
             },
+            browserSettings: { enabled: true } as ShellCommandsRoot['browserSettings'],
             projects: [
                 { id: 'prj_personal', personal: true },
                 { id: 'prj_a', personal: false },
@@ -479,6 +480,7 @@ describe('the keymap', () => {
             'help.open',
             'settings.open',
             'chats.new',
+            'browser.reopen',
             'sideChats.toggle',
             'sidePanel.toggle',
             'sidePanel.expand',
@@ -868,4 +870,39 @@ describe('the tabs of the side panel', () => {
 
         expect(commandHint('sidePanel.tab.files', registry)).toBeUndefined();
     });
+});
+
+it('reopens browser tabs from the panel, and from outside it only when a tab was just closed', async () => {
+    let reopenable = false;
+    const command = vi.fn(async (request: { type: string }) => ({
+        tabs: [],
+        selectedId: null,
+        reopenable: request.type === 'state' && reopenable,
+    }));
+    (window as unknown as { desktop: unknown }).desktop = { browser: { command } };
+    const chrome = document.createElement('input');
+    chrome.dataset.browserToastAnchor = '';
+    document.body.append(chrome);
+    chrome.focus();
+    ui.forProject('p').openSidePanelTab('browser');
+    press({ key: 't', metaKey: true, shiftKey: true });
+    expect(command.mock.calls).toEqual([[{ type: 'reopen', space: 'p' }]]);
+    // The panel shut with the last tab: nothing to reopen means nothing happens.
+    ui.forProject('p').closeSidePanel();
+    command.mockClear();
+    press({ key: 't', metaKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(command.mock.calls).toEqual([[{ type: 'state' }]]));
+    expect(ui.forProject('p').sidePanelOpen).toBe(false);
+    // A tab closed a moment ago brings the panel back and reopens it.
+    reopenable = true;
+    command.mockClear();
+    press({ key: 't', metaKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(command.mock.calls).toContainEqual([{ type: 'reopen', space: 'p' }]));
+    expect(ui.forProject('p').sidePanelOpen).toBe(true);
+    command.mockClear();
+    Object.defineProperty(root.browserSettings, 'enabled', { value: false });
+    press({ key: 't', metaKey: true, shiftKey: true });
+    expect(command.mock.calls).toHaveLength(0);
+    chrome.remove();
+    delete (window as { desktop?: unknown }).desktop;
 });

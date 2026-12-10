@@ -41,13 +41,7 @@ function flush(): void {
             timeout: 12_000,
             press: {
                 label: `Open chat: ${notification.title}`,
-                onPress: () =>
-                    root.selectProject(notification.projectId, {
-                        after: () => {
-                            root.ui.closeSettings();
-                            root.ui.forProject(notification.projectId).openChat(notification.chatId);
-                        },
-                    }),
+                onPress: () => root.activity.open(notification.projectId, notification.chatId),
             },
         });
     }

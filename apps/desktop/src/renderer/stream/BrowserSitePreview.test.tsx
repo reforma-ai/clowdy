@@ -60,9 +60,32 @@ describe('the card of a site the agent opened', () => {
     it('opens the site in a new tab of the browser panel while the built-in browser is on', async () => {
         expect(byLabel('Open in Browser').length).toBeGreaterThan(0);
         await click(byLabel('Open in Browser')[0]!);
-        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'https://example.com/docs' });
+        expect(command).toHaveBeenCalledExactlyOnceWith({
+            type: 'revealOrOpen',
+            space: store.selectedProjectId,
+            url: 'https://example.com/docs',
+        });
         expect(open).not.toHaveBeenCalled();
         expect(store.ui.forProject(store.selectedProjectId!).sidePanelTab).toBe('browser');
+    });
+
+    it('shows the very tab the agent opened the site in while the browser still has it, and opens the address once it is gone', async () => {
+        const render = () =>
+            act(() =>
+                tree.render(
+                    <RootStoreProvider value={store}>
+                        <BrowserSitePreview url="https://example.com/docs" title="Example docs" tabId="tab-agent" />
+                    </RootStoreProvider>
+                )
+            );
+        render();
+        await click(byLabel('Open in Browser')[0]!);
+        expect(command).toHaveBeenCalledExactlyOnceWith({
+            type: 'revealOrOpen',
+            space: store.selectedProjectId,
+            url: 'https://example.com/docs',
+            id: 'tab-agent',
+        });
     });
 
     it('opens the site in the system browser, by its own name, once the built-in browser is off', async () => {

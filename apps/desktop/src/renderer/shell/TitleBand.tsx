@@ -60,7 +60,7 @@ export function TitleBand() {
                             <SpaceSwitcher />
                         </>
                     )}
-                    {notificationPreferences.indicator === 'header' && <ActivityStatus />}
+                    {notificationPreferences.effectiveIndicator() === 'header' && <ActivityStatus />}
                     <div className={styles.end}>
                         <UsageStatus />
                     </div>

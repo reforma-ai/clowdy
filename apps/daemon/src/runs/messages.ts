@@ -248,7 +248,7 @@ export function sendMessage(
 
     // A paused queue stays paused: this message is its writer's own next turn, not one of those the person held back.
     attachments.markSent([...images, ...files], chatId, run.id);
-    appendItem(store, run.id, body);
+    const message = appendItem(store, run.id, body);
     saveChat(store, { ...chat, updatedAt: now });
     // A turn that never reached an agent (its worktree could not be made, say) leaves what it was going to say unsent, and no session has it: it goes first, so a
     // thread told to try again still has its brief.
@@ -265,7 +265,8 @@ export function sendMessage(
     runs.resume(
         run.id,
         unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content,
-        [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...[...images, ...files].map(file => file.id)]
+        [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...[...images, ...files].map(file => file.id)],
+        message
     );
     if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
     driver.launch(run.id);

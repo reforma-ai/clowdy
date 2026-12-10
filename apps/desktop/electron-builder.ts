@@ -18,7 +18,7 @@ function daemonResources(platform: 'darwin' | 'win32'): FileSet[] {
         {
             from: `runtime/${platform}-\${arch}`,
             to: 'bun',
-            filter: ['**/*', '!scroll.node', '!computer-use', '!computer-build/**'],
+            filter: ['**/*', '!scroll.node', '!status-appearance.node', '!computer-use', '!computer-build/**'],
         },
     ];
 }
@@ -81,6 +81,7 @@ export default {
         extraResources: [
             ...daemonResources('darwin'),
             { from: 'runtime/darwin-${arch}/scroll.node', to: 'scroll.node' },
+            { from: 'runtime/darwin-${arch}/status-appearance.node', to: 'status-appearance.node' },
             { from: 'runtime/darwin-${arch}/computer-use', to: 'computer-use' },
             speechResources('darwin'),
             { from: 'src/main/speech/vad', to: 'speech/vad' },

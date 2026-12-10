@@ -18,7 +18,7 @@ interface BrowserFrozenPageProps {
  */
 export function BrowserFrozenPage({ page, area, viewport }: BrowserFrozenPageProps) {
     const fit = viewport ? fitViewport(viewport, area) : { x: 0, y: 0, width: area.width, height: area.height };
-    // The page meets the toolbar with square corners, and a page that floats in the area is rounded on all four.
+    // The normal page meets the toolbar with square top corners; emulated pages have square corners all around.
     const square = fit.y === 0;
 
     return (
@@ -31,6 +31,7 @@ export function BrowserFrozenPage({ page, area, viewport }: BrowserFrozenPagePro
             <img
                 className={styles.image}
                 data-square-top={square || undefined}
+                data-emulated={!!viewport || undefined}
                 src={page.image}
                 alt=""
                 draggable={false}

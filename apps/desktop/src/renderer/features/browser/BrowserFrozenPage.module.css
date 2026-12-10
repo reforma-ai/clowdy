@@ -19,3 +19,7 @@
     border-top-left-radius: 0;
     border-top-right-radius: 0;
 }
+
+.image[data-emulated] {
+    border-radius: 0;
+}

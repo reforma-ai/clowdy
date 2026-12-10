@@ -13,6 +13,8 @@ import type { SpeechBridge } from './speech';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    nativeActivity: 'desktop:native-activity',
+    nativeActivityOpen: 'desktop:native-activity-open',
     taskAttachment: 'desktop:task-attachment',
     communicationStatus: 'desktop:communication-status',
     systemAccessStatus: 'desktop:system-access-status',
@@ -24,6 +26,7 @@ export const IPC_CHANNELS = {
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
     browserNewTab: 'desktop:browser-new-tab',
+    browserPageShortcut: 'desktop:browser-page-shortcut',
     browserPagePointer: 'desktop:browser-page-pointer',
     browserOpenLink: 'desktop:browser-open-link',
     browserControlRequested: 'desktop:browser-control-requested',
@@ -250,6 +253,10 @@ export interface SystemAccessStatus {
 }
 
 export interface DesktopBridge {
+    nativeActivity?: {
+        update: (snapshot: import('./nativeActivity').NativeActivitySnapshot) => Promise<void>;
+        onOpen: (listener: (target: import('./nativeActivity').NativeActivityTarget) => void) => () => void;
+    };
     taskAttachment?: (input: {
         taskId: string;
         attachmentId: string;
@@ -304,6 +311,10 @@ export interface DesktopBridge {
         importData: (id: string) => Promise<BrowserImportResult>;
         onState: (listener: (state: BrowserState) => void) => () => void;
         onFocusAddress: (listener: () => void) => () => void;
+        /** A focused page got Cmd or Ctrl+N (new chat) or Shift+T (reopen a closed tab): the window's own handler decides. */
+        onPageShortcut?: (
+            listener: (request: { space: string; tabId: string; action: 'newChat' | 'reopen'; time: number }) => void
+        ) => () => void;
         /** A page asked for a new tab (Cmd or Ctrl+T): the panel shows its new tab page and focuses the address. */
         onNewTab?: (listener: () => void) => () => void;
         onPagePointer?: (listener: () => void) => () => void;
@@ -312,6 +323,8 @@ export interface DesktopBridge {
         setActiveChat?: (chatId: string | null) => Promise<void>;
         /** A picture of the page on screen, to hold its place while a menu, a tooltip or a dialog covers the native view; nothing when no page is shown. Optional for compatibility with older shells: the page is hidden then. */
         freeze?: () => Promise<string | null>;
+        /** The shell draws a page as the compact preview (`bounds` with `preview`), scaled down at the panel's size. An older shell lays the page out again at the preview's size, so the window shows no preview there. */
+        compactPreview?: true;
         /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
         setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
         /** Where the browser saves downloads. Answers with the folder files go to when the person is not asked. Optional for compatibility with older shells. */

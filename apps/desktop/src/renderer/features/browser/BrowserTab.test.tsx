@@ -35,10 +35,10 @@ vi.mock('./BrowserServers', async () => {
     const { useEffect } = await import('react');
 
     return {
-        BrowserServersCard: ({ mode }: { mode?: string }) => {
+        BrowserServersCard: ({ mode, coversPage }: { mode?: string; coversPage?: boolean }) => {
             useEffect(() => cardMounts(), []);
 
-            return <div data-testid="servers-card" data-mode={mode} />;
+            return <div data-testid="servers-card" data-mode={mode} data-covers-page={String(coversPage ?? true)} />;
         },
     };
 });
@@ -406,6 +406,14 @@ describe('the empty tab', () => {
 
         await act(async () => update({ selectedId: 'one', tabs: [tab('one', 'http://localhost:3000')] }));
         expect(!!card()).toBe(false);
+    });
+
+    it('leaves the page area on show while there is no tab at all, so an agent asking for the browser gets its tab opened there', async () => {
+        await show({ selectedId: null, tabs: [] });
+        expect(card()?.getAttribute('data-covers-page')).toBe('false');
+
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one', 'about:blank')] }));
+        expect(card()?.getAttribute('data-covers-page')).toBe('true');
     });
 
     it('keeps the servers off a blank tab that the agent controls', async () => {

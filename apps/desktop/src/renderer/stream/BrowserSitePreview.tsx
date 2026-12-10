@@ -14,9 +14,21 @@ import type { ReactNode } from 'react';
 /**
  * The card of a site the agent opened: the screenshot of that very action (never an unrelated or newly fetched page), the page's title and its address. The whole card is the
  * button that opens the site in the browser of the side panel (the title is the button, its box stretches over the card), so the picture on it is only a picture.
- * With the built-in browser turned off in Settings the card, which an earlier turn left in the chat, opens the site in the system browser instead.
+ * When the card knows the tab the agent opened the site in (`tabId`) and that tab is still among the browser's tabs, the card shows that very tab, with whatever it holds
+ * now, instead of opening the address again. With the built-in browser turned off in Settings the card, which an earlier turn left in the chat, opens the site in the
+ * system browser instead.
  */
-export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; url: string; title?: string }) {
+export function BrowserSitePreview({
+    image,
+    url,
+    title,
+    tabId,
+}: {
+    image?: ReactNode;
+    url: string;
+    title?: string;
+    tabId?: string;
+}) {
     const root = useRootStore();
     const enabled = useBrowserEnabled();
     const { machineContentUnavailable } = use(StreamLinksContext);
@@ -53,7 +65,9 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
         const browser = window.desktop?.browser;
         if (!projectId || !browser) return;
         root.ui.forProject(projectId).openSidePanelTab('browser');
-        void browser.command({ type: 'new', url }).catch(() => toast.error({ message: 'Couldn’t open the link' }));
+        void browser
+            .command({ type: 'revealOrOpen', space: projectId, url, ...(tabId && { id: tabId }) })
+            .catch(() => toast.error({ message: 'Couldn’t open the link' }));
     };
 
     return (

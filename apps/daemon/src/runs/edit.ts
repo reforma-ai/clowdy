@@ -1,7 +1,7 @@
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { getChatLastRun, setChatLastRun, setForkPoint } from '../db/chats';
-import { firstUserItem, itemBefore, listItems, nextSeq } from '../db/items';
+import { canReusePendingSession, firstUserItem, itemBefore, listItems, nextSeq } from '../db/items';
 import { firstWords, isFirstWords, requireChat, saveChat } from '../domain/chats';
 import { cutStream, streamItem } from '../domain/items';
 import { assertChatAvailable, beginChatChange } from '../domain/workspaces';
@@ -28,8 +28,10 @@ interface EditPlan {
     run: Run;
     /** The message being rewritten: a `user` item that starts a turn. */
     item: StreamItem;
-    /** The agent's rewind point of the turn before it, which the session is copied at; none for the first message of the chat, which starts a fresh session. */
+    /** The agent's rewind point of the turn before it, which the session is copied at; absent for a first or provably undelivered message. */
     ref: string | undefined;
+    /** An unchanged provider session when the edited message never reached its first run slot. */
+    reuseSessionId?: string;
     /** The last number in the stream when the plan was made: a stream that moved since was written to by someone else. */
     lastSeq: number;
 }
@@ -107,8 +109,10 @@ function planEdit(services: Services, chatId: string, itemId: string, input: Edi
     const before = itemBefore(store.db, run.id, item.seq);
     const ref = before?.ref ?? undefined;
 
-    // `canEdit` says the message before holds a point; a stream that says otherwise is not one to rewrite. The copy is made of the session the run holds.
-    if (before && !ref) {
+    // Without a provider rewind point, the only safe exception is a stopped prompt that never acquired its first run slot.
+    const reuseSessionId =
+        before && !ref && canReusePendingSession(store.db, run.id, item.id) ? run.sessionId : undefined;
+    if (before && !ref && !reuseSessionId) {
         throw invalid('This message cannot be edited');
     }
 
@@ -116,14 +120,14 @@ function planEdit(services: Services, chatId: string, itemId: string, input: Edi
         throw invalid('This chat has no conversation to edit yet');
     }
 
-    return { chat, run, item, ref, lastSeq: nextSeq(store.db, run.id) - 1 };
+    return { chat, run, item, ref, reuseSessionId, lastSeq: nextSeq(store.db, run.id) - 1 };
 }
 
 /**
  * `chat.edit`: the chat is rewritten from a message of the person's, which is replaced by `input` and answered anew. The agent is asked first (the copy of
  * its session cut at the point before the message, a short job of its own that takes no slot and does not touch the session the run holds), and when it
- * cannot nothing changes. The first message of a chat needs no copy: its turn starts a fresh session, which carries the first message's prefix as every first
- * message does, since nothing else gives the agent the entry skill. Returns the part that changes Clowdy, to run in the transaction that also
+ * cannot nothing changes. A message cancelled before its turn received a slot may reuse the unchanged session if no rewind point is available. The first
+ * message of a chat needs no copy: its turn starts a fresh session, carrying the first message's prefix. Returns the part that changes Clowdy, to run in the transaction that also
  * stores the command's result (see `executeCommandAsync`). That part is one transaction for the whole rewrite, the new message included, so nothing can leave
  * a cut chat without it.
  *
@@ -154,7 +158,7 @@ export async function prepareEdit(
     busy.add(plan.chat.id);
     const release = beginChatChange(store, chatId);
 
-    let sessionId: string | undefined;
+    let sessionId = plan.reuseSessionId;
 
     try {
         if (plan.ref !== undefined) {
@@ -181,7 +185,14 @@ export async function prepareEdit(
             const run = source.orchestratorRunId === plan.run.id ? runs.require(plan.run.id) : undefined;
             const item = run && streamItem(store, run, plan.item.id);
 
-            if (!run || !item?.canEdit || !restsForEdit(run) || nextSeq(store.db, run.id) - 1 !== plan.lastSeq) {
+            if (
+                !run ||
+                !item?.canEdit ||
+                !restsForEdit(run) ||
+                nextSeq(store.db, run.id) - 1 !== plan.lastSeq ||
+                (plan.reuseSessionId &&
+                    (run.sessionId !== plan.reuseSessionId || !canReusePendingSession(store.db, run.id, item.id)))
+            ) {
                 throw conflict('The chat changed while the message was edited. Try again.');
             }
 

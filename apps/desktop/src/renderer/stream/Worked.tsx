@@ -17,9 +17,9 @@ function WorkedTrigger({ label, icon }: { label: string; icon?: ReactNode }) {
 
     return (
         <CollapsibleTrigger asChild>
-            <Button type="button" variant="inline" color="secondary" className={styles.trigger}>
+            <Button type="button" variant="inline" color="secondary" className={styles.trigger} truncate>
                 {icon}
-                {label}
+                <span className={styles.label}>{label}</span>
                 <ChevronDown className={cn('chevron', 'next')} aria-expanded={state.isExpanded} aria-hidden />
             </Button>
         </CollapsibleTrigger>

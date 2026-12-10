@@ -56,7 +56,11 @@ export function browserTools(
                         state: 'done',
                         ...(cli && { output: result.display }),
                         ...((result.uiImage ?? result.image) && { screenshot: result.uiImage ?? result.image }),
-                        ...(navigationUrl && { navigationUrl, pageTitle: result.navigation?.title }),
+                        ...(navigationUrl && {
+                            navigationUrl,
+                            pageTitle: result.navigation?.title,
+                            tabId: result.navigation?.tabId,
+                        }),
                         operations: result.operations,
                     });
                 }

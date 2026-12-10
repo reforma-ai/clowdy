@@ -1,6 +1,7 @@
 import { shownRunStatus } from '@clowdy/protocol';
 
 import { resolveSelection, visibleChats } from '../agents/agentTree';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
 import { playSound } from './sounds';
@@ -78,24 +79,30 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
 
     const ui = root.selectedProjectUi;
     const project = root.selectedProject;
+    const side = sideChatsOf(event.projectId);
+    const sideChat = project?.chats.get(chatId)?.sideChat;
     const visible =
         root.selectedProjectId === event.projectId &&
         !!ui &&
         !!project &&
         root.showsProjectScreen &&
-        !ui.sidePanelCoversChat &&
-        !ui.draft &&
-        document.visibilityState === 'visible' &&
-        document.hasFocus() &&
-        resolveSelection(
-            project.chats,
-            visibleChats([...project.chats.values()], ui.chatOrder),
-            project.runs,
-            ui.chatId,
-            ui.runId,
-            ui.draft
-        ).chat?.id === chatId &&
-        !ui.runId;
+        (sideChat ? side.focused : document.visibilityState === 'visible' && document.hasFocus()) &&
+        (sideChat
+            ? side.visible &&
+              side.selected === chatId &&
+              side.tabs.includes(chatId) &&
+              (!side.docked || (ui.sidePanelOpen && ui.sidePanelTab === 'sideChats'))
+            : !ui.sidePanelCoversChat &&
+              !ui.draft &&
+              resolveSelection(
+                  project.chats,
+                  visibleChats([...project.chats.values()], ui.chatOrder),
+                  project.runs,
+                  ui.chatId,
+                  ui.runId,
+                  ui.draft
+              ).chat?.id === chatId &&
+              !ui.runId);
     if (!visible || notificationPreferences.notificationInOpenChat) {
         const notification = {
             kind: failed ? ('failure' as const) : kind,

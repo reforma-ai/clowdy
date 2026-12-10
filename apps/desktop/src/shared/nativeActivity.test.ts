@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseNativeActivitySnapshot, parseNativeActivityTarget } from './nativeActivity';
+
+const snapshot = {
+    version: 1,
+    enabled: true,
+    status: 'ready',
+    counts: { working: 1, unread: 0, attention: 0, drafts: 0 },
+    groups: [
+        {
+            projectId: 'space',
+            name: 'Space',
+            entries: [
+                {
+                    id: 'run',
+                    title: 'Chat',
+                    target: { projectId: 'space', chatId: 'chat', runId: 'run' },
+                    depth: 0,
+                    working: true,
+                    unread: false,
+                    attention: false,
+                    draft: false,
+                    context: false,
+                },
+            ],
+        },
+    ],
+};
+describe('native activity boundary', () => {
+    it('accepts grouped counts without forwarding unknown fields', () => {
+        expect(parseNativeActivitySnapshot({ ...snapshot, token: 'secret' })).toEqual(snapshot);
+    });
+    it('rejects a target belonging to another space', () => {
+        expect(
+            parseNativeActivitySnapshot({ ...snapshot, groups: [{ ...snapshot.groups[0], projectId: 'other' }] })
+        ).toBeUndefined();
+    });
+    it('rejects negative counts', () => {
+        expect(
+            parseNativeActivitySnapshot({ ...snapshot, counts: { ...snapshot.counts, working: -1 } })
+        ).toBeUndefined();
+    });
+    it('rejects malformed nested rows and unsupported versions', () => {
+        expect(
+            parseNativeActivitySnapshot({ ...snapshot, groups: [{ ...snapshot.groups[0], entries: [null] }] })
+        ).toBeUndefined();
+        expect(parseNativeActivitySnapshot({ ...snapshot, version: 2 })).toBeUndefined();
+    });
+    it('allows an unsent draft but refuses an empty destination', () => {
+        expect(parseNativeActivityTarget({ projectId: 'space', chatId: '', newDraftId: 'draft' })).toEqual({
+            projectId: 'space',
+            chatId: '',
+            newDraftId: 'draft',
+        });
+        expect(parseNativeActivityTarget({ projectId: 'space', chatId: '' })).toBeUndefined();
+    });
+});

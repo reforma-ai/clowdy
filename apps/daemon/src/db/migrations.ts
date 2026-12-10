@@ -950,4 +950,11 @@ export const MIGRATIONS: Migration[] = [
                 CREATE INDEX attachments_task ON attachments(task_id) WHERE task_id IS NOT NULL;`);
         },
     },
+    {
+        // Which single user message is waiting to start a turn on an existing session. A Stop before a slot was granted can edit it without a fork.
+        version: 59,
+        up(db) {
+            db.run('ALTER TABLE runs ADD COLUMN pending_edit_item_id TEXT');
+        },
+    },
 ];

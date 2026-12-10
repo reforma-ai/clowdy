@@ -65,6 +65,32 @@ afterEach(() => {
 });
 
 describe('browser view bounds', () => {
+    it('hides a preview whenever a scrolling ancestor clips any part of it', () => {
+        const dock = document.createElement('div');
+        dock.style.overflow = 'auto';
+        dock.getBoundingClientRect = () => rect(100, 100, 200, 200);
+        Object.defineProperties(dock, { clientWidth: { value: 200 }, clientHeight: { value: 200 } });
+        const host = document.createElement('div');
+        let top = 120;
+        host.getBoundingClientRect = () => rect(120, top, 100, 90);
+        dock.append(host);
+        document.body.append(dock);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds), { requireFullyVisible: true });
+        flushFrame();
+        top = 95;
+        document.dispatchEvent(new Event('scroll'));
+        flushFrame();
+        top = 120;
+        document.dispatchEvent(new Event('scroll'));
+        flushFrame();
+        expect(states).toEqual([
+            { x: 120, y: 120, width: 100, height: 90 },
+            null,
+            { x: 120, y: 120, width: 100, height: 90 },
+        ]);
+        stop();
+    });
     it('keeps the native page hidden until the opening panel animation finishes', () => {
         const panel = document.createElement('div');
         panel.setAttribute('data-side-panel', '');
