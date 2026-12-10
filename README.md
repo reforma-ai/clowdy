@@ -39,20 +39,28 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 
 ## Features
 
+The table describes the development tree; some features require a newer desktop release. See the [feature changelog](./CHANGELOG.md) for recent additions.
+
 | Feature | Description | Status |
 | --- | --- | --- |
 | Unified Agent Experience | Work with [supported agents](#supported-agents) through a consistent interface. | Available |
-| Git Management | Manage commits, diffs, branches, merges and pull requests without leaving the app. | Available |
+| Git Management | Manage commits, diffs, branches, stashes, merges and GitHub pull requests. Open GitLab merge requests in the browser. | Available |
+| GitLab Integration | Native GitLab sign-in, repository publishing and merge request management. | In development |
 | Worktree Management | Organize parallel development with connected chats, worktrees and repositories. | Available |
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
 | Developer Tools | Browse and edit files, use a terminal and search across your work. | Available |
 | Ask | Open side chats alongside your work, or ask about a specific message or selection. | Available |
-| Built-in Browser | Open sites alongside your chat and let an agent navigate and interact with them. | Alpha |
+| Built-in Browser | Browse with agents, preview responsive layouts and annotate pages with visual feedback. | Alpha |
+| Computer Use | Give supported agents shared browser and local macOS application control through Clowdy. | Alpha |
+| Voice Dictation | Compose prompts by speaking, with live offline transcription and microphone selection. | Available |
+| Preview Servers | Start and stop development servers, run project commands and open configured links. | Available |
 | Agent Orchestration | Delegate work to accessible child threads and let agents collaborate on complex tasks. | Available |
 | Agent Workflows | Coordinate repeatable multi-agent work with scripts run by an agent through the Clowdy CLI. | Available |
-| Task Management | Track work with integrated tasks, dependencies, checklists and a Kanban board. | Available |
+| Task Management | Track work on a Kanban board or list with assignees, priorities, estimates, attachments, labels and dependencies. | Available |
+| Agent Management | Install, sign in to and update supported agent CLIs; monitor usage limits and configure delegation roles. | Available |
 | Spec-driven Development | Browse specifications, research, plans and documentation alongside tasks. | Available |
-| Remote Execution | Run agents on your own remote server while your computer is offline. | Coming next |
+| Remote Execution | Connect to a self-hosted Linux server over SSH. | Preview |
+| Team Collaboration | Self-hosted backends, shared Spaces, tasks and remote execution machines. | Preview |
 | Scheduled Automations | Schedule unattended development work. | Planned |
 | Software Factories | Pick up ready backlog tasks and turn them into working software automatically. | Planned |
 | Mobile App | Monitor and manage ongoing development from your phone. | Future |
@@ -73,17 +81,25 @@ Open Ask beside your current chat to start a separate conversation, or select pa
 
 ### Browse alongside your agent
 
-Open a site in Clowdy's built-in browser and work with an agent on the same page. The local browser alpha lets agents inspect pages and interact with them, shows their actions in chat and lets you take over when needed. Availability may differ in the latest release.
+Open a site in Clowdy's built-in browser and work with an agent on the same page. The local browser alpha lets agents inspect pages and interact with them, shows their actions in chat and lets you take over when needed. Preview responsive layouts using device sizes, select an element or region to leave visual feedback, and keep a live browser preview beside the conversation.
+
+Clowdy also provides local computer use as an alpha capability on macOS. Agents that can run Clowdy tools can interact with supported desktop applications and the browser without relying on a provider-specific computer-use integration. Browser and native app access are subject to permissions and platform limitations.
+
+### Speak instead of typing
+
+Dictate prompts directly in the composer with live, on-device speech recognition. Choose your microphone, review the transcription, and send it when ready. Speech recognition itself runs locally.
 
 ### Give every agent room to work
 
 Run parallel work in separate worktrees, with chats connected to the places they work in. See which changes belong to which worktree and bring them together when they're ready.
 
-Clowdy replaces your Git client: review diffs and commits, create branches, merge changes and work with pull requests without leaving the app.
+Clowdy replaces your Git client: review diffs and commits, create branches, merge changes, and manage stashes and GitHub pull requests. GitLab repositories can open merge requests in the browser; native GitLab integration is in development.
 
 ### Your entire project, within reach
 
 Bring the repositories and folders for a project together in a Space, even when they live in different locations. Browse and edit files, open a terminal in a chat's worktree, and search across chats, documents, files and code.
+
+Start project commands and preview servers from the workspace, then open their URLs in the built-in browser. Chat Markdown also renders Mermaid diagrams.
 
 For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: the code, commands and changes you need are right next to the agents doing the work.
 
@@ -99,7 +115,7 @@ For repeatable multi-agent work, agents can run scripted workflows that coordina
 
 Tasks live alongside the agents doing the work. You and your agents share the same tasks, checklists and comments, with dependencies to keep larger efforts moving in order.
 
-Follow progress on the Kanban board and open a task or conversation when you want the details. The context stays with the work.
+Follow progress on the Kanban board or filtered list. Assign tasks to people or AI members, attach files, set priorities and estimates, and link the chats and documents where the work happens. File attachments are currently supported for local tasks.
 
 ![Clowdy Tasks Kanban board with an open task and its completed sub-tasks](./assets/readme-tasks.png)
 
@@ -109,11 +125,12 @@ Keep specifications, research, plans and technical documents close to the work t
 
 Clowdy is not tied to one framework. Briefback is particularly well integrated, with support for its plans, research and workflow. The Docs view also recognizes documents from Spec Kit, OpenSpec and Kiro, alongside Clowdy's own documents.
 
-### Development that doesn't stop — coming soon
+### Development that doesn't stop
 
-These features are not available yet:
+Remote execution over SSH and self-hosted collaboration backends are in preview. Run agents on a Linux server, share tasks across Spaces and connect execution machines. Remote and team capabilities are still evolving.
 
-- **Remote execution — coming next:** Run the daemon on your own server so agents can continue working while your computer is offline.
+On the roadmap:
+
 - **Scheduled automations — planned:** Schedule unattended development work.
 - **Software factories — planned:** Let agents pick up ready tasks from the backlog and turn them into working software automatically.
 - **Mobile app — future:** Follow progress and manage ongoing development from your phone.
@@ -124,7 +141,9 @@ This source tree supports **Claude Code, Codex, Cursor, Kimi Code, OpenCode, Ant
 
 Clowdy connects to locally installed agents through the Agent Client Protocol (ACP), using adapters where needed. Bring your existing agent installation and account or subscription. Capabilities and permissions vary by agent; for example, Pi does not ask for approval before running commands or changing files. You can also register a custom ACP agent through the daemon.
 
-Agents run locally and can keep working after you close the desktop window. Your prompts and code still go to the provider of the agent you choose.
+Clowdy can help install and update supported agent CLIs, guide sign-in and show available account usage limits. Configure delegation roles and model pools for different kinds of work.
+
+Agents can run locally or on a connected execution host and keep working after you close the desktop window. Your prompts and code still go to the provider of the agent you choose.
 
 ## Development and license
 
