@@ -65,6 +65,7 @@ The table describes the development tree; some features require a newer desktop 
 | Git Management | Manage commits, diffs, branches, stashes, merges and GitHub pull requests. Open GitLab merge requests in the browser. | Available |
 | GitLab Integration | Native GitLab sign-in, repository publishing and merge request management. | In development |
 | Worktree Management | Organize parallel development with connected chats, worktrees and repositories. | Available |
+| Independent Task Chats | Agents can start local tasks in separate root chats with optional worktrees using `clowdy task start`. | Awaiting integration |
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
 | Developer Tools | Browse and edit files, use a terminal and search across your work. | Available |
 | Ask | Open side chats alongside your work, or ask about a specific message or selection. | Available |

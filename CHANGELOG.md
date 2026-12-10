@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-10
 
+- Agents can start existing local tasks in independent root chats, optionally with a new worktree and provider/model overrides (implemented, awaiting integration).
+
 - Native GitLab integration: sign in to GitLab.com or self-managed hosts, publish repositories, view and create merge requests directly in Clowdy (implemented, awaiting integration into the development branch).
 - Managed branch stashes preserve uncommitted work when switching branches and can be inspected in the native diff viewer.
 - Reopen recently closed browser tabs with a keyboard shortcut.
