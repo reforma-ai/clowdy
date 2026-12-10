@@ -82,6 +82,7 @@ export default function BrowserTab() {
     const current = drafting ? undefined : selected;
     // A blank tab the agent controls is not ours to fill or to load a server into.
     const blankTab = current?.url === 'about:blank' && !current.control;
+    const viewportFit = current?.viewport ? fitViewport(current.viewport, area) : undefined;
     // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
     const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
     const shownTitle = current?.title ?? '';
@@ -125,7 +126,7 @@ export default function BrowserTab() {
             ? () => projectUi.openDraft()
             : undefined,
         bridge?.onAnnotationResult,
-        current?.viewport ? fitViewport(current.viewport, area) : { x: 0, y: 0, ...area }
+        viewportFit ?? { x: 0, y: 0, ...area }
     );
     useEffect(() => {
         projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
@@ -446,7 +447,20 @@ export default function BrowserTab() {
                     )}
                 </div>
             )}
-            <div className={`${styles.page} ${current?.viewport ? styles.pageSized : ''}`} ref={host}>
+            <div className={styles.page} ref={host}>
+                {viewportFit && area.width > 0 && area.height > 0 && !welcomeOpen && !blankTab && !current?.error && (
+                    <div
+                        className={styles.viewportFrame}
+                        aria-hidden="true"
+                        data-square-top={viewportFit.y === 0 || undefined}
+                        style={{
+                            left: viewportFit.x,
+                            top: viewportFit.y,
+                            width: viewportFit.width,
+                            height: viewportFit.height,
+                        }}
+                    />
+                )}
                 <BrowserWelcome
                     isOpen={welcomeOpen}
                     onLater={() => setWelcomeOpen(false)}
