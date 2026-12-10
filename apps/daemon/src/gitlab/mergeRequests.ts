@@ -142,8 +142,12 @@ export function nodeOf(
 export class GitLabMergeRequests {
     constructor(
         private readonly glab: Glab,
-        private readonly hosts: Pick<GitLabHosts, 'holds'>
+        private readonly hosts: Pick<GitLabHosts, 'holds'> & Partial<Pick<GitLabHosts, 'refresh'>>
     ) {}
+
+    async refresh(): Promise<void> {
+        await this.hosts.refresh?.();
+    }
 
     /** Whether `origin`'s repository is on a GitLab host: then it is read here and never through `gh`. */
     holds(repo: GitHubRepo): boolean {

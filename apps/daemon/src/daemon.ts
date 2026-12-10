@@ -281,7 +281,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // API operations follow the repository mode; new repositories publish through the existing gh login.
         // GitLab goes through the user's own `glab`, and only to GitLab.com and the hosts the user added.
         const glab = options.glab ?? new Glab();
-        const gitLabHosts = new GitLabHosts(store.db);
+        const gitLabHosts = new GitLabHosts(store.db, glab, () => {
+            nativePullRequests.clearModeCache();
+            gitPublish.forgetAccount();
+        });
         const gitLabMergeRequests = new GitLabMergeRequests(glab, gitLabHosts);
         const nativePullRequests =
             options.nativePullRequests ??

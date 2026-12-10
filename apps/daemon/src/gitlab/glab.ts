@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GITHUB_HOSTS, gitLabHostOf } from '@clowdy/protocol';
 
 import { unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
@@ -157,6 +158,31 @@ export class Glab {
 
             return { value: undefined, keepMs: KEEP_MISS_MS };
         });
+    }
+
+    /** Discover only configured hosts positively authenticated by glab, including successes in a mixed exit-1 result. Raw output never leaves this runner. */
+    async authenticatedHosts(): Promise<Array<{ host: string; login: string }>> {
+        const program = await this.find();
+        if (!program) return [];
+        const run = await this.run(program, ['auth', 'status', '--all'], API_TIMEOUT_MS, 256 * 1024);
+        if (
+            run.error ||
+            run.timedOut ||
+            (run.code !== 0 && run.code !== 1) ||
+            run.stdout.length >= 256 * 1024 ||
+            run.stderr.length >= 256 * 1024
+        )
+            return [];
+        const hosts = new Map<string, string>();
+        for (const output of [run.stdout, run.stderr]) {
+            let host: string | undefined;
+            for (const line of output.split('\n').slice(0, -1)) {
+                if (/^\S/.test(line)) host = gitLabHostOf(line.trim()) === line.trim() ? line.trim() : undefined;
+                const match = /^ {2}✓ Logged in to (\S+) as (\S+) \([^)]+\)\s*$/.exec(line);
+                if (host && match?.[1] === host && !GITHUB_HOSTS.includes(host)) hosts.set(host, match[2]!);
+            }
+        }
+        return [...hosts].map(([host, login]) => ({ host, login }));
     }
 
     /** Who `glab` is signed in as on `host`, by `glab api user`: a token is never read. Nothing when `glab` is not installed. */

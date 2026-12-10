@@ -152,7 +152,7 @@ withStandIns('publishing to GitLab', () => {
         expect(git(path, 'remote')).toBe('');
     });
 
-    test('a host the user did not add is refused before glab is asked anything', async () => {
+    test('an undiscovered host is refused without a host-specific glab call', async () => {
         const { machine, publisher } = await start();
 
         await expect(
@@ -165,7 +165,7 @@ withStandIns('publishing to GitLab', () => {
             })
         ).rejects.toThrow('Add this GitLab host first');
         await expect(publisher.gitLabAccount('git.example.org')).rejects.toThrow('Add this GitLab host first');
-        expect(machine.calls()).toEqual([]);
+        expect(machine.calls().filter(call => call !== 'auth status --all')).toEqual([]);
     });
 
     test('the account is the glab login on the host and the groups where it may create projects', async () => {

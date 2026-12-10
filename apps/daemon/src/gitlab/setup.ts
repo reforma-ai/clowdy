@@ -126,6 +126,7 @@ export class GitLabSetupService {
 
     /** `GET /v1/gitlab`. */
     async read(): Promise<GitLabSetup> {
+        await this.#hosts.refresh();
         const glab = await this.#tool();
         const hosts = await Promise.all(
             this.#hosts.all().map(async (host): Promise<GitLabHost> => {
