@@ -26,6 +26,21 @@ const temporary = (prefix: string) => {
 };
 const PASSWORD = 'a long synthetic password';
 
+/**
+ * Every public-account mail keeps its plain text and carries the HTML letter: each link and code of the text appears in
+ * the HTML, escaped, beside the inline icon, and the HTML loads nothing from another server.
+ */
+function expectLetter(message: BackendMailMessage) {
+    const html = message.html ?? '';
+    expect(html).toStartWith('<!DOCTYPE html>');
+    expect(html).toContain('src="cid:logo@clowdy"');
+    for (const url of message.text.match(/https?:\/\/\S+/g) ?? [])
+        expect(html).toContain(`href="${url.replace(/[.,]$/, '').replaceAll('&', '&amp;')}"`);
+    const code = /code is (\d{6})/.exec(message.text)?.[1];
+    if (code) expect(html).toContain(`>${code}</p>`);
+    expect(html).not.toMatch(/src="https?:|<link |@import|url\(/);
+    expect(html.toLowerCase()).not.toContain('reforma');
+}
 /** A backend with web pages whose public origin is its own loopback address, and a mailer that keeps what it was given. */
 function backend(options: { registration?: boolean; mail?: boolean; mode?: BackendAuthMode } = {}) {
     const store = new BackendStore(temporary('backend-public-'));
@@ -33,6 +48,10 @@ function backend(options: { registration?: boolean; mail?: boolean; mode?: Backe
     const local = store.bootstrap()!;
     const auth = new BackendAuth(store);
     const mail: BackendMailMessage[] = [];
+    // A failure inside the mailer would only be logged by the backend, so the letters are checked after the test.
+    cleanup.push(() => {
+        for (const message of mail) expectLetter(message);
+    });
     const config: BackendPublicAuthConfig = { registration: options.registration ?? true, mode: options.mode };
     const server = startBackend(store, {
         web: { respond: () => undefined },
@@ -577,4 +596,25 @@ test('signup code needs its initiating browser and expires without reserving the
     b.store.db.run('UPDATE pending_signups SET expiresAt=0');
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
     expect((await b.signIn('expiry@example.test')).status).toBe(401);
+});
+
+// Break: send a resent code without its letter, or a letter whose code differs from the plain text.
+test('a resent signup code carries the same letter as the first', async () => {
+    const b = backend();
+    const started = await b.call('/auth/register/start', {
+        email: 'resend@example.test',
+        name: 'P',
+        password: PASSWORD,
+    });
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    await flush();
+    b.store.db.run('UPDATE pending_signups SET sentAt=0');
+    b.store.db.run('UPDATE email_links SET createdAt=0');
+    expect((await b.call('/auth/register/resend', {})).status).toBe(200);
+    await flush();
+    expect(b.mail).toHaveLength(2);
+    const [first, second] = b.mail.map(message => /code is (\d{6})/.exec(message.text)![1]);
+    expect(b.mail[1]!.html).toContain(`>${second}</p>`);
+    expect(b.mail[1]!.html).not.toContain(`>${first}</p>`);
+    expect(b.mail[1]!.html).toContain('Enter this new verification code');
 });

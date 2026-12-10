@@ -1,12 +1,14 @@
 import { randomBytes, randomInt } from 'node:crypto';
 
 import { hashPassword, normalizeEmail, validPassword } from './auth';
+import { renderLetterHtml } from './mailLetter';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { BackendError, digest, nameOf } from './store';
 
 import type { BackendAuthCapabilities, BackendBrowserAccount, BackendTeam } from '@clowdy/protocol';
 import type { BackendAuth } from './auth';
 import type { BackendMailer, BackendMailMessage } from './mail';
+import type { BackendLetter } from './mailLetter';
 import type { BackendPublicAuthConfig } from './publicAuthConfig';
 
 const MINUTE = 60_000;
@@ -103,6 +105,10 @@ export class BackendPublicAccounts {
             .finally(() => this.deliveries.delete(delivery));
         this.deliveries.add(delivery);
     }
+    /** A message with the existing plain text and the letter as its HTML alternative. */
+    private letter(to: string, text: string, letter: BackendLetter): BackendMailMessage {
+        return { to, subject: letter.subject, text, html: renderLetterHtml(letter, this.config.publicOrigin!) };
+    }
     private link(purpose: Purpose, token: string) {
         const path = purpose === 'register' ? '/signup' : purpose === 'reset' ? '/reset-password' : '/login';
         return `${this.config.publicOrigin}${path}#${purpose}=${token}`;
@@ -184,11 +190,20 @@ export class BackendPublicAccounts {
             })
             .immediate();
         if (!this.ownerOf(address))
-            this.send(mailer, {
-                to: address,
-                subject: 'Your Clowdy verification code',
-                text: `Your verification code is ${code}\n\nIt expires in 15 minutes. If you did not request it, ignore this email.`,
-            });
+            this.send(
+                mailer,
+                this.letter(
+                    address,
+                    `Your verification code is ${code}\n\nIt expires in 15 minutes. If you did not request it, ignore this email.`,
+                    {
+                        subject: 'Your Clowdy verification code',
+                        headline: 'Confirm your email',
+                        lead: 'Enter this verification code to finish creating your Clowdy account.',
+                        code,
+                        note: 'It expires in 15 minutes. If you did not request it, ignore this email.',
+                    }
+                )
+            );
         return { binder };
     }
     resendSignup(origin: string, binder: string) {
@@ -209,11 +224,20 @@ export class BackendPublicAccounts {
             })
             .immediate();
         if (!this.ownerOf(row.email))
-            this.send(mailer, {
-                to: row.email,
-                subject: 'Your Clowdy verification code',
-                text: `Your verification code is ${code}\n\nUse it before your signup expires. If you did not request it, ignore this email.`,
-            });
+            this.send(
+                mailer,
+                this.letter(
+                    row.email,
+                    `Your verification code is ${code}\n\nUse it before your signup expires. If you did not request it, ignore this email.`,
+                    {
+                        subject: 'Your Clowdy verification code',
+                        headline: 'Confirm your email',
+                        lead: 'Enter this new verification code to finish creating your Clowdy account.',
+                        code,
+                        note: 'Use it before your signup expires. If you did not request it, ignore this email.',
+                    }
+                )
+            );
         return { ok: true };
     }
     private pendingSignup(binder: string) {
@@ -264,19 +288,32 @@ export class BackendPublicAccounts {
             .transaction((): BackendMailMessage | undefined => {
                 if (this.ownerOf(address)) {
                     if (!this.issue('notice', address, null)) return undefined;
-                    return {
-                        to: address,
-                        subject: 'Your Clowdy account',
-                        text: `Someone tried to create a Clowdy account with this email address, but it already has one.\n\nTo sign in, open ${this.config.publicOrigin}/login. If you forgot your password, reset it from the sign-in page.\n\nIf this wasn't you, you can ignore this email.\n`,
-                    };
+                    return this.letter(
+                        address,
+                        `Someone tried to create a Clowdy account with this email address, but it already has one.\n\nTo sign in, open ${this.config.publicOrigin}/login. If you forgot your password, reset it from the sign-in page.\n\nIf this wasn't you, you can ignore this email.\n`,
+                        {
+                            subject: 'Your Clowdy account',
+                            headline: 'You already have an account',
+                            lead: 'Someone tried to create a Clowdy account with this email address, but it already has one.',
+                            action: { title: 'Sign in', url: `${this.config.publicOrigin}/login` },
+                            note: "If you forgot your password, reset it from the sign-in page. If this wasn't you, you can ignore this email.",
+                        }
+                    );
                 }
                 const token = this.issue('register', address, null);
                 if (!token) return undefined;
-                return {
-                    to: address,
-                    subject: 'Confirm your email for Clowdy',
-                    text: `Open this link to finish creating your Clowdy account:\n\n${this.link('register', token)}\n\nThe link works once and expires in 24 hours. If you didn't ask for an account, you can ignore this email.\n`,
-                };
+                const url = this.link('register', token);
+                return this.letter(
+                    address,
+                    `Open this link to finish creating your Clowdy account:\n\n${url}\n\nThe link works once and expires in 24 hours. If you didn't ask for an account, you can ignore this email.\n`,
+                    {
+                        subject: 'Confirm your email for Clowdy',
+                        headline: 'Confirm your email',
+                        lead: 'Open this link to finish creating your Clowdy account.',
+                        action: { title: 'Create account', url },
+                        note: "The link works once and expires in 24 hours. If you didn't ask for an account, you can ignore this email.",
+                    }
+                );
             })
             .immediate();
         if (message) this.send(mailer, message);
@@ -326,11 +363,18 @@ export class BackendPublicAccounts {
                 if (!owner || !this.auth.store.isActiveUser(owner.userId)) return undefined;
                 const token = this.issue('reset', address, owner.userId);
                 if (!token) return undefined;
-                return {
-                    to: address,
-                    subject: 'Reset your Clowdy password',
-                    text: `Open this link to choose a new password for your Clowdy account:\n\n${this.link('reset', token)}\n\nThe link works once and expires in 30 minutes. A new password signs you out everywhere, Clowdy Desktop included.\n\nIf you didn't ask for this, you can ignore this email; your password stays the same.\n`,
-                };
+                const url = this.link('reset', token);
+                return this.letter(
+                    address,
+                    `Open this link to choose a new password for your Clowdy account:\n\n${url}\n\nThe link works once and expires in 30 minutes. A new password signs you out everywhere, Clowdy Desktop included.\n\nIf you didn't ask for this, you can ignore this email; your password stays the same.\n`,
+                    {
+                        subject: 'Reset your Clowdy password',
+                        headline: 'Reset your password',
+                        lead: 'Choose a new password for your Clowdy account. A new password signs you out everywhere, Clowdy Desktop included.',
+                        action: { title: 'Reset password', url },
+                        note: "The link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email; your password stays the same.",
+                    }
+                );
             })
             .immediate();
         if (message) this.send(mailer, message);
@@ -391,11 +435,18 @@ export class BackendPublicAccounts {
                 if (this.ownerOf(address)) return undefined;
                 const token = this.issue('email', address, userId);
                 if (!token) return undefined;
-                return {
-                    to: address,
-                    subject: 'Confirm your email for Clowdy',
-                    text: `Open this link while signed in to your Clowdy account to use this address for it:\n\n${this.link('email', token)}\n\nThe link works once and expires in 24 hours. If you didn't ask for this, you can ignore this email.\n`,
-                };
+                const url = this.link('email', token);
+                return this.letter(
+                    address,
+                    `Open this link while signed in to your Clowdy account to use this address for it:\n\n${url}\n\nThe link works once and expires in 24 hours. If you didn't ask for this, you can ignore this email.\n`,
+                    {
+                        subject: 'Confirm your email for Clowdy',
+                        headline: 'Confirm your new email',
+                        lead: 'Open this link while signed in to your Clowdy account to use this address for it.',
+                        action: { title: 'Confirm email', url },
+                        note: "The link works once and expires in 24 hours. If you didn't ask for this, you can ignore this email.",
+                    }
+                );
             })
             .immediate();
         if (message) this.send(mailer, message);
@@ -428,11 +479,16 @@ export class BackendPublicAccounts {
                 this.db.run("DELETE FROM email_links WHERE userId=? AND purpose IN ('email','reset')", [userId]);
                 this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
                 if (!previous) return undefined;
-                return {
-                    to: previous.email,
-                    subject: 'Your Clowdy email was changed',
-                    text: `The email for your Clowdy account was changed to ${link.email}. This address no longer signs in or recovers the account.\n\nIf you didn't make this change, contact the administrator of your Clowdy server.\n`,
-                };
+                return this.letter(
+                    previous.email,
+                    `The email for your Clowdy account was changed to ${link.email}. This address no longer signs in or recovers the account.\n\nIf you didn't make this change, contact the administrator of your Clowdy server.\n`,
+                    {
+                        subject: 'Your Clowdy email was changed',
+                        headline: 'Your email was changed',
+                        lead: `The email for your Clowdy account was changed to ${link.email}. This address no longer signs in or recovers the account.`,
+                        note: "If you didn't make this change, contact the administrator of your Clowdy server.",
+                    }
+                );
             })
             .immediate();
         if (notice) this.send(mailer, notice);

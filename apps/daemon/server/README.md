@@ -313,6 +313,12 @@ recover a password, and add or change their verified address. Existing username
 accounts and invitations remain supported. Password recovery revokes existing
 browser sessions and Desktop credentials.
 
+Each email is sent as plain text with an HTML version (`src/backend/mailLetter.ts`,
+the Reforma transactional layout with Clowdy's name). The Clowdy icon travels
+inside the message as an inline image, and the HTML loads no fonts, images or
+tracking from other servers. Its links use `CLOWDY_BACKEND_PUBLIC_URL`. The
+development file capture writes the HTML into each JSON file beside the text.
+
 For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
 `CLOWDY_BACKEND_SMTP_TLS=none` for a disposable SMTP capture service or
 `CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
