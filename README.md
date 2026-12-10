@@ -69,7 +69,21 @@ The table describes the development tree; some features require a newer desktop 
 
 ### A workspace worthy of the work
 
-Building software with agents should feel as good as the software you want to build. Inspired by Linear, Clowdy keeps navigation fast and interactions consistent. Move between chats, tasks, files and changes with keyboard shortcuts, without losing your place.
+Building software with agents should feel as good as the software you want to build. Inspired by Linear, Clowdy keeps navigation fast and interactions consistent.
+
+Instead of turning every tool into another top-level tab, Clowdy gives your conversation a permanent home. Chats stay on the left, the conversation stays in the center, and dedicated panels on the right put Git changes, files, documents, the browser, the terminal and tasks within reach. Open what you need alongside the agent, then close it without losing your place. Keyboard shortcuts make switching between tools just as natural.
+
+### Make Clowdy yours
+
+A workspace should adapt to your habits, not the other way around. Clowdy gives you control over both its appearance and how it works:
+
+- **Layout:** Choose your Space switcher layout, configure side rails, resize panels and decide what information appears beside or above your chats.
+- **Appearance:** Pick your theme and even customize Clowdy's animated mascot.
+- **Chat behavior:** Choose where new chats start, whether messages steer an active agent or queue for later, and how agent activity appears.
+- **Notifications:** Decide which events deserve your attention, where activity is shown and which sounds play.
+- **Agent behavior:** Set permissions, delegation roles, model preferences and Autopilot defaults.
+
+Keep the essentials visible, hide the things you rarely need, and make the app feel like your own.
 
 ### Your agents. Your choice.
 
