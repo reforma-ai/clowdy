@@ -116,19 +116,19 @@ describe('the rows of the tree', () => {
 
 describe('the empty text of the tree', () => {
     it('is shown while the folder holds nothing, and not while it holds a file', async () => {
-        draw({ emptyText: 'No files found' });
+        draw({ emptyText: 'No files yet' });
         await settle();
 
-        expect(container.textContent).not.toContain('No files found');
+        expect(container.textContent).not.toContain('No files yet');
 
         manager.dispose();
         manager = new FileManager({ provider: new MemoryFileSystem({}) });
         await manager.start();
-        draw({ emptyText: 'No files found' });
+        draw({ emptyText: 'No files yet' });
         await settle();
 
         expect(container.querySelectorAll('[role="treeitem"]').length).toBe(0);
-        expect(container.textContent).toContain('No files found');
+        expect(container.textContent).toContain('No files yet');
     });
 });
 
@@ -290,6 +290,20 @@ describe('the menu of a row', () => {
         });
     const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const menuItem = (text: string) => menuItems().find(item => item.textContent === text);
+
+    it('offers the hidden-files preference only in the empty root area', async () => {
+        const onToggleHidden = vi.fn();
+        draw({ onToggleHidden });
+        await settle();
+
+        await rightClick(container.querySelector<HTMLElement>('[role="tree"]')!);
+        expect(menuItem('Show hidden files')).toBeDefined();
+        await press(menuItem('Show hidden files')!);
+        expect(onToggleHidden).toHaveBeenCalledOnce();
+
+        await rightClick(container.querySelector<HTMLElement>('[role="treeitem"] [draggable="true"]')!);
+        expect(menuItem('Show hidden files')).toBeUndefined();
+    });
 
     it('draws the items a host adds, and one that has children as a submenu, whose child runs and shuts the menu', async () => {
         const open = vi.fn();

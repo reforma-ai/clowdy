@@ -32,6 +32,8 @@ export interface FileManagerViewProps {
     displayPath?: (path: string) => string;
     /** Items the host adds to the explorer's row menus, for the files and folders they act on. */
     menuItems?: (targets: readonly FileEntry[]) => FileMenuItem[];
+    /** Toggles the host's hidden-file preference from the root area's menu. */
+    onToggleHidden?: () => void;
     /** Adds host-specific data to a drag from the file tree. The tree's own drag to move still works. */
     onEntryDragStart?: ExplorerProps['onEntryDragStart'];
     /** CodeMirror extensions added to every text document while it is shown (host keys, a language server). Keep the value stable: a new one reconfigures the editor. */
@@ -68,6 +70,7 @@ export const FileManagerView = observer(function FileManagerView({
     manager,
     displayPath,
     menuItems,
+    onToggleHidden,
     onEntryDragStart,
     editorExtensions,
     scope,
@@ -190,6 +193,7 @@ export const FileManagerView = observer(function FileManagerView({
                     ref={explorer}
                     manager={manager}
                     menuItems={menuItems}
+                    onToggleHidden={onToggleHidden}
                     onEntryDragStart={onEntryDragStart}
                     dndManager={dndManager}
                     scope={scope}

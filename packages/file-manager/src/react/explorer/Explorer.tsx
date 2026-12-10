@@ -248,6 +248,7 @@ export interface ExplorerHandle {
 export interface ExplorerProps {
     manager: FileManager;
     menuItems?: (targets: readonly FileEntry[]) => FileMenuItem[];
+    onToggleHidden?: () => void;
     onEntryDragStart?: (targets: readonly FileEntry[], transfer: DataTransfer) => void;
     dndManager?: Parameters<typeof Tree<ExplorerItem>>[0]['dndManager'];
     /** Draws a part of the tree: the entries below a folder, by rules of its own. Keep the value stable. */
@@ -267,6 +268,7 @@ export interface ExplorerProps {
 export const Explorer = observer(function Explorer({
     manager,
     menuItems,
+    onToggleHidden,
     onEntryDragStart,
     dndManager,
     scope,
@@ -736,7 +738,7 @@ export const Explorer = observer(function Explorer({
                     />
                 </ScrollChromeRoot>
                 <Show when={areaMenu.isOpen}>
-                    <ExplorerAreaMenu contextMenu={areaMenu} />
+                    <ExplorerAreaMenu contextMenu={areaMenu} onToggleHidden={scope ? undefined : onToggleHidden} />
                 </Show>
             </div>
         </ExplorerContext>
