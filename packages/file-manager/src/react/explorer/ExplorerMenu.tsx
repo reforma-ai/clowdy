@@ -228,14 +228,24 @@ export function ExplorerMenu({ node, isOpen, onOpenChange, contextMenu }: Explor
  * The right-click menu of the empty area below the rows, or of a label row: new items and Paste in a folder, which is the explorer's root for the area and the root a
  * label heads for a label row.
  */
-export function ExplorerAreaMenu({ contextMenu, folder }: { contextMenu: UseContextMenuResult; folder?: string }) {
+export const ExplorerAreaMenu = observer(function ExplorerAreaMenu({
+    contextMenu,
+    folder,
+    onToggleHidden,
+}: {
+    contextMenu: UseContextMenuResult;
+    folder?: string;
+    onToggleHidden?: () => void;
+}) {
     const { manager, root, create } = useExplorer();
     const target = folder ?? root;
 
     const handleAction = (key: string) => {
         contextMenu.close();
 
-        if (key === 'paste') {
+        if (key === 'show-hidden') {
+            onToggleHidden?.();
+        } else if (key === 'paste') {
             void manager.paste(target);
         } else {
             create(target, key === 'new-file' ? 'file' : 'directory');
@@ -264,11 +274,23 @@ export function ExplorerAreaMenu({ contextMenu, folder }: { contextMenu: UseCont
                             </MenuItem>
                         </Show>
                     </MenuSection>
+                    <Show when={onToggleHidden}>
+                        <MenuSeparator />
+                        <MenuSection>
+                            <MenuItem
+                                id="show-hidden"
+                                icon={<Eye />}
+                                endAffix={manager.tree.showHidden ? <Check /> : undefined}
+                            >
+                                Show hidden files
+                            </MenuItem>
+                        </MenuSection>
+                    </Show>
                 </Menu>
             </PopoverScroll>
         </Popover>
     );
-}
+});
 
 interface ExplorerPanelMenuProps {
     manager: FileManager;

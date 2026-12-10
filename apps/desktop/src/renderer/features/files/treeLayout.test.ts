@@ -13,11 +13,11 @@ const memory = (initial: Record<string, string> = {}) => {
 };
 
 describe('TreeLayout', () => {
-    it('shows the tree at its default width until the person changes either, and keeps what they choose', () => {
+    it('keeps the tree hidden at its default width until the person changes either, and keeps what they choose', () => {
         const storage = memory();
         const layout = new TreeLayout(storage);
 
-        expect(layout.open).toBe(true);
+        expect(layout.open).toBe(false);
         expect(layout.width).toBe(TREE_DEFAULT_WIDTH);
 
         expect(layout.showHidden).toBe(false);
@@ -28,7 +28,7 @@ describe('TreeLayout', () => {
 
         const next = new TreeLayout(storage);
 
-        expect(next.open).toBe(false);
+        expect(next.open).toBe(true);
         expect(next.width).toBe(301);
         expect(next.showHidden).toBe(true);
     });
@@ -42,6 +42,6 @@ describe('TreeLayout', () => {
         expect(
             new TreeLayout(memory({ 'clowdy:files-tree-width': '"wide"', 'clowdy:files-tree-open': '1' })).width
         ).toBe(TREE_DEFAULT_WIDTH);
-        expect(new TreeLayout(undefined).open).toBe(true);
+        expect(new TreeLayout(undefined).open).toBe(false);
     });
 });

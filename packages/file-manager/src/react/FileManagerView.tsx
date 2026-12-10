@@ -19,7 +19,7 @@ import { EDITOR_MIN_WIDTH, SIDEBAR_MIN_WIDTH } from './layout';
 import { isMac } from './platform';
 
 import type { Extension } from '@codemirror/state';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import type { FileManager } from '../FileManager';
 import type { FileEntry } from '../provider';
 import type { ExplorerHandle, ExplorerProps } from './explorer/Explorer';
@@ -32,6 +32,8 @@ export interface FileManagerViewProps {
     displayPath?: (path: string) => string;
     /** Items the host adds to the explorer's row menus, for the files and folders they act on. */
     menuItems?: (targets: readonly FileEntry[]) => FileMenuItem[];
+    /** Toggles the host's hidden-file preference from the root area's menu. */
+    onToggleHidden?: () => void;
     /** Adds host-specific data to a drag from the file tree. The tree's own drag to move still works. */
     onEntryDragStart?: ExplorerProps['onEntryDragStart'];
     /** CodeMirror extensions added to every text document while it is shown (host keys, a language server). Keep the value stable: a new one reconfigures the editor. */
@@ -68,6 +70,7 @@ export const FileManagerView = observer(function FileManagerView({
     manager,
     displayPath,
     menuItems,
+    onToggleHidden,
     onEntryDragStart,
     editorExtensions,
     scope,
@@ -83,6 +86,9 @@ export const FileManagerView = observer(function FileManagerView({
 }: FileManagerViewProps) {
     const sidebar = usePanelRef();
     const explorer = useRef<ExplorerHandle>(null);
+    const [preview, setPreview] = useState(false);
+    const suppressPeek = useRef(false);
+    const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const id = useId();
     const { ref: rootRef, width: rootWidth = 0 } = useResizeObserver<HTMLDivElement>();
     // A group built in a box that has no width yet (a host that mounts the view in the same pass that sizes its column, as the side panel does when it opens
@@ -98,6 +104,24 @@ export const FileManagerView = observer(function FileManagerView({
     const nothingOpen = manager.tabs.documents.length === 0;
     const shown = sidebarOpen || nothingOpen;
     const toggle = nothingOpen ? undefined : onSidebarToggle;
+    const peek = (event: PointerEvent) => {
+        if (event.pointerType !== 'mouse' || suppressPeek.current) return;
+        clearTimeout(leaveTimer.current);
+        setPreview(true);
+    };
+    const leave = () => {
+        suppressPeek.current = false;
+        clearTimeout(leaveTimer.current);
+        leaveTimer.current = setTimeout(() => setPreview(false), 180);
+    };
+    const toggleSidebar = (pointerType?: string) => {
+        suppressPeek.current = shown && pointerType === 'mouse';
+        clearTimeout(leaveTimer.current);
+        setPreview(false);
+        toggle?.();
+    };
+    useEffect(() => () => clearTimeout(leaveTimer.current), []);
+
     const rootsKey = scope ? scope.roots.map(({ root }) => root).join('\n') : '';
 
     useEffect(() => {
@@ -125,6 +149,11 @@ export const FileManagerView = observer(function FileManagerView({
         const mod = isMac ? event.metaKey : event.ctrlKey;
         const alt = event.altKey && !event.metaKey && !event.ctrlKey;
 
+        if (event.key === 'Escape' && preview) {
+            setPreview(false);
+            return;
+        }
+
         // ⌥W, since browsers keep ⌘W for their own tab; ⌘W reaches the page only in the desktop app.
         if (event.code === 'KeyW' && !event.shiftKey && (alt || (mod && !event.altKey)) && manager.tabs.active) {
             event.preventDefault();
@@ -142,6 +171,38 @@ export const FileManagerView = observer(function FileManagerView({
             void manager.tabs.active?.save();
         }
     };
+
+    const treePanel = (docked: boolean) => (
+        <Panel side="right" className={styles.sidebar}>
+            <PanelHeader>
+                <FilterField
+                    manager={manager}
+                    placeholder={filterPlaceholder}
+                    scoped={scope ? { query: scopeQuery, onChange: setScopeQuery } : undefined}
+                    onSubmit={() => explorer.current?.openFirstMatch()}
+                />
+                {docked && (
+                    <PanelHeader.Actions>
+                        {toggle && <SidebarToggle open onPress={toggleSidebar} />}
+                        {end}
+                    </PanelHeader.Actions>
+                )}
+            </PanelHeader>
+            <PanelTab>
+                <Explorer
+                    ref={explorer}
+                    manager={manager}
+                    menuItems={menuItems}
+                    onToggleHidden={onToggleHidden}
+                    onEntryDragStart={onEntryDragStart}
+                    dndManager={dndManager}
+                    scope={scope}
+                    filter={scope ? (scoped ?? null) : undefined}
+                    emptyText={ready ? emptyText : undefined}
+                />
+            </PanelTab>
+        </Panel>
+    );
 
     return (
         <div ref={rootRef} className={cn(styles.root, className)} onKeyDown={handleKeyDown}>
@@ -168,11 +229,13 @@ export const FileManagerView = observer(function FileManagerView({
                             displayPath={displayPath}
                             editorExtensions={editorExtensions}
                             toolbar={
-                                shown ? (
-                                    toggle && <SidebarToggle open={shown} onPress={toggle} />
-                                ) : (
+                                !shown && (
                                     <div className={styles.closedActions}>
-                                        {toggle && <SidebarToggle open={shown} onPress={toggle} />}
+                                        {toggle && (
+                                            <div onPointerEnter={peek} onPointerLeave={leave}>
+                                                <SidebarToggle open={false} preview={preview} onPress={toggleSidebar} />
+                                            </div>
+                                        )}
                                         {end}
                                     </div>
                                 )
@@ -182,32 +245,20 @@ export const FileManagerView = observer(function FileManagerView({
 
                     <Show when={shown}>
                         <Sidebar panelRef={sidebar} width={sidebarWidth}>
-                            <Panel side="right" className={styles.sidebar}>
-                                <PanelHeader>
-                                    <FilterField
-                                        manager={manager}
-                                        placeholder={filterPlaceholder}
-                                        scoped={scope ? { query: scopeQuery, onChange: setScopeQuery } : undefined}
-                                        onSubmit={() => explorer.current?.openFirstMatch()}
-                                    />
-                                    <PanelHeader.Actions>{end}</PanelHeader.Actions>
-                                </PanelHeader>
-                                <PanelTab>
-                                    <Explorer
-                                        ref={explorer}
-                                        manager={manager}
-                                        menuItems={menuItems}
-                                        onEntryDragStart={onEntryDragStart}
-                                        dndManager={dndManager}
-                                        scope={scope}
-                                        filter={scope ? (scoped ?? null) : undefined}
-                                        emptyText={ready ? emptyText : undefined}
-                                    />
-                                </PanelTab>
-                            </Panel>
+                            {treePanel(true)}
                         </Sidebar>
                     </Show>
                 </ResizablePanelGroup>
+                {!shown && preview && (
+                    <div
+                        className={styles.preview}
+                        style={{ width: sidebarWidth }}
+                        onPointerEnter={peek}
+                        onPointerLeave={leave}
+                    >
+                        {treePanel(false)}
+                    </div>
+                )}
             </Show>
         </div>
     );
@@ -257,7 +308,15 @@ const FilterField = observer(function FilterField({
  * editor's tab strip while the sidebar is hidden, and at the end of the sidebar's own header while it is shown (the two bars are one height, and one the same
  * distance from the edge). Pressed while the sidebar is shown. One takes the other's place, so after a press from the keyboard the new one takes the focus.
  */
-function SidebarToggle({ open, onPress }: { open: boolean; onPress: () => void }) {
+function SidebarToggle({
+    open,
+    preview = false,
+    onPress,
+}: {
+    open: boolean;
+    preview?: boolean;
+    onPress: (pointerType?: string) => void;
+}) {
     return (
         <Button
             variant="filling"
@@ -268,13 +327,15 @@ function SidebarToggle({ open, onPress }: { open: boolean; onPress: () => void }
             aria-label="File tree"
             tooltip={open ? 'Hide the file tree' : 'Show the file tree'}
             tooltipPlacement="bottom"
+            tooltipDisabled={preview}
             isPressed={open}
             data-sidebar-toggle=""
             onPress={event => {
-                onPress();
+                const root = event.target.closest(`.${styles.root}`);
+                onPress(event.pointerType);
 
                 if (event.pointerType === 'keyboard') {
-                    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus());
+                    requestAnimationFrame(() => root?.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus());
                 }
             }}
         >
