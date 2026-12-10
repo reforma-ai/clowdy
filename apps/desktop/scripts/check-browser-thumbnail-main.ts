@@ -82,7 +82,7 @@ void app
             );
             console.log('Ordinary native capture retained; fallback refuses a changed page');
             for (let index = 0; index < 4; index++) {
-                const url = `http://127.0.0.1:${address.port}/${index}`;
+                const url: string = `http://127.0.0.1:${address.port}/${index}`;
                 await contents.loadURL(url);
                 const result = await captureBrowserScreenshot(lease, { type: 'screenshot' }, () => {}, true);
                 assert.equal(result.url, url);
