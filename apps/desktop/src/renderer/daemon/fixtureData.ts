@@ -1020,10 +1020,10 @@ export function fixtureGitPullRequest(
 
     if (script === 'unsupported' || script === 'unknown_host') return { isRepository: true, access: script, repo };
 
-    if (script === 'no_gh' || script === 'not_signed_in')
-        return { isRepository: true, access: script, repo, ...(gitlab && { provider: 'gitlab' as const }) };
-
     const provider = gitlab ? ({ provider: 'gitlab', gitLabCreate: true } as const) : {};
+
+    if (script === 'no_gh' || script === 'not_signed_in')
+        return { isRepository: true, access: script, repo, ...provider };
 
     const pullRequest = (
         number: number,

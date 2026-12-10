@@ -2868,6 +2868,87 @@ describe('Create PR in the sidebar', () => {
     });
 });
 
+describe('merge requests of a repository on GitLab', () => {
+    const SELF = 'gitlab.acme.dev';
+    /** The worktree's `origin` is on the fixture's self-managed GitLab host, and the daemon answers `script` for its branch. */
+    const onGitLab = (script: 'none' | 'open' | 'no_gh' | 'not_signed_in') => (data: FixtureData) => {
+        data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: script };
+        data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: `git@${SELF}:acme/car-rental.git` };
+    };
+
+    it('offers Generate MR with Create MR on GitLab in its menu, which opens the host form', async () => {
+        await start({ tweak: onGitLab('none'), gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+
+        expect(createPRButton()).toBeUndefined();
+        expect(buttonOf('Generate MR')).toBeDefined();
+        expect(buttonOf('Open the repository on GitLab')).toBeDefined();
+
+        await press(buttonOf('More merge request actions')!);
+        await settle();
+        await press(item('Create MR on GitLab'));
+        await settle();
+
+        expect(opened).toEqual([
+            `https://${SELF}/acme/car-rental/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34&merge_request%5Btarget_branch%5D=main`,
+        ]);
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('creates the merge request through the daemon on Generate MR', async () => {
+        await start({ tweak: onGitLab('none'), gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        const success = vi.spyOn(toast, 'success').mockReturnValue('');
+
+        await press(buttonOf('Generate MR')!);
+        await settle();
+        await settle();
+
+        expect(create).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            expect.anything(),
+            expect.objectContaining({
+                branch: 'clowdy/ab12cd34',
+                base: expect.objectContaining({ name: 'origin/main' }),
+            }),
+            expect.any(AbortSignal)
+        );
+        expect(success).toHaveBeenCalledWith({ message: 'Merge request created' });
+    });
+
+    it('names the merge request of the branch as GitLab does', async () => {
+        await start({ tweak: onGitLab('open') });
+
+        const row = container.querySelector('[aria-label^="Open merge request 128 on GitLab"]');
+
+        expect(row).not.toBeNull();
+        expect(row!.textContent).toContain('MR !128');
+        expect(container.querySelector('[aria-label="Merge requests"]')).not.toBeNull();
+    });
+
+    it.each([
+        ['no_gh', 'GitLab CLI is not installed'],
+        ['not_signed_in', `Not signed in to ${SELF}`],
+    ] as const)('asks to set up GitLab when access is %s, and keeps the browser form', async (script, words) => {
+        await start({ tweak: onGitLab(script), gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+
+        expect(container.querySelector('[aria-label="GitLab CLI setup"]')?.textContent).toContain(words);
+        expect(buttonOf('Set up GitLab')).toBeDefined();
+        expect(buttonOf('Recheck GitLab')).toBeDefined();
+        expect(buttonOf('Set up GitHub')).toBeUndefined();
+        expect(buttonOf('Generate MR')).toBeUndefined();
+
+        await press(buttonOf('Create merge request')!);
+        await settle();
+
+        expect(opened).toEqual([
+            `https://${SELF}/acme/car-rental/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34&merge_request%5Btarget_branch%5D=main`,
+        ]);
+        expect(create).not.toHaveBeenCalled();
+    });
+});
+
 describe('publishing a repository from the sync button', () => {
     const dialog = () => document.querySelector<HTMLElement>('[data-modal-window][role="dialog"]');
     const heading = () => dialog()?.querySelector('h2')?.textContent;
