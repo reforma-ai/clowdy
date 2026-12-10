@@ -253,90 +253,100 @@ it.each(['failure', 'wrong-origin', 'enabled'])('discovers public auth capabilit
     dispose = () => act(() => root.unmount());
     await act(async () => root.render(<App />));
     expect({
-        actions: host.querySelectorAll('button').length,
+        actions: host.querySelectorAll('button, a').length,
         login: host.querySelector('input[autocomplete="username"]')?.getAttribute('pattern'),
     }).toEqual({ actions: mode === 'enabled' ? 3 : 1, login: null });
 });
 
-it('keeps an email confirmation in memory through sign-in and sends session CSRF only after consent', async () => {
-    window.history.replaceState(null, '', '/#email=confirmation-token');
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    let loggedIn = false;
-    const writes: unknown[] = [];
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-        if (init.method === 'POST')
-            writes.push({
-                path,
-                body: JSON.parse(String(init.body)),
-                csrf: new Headers(init.headers).get('x-clowdy-csrf'),
-            });
-        if (path === '/auth/capabilities')
-            return Response.json({ publicOrigin: window.location.origin, emailVerification: true });
-        if (path === '/auth/login') loggedIn = true;
-        if (path === '/auth/session' && !loggedIn) return Response.json({}, { status: 401 });
-        return Response.json(
-            path === '/auth/session' || path === '/auth/login'
-                ? { backendId: 'b', userId: 'u', csrf: 'session-csrf', expiresAt: 1 }
-                : []
-        );
-    });
-    const { App } = await import('./App');
-    const host = document.createElement('div');
-    document.body.append(host);
-    const root = createRoot(host);
-    dispose = () => act(() => root.unmount());
-    await act(async () => root.render(<App />));
-    expect({ hash: window.location.hash, writes, password: !!host.querySelector('input[type="password"]') }).toEqual({
-        hash: '',
-        writes: [],
-        password: true,
-    });
-    await act(async () => {
-        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    expect(writes).toEqual([{ path: '/auth/login', body: { login: '', password: '' }, csrf: null }]);
-    await act(async () => {
-        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    expect(writes).toEqual([
-        { path: '/auth/login', body: { login: '', password: '' }, csrf: null },
-        { path: '/auth/email/confirm', body: { token: 'confirmation-token' }, csrf: 'session-csrf' },
-    ]);
-});
+it.each(['/', '/login'])(
+    'keeps an email confirmation in memory through sign-in at %s and sends session CSRF only after consent',
+    async path => {
+        window.history.replaceState(null, '', path + '#email=confirmation-token');
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        let loggedIn = false;
+        const writes: unknown[] = [];
+        vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+            if (init.method === 'POST')
+                writes.push({
+                    path,
+                    body: JSON.parse(String(init.body)),
+                    csrf: new Headers(init.headers).get('x-clowdy-csrf'),
+                });
+            if (path === '/auth/capabilities')
+                return Response.json({ publicOrigin: window.location.origin, emailVerification: true });
+            if (path === '/auth/login') loggedIn = true;
+            if (path === '/auth/session' && !loggedIn) return Response.json({}, { status: 401 });
+            return Response.json(
+                path === '/auth/session' || path === '/auth/login'
+                    ? { backendId: 'b', userId: 'u', csrf: 'session-csrf', expiresAt: 1 }
+                    : []
+            );
+        });
+        const { App } = await import('./App');
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        dispose = () => act(() => root.unmount());
+        await act(async () => root.render(<App />));
+        expect({
+            hash: window.location.hash,
+            writes,
+            password: !!host.querySelector('input[type="password"]'),
+        }).toEqual({
+            hash: '',
+            writes: [],
+            password: true,
+        });
+        await act(async () => {
+            host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+        expect(writes).toEqual([{ path: '/auth/login', body: { login: '', password: '' }, csrf: null }]);
+        await act(async () => {
+            host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+        expect(writes).toEqual([
+            { path: '/auth/login', body: { login: '', password: '' }, csrf: null },
+            { path: '/auth/email/confirm', body: { token: 'confirmation-token' }, csrf: 'session-csrf' },
+        ]);
+    }
+);
 
-it('exchanges a social return once before showing explicit desktop consent', async () => {
-    window.history.replaceState(null, '', '/?desktop=request&state=proof#social=one-use-code');
-    const writes: unknown[] = [];
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-        if (init.method === 'POST')
-            writes.push({ path, body: JSON.parse(String(init.body)), hash: window.location.hash });
-        return Response.json(
-            path === '/auth/social/exchange'
-                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'social-proof' }
-                : path === '/auth/session'
-                  ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }
-                  : path === '/auth/sessions' || path === '/auth/credentials'
-                    ? []
-                    : { ok: true }
-        );
-    });
-    const { App } = await import('./App');
-    const host = document.createElement('div');
-    document.body.append(host);
-    const root = createRoot(host);
-    dispose = () => act(() => root.unmount());
-    await act(async () => root.render(<App />));
-    expect({
-        writes,
-        proof: window.localStorage.getItem('clowdy-session-proof'),
-        code: !!host.querySelector('input[aria-label="Verification code"]'),
-    }).toEqual({
-        writes: [{ path: '/auth/social/exchange', body: { code: 'one-use-code' }, hash: '' }],
-        proof: 'social-proof',
-        code: true,
-    });
-});
+it.each(['/', '/desktop-authorize'])(
+    'exchanges a social return once before showing explicit desktop consent at %s',
+    async path => {
+        window.history.replaceState(null, '', path + '?desktop=request&state=proof#social=one-use-code');
+        const writes: unknown[] = [];
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+            if (init.method === 'POST')
+                writes.push({ path, body: JSON.parse(String(init.body)), hash: window.location.hash });
+            return Response.json(
+                path === '/auth/social/exchange'
+                    ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'social-proof' }
+                    : path === '/auth/session'
+                      ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }
+                      : path === '/auth/sessions' || path === '/auth/credentials'
+                        ? []
+                        : { ok: true }
+            );
+        });
+        const { App } = await import('./App');
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        dispose = () => act(() => root.unmount());
+        await act(async () => root.render(<App />));
+        expect({
+            writes,
+            proof: window.localStorage.getItem('clowdy-session-proof'),
+            code: !!host.querySelector('input[aria-label="Verification code"]'),
+        }).toEqual({
+            writes: [{ path: '/auth/social/exchange', body: { code: 'one-use-code' }, hash: '' }],
+            proof: 'social-proof',
+            code: true,
+        });
+    }
+);
 
 it.each(['social-linked=google', 'social=single-use-code'])('opens account methods after %s', async fragment => {
     window.history.replaceState(null, '', `/#${fragment}`);
@@ -372,4 +382,169 @@ it.each(['social-linked=google', 'social=single-use-code'])('opens account metho
         identities: reads.includes('/auth/social/identities'),
         list: !!host.querySelector('[aria-label="Connected accounts"]'),
     }).toEqual({ hash: '', identities: true, list: true });
+});
+
+it.each(['/signup', '/forgot-password', '/reset-password', '/desktop-authorize', '/'])(
+    'supports direct entry and reload at %s without leaking credentials',
+    async path => {
+        window.history.replaceState(null, '', path);
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        const writes: string[] = [];
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+            if (init.method === 'POST') writes.push(url);
+            return url === '/auth/capabilities'
+                ? Response.json({ publicOrigin: window.location.origin, registration: true, passwordRecovery: true })
+                : Response.json({}, { status: 401 });
+        });
+        const { App } = await import('./App');
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        dispose = () => act(() => root.unmount());
+        await act(async () => root.render(<App />));
+        const snapshot = host.textContent;
+        await act(async () => root.render(<App key="reload" />));
+        expect(host.textContent).toBe(snapshot);
+        expect(writes).toEqual([]);
+        expect(window.location.pathname).toBe(path === '/' ? '/login' : path);
+        if (path === '/signup') {
+            expect(host.querySelector('input[type="email"]')).not.toBeNull();
+            expect(host.textContent).not.toContain('Ask your administrator');
+        }
+    }
+);
+
+it('navigates login, signup and recovery with links and browser history', async () => {
+    window.history.replaceState(null, '', '/login');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (url: string) =>
+        url === '/auth/capabilities'
+            ? Response.json({ publicOrigin: window.location.origin, registration: true, passwordRecovery: true })
+            : Response.json({}, { status: 401 })
+    );
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/signup"]')!.click());
+    expect(window.location.pathname).toBe('/signup');
+    expect(host.querySelector('input[type="email"]')).not.toBeNull();
+    const traverse = async (direction: 'back' | 'forward') => {
+        await act(async () => {
+            const popped = new Promise<void>(resolve =>
+                window.addEventListener('popstate', () => resolve(), { once: true })
+            );
+            window.history[direction]();
+            await popped;
+        });
+    };
+    await traverse('back');
+    expect(window.location.pathname).toBe('/login');
+    expect(host.querySelector('input[autocomplete="username"]')).not.toBeNull();
+    await traverse('forward');
+    expect(window.location.pathname).toBe('/signup');
+    expect(host.querySelector('input[type="email"]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/login"]')!.click());
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/forgot-password"]')!.click());
+    expect(window.location.pathname).toBe('/forgot-password');
+    expect(host.querySelector('input[type="email"]')).not.toBeNull();
+});
+
+it('starts social-only registration from its direct signup path and preserves Desktop links', async () => {
+    window.history.replaceState(null, '', '/signup?desktop=request&state=proof');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const writes: unknown[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url === '/auth/capabilities')
+            return Response.json({
+                mode: 'public',
+                publicOrigin: window.location.origin,
+                registration: false,
+                socialRegistration: true,
+                providers: ['google'],
+            });
+        if (init.method === 'POST') {
+            writes.push({ url, body: JSON.parse(String(init.body)) });
+            return Response.json({ message: 'Provider unavailable' }, { status: 503 });
+        }
+        return Response.json({}, { status: 401 });
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(host.querySelector('input[type="email"]')).toBeNull();
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/login?desktop=request&state=proof');
+    await act(async () =>
+        Array.from(host.querySelectorAll('button'))
+            .find(button => button.textContent?.includes('Google'))!
+            .click()
+    );
+    expect(writes).toEqual([
+        {
+            url: '/auth/social/start',
+            body: { provider: 'google', intent: 'register', desktop: { id: 'request', state: 'proof' } },
+        },
+    ]);
+});
+
+it.each(['token', 'public'])('does not offer misleading administrator sign-in guidance in %s mode', async mode => {
+    window.history.replaceState(null, '', '/login');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (url: string) =>
+        url === '/auth/capabilities'
+            ? Response.json({ mode, publicOrigin: mode === 'token' ? null : window.location.origin, providers: [] })
+            : Response.json({}, { status: 404 })
+    );
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(host.textContent).not.toContain('Ask your administrator for a setup');
+    expect(!!host.querySelector('input[type="password"]')).toBe(mode !== 'token');
+});
+
+it.each([
+    ['/', 'register'],
+    ['/signup', 'register'],
+    ['/', 'reset'],
+    ['/reset-password', 'reset'],
+])('keeps %s#%s tokens out of history and consumes them only on submit', async (path, kind) => {
+    window.history.replaceState(null, '', path + '#' + kind + '=ordinary-fixture-token');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const writes: unknown[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url === '/auth/capabilities')
+            return Response.json({
+                mode: 'public',
+                publicOrigin: window.location.origin,
+                registration: true,
+                passwordRecovery: true,
+            });
+        if (init.method === 'POST') {
+            writes.push({ url, body: JSON.parse(String(init.body)), hash: window.location.hash });
+            return Response.json(url === '/auth/register/inspect' ? { email: 'person@example.test' } : { ok: true });
+        }
+        return Response.json({}, { status: 401 });
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(window.location.href).not.toContain('ordinary-fixture-token');
+    expect(window.history.state).toBeNull();
+    expect(host.querySelector('input[autocomplete="new-password"]')).not.toBeNull();
+    expect(writes).toEqual(
+        kind === 'register'
+            ? [{ url: '/auth/register/inspect', body: { token: 'ordinary-fixture-token' }, hash: '' }]
+            : []
+    );
 });

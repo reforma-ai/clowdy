@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { hashPassword, normalizeEmail, validPassword } from './auth';
-import { SOCIAL_PROVIDERS } from './publicAuthConfig';
+import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { BackendError, digest, nameOf } from './store';
 
 import type { BackendAuthCapabilities, BackendBrowserAccount, BackendTeam } from '@clowdy/protocol';
@@ -53,12 +53,14 @@ export class BackendPublicAccounts {
         return !!this.config.publicOrigin && origin === this.config.publicOrigin;
     }
     capabilities(origin: string): BackendAuthCapabilities {
-        const here = this.atPublicOrigin(origin);
+        const mode = backendAuthMode(this.config);
+        const here = mode !== 'token' && this.atPublicOrigin(origin);
         const mail = here && !!this.mailer;
-        const registration = mail && this.config.registration;
+        const registration = mail && mode === 'public';
         const providers = here ? SOCIAL_PROVIDERS.filter(id => this.config.social?.[id]) : [];
-        const socialRegistration = here && this.config.registration && providers.length > 0;
+        const socialRegistration = here && mode === 'public' && providers.length > 0;
         return {
+            mode,
             backendId: this.auth.store.backendId,
             publicOrigin: this.config.publicOrigin ?? null,
             registration,
@@ -102,7 +104,8 @@ export class BackendPublicAccounts {
         this.deliveries.add(delivery);
     }
     private link(purpose: Purpose, token: string) {
-        return `${this.config.publicOrigin}/#${purpose}=${token}`;
+        const path = purpose === 'register' ? '/signup' : purpose === 'reset' ? '/reset-password' : '/login';
+        return `${this.config.publicOrigin}${path}#${purpose}=${token}`;
     }
     /**
      * Inside a write transaction: a new one-time link, or `undefined` when the address had enough mail for now or the
@@ -162,7 +165,7 @@ export class BackendPublicAccounts {
                     return {
                         to: address,
                         subject: 'Your Clowdy account',
-                        text: `Someone tried to create a Clowdy account with this email address, but it already has one.\n\nTo sign in, open ${this.config.publicOrigin}/. If you forgot your password, reset it from the sign-in page.\n\nIf this wasn't you, you can ignore this email.\n`,
+                        text: `Someone tried to create a Clowdy account with this email address, but it already has one.\n\nTo sign in, open ${this.config.publicOrigin}/login. If you forgot your password, reset it from the sign-in page.\n\nIf this wasn't you, you can ignore this email.\n`,
                     };
                 }
                 const token = this.issue('register', address, null);

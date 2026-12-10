@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
-import type { BackendSocialProviderId } from '@clowdy/protocol';
+import type { BackendAuthMode, BackendSocialProviderId } from '@clowdy/protocol';
 
 /** SMTP delivery. `none` (plain text) is accepted only in development mail mode, for a disposable local capture. */
 export interface BackendSmtpConfig {
@@ -29,6 +29,8 @@ export interface BackendSocialClient {
 }
 /** Public account settings of a hosted backend; everything stays off unless configured explicitly. */
 export interface BackendPublicAuthConfig {
+    /** Explicit policy; omitted only by older embedded callers, inferred from registration. */
+    mode?: BackendAuthMode;
     /** The canonical external origin that links and provider callbacks point to and that public flows must be requested from. */
     publicOrigin?: string;
     /** Anyone may register an account with a verified email (by mail or from a provider) and create their own Organizations. */
@@ -139,11 +141,20 @@ export function readBackendPublicAuth(
     env: Record<string, string | undefined>,
     { local, web }: { local: boolean; web: boolean }
 ): BackendPublicAuthConfig {
-    if (local) return { registration: false };
+    if (local) return { mode: 'token', registration: false };
+    const explicit = text(env, 'CLOWDY_BACKEND_AUTH_MODE');
+    if (explicit && !['token', 'closed', 'public'].includes(explicit))
+        fail('CLOWDY_BACKEND_AUTH_MODE must be token, closed or public');
+    const legacy = text(env, 'CLOWDY_BACKEND_PUBLIC_SIGNUP');
+    const legacyRegistration = flag(env, 'CLOWDY_BACKEND_PUBLIC_SIGNUP');
+    const mode = (explicit ?? (legacyRegistration ? 'public' : 'closed')) as BackendAuthMode;
+    if (explicit && legacy !== undefined && legacyRegistration !== (mode === 'public'))
+        fail('CLOWDY_BACKEND_AUTH_MODE conflicts with CLOWDY_BACKEND_PUBLIC_SIGNUP');
+    if (mode === 'token') return { mode, registration: false };
     const delivery = mail(env);
     const url = text(env, 'CLOWDY_BACKEND_PUBLIC_URL');
     const publicOrigin = url ? canonicalOrigin(url, delivery?.development ?? false) : undefined;
-    const registration = flag(env, 'CLOWDY_BACKEND_PUBLIC_SIGNUP');
+    const registration = mode === 'public';
     const social: BackendPublicAuthConfig['social'] = {};
     for (const provider of SOCIAL_PROVIDERS) {
         const client = socialClient(env, provider);
@@ -155,12 +166,18 @@ export function readBackendPublicAuth(
     if (providers && !web) fail('Social sign-in needs the web pages');
     // Social-only registration needs no mail: the provider has verified the address.
     if (registration && !delivery && !providers)
-        fail('CLOWDY_BACKEND_PUBLIC_SIGNUP needs CLOWDY_BACKEND_MAIL or a social sign-in provider');
-    if (registration && !web) fail('CLOWDY_BACKEND_PUBLIC_SIGNUP needs the web pages');
+        fail('Public authentication mode needs CLOWDY_BACKEND_MAIL or a social sign-in provider');
+    if (registration && !web) fail('Public authentication mode needs the web pages');
     return {
         ...(publicOrigin && { publicOrigin }),
+        mode,
         registration,
         ...(delivery && { mail: delivery }),
         ...(providers && { social }),
     };
+}
+
+/** Compatibility for embedded callers predating the explicit policy. */
+export function backendAuthMode(config: BackendPublicAuthConfig): BackendAuthMode {
+    return config.mode ?? (config.registration ? 'public' : 'closed');
 }

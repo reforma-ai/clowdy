@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { BackendAuth } from './auth';
 import { BackendInvitations } from './invitations';
 import { BackendPublicAccounts } from './publicAccounts';
+import { backendAuthMode } from './publicAuthConfig';
 import { BackendSettingsService } from './settings';
 import { SOCIAL_FLOW_LIFETIME_MS } from './social';
 import { BackendError, digest } from './store';
@@ -65,6 +66,11 @@ export class BackendAuthHttp {
     async respond(request: Request): Promise<Response> {
         const url = new URL(request.url);
         const origin = url.origin;
+        if (
+            backendAuthMode(this.accounts.config) === 'token' &&
+            !(request.method === 'GET' && url.pathname === '/auth/capabilities')
+        )
+            throw new BackendError('not_found');
         const native = /^\/auth\/desktop\/(start|poll|cancel)$/.test(url.pathname);
         if (request.headers.get('host') !== url.host) throw new BackendError('forbidden');
         const name = `clowdy_${digest(this.auth.store.backendId + origin).slice(0, 24)}`;

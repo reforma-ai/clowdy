@@ -34,9 +34,36 @@ function forgetDesktopRequest() {
 }
 
 export function App() {
-    const [socialSignup, setSocialSignup] = useState(false);
+    const [route, setRoute] = useState(window.location.pathname);
+    function navigate(path: string, replace = false) {
+        const search = desktop ? window.location.search : '';
+        window.history[replace ? 'replaceState' : 'pushState'](null, '', path + search);
+        setRoute(path);
+        setEmailFlow(null);
+        setFinished(null);
+        setError('');
+        setPassword('');
+    }
+    useEffect(() => {
+        const pop = () => {
+            setRoute(window.location.pathname);
+            setEmailFlow(null);
+            setFinished(null);
+            setError('');
+            setPassword('');
+        };
+        window.addEventListener('popstate', pop);
+        return () => window.removeEventListener('popstate', pop);
+    }, []);
     const [capabilities, setCapabilities] = useState<BackendAuthCapabilities | null>(null);
-    const [emailFlow, setEmailFlow] = useState<EmailFlow | null>(entry.emailEntry ?? null);
+    const [entryFlow, setEmailFlow] = useState<EmailFlow | null>(entry.emailEntry ?? null);
+    const emailFlow: EmailFlow | null =
+        entryFlow ??
+        (route === '/signup' && !capabilities?.socialRegistration
+            ? { kind: 'signup' }
+            : route === '/forgot-password'
+              ? { kind: 'recover' }
+              : null);
     const [invitation, setInvitation] = useState(entry.invitation);
     const [token, setToken] = useState(entry.token);
     const [desktop, setDesktop] = useState(entry.desktop);
@@ -112,15 +139,12 @@ export function App() {
     }, []);
     useEffect(() => {
         void run(async () => {
-            if (entry.social) {
-                const code = entry.social;
-                entry.social = null;
-                await auth<Session>('social/exchange', { code });
-            }
+            let tokenMode = false;
             try {
                 const result = await auth<BackendAuthCapabilities>('capabilities');
+                tokenMode = result.mode === 'token';
                 setCapabilities(
-                    result.publicOrigin === window.location.origin
+                    tokenMode || result.publicOrigin === window.location.origin
                         ? {
                               ...result,
                               registration: result.registration === true,
@@ -132,6 +156,12 @@ export function App() {
                 );
             } catch {
                 setCapabilities(null);
+            }
+            if (tokenMode) return;
+            if (entry.social) {
+                const code = entry.social;
+                entry.social = null;
+                await auth<Session>('social/exchange', { code });
             }
             await refresh();
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
@@ -158,6 +188,12 @@ export function App() {
             active = false;
         };
     }, [userId, desktop, invitation, emailFlow?.kind]);
+    useEffect(() => {
+        if (!loaded || token || invitation || entryFlow || finished) return;
+        if (desktop && route === '/') navigate('/desktop-authorize', true);
+        else if (!session && route === '/' && !entry.invalidDesktop) navigate('/login', true);
+        else if (session && route === '/login') navigate(desktop ? '/desktop-authorize' : '/', true);
+    }, [loaded, session, route, token, invitation, entryFlow, finished, desktop]);
     const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
     function cancelDesktop() {
@@ -191,6 +227,13 @@ export function App() {
                 </Text>
             </AuthCard>
         );
+    if (capabilities?.mode === 'token')
+        return (
+            <AuthCard title="This backend uses token access">
+                <Text>Connect from Clowdy with a backend token provided by your administrator</Text>
+            </AuthCard>
+        );
+    const loginHref = '/login' + (desktop ? window.location.search : '');
     const providers = capabilities?.providers ?? [];
     const socialButtons = (intent: 'sign-in' | 'register') => (
         <SocialButtons
@@ -201,21 +244,40 @@ export function App() {
             start={action => void run(action)}
         />
     );
-    if (socialSignup)
+    if ((route === '/reset-password' && !entryFlow) || (route === '/desktop-authorize' && !desktop && !finished))
+        return (
+            <AuthCard
+                title={route === '/reset-password' ? 'Open your password reset link' : 'Start from Clowdy desktop'}
+            >
+                <Text>
+                    {route === '/reset-password'
+                        ? 'Request a new email if your reset link has already been used or this page was reloaded'
+                        : 'Start a sign-in request in Clowdy to authorize this browser'}
+                </Text>
+                <a className={authStyles.link} href={loginHref}>
+                    Back to sign in
+                </a>
+            </AuthCard>
+        );
+    if (route === '/signup' && capabilities?.socialRegistration && !entryFlow)
         return (
             <AuthCard
                 title="Create your account"
                 caption={
                     <>
                         Already have an account?{' '}
-                        <button
-                            type="button"
+                        <a
+                            href={loginHref}
                             className={authStyles.link}
-                            disabled={pending}
-                            onClick={() => setSocialSignup(false)}
+                            onClick={event => {
+                                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                                    return;
+                                event.preventDefault();
+                                navigate('/login');
+                            }}
                         >
                             Back to sign in
-                        </button>
+                        </a>
                     </>
                 }
             >
@@ -230,7 +292,6 @@ export function App() {
                         variant="bordered"
                         fullWidth
                         onPress={() => {
-                            setSocialSignup(false);
                             setEmailFlow({ kind: 'signup' });
                         }}
                     >
@@ -250,20 +311,22 @@ export function App() {
             return (
                 <AuthCard title="This feature is unavailable">
                     <Text role="alert">This backend couldn’t enable this account flow</Text>
-                    <Button onPress={() => setEmailFlow(null)}>Back to sign in</Button>
+                    <Button onPress={() => navigate('/login')}>Back to sign in</Button>
                 </AuthCard>
             );
         return (
             <EmailAuth
+                key={emailFlow.kind}
                 flow={emailFlow}
                 session={session}
                 accountName={accountName}
                 passwordReset={refresh}
-                close={() => setEmailFlow(null)}
+                closeHref={loginHref}
+                close={() => navigate('/login')}
                 signedIn={async current => {
                     setSession(current);
                     await refresh();
-                    setEmailFlow(null);
+                    navigate(desktop ? '/desktop-authorize' : '/');
                 }}
             />
         );
@@ -310,18 +373,24 @@ export function App() {
                     !setup && (capabilities?.registration || capabilities?.socialRegistration) ? (
                         <>
                             Don't have an account?{' '}
-                            <button
-                                type="button"
+                            <a
+                                href={'/signup' + (desktop ? window.location.search : '')}
                                 className={authStyles.link}
-                                disabled={pending}
-                                onClick={() =>
-                                    capabilities?.socialRegistration
-                                        ? setSocialSignup(true)
-                                        : setEmailFlow({ kind: 'signup' })
-                                }
+                                onClick={event => {
+                                    if (
+                                        event.button ||
+                                        event.metaKey ||
+                                        event.ctrlKey ||
+                                        event.shiftKey ||
+                                        event.altKey
+                                    )
+                                        return;
+                                    event.preventDefault();
+                                    navigate('/signup');
+                                }}
                             >
                                 Create account
-                            </button>
+                            </a>
                         </>
                     ) : undefined
                 }
@@ -389,14 +458,18 @@ export function App() {
                         isDisabled={pending}
                     />
                     {!setup && capabilities?.passwordRecovery && (
-                        <button
-                            type="button"
+                        <a
+                            href={'/forgot-password' + (desktop ? window.location.search : '')}
                             className={authStyles.forgot}
-                            disabled={pending}
-                            onClick={() => setEmailFlow({ kind: 'recover' })}
+                            onClick={event => {
+                                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                                    return;
+                                event.preventDefault();
+                                navigate('/forgot-password');
+                            }}
                         >
                             Forgot password?
-                        </button>
+                        </a>
                     )}
                     <div className={authStyles.actions}>
                         <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
@@ -424,11 +497,14 @@ export function App() {
                         )}
                     </div>
                 </form>
-                {!setup && (
-                    <Text variant="sm" color="secondary">
-                        Ask your administrator for a setup or recovery link
-                    </Text>
-                )}
+                {!setup &&
+                    capabilities?.mode !== 'public' &&
+                    !capabilities?.registration &&
+                    !capabilities?.socialRegistration && (
+                        <Text variant="sm" color="secondary">
+                            Ask your administrator for a setup or recovery link
+                        </Text>
+                    )}
             </AuthCard>
         );
     }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { SOCIAL_PROVIDERS } from './publicAuthConfig';
+import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { socialProvider } from './socialProviders';
 import { BackendError, digest } from './store';
 
@@ -74,7 +74,12 @@ export class BackendSocialAuth {
     }
     /** Providers offered at `origin`: only the configured public origin has any, as the callbacks are registered there. */
     enabled(origin: string): BackendSocialProviderId[] {
-        if (!this.config.publicOrigin || origin !== this.config.publicOrigin) return [];
+        if (
+            backendAuthMode(this.config) === 'token' ||
+            !this.config.publicOrigin ||
+            origin !== this.config.publicOrigin
+        )
+            return [];
         return SOCIAL_PROVIDERS.filter(id => this.providers.has(id) && !!this.config.social?.[id]);
     }
     private provider(origin: string, id: unknown): SocialProvider {
@@ -105,7 +110,7 @@ export class BackendSocialAuth {
         const provider = this.provider(origin, input.provider);
         const intent = input.intent as BackendSocialIntent;
         if (!INTENTS.includes(intent)) throw new BackendError('invalid');
-        if (intent === 'register' && !this.config.registration) throw new BackendError('not_found');
+        if (intent === 'register' && backendAuthMode(this.config) !== 'public') throw new BackendError('not_found');
         if (intent === 'link' && !session) throw new BackendError('unauthorized');
         let desktop: BackendSocialDesktopReturn | undefined;
         if (input.desktop !== undefined) {
@@ -182,7 +187,9 @@ export class BackendSocialAuth {
                 })
                 .immediate();
         const outcome = await this.finish(provider, flow, query, binder);
-        const page = new URL(`${this.config.publicOrigin}/`);
+        const path =
+            flow?.desktopId && flow.desktopState ? '/desktop-authorize' : flow?.intent === 'link' ? '/' : '/login';
+        const page = new URL(path, this.config.publicOrigin);
         if (flow?.desktopId && flow.desktopState) {
             page.searchParams.set('desktop', flow.desktopId);
             page.searchParams.set('state', flow.desktopState);
@@ -285,7 +292,7 @@ export class BackendSocialAuth {
             userId = identity.userId;
         } else {
             if (flow.intent !== 'register') return { error: 'no_account' };
-            if (!this.config.registration) return { error: 'registration_closed' };
+            if (backendAuthMode(this.config) !== 'public') return { error: 'registration_closed' };
             const email = profile.email;
             if (!email) return { error: 'email_unverified' };
             // Never merged: an address with an account, verified or as its login, stays with that account.

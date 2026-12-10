@@ -197,7 +197,7 @@ Shared chats do not provide remote files, terminals, Changes, browser or provide
 
 ## Web pages
 
-The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. It also supports invitation acceptance, Organization administration and shared Space settings. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
+The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/desktop-authorize` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. It also supports invitation acceptance, Organization administration and shared Space settings. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
 
 Only those files answer, and only to `GET` and `HEAD` from an allowed host. The dedicated `/auth/*` boundary accepts same-origin browser requests with its session proof and CSRF protection. Native `/v1/*` routes still refuse browser Origins. The pages come with a content security policy that allows only the backend's own files, `no-referrer`, `nosniff` and no framing.
 
@@ -225,7 +225,7 @@ clowdy-server backend admin account-setup <user-id>
 returns a one-use token, valid for 30 minutes. Give the intended person a link to
 `<backend-origin>/#setup=<token>` through a private channel. The page removes the
 fragment immediately and asks for a login and a password of 12–256 characters.
-Public registration is off by default. Existing token-only users use the same setup path.
+Hosted backends default to closed registration. Existing token-only users use the same setup path when browser authentication is enabled.
 
 After signing in at the backend address:
 
@@ -276,15 +276,22 @@ for current checks and remaining gaps.
 
 ## Public account registration
 
-Set the canonical HTTPS origin in the backend service settings before enabling public
-registration. The Desktop local backend ignores these settings. Public accounts
+Select the account policy using `CLOWDY_BACKEND_AUTH_MODE`:
+
+- `token`: native bearer credentials only. Browser sign-in and registration are disabled; machine enrollment and existing bearer authorization continue to work.
+- `closed` (hosted default): administrators provision accounts and invite users. Existing users can sign in.
+- `public`: anyone can register with verified email or a configured social provider.
+
+The Desktop local backend always uses token mode. Set the canonical HTTPS origin
+before enabling public registration. Public accounts
 can create their own Organizations, up to ten per account, but must be invited
 to join an existing Organization.
 
 | Variable | Value |
 | --- | --- |
 | `CLOWDY_BACKEND_PUBLIC_URL` | External HTTPS origin, for example `https://cloud.clowdy.app` |
-| `CLOWDY_BACKEND_PUBLIC_SIGNUP` | `1` to enable public registration; requires mail or a configured social provider |
+| `CLOWDY_BACKEND_AUTH_MODE` | `token`, `closed` or `public`; public requires mail or a configured social provider |
+| `CLOWDY_BACKEND_PUBLIC_SIGNUP` | Legacy setting; used only when mode is not specified, and must agree with an explicit mode |
 | `CLOWDY_BACKEND_MAIL` | `smtp` |
 | `CLOWDY_BACKEND_MAIL_FROM` | Sender address, optionally with a display name |
 | `CLOWDY_BACKEND_SMTP_HOST`, `CLOWDY_BACKEND_SMTP_PORT` | Mail server and port |

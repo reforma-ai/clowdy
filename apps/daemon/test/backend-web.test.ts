@@ -63,6 +63,15 @@ test('the backend serves its web pages to a browser without credentials and with
     expect(policy).not.toContain("'unsafe-inline'");
     expect(await page.text()).toBe(INDEX);
     expect((await get('/index.html')).status).toBe(200);
+    for (const path of ['/login', '/signup', '/forgot-password', '/reset-password', '/desktop-authorize']) {
+        const direct = await get(path);
+        expect(direct.status).toBe(200);
+        expect(await direct.text()).toBe(INDEX);
+        const head = await get(path, { method: 'HEAD' });
+        expect(head.status).toBe(200);
+        expect(await head.text()).toBe('');
+        expect((await get(path, { method: 'POST' })).status).toBe(426);
+    }
 
     // A module script carries an Origin even from its own page.
     const script = await get('/assets/index-a1.js', { headers: { origin: 'http://127.0.0.1' } });
@@ -78,9 +87,19 @@ test('the backend serves its web pages to a browser without credentials and with
 
 test('only the files of a build are pages; everything else meets the API guards unchanged', async () => {
     const { bootstrap, get } = backend(loadBackendWeb(pages()));
-    for (const path of ['/assets/notes.txt', '/.env', '/assets/linked.js', '/assets/../index.html.bak', '/missing'])
+    for (const path of [
+        '/assets/notes.txt',
+        '/.env',
+        '/assets/linked.js',
+        '/assets/../index.html.bak',
+        '/missing',
+        '/login/child',
+        '/signup/',
+        '/v1/unknown',
+    ])
         expect((await get(path)).status).toBe(426);
     expect((await get('/', { method: 'POST' })).status).toBe(426);
+    expect((await get('/auth/unknown')).status).toBe(403);
     // The API still refuses a browser: an Origin is forbidden on every API route, with or without a credential.
     const api = await get('/v1/memberships', {
         headers: {

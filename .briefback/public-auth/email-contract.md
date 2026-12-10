@@ -29,13 +29,13 @@ Errors keep the existing shape `{ "error": code, "message"?: text }`: `400 inval
 
 ## Emailed links
 
-Links always use the configured `publicOrigin` and carry a one-time token in the fragment, like the existing `#setup=` and `#invitation=` links. Read it, then remove it from the URL with `history.replaceState` before any request:
+Links always use the configured `publicOrigin` and a dedicated page path, and carry a one-time token in the fragment, like the existing `#setup=` and `#invitation=` links. Read it, then remove it from the URL with `history.replaceState` before any request:
 
 | Fragment | Page | Lifetime |
 | --- | --- | --- |
-| `#register=TOKEN` | Finish registration | 24 hours |
-| `#reset=TOKEN` | Choose a new password | 30 minutes |
-| `#email=TOKEN` | Confirm an address for an existing account (needs that account signed in) | 24 hours |
+| `/signup#register=TOKEN` | Finish registration | 24 hours |
+| `/reset-password#reset=TOKEN` | Choose a new password | 30 minutes |
+| `/login#email=TOKEN` | Confirm an address for an existing account (needs that account signed in) | 24 hours |
 
 A token is base64url, 43 characters (up to 128 accepted). Every token works once.
 

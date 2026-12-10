@@ -11,7 +11,7 @@ import { readBackendPublicAuth } from '../src/backend/publicAuthConfig';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 
-import type { BackendAuthCapabilities } from '@clowdy/protocol';
+import type { BackendAuthCapabilities, BackendAuthMode } from '@clowdy/protocol';
 import type { BackendMailMessage } from '../src/backend/mail';
 import type { BackendPublicAuthConfig } from '../src/backend/publicAuthConfig';
 
@@ -27,13 +27,13 @@ const temporary = (prefix: string) => {
 const PASSWORD = 'a long synthetic password';
 
 /** A backend with web pages whose public origin is its own loopback address, and a mailer that keeps what it was given. */
-function backend(options: { registration?: boolean; mail?: boolean } = {}) {
+function backend(options: { registration?: boolean; mail?: boolean; mode?: BackendAuthMode } = {}) {
     const store = new BackendStore(temporary('backend-public-'));
     cleanup.push(() => store.close());
     const local = store.bootstrap()!;
     const auth = new BackendAuth(store);
     const mail: BackendMailMessage[] = [];
-    const config: BackendPublicAuthConfig = { registration: options.registration ?? true };
+    const config: BackendPublicAuthConfig = { registration: options.registration ?? true, mode: options.mode };
     const server = startBackend(store, {
         web: { respond: () => undefined },
         publicAuth: {
@@ -85,12 +85,14 @@ test('configuration fails closed and the local backend stays private', () => {
         CLOWDY_BACKEND_SMTP_HOST: 'smtp.example.com',
     };
     const read = (env: Record<string, string>, web = true) => readBackendPublicAuth(env, { local: false, web });
-    expect(read({})).toEqual({ registration: false });
+    expect(read({})).toEqual({ mode: 'closed', registration: false });
     expect(readBackendPublicAuth({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' }, { local: true, web: true })).toEqual({
+        mode: 'token',
         registration: false,
     });
     expect(read({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' })).toEqual({
         publicOrigin: 'https://clowdy.example.com',
+        mode: 'public',
         registration: true,
         mail: {
             from: 'Clowdy <no-reply@clowdy.example.com>',
@@ -205,7 +207,7 @@ test('a verified registration signs in by email and creates only its own Organiz
     await flush();
     expect(mail).toHaveLength(1);
     expect(mail[0]!.to).toBe('ada@example.com');
-    expect(mail[0]!.text).toContain(`${origin}/#register=`);
+    expect(mail[0]!.text).toContain(`${origin}/signup#register=`);
     const token = tokenIn(mail[0], 'register')!;
     expect(store.db.query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
     expect((await signIn('ada@example.com')).status).toBe(401);
@@ -448,4 +450,70 @@ test('requests that send no mail do not count against the backend', async () => 
     for (let i = 0; i < 70; i++)
         expect((await call('/auth/recover', { email: `unknown${i}@example.com` })).status).toBe(200);
     expect((await call('/auth/register', { email: 'fresh@example.com' })).status).toBe(200);
+});
+
+test('explicit modes default closed, preserve legacy signup and refuse conflicts', () => {
+    const read = (env: Record<string, string>, local = false) => readBackendPublicAuth(env, { local, web: true });
+    expect(read({}).mode).toBe('closed');
+    expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'token' })).toEqual({ mode: 'token', registration: false });
+    expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'closed', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }).mode).toBe('closed');
+    for (const mode of ['token', 'closed'])
+        expect(() => read({ CLOWDY_BACKEND_AUTH_MODE: mode, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' })).toThrow('conflicts');
+    expect(() => read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' })).toThrow('conflicts');
+    expect(() => read({ CLOWDY_BACKEND_AUTH_MODE: 'other' })).toThrow('must be');
+    expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }, true).mode).toBe('token');
+});
+
+test('token mode offers only capabilities and preserves native bearer APIs and pairing', async () => {
+    const b = backend({ mode: 'token' });
+    expect((await b.call('/auth/capabilities')).body).toMatchObject({
+        mode: 'token',
+        registration: false,
+        passwordRecovery: false,
+        emailVerification: false,
+        organizationCreation: false,
+        providers: [],
+        socialRegistration: false,
+    });
+    for (const path of [
+        'login',
+        'setup',
+        'session',
+        'invitations/inspect',
+        'register',
+        'recover',
+        'social/start',
+        'social/google/callback',
+        'desktop/start',
+        'organizations',
+    ])
+        expect((await b.call(`/auth/${path}`, {})).status).toBe(404);
+    const native = (path: string, token?: string, body?: unknown) =>
+        fetch(b.origin + path, {
+            method: body === undefined ? 'GET' : 'POST',
+            headers: {
+                'x-clowdy-backend-protocol': '1',
+                ...(token && { authorization: `Bearer ${token}` }),
+                ...(body !== undefined && { 'content-type': 'application/json' }),
+            },
+            ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+    expect((await native('/v1/teams')).status).toBe(401);
+    expect((await native('/v1/teams', b.local.admin.token)).status).toBe(200);
+    expect((await native('/v1/pair', undefined, {})).status).toBe(400);
+    expect((await native('/v1/teams', b.local.client.token)).status).toBe(200);
+    const pairing = await native('/v1/pairings', b.local.client.token, {});
+    expect(pairing.status).toBe(200);
+    const { code } = await pairing.json();
+    const paired = await native('/v1/pair', undefined, {
+        code,
+        machineKey: 'synthetic-mode-worker',
+        name: 'Mode worker',
+        platform: 'linux',
+        arch: 'arm64',
+    });
+    expect(paired.status).toBe(200);
+    const { credential } = await paired.json();
+    expect((await native('/v1/teams', credential.token)).status).toBe(403);
+    expect(b.mail).toHaveLength(0);
 });

@@ -14,6 +14,7 @@ export type EmailFlow =
 export function EmailAuth({
     flow,
     close,
+    closeHref = '/login',
     signedIn,
     session,
     accountName,
@@ -22,6 +23,7 @@ export function EmailAuth({
     flow: EmailFlow;
     session?: Session | null;
     close: () => void;
+    closeHref?: string;
     signedIn: (session: Session) => Promise<void>;
     accountName?: string;
     passwordReset?: () => Promise<void>;
@@ -79,9 +81,18 @@ export function EmailAuth({
                         : flow.kind === 'recover'
                           ? 'Remember your password?'
                           : ''}{' '}
-                    <button type="button" className={authStyles.link} disabled={pending} onClick={close}>
+                    <a
+                        href={closeHref}
+                        className={authStyles.link}
+                        onClick={event => {
+                            if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                                return;
+                            event.preventDefault();
+                            if (!pending) close();
+                        }}
+                    >
                         Back to sign in
-                    </button>
+                    </a>
                 </>
             }
         >

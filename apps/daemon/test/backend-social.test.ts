@@ -250,11 +250,15 @@ test('provider configuration fails closed and social-only signup needs no mail',
     const read = (env: Record<string, string>, web = true) => readBackendPublicAuth(env, { local: false, web });
     expect(read({ ...base, ...google, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' })).toEqual({
         publicOrigin: 'https://clowdy.example.com',
+        mode: 'public',
         registration: true,
         social: { google: { clientId: 'id.apps', clientSecret: 'synthetic-google-secret' } },
     });
     expect(read({ ...base, ...google })).toMatchObject({ registration: false, social: { google: {} } });
-    expect(readBackendPublicAuth({ ...base, ...google }, { local: true, web: true })).toEqual({ registration: false });
+    expect(readBackendPublicAuth({ ...base, ...google }, { local: true, web: true })).toEqual({
+        mode: 'token',
+        registration: false,
+    });
     expect(() => read({ ...base, CLOWDY_BACKEND_GOOGLE_CLIENT_ID: 'id.apps' })).toThrow(/go together/);
     expect(() => read({ ...base, CLOWDY_BACKEND_GITHUB_CLIENT_SECRET_FILE: secretFile })).toThrow(/go together/);
     expect(() => read({ ...base, ...google, CLOWDY_BACKEND_GOOGLE_CLIENT_SECRET: 'inline' })).toThrow(/SECRET_FILE/);
@@ -315,7 +319,7 @@ test('Google registers a verified account, signs it in again and creates only it
     expect(first.authorization.searchParams.get('scope')).toBe('openid email profile');
     expect(first.authorization.searchParams.get('redirect_uri')).toBe(`${origin}/auth/social/google/callback`);
     expect(first.authorization.searchParams.get('nonce')).toBeTruthy();
-    expect(first.page.origin + first.page.pathname).toBe(`${origin}/`);
+    expect(first.page.origin + first.page.pathname).toBe(`${origin}/login`);
     const code = first.fragment.get('social')!;
     expect(code).toBeTruthy();
     // The callback URL replayed: the state is spent.

@@ -750,7 +750,10 @@ export interface BackendBrowserDirectory {
  * What the browser boundary offers at the origin that asked (`GET /auth/capabilities`, no session). Email flows are
  * offered only at the backend's configured public origin and only with mail delivery configured; otherwise they are off.
  */
+export type BackendAuthMode = 'token' | 'closed' | 'public';
+
 export interface BackendAuthCapabilities {
+    mode: BackendAuthMode;
     backendId: string;
     /** The configured canonical external origin (`https://host[:port]`), or `null` when none is configured. */
     publicOrigin: string | null;

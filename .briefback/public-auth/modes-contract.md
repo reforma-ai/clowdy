@@ -1,0 +1,13 @@
+# Backend authentication modes
+
+`CLOWDY_BACKEND_AUTH_MODE=token|closed|public` selects the hosted backend policy. The default is `closed`. With the mode absent, legacy `CLOWDY_BACKEND_PUBLIC_SIGNUP=1|true` selects `public`; `0|false` selects `closed`. Explicit mode and legacy signup must agree about public registration or startup fails. Unknown modes and invalid legacy values fail startup. Desktop local mode ignores hosted auth configuration and forces `token`.
+
+`GET /auth/capabilities` includes `mode: 'token' | 'closed' | 'public'` whenever web pages are served. Existing origin and host guards still apply. The existing web-directory setting controls whether pages and `/auth/*` are served; selecting a mode does not enable or disable web serving. Public registration and configured social providers still require web pages.
+
+- `token`: all `/auth/*` endpoints except GET capabilities return 404, including password login, setup, invitations, recovery, provider callbacks, browser sessions, and Desktop browser-consent endpoints. Capabilities advertise no interactive features. The web root may display a static token-mode explanation without sign-in controls. Native bearer `/v1/*`, administrative provisioning, credential issuance and revocation, enrollment and machine pairing retain their existing authentication and authorization rules. Hosted email/provider configuration is ignored in this mode.
+- `closed`: existing-account password login, CLI-issued setup/recovery links, invitations and Desktop consent remain available. Configured mail enables recovery and email verification. Configured providers sign in linked existing identities; authenticated linking remains available. Public registration and self-service organization creation return 404.
+- `public`: verified email registration requires configured mail; provider registration requires a configured provider with a verified address. Verified accounts may create their own Organizations and Spaces. Existing membership and invitation checks govern access to every other Organization and Space.
+
+The daemon config accepts an omitted `mode` only for older embedded callers and test fixtures, inferring public/closed from `registration`. Environment configuration always produces an explicit mode. Explicit mode is authoritative even if an embedded caller supplies a contradictory registration boolean.
+
+Browser integration now uses the dedicated allowlisted routes. New email links use /signup, /reset-password or /login and retain their one-time fragment. Social returns use /login, /desktop-authorize or the root account page. Legacy root links remain accepted.

@@ -85,7 +85,8 @@ export function loadBackendWeb(folder: string): BackendWeb | undefined {
     collect(folder, folder, files, { bytes: 0 });
     const index = files.get('/index.html');
     if (!index) return undefined;
-    files.set('/', index);
+    for (const path of ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/desktop-authorize'])
+        files.set(path, index);
     const policy = contentPolicy(inlineStyleHashes(new TextDecoder().decode(index.body)));
 
     return {
