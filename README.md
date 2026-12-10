@@ -89,15 +89,21 @@ Clowdy also provides local computer use as an alpha capability on macOS. Agents 
 
 Dictate prompts directly in the composer with live, on-device speech recognition. Choose your microphone, review the transcription, and send it when ready. Speech recognition itself runs locally.
 
-### Give every agent room to work
+### Spaces, folders and worktrees — a whole new level of workspace management
 
-Run parallel work in separate worktrees, with chats connected to the places they work in. See which changes belong to which worktree and bring them together when they're ready.
+A monorepo, a frontend and backend in separate repositories, or a dozen unrelated projects: organize them the way you actually work. Create a Space for each project and bring any number of local folders and Git repositories into it, wherever they live on disk.
+
+- **Spaces** keep related chats, tasks, documents and repositories together. Switch between projects without interrupting agents already at work.
+- **Folders** can be added, cloned and managed independently within a Space. Each Git repository has its own branches, changes and worktrees.
+- **Worktrees** let you build several features in parallel without constantly switching branches or mixing uncommitted changes. Create and manage them directly in Clowdy, choose which one a new chat works in, and bring the changes together when they're ready.
+
+You can see which agents are working where, jump straight to their changes and pull requests, and manage the entire development process from one window. Few things make working with multiple agents feel as natural as having a workspace built around them.
 
 Clowdy replaces your Git client: review diffs and commits, create branches, merge changes, and manage stashes and GitHub pull requests. GitLab repositories can open merge requests in the browser; native GitLab integration is in development.
 
 ### Your entire project, within reach
 
-Bring the repositories and folders for a project together in a Space, even when they live in different locations. Browse and edit files, open a terminal in a chat's worktree, and search across chats, documents, files and code.
+Browse and edit files, open a terminal in a chat's worktree, and search across chats, documents, files and code.
 
 Start project commands and preview servers from the workspace, then open their URLs in the built-in browser. Chat Markdown also renders Mermaid diagrams.
 
