@@ -39,7 +39,7 @@
 
 **This stage:** Fixes the shared contract (all protocol types and routes of the feature) and gives the daemon its GitLab identity and setup: which hosts are GitLab, where `glab` is and whether it is signed in per host, installing `glab`, signing in (device flow for gitlab.com, terminal for self-managed), and adding or removing self-managed hosts.
 
-- [ ] Complete
+- [x] Complete
   - [ ] Protocol types, routes and event for setup, hosts, account, provider fields and publish fields
   - [ ] `GitLabHosts` store and `isGitLabHost` matching (port stripped, github hosts refused)
   - [ ] `Glab` runner: locate, sanitized environment, per-host signed-in check with the account login
@@ -62,7 +62,8 @@
 
 **Done when:** a fake `glab` can be installed, signed in for gitlab.com and a self-managed host, and hosts added and removed through the routes, with no GitLab token variable reaching `glab`.
 **Verify:** `cd apps/daemon && bun test test/gitlab-setup.test.ts --timeout 20000`
-**Commits:** None yet.
+**Commits:**
+- `0dffff6c2` feat(daemon): add glab setup, GitLab hosts and the GitLab contract — checked: gitlab-setup + providers-login tests (18 + 25 pass), daemon and desktop typecheck (only pre-existing `browser-electron.test.ts` errors), scoped Biome. Not checked: a real device or terminal sign-in (needs a real account), Windows.
 
 ## Stage 2 — Merge request status and history
 
@@ -70,7 +71,7 @@
 
 **This stage:** A place whose `origin` is on a GitLab host shows its branch's merge request with the right target branch, state, approvals, mergeability and pipeline checks, and the branch's MR history with local archives, through `glab api`. Nested groups are kept; another project's MR is not the branch's; failures map to `no_gh`, `not_signed_in` or an `unavailable` reason in our words.
 
-- [ ] Complete
+- [x] Complete
 
 **Files**
 
@@ -81,13 +82,14 @@
 
 **Done when:** fake-glab tests pass for nested groups, pagination, auth failure, MR target selection, fork exclusion and the mapping, and GitHub tests still pass.
 **Verify:** `cd apps/daemon && bun test test/gitlab-merge-requests.test.ts test/git-pull-request.test.ts --timeout 20000`
-**Commits:** None yet.
+**Commits:**
+- `c1e3793e0` feat(daemon): read GitLab merge requests through glab — checked: 7 fake-glab tests; GitHub suites (git-pull-request, github-native-mode, git-create-pull-request, git-publish, github-setup) 194 pass. Not checked: a real GitLab server.
 
 ## Stage 3 — Create MR and Publish to GitLab
 
 **Depends on:** Stage 2.
 
-- [ ] Complete
+- [x] Complete
 
 **Files**
 
@@ -98,27 +100,37 @@
 
 **Done when:** fake-glab tests create an MR against the comparison base and publish to a namespace with a real local bare repository as the remote.
 **Verify:** `cd apps/daemon && bun test test/gitlab-publish.test.ts test/gitlab-create-merge-request.test.ts --timeout 20000`
-**Commits:** None yet.
+**Commits:**
+- `bfafee88b` feat(daemon): create merge requests and publish projects through glab — checked: 4 create + 4 publish tests (real bare repository behind an https insteadOf), all GitLab and GitHub suites 252 pass. Not checked: a real GitLab server.
 
 ## Stage 4 — Desktop
 
 **Depends on:** Stage 1 (contract); built alongside Stages 2 and 3.
 
-- [ ] Complete
+- [x] Complete
   - [ ] Settings > Source Control: GitLab section (glab card, hosts with sign-in, add and remove host)
   - [ ] Changes: GitLab words (merge request, MR, GitLab CLI), setup card, Generate MR plus Create MR on GitLab fallback
   - [ ] Publish dialog: GitHub or a GitLab host, namespace picker, fixtures and tests
 
 **Done when:** focused desktop tests and fixtures show the GitLab states and actions.
 **Verify:** `cd apps/desktop && bun run test <changed tests>`
-**Commits:** None yet.
+**Commits:** `29cbaba60` transport, store, fixtures; `d037675c6` Settings GitLab section; `550c4f3d3` Publish to GitLab; `7c30ab1dc` Changes MR words and actions; `517e63da4` docs; `01c024897` hostname field width; merged in `041636842` (amended merge with trailer). Checked: desktop typecheck clean, Biome on all 64 changed files clean, focused vitest 39 files / 870 tests pass, settings + daemon + stores 1419 pass with 3 failures also present on base `83ddf5f52` or unrelated (two HttpTransport blob tests, Settings Dictation page). Fixture UI checked in a hidden Electron window by the desktop thread. Not checked: live app against a real daemon and glab, Windows.
 
 ## Stage 5 — Integrated check and review
 
 **Depends on:** Stages 2–4.
 
 - [ ] Complete
-  - [ ] Real `glab` against a local fake GitLab server in an isolated config: account, MR read, create, publish
-  - [ ] Independent review; scoped lint, typecheck, focused tests; record real-server gaps
+  - [x] Real `glab` against a local fake GitLab server in an isolated config: account, MR read, create, publish
+  - [x] Independent review; scoped lint, typecheck, focused tests; record real-server gaps
 
-**Commits:** None yet.
+**Commits:**
+- `a2b89969f` fix(daemon): invalidate GitLab source control caches — independent review found pull request answers kept across sign-in and host changes; reviewer ran 255 daemon tests, pass.
+- `e76b8b551` fix(daemon): keep glab from posting usage events to GitLab hosts — found by the real-glab test (glab 1.117.0 posts `gitlab_cli_command_used` to the host for each command); checked: `gitlab-real-glab.test.ts` 3 pass (nested read, create with a literal `@` title, signed-out host sees no token although `GITLAB_TOKEN` is in the daemon env, publish into a subgroup with a real push).
+
+## Remaining gaps
+
+- No real GitLab.com or self-managed server, real device or terminal sign-in, or remote write was tested (not authorized); real `glab` 1.117.0 ran only against a loopback fake.
+- Windows and Linux installers for `glab` are unverified; Windows tests are skipped.
+- The browser MR form link is always `https://`, so a self-managed instance served over plain http gets a wrong link.
+- GitLab `internal` visibility is not offered by Publish.
