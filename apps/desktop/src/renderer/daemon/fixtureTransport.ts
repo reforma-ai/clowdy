@@ -65,6 +65,7 @@ import {
     type FeedStatus,
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
+    type GitStashDiff,
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
@@ -119,6 +120,7 @@ import type {
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
+    GitManagedStash,
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
@@ -981,7 +983,8 @@ export class FixtureTransport implements Transport {
         projectId: ProjectId,
         place: PlaceRef,
         branch: string,
-        create?: GitSwitchRequest['create']
+        create?: GitSwitchRequest['create'],
+        dirtyPolicy?: GitSwitchRequest['dirtyPolicy']
     ): Promise<GitSwitchResult> {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
 
@@ -999,6 +1002,7 @@ export class FixtureTransport implements Transport {
             await this.#branches.switch(branchPlace, {
                 branch,
                 ...(create && { create }),
+                ...(dirtyPolicy && { dirtyPolicy }),
             })
         );
 
@@ -1023,6 +1027,67 @@ export class FixtureTransport implements Transport {
         }
 
         return answer;
+    }
+
+    /** The place of a managed stash request, as the fixture's branches know it. */
+    #stashPlace(projectId: ProjectId, place: PlaceRef) {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        return this.#branchPlace(projectId, folder, head, workspace);
+    }
+
+    async listGitStashes(projectId: ProjectId, place: PlaceRef): Promise<GitManagedStash[]> {
+        return this.#branches.listStashes(this.#stashPlace(projectId, place));
+    }
+
+    async getGitStashFile(
+        projectId: ProjectId,
+        place: PlaceRef,
+        stash: GitManagedStash,
+        path: string
+    ): Promise<GitFileSides> {
+        this.#branches.stashDiff(this.#stashPlace(projectId, place), stash);
+        const sides =
+            path === 'notes.md'
+                ? {
+                      state: 'text' as const,
+                      original: null,
+                      modified: '# Notes\n\nAsk about weekend prices\n',
+                      revision: stash.oid,
+                  }
+                : path === 'src/limits.ts'
+                  ? {
+                        state: 'text' as const,
+                        original: 'export const MAX_DAYS = 30;\nexport const MIN_AGE = 21;\n',
+                        modified: 'export const MAX_DAYS = 45;\nexport const MIN_AGE = 21;\n',
+                        revision: stash.oid,
+                    }
+                  : path === 'src/booking/price.ts'
+                    ? {
+                          state: 'text' as const,
+                          original:
+                              'export function price(days: number, rate: number): number {\n    return days * rate;\n}\n',
+                          modified:
+                              'export function price(days: number, rate: number): number {\n    const weekly = days >= 7 ? 0.9 : 1;\n    return Math.round(days * rate * weekly);\n}\n',
+                          revision: stash.oid,
+                      }
+                    : undefined;
+        if (!sides) throw new TransportError('Saved file does not exist', 404);
+        return { ...sides, revision: stash.oid };
+    }
+
+    async getGitStashDiff(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<GitStashDiff> {
+        return this.#branches.stashDiff(this.#stashPlace(projectId, place), stash);
+    }
+
+    async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
+        this.#branches.restoreStash(this.#stashPlace(projectId, place), stash);
+    }
+
+    async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
+        this.#branches.deleteStash(this.#stashPlace(projectId, place), stash);
     }
 
     async getGitChanges(projectId: ProjectId, place: PlaceRef, scope: GitScope): Promise<GitChanges> {

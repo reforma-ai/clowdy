@@ -809,6 +809,7 @@ export interface GitSwitchRequest {
     branch: string;
     /** Makes the branch from `start` and switches to it. It tracks nothing, so a push of it never goes to the branch it was cut from. */
     create?: { start: GitSwitchStart };
+    dirtyPolicy?: 'leave' | 'carry';
 }
 
 /** What a switch did: where the place's HEAD is now, so the client reads the rest again. */
@@ -970,5 +971,35 @@ export interface GitErrorDetails {
     /** A short sentence for the person, beside git's own line: `The signing agent couldn't be reached` when the line names the signing key. */
     hint?: string;
     /** For `POST .../git/message`. */
-    reason?: GitMessageFailure;
+    reason?:
+        | GitMessageFailure
+        | 'dirty_choice_required'
+        | 'dirty_detached_head'
+        | 'stash_occupied'
+        | 'stash_changed'
+        | 'stash_restore_failed'
+        | 'stash_switch_failed'
+        | 'stash_recovery_required'
+        | 'stash_save_failed';
+    branch?: string;
+    oid?: string;
 }
+
+/** A durable branch snapshot, shared across linked worktrees. OID is required for stale-safe mutations. */
+export interface GitManagedStash {
+    branch: string;
+    oid: string;
+}
+export type GitStashRequest = {
+    folderId: string;
+    workspaceId?: string;
+} & (
+    | { action: 'list' }
+    | { action: 'diff' | 'files' | 'restore' | 'delete'; branch: string; oid: string }
+    | { action: 'file'; branch: string; oid: string; path: string }
+);
+export type GitStashResult =
+    | { stashes: GitManagedStash[] }
+    | { diff: string; files: string[] }
+    | { done: true }
+    | { sides: GitFileSides };
