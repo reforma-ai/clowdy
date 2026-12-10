@@ -165,13 +165,22 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 Capabilities and permissions vary by agent. For example, Pi does not ask for approval before running commands or changing files. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
-## What's next
+## What's next — the bigger vision
 
-The features above describe the development tree; some require a newer release. Follow the [feature changelog](./CHANGELOG.md) for recent additions and integration status.
+Clowdy starts with one developer and a team of agents. The ambition is to bring that same level of control to the entire software development process, from the first product specification to shipped code, across people, agents and machines.
 
-- **Scheduled automations:** Schedule unattended development work.
-- **Software factories:** Pick up ready backlog tasks and turn them into working software automatically.
-- **Mobile app:** Monitor and manage development from your phone.
+Here's where we want to take it:
+
+- **Teams and Clowdy Cloud:** Build together in shared Spaces, coordinate people and agents on the same tasks, and manage access to shared repositories and execution machines. Build on the self-hosted collaboration preview with a managed cloud option.
+- **Mobile app:** Check on your agents, answer their questions and steer development from your phone, while the work continues elsewhere.
+- **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
+- **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
+- **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.
+- **Space dashboards:** Get an overview of a project's development activity, including branches, worktrees, merges and task progress, without opening every repository or chat.
+- **Agent-powered code review:** Find open pull requests, request independent agent reviews and inspect findings alongside your code.
+- **Connected issue trackers:** Bring external work into Clowdy through integrations such as Linear, with the goal of letting issues trigger and participate in software factory workflows.
+
+The roadmap describes our direction, not release commitments. Some foundations are already in preview; other ideas are still at the design stage. Follow the [feature changelog](./CHANGELOG.md) for what's actually available in the development tree and what is awaiting integration.
 
 ## Built with Clowdy
 
