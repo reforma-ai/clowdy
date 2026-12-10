@@ -24,6 +24,7 @@ import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
+import { browserPreviewRoute } from './browserPreviewRoute';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
 import { createPageFreezer } from './pageFreezer';
 import { siteIcons } from './siteIcons';
@@ -204,6 +205,8 @@ export default function BrowserTab() {
             show: setFrozen,
         });
         const stop = watchBrowserBounds(host.current, (bounds, covered) => {
+            // The preview draws the page at this size when the panel closes, so its frame takes the same shape.
+            if (bounds) browserPreviewRoute.setPanelArea({ width: bounds.width, height: bounds.height });
             if (bounds)
                 setArea(previous =>
                     previous.width === bounds.width && previous.height === bounds.height

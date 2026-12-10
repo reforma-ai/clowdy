@@ -52,13 +52,15 @@ it('tells the browser which space the window shows, when it starts and each time
 });
 
 /** A window with the browser bridge and the links it hands over, over a root whose switch the test turns. */
-async function mount({ enabled }: { enabled: boolean }) {
+async function mount({ enabled, compactPreview }: { enabled: boolean; compactPreview?: boolean }) {
     const open = vi.fn();
     const openSidePanelTab = vi.fn();
+    const panel = observable({ sidePanelOpen: false, sidePanelTab: 'info' });
     const root = observable({
         selectedProjectId: 'prj_a' as string | undefined,
+        showsProjectScreen: true,
         browserSettings: { enabled },
-        ui: { forProject: () => ({ chatId: 'cht_1', openSidePanelTab }) },
+        ui: { forProject: () => ({ chatId: 'cht_1', openSidePanelTab, ...panel }) },
     });
     const handlers: { link?: (url: string) => void; control?: (chatId: string) => void } = {};
     const command = vi.fn(async () => ({ tabs: [], selectedId: null }));
@@ -66,6 +68,7 @@ async function mount({ enabled }: { enabled: boolean }) {
     store.current = root;
     (window as { desktop?: unknown }).desktop = {
         browser: {
+            ...(compactPreview && { compactPreview }),
             command,
             setLinkDestinations,
             setActiveChat: vi.fn(async () => undefined),
@@ -87,6 +90,7 @@ async function mount({ enabled }: { enabled: boolean }) {
 
     return {
         root,
+        panel,
         handlers,
         command,
         open,
@@ -158,4 +162,15 @@ it('gives the main process the link destinations while a space is open, and send
         [{ web: 'system', local: 'system' }],
         [{ web: 'system', local: 'system' }],
     ]);
+});
+
+it('opens the panel for repeat requests and ignores requests from another chat', async () => {
+    const view = await mount({ enabled: true, compactPreview: true });
+    view.handlers.control!('cht_other');
+    expect(view.openSidePanelTab).not.toHaveBeenCalled();
+    view.handlers.control!('cht_1');
+    view.handlers.control!('cht_1');
+    expect(view.openSidePanelTab).toHaveBeenCalledTimes(2);
+    expect(view.openSidePanelTab).toHaveBeenLastCalledWith('browser');
+    await view.unmount();
 });

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { BrowserPreview, PREVIEW_HEIGHT, PREVIEW_WIDTH } from './BrowserPreview';
+import { browserPreviewRoute } from './browserPreviewRoute';
 
 import type { BrowserCommand, BrowserState, BrowserTabState } from '../../../shared/browser';
 
@@ -97,6 +98,7 @@ function install(bridge: Record<string, unknown> = {}) {
 }
 
 beforeEach(async () => {
+    browserPreviewRoute.reset();
     state = { selectedId: 'agent-tab', tabs: [page({ phase: 'active' })] };
     push = () => undefined;
     command = vi.fn(async (value: BrowserCommand) => {
@@ -129,16 +131,34 @@ afterEach(() => {
     store.dispose();
     delete (window as { desktop?: unknown }).desktop;
     watcher.report = undefined;
+    browserPreviewRoute.reset();
 });
+
+const pageFrame = () => card()!.querySelector<HTMLElement>('[class*="page"]')!;
+const remount = async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() =>
+        root.render(
+            <RootStoreProvider value={store}>
+                <Preview />
+            </RootStoreProvider>
+        )
+    );
+    await settle();
+};
 
 describe('the compact browser preview', () => {
     it('shows the page an agent controls, small, and places it as a preview', async () => {
         expect(card()).not.toBeNull();
-        const host = card()!.firstElementChild as HTMLElement;
+        const stage = card()!.firstElementChild as HTMLElement;
         expect([PREVIEW_WIDTH, PREVIEW_HEIGHT]).toEqual([144, 90]);
-        expect(host.style.width).toBe('144px');
-        expect(host.style.height).toBe('90px');
-        expect(card()!.querySelector('[role="status"]')?.textContent).toBe('Agent is working');
+        expect(stage.style.width).toBe('144px');
+        expect(stage.style.height).toBe('90px');
+        // With no panel seen yet, the page is drawn at 16 by 10 and fills the room.
+        expect(pageFrame().style.width).toBe('144px');
+        expect(pageFrame().style.height).toBe('90px');
+        expect(card()!.querySelector('[role="status"]')?.textContent).toBe('Working');
         // The app's find bar opens in this corner, and hides the page where it meets it.
         expect(watcher.overlays).toBe('[role="search"]');
         await report({ x: 900, y: 60, width: 144, height: 90 });
@@ -219,7 +239,7 @@ describe('the compact browser preview', () => {
     });
 
     it('expands from its status too', async () => {
-        act(() => card()!.querySelector<HTMLButtonElement>('button[aria-label^="Agent is working"]')!.click());
+        act(() => card()!.querySelector<HTMLButtonElement>('button[aria-label^="The agent is working"]')!.click());
         await settle();
         expect(ui().sidePanelTab).toBe('browser');
         expect(card()).toBeNull();
@@ -296,5 +316,51 @@ describe('the compact browser preview', () => {
         expect(card()).not.toBeNull();
         // The bounds sent are only ever for the shown project's selected page: no command names a tab or another space.
         expect(sent().every(value => value.type === 'state' || value.type === 'bounds')).toBe(true);
+    });
+
+    it('says its state in a word that fits, with the whole sentence for the tooltip and screen readers', async () => {
+        const status = () => card()!.querySelector<HTMLButtonElement>('button:has([role="status"])')!;
+        const words: Array<[NonNullable<BrowserTabState['control']>['phase'], string, string]> = [
+            ['active', 'Working', 'The agent is working in this tab'],
+            ['paused', 'Paused', 'The agent is paused'],
+            ['handed_off', 'Your turn', 'The agent handed the tab to you'],
+            ['isolated', 'Isolated', 'The tab is isolated'],
+        ];
+        for (const [phase, word, sentence] of words) {
+            await update({ selectedId: 'agent-tab', tabs: [page({ phase })] });
+            expect(status().querySelector('[role="status"]')?.textContent).toBe(word);
+            // About 80 px are left beside the buttons under a 144 px page: a short word, not a clipped sentence.
+            expect(word.length).toBeLessThanOrEqual(9);
+            expect(status().getAttribute('aria-label')).toBe(`${sentence}. Show in the browser panel`);
+            expect(status().querySelector(`[data-phase="${phase}"]`)).not.toBeNull();
+        }
+    });
+
+    it('keeps the shape the page has in the panel, or its chosen size, instead of a strip in a wide box', async () => {
+        // A tall, narrow panel: the page keeps that shape, fitted into 144 by 90.
+        browserPreviewRoute.setPanelArea({ width: 596, height: 771 });
+        await remount();
+        expect(pageFrame().style.width).toBe('70px');
+        expect(pageFrame().style.height).toBe('90px');
+        // A wide one fills the width.
+        // (The app's components observe it; here a new state draws the card again.)
+        act(() => browserPreviewRoute.setPanelArea({ width: 1600, height: 600 }));
+        await update({ ...state });
+        expect(pageFrame().style.width).toBe('144px');
+        expect(pageFrame().style.height).toBe('54px');
+        // A size chosen for the tab wins over the panel's.
+        await update({
+            selectedId: 'agent-tab',
+            tabs: [
+                {
+                    ...page({ phase: 'active' }),
+                    viewport: { width: 390, height: 844, mobile: true, deviceScaleFactor: 3 },
+                },
+            ],
+        });
+        expect(pageFrame().style.width).toBe('42px');
+        expect(pageFrame().style.height).toBe('90px');
+        // The room stays 144 by 90; the page sits in the middle of it.
+        expect((card()!.firstElementChild as HTMLElement).style.width).toBe('144px');
     });
 });

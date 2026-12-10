@@ -18,6 +18,13 @@
     app-region: no-drag;
 }
 
+/* The room for the page: 144 by 90 at most, the page centred in it at its own shape. */
+.stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
 /* The native page is drawn here, above the window, with the rounded corners of the browser panel's page. */
 .page {
     border-radius: 12px;
@@ -34,4 +41,23 @@
     flex: 1;
     min-width: 0;
     justify-content: flex-start;
+}
+
+/* The state at a glance, beside its word: green while the agent works, amber while it waits on the person. */
+.dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: var(--spacing-4);
+    border-radius: 50%;
+    background: var(--color-secondary);
+}
+
+.dot[data-phase='active'] {
+    background: var(--color-success);
+}
+
+.dot[data-phase='paused'],
+.dot[data-phase='handed_off'] {
+    background: var(--color-warning);
 }

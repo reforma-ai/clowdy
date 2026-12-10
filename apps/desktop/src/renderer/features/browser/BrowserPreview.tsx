@@ -7,6 +7,7 @@ import { useRootStore } from '../../stores';
 import { useSidePanel } from '../sidePanel/useSidePanel';
 import styles from './BrowserPreview.module.css';
 import { watchBrowserBounds } from './browserBounds';
+import { PREVIEW_HEIGHT, PREVIEW_WIDTH, previewFrame } from './browserPreviewRoute';
 
 import type { DesktopBridge } from '../../../shared/bridge';
 import type { BrowserState, BrowserTabState } from '../../../shared/browser';
@@ -14,24 +15,24 @@ import type { BrowserState, BrowserTabState } from '../../../shared/browser';
 type BrowserBridge = NonNullable<DesktopBridge['browser']>;
 type Control = NonNullable<BrowserTabState['control']>;
 
-/** The page in the preview: small, 16 by 10, as a page of the panel usually is. */
-export const PREVIEW_WIDTH = 144;
-export const PREVIEW_HEIGHT = 90;
+export { PREVIEW_HEIGHT, PREVIEW_WIDTH };
 
 /** The app's own find bar opens in the corner the preview takes: where they meet, the page is hidden as it is under a menu. */
 const PREVIEW_OVERLAYS = '[role="search"]';
 
-const STATUS: Record<Control['phase'], string> = {
-    active: 'Agent is working',
-    paused: 'Paused',
-    handed_off: 'Handed off to you',
-    isolated: 'Tab is isolated',
+/** A word that fits beside the buttons under a 144 px page, and the sentence that its tooltip and screen readers give. */
+const STATUS: Record<Control['phase'], { label: string; detail: string }> = {
+    active: { label: 'Working', detail: 'The agent is working in this tab' },
+    paused: { label: 'Paused', detail: 'The agent is paused' },
+    handed_off: { label: 'Your turn', detail: 'The agent handed the tab to you' },
+    isolated: { label: 'Isolated', detail: 'The tab is isolated' },
 };
 
 /**
  * The page an agent controls, kept on screen while the browser panel is not: a small live copy of the selected tab in the window's corner, for the project on show only. The
  * page is the tab's own native view, drawn scaled down at the size it had in the panel (`preview` bounds), so the agent's guards see a page that is on screen, and nothing runs
  * where the person cannot see it. Expand opens the panel on the same tab, without loading it again; closing the panel brings the preview back. Hiding it pauses the agent first.
+
  */
 export function BrowserPreview() {
     const root = useRootStore();
@@ -47,7 +48,6 @@ export function BrowserPreview() {
         !(panel.open && panel.tab === 'browser');
 
     if (!bridge || !projectId || !watching) return null;
-    // One for each project: what was hidden in one is not hidden in another.
     return <PreviewWatcher key={projectId} bridge={bridge} projectId={projectId} />;
 }
 
@@ -78,6 +78,7 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
 
     const selected = state?.tabs.find(tab => tab.id === state.selectedId);
     const control = selected?.control;
+    const expand = () => root.ui.forProject(projectId).openSidePanelTab('browser');
     if (!selected || !control || selected.error) return null;
     if (hidden === selected.id && control.phase !== 'active') return null;
 
@@ -86,7 +87,7 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
             bridge={bridge}
             tab={selected}
             control={control}
-            onExpand={() => root.ui.forProject(projectId).openSidePanelTab('browser')}
+            onExpand={expand}
             onHide={next => {
                 if (next) setState(next);
                 setHidden(selected.id);
@@ -136,7 +137,7 @@ function PreviewCard({
     }, [bridge]);
 
     const hide = async () => {
-        if (control.phase !== 'active') {
+        if (control?.phase !== 'active') {
             onHide(null);
             return;
         }
@@ -149,10 +150,15 @@ function PreviewCard({
         else if (next) toast.error({ message: 'Couldn’t pause the agent' });
     };
 
-    const status = STATUS[control.phase];
+    const phase = control.phase;
+    const status = STATUS[phase];
+    // The page keeps its own shape: a tall panel gives a tall frame, never a page laid out again for the preview.
+    const frame = previewFrame(tab.viewport);
     return (
         <section className={styles.card} aria-label="Browser preview" data-browser-preview="">
-            <div ref={host} className={styles.page} style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }} />
+            <div className={styles.stage} style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}>
+                <div ref={host} className={styles.page} style={{ width: frame.width, height: frame.height }} />
+            </div>
             <div className={styles.bar} style={{ width: PREVIEW_WIDTH }}>
                 <Button
                     variant="transparent"
@@ -160,14 +166,17 @@ function PreviewCard({
                     size="xs"
                     truncate
                     className={styles.status}
-                    aria-label={`${status}. Show in the browser panel`}
+                    aria-label={`${status.detail}. Show in the browser panel`}
+                    tooltip={`${status.detail}. Show in the browser panel`}
+                    tooltipPlacement="bottom"
                     onPress={onExpand}
                 >
+                    <span className={styles.dot} data-phase={phase} aria-hidden="true" />
                     <span role="status" aria-live="polite">
-                        {status}
+                        {status.label}
                     </span>
                 </Button>
-                {(control.phase === 'active' || control.phase === 'paused') && (
+                {(control?.phase === 'active' || control?.phase === 'paused') && (
                     <Button
                         variant="filling"
                         color="secondary"
@@ -198,8 +207,8 @@ function PreviewCard({
                     color="secondary"
                     size="xs"
                     iconOnly
-                    aria-label={control.phase === 'active' ? 'Pause and hide' : 'Hide'}
-                    tooltip={control.phase === 'active' ? 'Pause and hide' : 'Hide'}
+                    aria-label={control?.phase === 'active' ? 'Pause and hide' : 'Hide'}
+                    tooltip={control?.phase === 'active' ? 'Pause and hide' : 'Hide'}
                     tooltipPlacement="bottom"
                     isDisabled={hiding}
                     onPress={() => void hide()}
