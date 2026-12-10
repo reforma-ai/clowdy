@@ -316,6 +316,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             operationRunner,
             announce: () => announceGitLabChanged(store),
             forgetAccount: () => gitPublish.forgetAccount(),
+            forgetPullRequests: () => pullRequests.clearModeCache?.(),
         });
         const archiveRetention = new ArchiveRetentionService(
             store,

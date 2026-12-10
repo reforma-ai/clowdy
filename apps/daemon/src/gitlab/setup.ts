@@ -44,6 +44,8 @@ export interface GitLabSetupOptions {
     announce: () => void;
     /** The account reads of publishing, forgotten after a sign-in. */
     forgetAccount?: () => void;
+    /** Forget branch answers when host classification or credentials change. */
+    forgetPullRequests?: () => void;
     /** The environment and the `PATH` the installers and `git` are looked for on: the daemon's own. */
     env?: () => Env;
     platform?: NodeJS.Platform;
@@ -73,6 +75,7 @@ export class GitLabSetupService {
     readonly #operationRunner: OperationRunner | undefined;
     readonly #announce: () => void;
     readonly #forgetAccount: () => void;
+    readonly #forgetPullRequests: () => void;
     readonly #env: () => Env;
     readonly #platform: NodeJS.Platform;
     readonly #root: boolean;
@@ -90,6 +93,7 @@ export class GitLabSetupService {
         this.#operationRunner = options.operationRunner;
         this.#announce = options.announce;
         this.#forgetAccount = options.forgetAccount ?? (() => {});
+        this.#forgetPullRequests = options.forgetPullRequests ?? (() => {});
         this.#env = options.env ?? (() => process.env);
         this.#platform = options.platform ?? process.platform;
         this.#root = options.root ?? (typeof process.getuid === 'function' && process.getuid() === 0);
@@ -209,6 +213,7 @@ export class GitLabSetupService {
     /** `POST /v1/gitlab/hosts`. */
     async addHost(text: string): Promise<GitLabSetup> {
         this.#hosts.add(text);
+        this.#forgetPullRequests();
         this.#announce();
 
         return this.read();
@@ -217,6 +222,8 @@ export class GitLabSetupService {
     /** `DELETE /v1/gitlab/hosts`. */
     async removeHost(text: string): Promise<GitLabSetup> {
         this.#hosts.remove(text);
+        this.#forgetPullRequests();
+        this.#forgetAccount();
         this.#announce();
 
         return this.read();
@@ -419,6 +426,7 @@ export class GitLabSetupService {
     async #signedIn(host: string): Promise<void> {
         this.#glab.forget(host);
         this.#forgetAccount();
+        this.#forgetPullRequests();
 
         try {
             await this.#credentialHelper(host);
