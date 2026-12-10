@@ -70,7 +70,7 @@ export function SocialButtons({
                         src={provider === 'google' ? google : github}
                         alt=""
                     />
-                    Continue with {names[provider]}
+                    {intent === 'register' ? 'Sign up' : 'Continue'} with {names[provider]}
                 </Button>
             ))}
         </div>

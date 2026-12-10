@@ -13,7 +13,8 @@
 
 .card {
     display: grid;
-    grid-template-rows: auto 1fr auto;
+    /* The last row stands where Reforma keeps its one-line footer, so the form centres at the same height. */
+    grid-template-rows: auto 1fr var(--spacing-16);
     gap: var(--spacing-40);
     min-width: 0;
 }
@@ -41,8 +42,9 @@
     flex-direction: column;
     justify-content: center;
     gap: var(--spacing-30);
-    width: min(100%, 420px);
+    /* As Reforma's form: at least 420px, wider for a longer line up to 500px. */
     min-width: min(100%, 420px);
+    max-width: min(100%, 500px);
     margin: 0 auto;
     overflow-wrap: anywhere;
     animation: enter 180ms ease-out both;
@@ -87,14 +89,22 @@
     color: var(--color-secondary-muted-text);
 }
 
-.link:hover,
-.forgot:hover {
-    color: var(--color-text);
+/* A link or a button inside a caption line. */
+.captionLink {
+    @ruleset typography-text-lg;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-secondary-muted-text);
+    text-decoration: underline;
+    cursor: pointer;
+    transition: color var(--transition-duration);
 }
 
-.footer {
-    @ruleset typography-text-sm;
-    color: var(--color-secondary-muted-text);
+.link:hover,
+.captionLink:hover,
+.forgot:hover {
+    color: var(--color-text);
 }
 
 .presentation {
@@ -122,8 +132,28 @@
 }
 
 .field {
+    position: relative;
     display: grid;
     gap: var(--spacing-sm);
+}
+
+/* Room for the error line under the field, which sits out of the flow as in Reforma. */
+.fieldWithError {
+    margin-bottom: var(--spacing-16);
+}
+
+.fieldError {
+    @ruleset typography-text-sm;
+    position: absolute;
+    top: 100%;
+    margin-top: var(--spacing-8);
+    color: var(--color-danger);
+}
+
+/* An error that is not about one field. */
+.formError {
+    @ruleset typography-text-lg;
+    color: var(--color-danger);
 }
 
 .social {
@@ -182,8 +212,7 @@
     .presentation {
         display: none;
     }
-    .brand,
-    .footer {
+    .brand {
         justify-self: center;
         text-align: center;
     }

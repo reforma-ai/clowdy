@@ -44,32 +44,6 @@ async function submit(host: HTMLElement) {
         host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
 }
-it('collects signup credentials before verifying the emailed code and starting a session', async () => {
-    const requests: unknown[] = [];
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-        requests.push({ path, body: JSON.parse(String(init.body)) });
-        return Response.json(
-            path.endsWith('/verify') ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 } : { ok: true }
-        );
-    });
-    const { host, signedIn } = await mount({ kind: 'signup' });
-    await fill(host, 'email', 'person@example.test');
-    await fill(host, 'text', 'Person');
-    await fill(host, 'password', 'long-enough-password');
-    await submit(host);
-    expect(signedIn).not.toHaveBeenCalled();
-    expect(host.querySelector('input[type="password"]')).toBeNull();
-    await fill(host, 'text', '123456');
-    await submit(host);
-    expect(requests).toEqual([
-        {
-            path: '/auth/register/start',
-            body: { email: 'person@example.test', name: 'Person', password: 'long-enough-password' },
-        },
-        { path: '/auth/register/verify', body: { code: '123456' } },
-    ]);
-    expect(signedIn).toHaveBeenCalledOnce();
-});
 it('finishes registration and signs in with the verified address', async () => {
     const requests: unknown[] = [];
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {

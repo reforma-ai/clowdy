@@ -600,8 +600,28 @@
         }
     }
 
+    /* Spinner at the trailing edge, beside the label it keeps (Reforma's auth buttons). */
+    .endSpinner {
+        --spinner-color: currentColor;
+        --spinner-size: 1.125em;
+
+        position: absolute;
+        inset-inline-end: calc((var(--clowdy-button-size, 2.5em) - var(--spinner-size)) / 2);
+        top: 50%;
+        translate: 0 -50%;
+        transition-property: opacity, scale;
+        transition-duration: 250ms;
+        transition-timing-function: var(--ease-in-out);
+
+        @starting-style {
+            opacity: 0;
+            scale: 0.4;
+        }
+    }
+
     @media (prefers-reduced-motion: reduce) {
-        .startSpinner {
+        .startSpinner,
+        .endSpinner {
             transition: none;
         }
     }

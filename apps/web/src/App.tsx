@@ -13,6 +13,7 @@ import { Policy } from './administration/Policy';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
+import { Signup } from './Signup';
 import { AccountSocial, SocialButtons, socialErrorMessage } from './SocialAuth';
 import { formatTime } from './time';
 
@@ -57,13 +58,7 @@ export function App() {
     }, []);
     const [capabilities, setCapabilities] = useState<BackendAuthCapabilities | null>(null);
     const [entryFlow, setEmailFlow] = useState<EmailFlow | null>(entry.emailEntry ?? null);
-    const emailFlow: EmailFlow | null =
-        entryFlow ??
-        (route === '/signup' && !capabilities?.socialRegistration
-            ? { kind: 'signup' }
-            : route === '/forgot-password'
-              ? { kind: 'recover' }
-              : null);
+    const emailFlow: EmailFlow | null = entryFlow ?? (route === '/forgot-password' ? { kind: 'recover' } : null);
     const [invitation, setInvitation] = useState(entry.invitation);
     const [token, setToken] = useState(entry.token);
     const [desktop, setDesktop] = useState(entry.desktop);
@@ -259,50 +254,33 @@ export function App() {
                 </a>
             </AuthCard>
         );
-    if (route === '/signup' && capabilities?.socialRegistration && !entryFlow)
+    if (route === '/signup' && !entryFlow) {
+        const social = !!capabilities?.socialRegistration && providers.length > 0;
+        if (!capabilities?.registration && !social)
+            return (
+                <AuthCard title="This feature is unavailable">
+                    <Text role="alert">This backend couldn’t enable this account flow</Text>
+                    <Button onPress={() => navigate('/login')}>Back to sign in</Button>
+                </AuthCard>
+            );
         return (
-            <AuthCard
-                title="Create your account"
-                caption={
-                    <>
-                        Already have an account?{' '}
-                        <a
-                            href={loginHref}
-                            className={authStyles.link}
-                            onClick={event => {
-                                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                                    return;
-                                event.preventDefault();
-                                navigate('/login');
-                            }}
-                        >
-                            Back to sign in
-                        </a>
-                    </>
-                }
-            >
-                {feedback}
-                {capabilities?.socialRegistration && socialButtons('register')}
-                {capabilities?.socialRegistration && capabilities?.registration && providers.length > 0 && (
-                    <div className={authStyles.divider}>or</div>
-                )}
-                {capabilities?.registration && (
-                    <Button
-                        size="lg"
-                        variant="bordered"
-                        fullWidth
-                        onPress={() => {
-                            setEmailFlow({ kind: 'signup' });
-                        }}
-                    >
-                        Continue with email
-                    </Button>
-                )}
-            </AuthCard>
+            <Signup
+                registration={!!capabilities?.registration}
+                socialButtons={social ? socialButtons('register') : undefined}
+                loginHref={loginHref}
+                error={feedback}
+                toLogin={() => navigate('/login')}
+                signedIn={async current => {
+                    setSession(current);
+                    await refresh();
+                    navigate(desktop ? '/desktop-authorize' : '/');
+                }}
+            />
         );
+    }
     if (emailFlow && (emailFlow.kind !== 'email' || session)) {
         const available =
-            emailFlow.kind === 'signup' || emailFlow.kind === 'register'
+            emailFlow.kind === 'register'
                 ? capabilities?.registration
                 : emailFlow.kind === 'email'
                   ? capabilities?.emailVerification

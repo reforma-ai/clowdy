@@ -40,7 +40,8 @@ Actions
 - `List` row controls: `RowControls` (stops a row from taking its buttons' events), `RowActionButton` (`icon` + `label`).
 
 Forms
-- `Input` (`type` required; `prefix`/`suffix`, `hug`, `autoSelect`, `onSubmit`), `SearchInput`.
+- `Input` (`type` required; `prefix`/`suffix`, `hug`, `autoSelect`, `onSubmit`), `SearchInput`, `PasswordInput` (eye button that shows the password; `autoComplete` defaults to `current-password`).
+- `CodeInput` — numeric one-time code, one box per digit over a single real input: paste, `one-time-code` autofill and arrow keys work; `length`, `size` md|lg, `isReadOnly` while a code is checked. Ported from Reforma.
 - `ControlGroup`, `ControlGroupInput` — inputs joined into one control (a width and a height, a color's channels): a row of `columns` or `templateColumns` with a 1px seam between filled fields, only its outer corners round, and the group's `size` and `variant` handed to the inputs. Ported from Reforma without its labelled fields and select.
 - `Textarea` — `autoResize`, `isResizable`, `endAction`.
 - `Select` — `items` + `children(item)`, `showSearch`, `isVirtualized`.

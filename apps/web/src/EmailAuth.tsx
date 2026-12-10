@@ -5,10 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AuthCard, AuthField, authStyles } from './AuthCard';
 import { AuthError, auth, type Session } from './auth';
 
-export type EmailFlow =
-    | { kind: 'register' | 'reset' | 'email'; token: string }
-    | { kind: 'signup' }
-    | { kind: 'recover' };
+export type EmailFlow = { kind: 'register' | 'reset' | 'email'; token: string } | { kind: 'recover' };
 
 /** Email links are inspected or consumed only after their bearer has left browser history. */
 export function EmailAuth({
@@ -28,7 +25,6 @@ export function EmailAuth({
     accountName?: string;
     passwordReset?: () => Promise<void>;
 }) {
-    const [code, setCode] = useState('');
     const [email, setEmail] = useState('');
     const [name, setName] = useState('');
     const [password, setPassword] = useState('');
@@ -58,30 +54,24 @@ export function EmailAuth({
             active = false;
         };
     }, [flow]);
-    const request = flow.kind === 'signup' || flow.kind === 'recover';
+    const request = flow.kind === 'recover';
     const title = done
         ? 'You’re ready to sign in'
         : sent
           ? 'Check your email'
-          : flow.kind === 'signup'
-            ? 'Create your account'
-            : flow.kind === 'recover'
-              ? 'Reset your password'
-              : flow.kind === 'register'
-                ? 'Finish your account'
-                : flow.kind === 'reset'
-                  ? 'Choose a new password'
-                  : 'Confirm your email';
+          : flow.kind === 'recover'
+            ? 'Reset your password'
+            : flow.kind === 'register'
+              ? 'Finish your account'
+              : flow.kind === 'reset'
+                ? 'Choose a new password'
+                : 'Confirm your email';
     return (
         <AuthCard
             title={title}
             caption={
                 <>
-                    {flow.kind === 'signup'
-                        ? 'Already have an account?'
-                        : flow.kind === 'recover'
-                          ? 'Remember your password?'
-                          : ''}{' '}
+                    {flow.kind === 'recover' ? 'Remember your password?' : ''}{' '}
                     <a
                         href={closeHref}
                         className={authStyles.link}
@@ -102,7 +92,7 @@ export function EmailAuth({
                     {error}
                 </Text>
             )}
-            {sent && flow.kind !== 'signup' && (
+            {sent && (
                 <Text role="status">
                     If this address is eligible, an email is on its way. A new email can take a minute.
                 </Text>
@@ -129,14 +119,7 @@ export function EmailAuth({
                         setPending(true);
                         setError('');
                         void (async () => {
-                            if (flow.kind === 'signup') {
-                                if (sent) {
-                                    await signedIn(await auth<Session>('register/verify', { code }));
-                                } else {
-                                    await auth('register/start', { email, name, password });
-                                    setSent(true);
-                                }
-                            } else if (flow.kind === 'recover') {
+                            if (flow.kind === 'recover') {
                                 await auth('recover', { email });
                                 setSent(true);
                             } else if (flow.kind === 'register') {
@@ -172,7 +155,7 @@ export function EmailAuth({
                             });
                     }}
                 >
-                    {request && !(flow.kind === 'signup' && sent) && (
+                    {request && (
                         <AuthField
                             type="email"
                             label="Email"
@@ -184,7 +167,7 @@ export function EmailAuth({
                             isDisabled={pending}
                         />
                     )}
-                    {(flow.kind === 'register' || (flow.kind === 'signup' && !sent)) && (
+                    {flow.kind === 'register' && (
                         <>
                             <Text>{email}</Text>
                             <AuthField
@@ -199,7 +182,7 @@ export function EmailAuth({
                             />
                         </>
                     )}
-                    {(flow.kind === 'register' || flow.kind === 'reset' || (flow.kind === 'signup' && !sent)) && (
+                    {(flow.kind === 'register' || flow.kind === 'reset') && (
                         <AuthField
                             type="password"
                             label="New password"
@@ -213,73 +196,17 @@ export function EmailAuth({
                             isDisabled={pending || !ready}
                         />
                     )}
-                    {flow.kind === 'signup' && sent && (
-                        <>
-                            <Text>{`Enter the 6-digit code we sent to ${email}`}</Text>
-                            <AuthField
-                                type="text"
-                                label="Confirmation code"
-                                value={code}
-                                onChange={setCode}
-                                autoComplete="one-time-code"
-                                minLength={6}
-                                maxLength={6}
-                                isRequired
-                                isDisabled={pending}
-                            />
-                        </>
-                    )}
                     <Button size="lg" type="submit" color="primary" fullWidth isPending={pending} isDisabled={!ready}>
-                        {flow.kind === 'signup'
-                            ? sent
-                                ? 'Verify'
-                                : 'Create account'
-                            : sent
-                              ? 'Resend email'
-                              : request
-                                ? 'Send email'
-                                : flow.kind === 'register'
-                                  ? 'Create account'
-                                  : flow.kind === 'reset'
-                                    ? 'Save password'
-                                    : 'Confirm email'}
+                        {sent
+                            ? 'Resend email'
+                            : request
+                              ? 'Send email'
+                              : flow.kind === 'register'
+                                ? 'Create account'
+                                : flow.kind === 'reset'
+                                  ? 'Save password'
+                                  : 'Confirm email'}
                     </Button>
-                    {flow.kind === 'signup' && sent && (
-                        <>
-                            <Button
-                                isDisabled={pending}
-                                onPress={() => {
-                                    if (busy.current) return;
-                                    busy.current = true;
-                                    setPending(true);
-                                    setError('');
-                                    void auth('register/resend', {})
-                                        .then(() => setCode(''))
-                                        .catch(cause =>
-                                            setError(
-                                                cause instanceof AuthError ? cause.message : 'Couldn’t send a new code'
-                                            )
-                                        )
-                                        .finally(() => {
-                                            busy.current = false;
-                                            setPending(false);
-                                        });
-                                }}
-                            >
-                                Send a new code
-                            </Button>
-                            <Button
-                                isDisabled={pending}
-                                onPress={() => {
-                                    setSent(false);
-                                    setCode('');
-                                    setError('');
-                                }}
-                            >
-                                Back to sign up
-                            </Button>
-                        </>
-                    )}
                 </form>
             )}
         </AuthCard>

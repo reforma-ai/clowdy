@@ -24,7 +24,6 @@ export function AuthCard({ title, caption, children }: { title: string; caption?
                     </header>
                     {children}
                 </div>
-                <footer className={styles.footer}>{window.location.host}</footer>
             </div>
             <div className={styles.presentation} aria-hidden="true">
                 <AuthPresentation />
