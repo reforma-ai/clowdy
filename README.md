@@ -108,6 +108,8 @@ Clowdy makes everyday Git operations remarkably easy. The main action adapts to 
 - **Review and ship.** Inspect diffs and commit history, generate commit messages and pull request descriptions with AI, and create GitHub pull requests without switching apps.
 - **Switch branches confidently.** Managed branch stashes preserve unfinished work so you can move between tasks and return to your changes later.
 
+**Choose how you connect to GitHub.** Use native Git and the GitHub CLI (`gh`) by default, so you and your agents can work with your existing GitHub account and its permissions. Or opt into the GitHub App integration per repository, granting Clowdy access only to the repositories you select. App-scoped access applies to Clowdy's integrated GitHub operations; it does not restrict credentials already available to a local agent's shell.
+
 It's a full Git workspace built into the place where you're already working with agents. GitLab repositories can open merge requests in the browser; native GitLab integration is in development.
 
 ### Your entire project, within reach
