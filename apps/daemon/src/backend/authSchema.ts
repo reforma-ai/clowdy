@@ -42,3 +42,9 @@ CREATE INDEX account_identities_user ON account_identities(userId);
 CREATE INDEX social_flows_expiry ON social_flows(expiresAt);
 CREATE INDEX social_handoffs_expiry ON social_handoffs(expiresAt);
 `;
+
+/** v17: browser-bound pending signup; no account exists before code verification. */
+export const SIGNUP_SCHEMA = `
+CREATE TABLE pending_signups (binder TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL, code TEXT NOT NULL, expiresAt INTEGER NOT NULL, sentAt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sends INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX pending_signups_expiry ON pending_signups(expiresAt);
+`;

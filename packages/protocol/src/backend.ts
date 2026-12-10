@@ -832,6 +832,12 @@ export interface BackendBrowserAccount {
 }
 export interface BackendAuthRoutes {
     'GET /auth/capabilities': { response: BackendAuthCapabilities };
+    'POST /auth/register/start': { body: { email: string; name: string; password: string }; response: { ok: true } };
+    'POST /auth/register/resend': { body: Record<string, never>; response: { ok: true } };
+    'POST /auth/register/verify': {
+        body: { code: string };
+        response: { backendId: string; userId: string; csrf: string; proof: string; expiresAt: number };
+    };
     'POST /auth/register': { body: { email: string }; response: { ok: true } };
     'POST /auth/register/inspect': { body: { token: string }; response: { email: string; expiresAt: number } };
     'POST /auth/register/complete': {

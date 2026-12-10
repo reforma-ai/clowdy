@@ -517,3 +517,64 @@ test('token mode offers only capabilities and preserves native bearer APIs and p
     expect((await native('/v1/teams', credential.token)).status).toBe(403);
     expect(b.mail).toHaveLength(0);
 });
+
+test('signup verifies a browser-bound code before creating an account and session', async () => {
+    const b = backend();
+    const started = await b.call('/auth/register/start', {
+        email: 'code@example.test',
+        name: 'Person',
+        password: PASSWORD,
+    });
+    expect(started.status).toBe(200);
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    await flush();
+    expect((await b.signIn('code@example.test')).status).toBe(401);
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
+    expect((await b.call('/auth/register/resend', {})).status).toBe(429);
+    const verified = await b.call('/auth/register/verify', { code });
+    expect(verified.status).toBe(200);
+    b.jar.cookie = verified.response.headers
+        .getSetCookie()
+        .find(value => !value.includes('signup'))!
+        .split(';')[0];
+    b.jar.proof = verified.body.proof as string;
+    expect((await b.call('/auth/session')).status).toBe(200);
+    expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
+    expect((await b.signIn('code@example.test')).status).toBe(200);
+});
+
+test('pending signup ends after five incorrect codes', async () => {
+    const b = backend();
+    const started = await b.call('/auth/register/start', {
+        email: 'attempts@example.test',
+        name: 'Person',
+        password: PASSWORD,
+    });
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    await flush();
+    await b.call('/auth/register/verify', { code: '' });
+    await b.call('/auth/register/verify', { code: '' });
+    await b.call('/auth/register/verify', { code: '' });
+    await b.call('/auth/register/verify', { code: '' });
+    await b.call('/auth/register/verify', { code: '' });
+    const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
+    expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
+    expect((await b.signIn('attempts@example.test')).status).toBe(401);
+});
+
+test('signup code needs its initiating browser and expires without reserving the account', async () => {
+    const b = backend();
+    const started = await b.call('/auth/register/start', {
+        email: 'expiry@example.test',
+        name: 'Person',
+        password: PASSWORD,
+    });
+    await flush();
+    const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
+    expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    b.store.db.run('UPDATE pending_signups SET expiresAt=0');
+    expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
+    expect((await b.signIn('expiry@example.test')).status).toBe(401);
+});

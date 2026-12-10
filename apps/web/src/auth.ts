@@ -81,7 +81,10 @@ export async function auth<T>(path: string, body?: object, csrf?: string): Promi
         throw new AuthError(response.status, message);
     }
     const result = (await response.json()) as T & { proof?: string };
-    if ((path === 'login' || path === 'social/exchange') && typeof result.proof === 'string') {
+    if (
+        (path === 'login' || path === 'social/exchange' || path === 'register/verify') &&
+        typeof result.proof === 'string'
+    ) {
         window.localStorage.setItem(PROOF, result.proof);
         delete result.proof;
     } else if (path === 'logout' || path === 'revoke-all') window.localStorage.removeItem(PROOF);

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { BackendAccess, spaceAccessSql } from './access';
-import { ACCOUNT_EMAIL_SCHEMA, AUTH_SCHEMA, SOCIAL_SCHEMA } from './authSchema';
+import { ACCOUNT_EMAIL_SCHEMA, AUTH_SCHEMA, SIGNUP_SCHEMA, SOCIAL_SCHEMA } from './authSchema';
 import { CHAT_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
@@ -25,7 +25,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -148,7 +148,8 @@ export class BackendStore {
             version !== 12 &&
             version !== 13 &&
             version !== 14 &&
-            version !== 15
+            version !== 15 &&
+            version !== 16
         )
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
@@ -258,6 +259,24 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 16) {
+            const backup = join(directory, `backend.v16-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    this.db.exec(SIGNUP_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 16, to: 17, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=17');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -265,6 +284,7 @@ export class BackendStore {
             this.db.exec(INVITATION_SCHEMA);
             this.db.exec(ACCOUNT_EMAIL_SCHEMA);
             this.db.exec(SOCIAL_SCHEMA);
+            this.db.exec(SIGNUP_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);

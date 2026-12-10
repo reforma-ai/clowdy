@@ -94,3 +94,12 @@ Environment of the backend role; the desktop's local backend (`CLOWDY_BACKEND_LO
 | `CLOWDY_BACKEND_MAIL_DIR` | Absolute folder for the file mailer (one private JSON file per message). |
 
 For the local Docker acceptance, a disposable SMTP capture (Mailpit or similar) on the private network fits `CLOWDY_BACKEND_MAIL=smtp`, `CLOWDY_BACKEND_SMTP_TLS=none`, `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1`, with `CLOWDY_BACKEND_PUBLIC_URL=https://clowdy.localtest.me` (or whatever origin nginx serves). The page must be opened at exactly that origin.
+
+
+## CLO-742 signup code follow-up
+
+The `/signup` page now collects name, email and password first, following Reforma's SignupPage → EmailCodeForm sequence. `POST /auth/register/start` accepts `{name,email,password}` and returns `{ok:true}` with a backend/origin-specific HttpOnly SameSite=Strict challenge cookie (Secure and `__Host-` on HTTPS). The code is delivered by the configured mailer. No user, password login, verified address or membership exists yet.
+
+`POST /auth/register/verify` accepts `{code}` and requires that cookie. A matching six-digit code creates a verified account and browser session atomically, returning the login response including its origin-scoped proof. The browser stores the proof through the existing auth helper. `POST /auth/register/resend` accepts `{}` and replaces the code, using the same cookie. The challenge lasts 15 minutes total, permits five verification attempts and five sends, and spaces sends by at least a minute. Resend does not reset expiry or attempts. Durable address/global mail limits also apply. Pending password and code are hashed; no email is reserved. Concurrent pending registrations lose authority once the address is registered. Existing accounts are never changed by signup.
+
+Schema v17 adds pending_signups with a private v16 backup before migration. Existing registration link endpoints and fragment entries remain available for compatibility; invitation, recovery, OAuth and Desktop consent contracts are unchanged. The web uses the existing shared Input primitive for the code, with one-time-code autocomplete and an explicit Verify action; a segmented CodeInput is not available in Clowdy.

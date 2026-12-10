@@ -176,7 +176,7 @@ export class BackendAuthHttp {
                         ? body.token
                         : path === '/auth/social/exchange'
                           ? body.code
-                          : path === '/auth/register' || path === '/auth/recover'
+                          : path === '/auth/register' || path === '/auth/register/start' || path === '/auth/recover'
                             ? body.email
                             : undefined;
             if (typeof identifier === 'string')
@@ -194,6 +194,31 @@ export class BackendAuthHttp {
                 return reply(
                     await invitations.register(string('token'), string('name'), string('login'), string('password'))
                 );
+            const signupName = `${secure ? '__Host-' : ''}clowdy_signup_${digest(this.auth.store.backendId + origin).slice(0, 24)}`;
+            const signupCookie = (value: string, age: number) =>
+                `${signupName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`;
+            if (path === '/auth/register/start') {
+                only('email', 'name', 'password');
+                const started = await this.accounts.startSignup(origin, body.email, body.name, body.password);
+                headers.append('set-cookie', signupCookie(started.binder, 900));
+                return reply({ ok: true });
+            }
+            if (path === '/auth/register/verify' || path === '/auth/register/resend') {
+                only(...(path.endsWith('/verify') ? ['code'] : []));
+                const binders = cookiesNamed(request, signupName);
+                if (binders.length !== 1) throw new BackendError('conflict');
+                if (path.endsWith('/resend')) return reply(this.accounts.resendSignup(origin, binders[0]!));
+                const session = this.accounts.verifySignup(origin, binders[0]!, body.code);
+                setCookie(session.token, 604800);
+                headers.append('set-cookie', signupCookie('', 0));
+                return reply({
+                    backendId: this.auth.store.backendId,
+                    userId: session.userId,
+                    csrf: session.csrf,
+                    proof: session.proof,
+                    expiresAt: session.expiresAt,
+                });
+            }
             if (path === '/auth/register') {
                 only('email');
                 return reply(this.accounts.register(origin, body.email));

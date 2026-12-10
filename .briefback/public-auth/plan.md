@@ -57,3 +57,12 @@
 **Commits:** None yet.
 
 **Integrated evidence:** 358 daemon/backend/server tests passed, 1 existing skip; 52 web tests, web typecheck and lint passed. ARM64 server package built and deployed over the existing Docker data volume. The backend identity was preserved; schema 14 and 15 backups exist. The actual deployed HTTPS API completed registration, verification, login, self-service Organization creation, recovery, session revocation and new-password login using private file mail capture and a synthetic account. Both nginx hosts return HTTP 200. Native browser/desktop consent and real SMTP/Google/GitHub acceptance remain unchecked. Provider credentials are not configured, so social buttons are hidden. Daemon typecheck reports unrelated browser-electron test errors.
+
+
+## CLO-742 signup code follow-up — implemented, awaiting parent review
+
+- Credentials precede email verification; browser-bound pending registration creates no account until verification
+- Added schema v17 migration, bounded verification/resend and atomic account/session creation
+- Preserved legacy registration links, recovery, invitations, OAuth and desktop consent
+- Evidence: email-contract.md and signup-code-verification.md
+- No commit, deployment or running-app restart authorized; parent owns independent review and integration

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 
 import { hashPassword, normalizeEmail, validPassword } from './auth';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
@@ -153,6 +153,108 @@ export class BackendPublicAccounts {
     }
     private actor(userId: string) {
         return { kind: 'client' as const, backendId: this.auth.store.backendId, userId };
+    }
+
+    async startSignup(origin: string, email: unknown, name: unknown, password: unknown) {
+        const mailer = this.require(origin, 'registration');
+        const address = this.address(email);
+        const display = nameOf(name as string);
+        if (!validPassword(password)) return invalid();
+        this.auth.reserveAttempts([['public-register', 30]]);
+        const hash = await hashPassword(password);
+        const binder = randomBytes(32).toString('base64url');
+        const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+        const now = Date.now();
+        this.db
+            .transaction(() => {
+                this.db.run('DELETE FROM pending_signups WHERE expiresAt<=?', [now]);
+                // Reuse durable address and global mail limits, without reserving an account or address.
+                if (!this.issue('notice', address, null)) throw new BackendError('rate_limited');
+                this.db.run('INSERT INTO pending_signups VALUES (?,?,?,?,?,?,?,?,?)', [
+                    digest(binder),
+                    address,
+                    display,
+                    hash,
+                    digest(binder + code),
+                    now + 15 * MINUTE,
+                    now,
+                    0,
+                    1,
+                ]);
+            })
+            .immediate();
+        if (!this.ownerOf(address))
+            this.send(mailer, {
+                to: address,
+                subject: 'Your Clowdy verification code',
+                text: `Your verification code is ${code}\n\nIt expires in 15 minutes. If you did not request it, ignore this email.`,
+            });
+        return { binder };
+    }
+    resendSignup(origin: string, binder: string) {
+        const mailer = this.require(origin, 'registration');
+        const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+        const row = this.db
+            .transaction(() => {
+                const pending = this.pendingSignup(binder);
+                if (!pending) return gone();
+                if (pending.sends >= 5 || pending.sentAt > Date.now() - MINUTE) throw new BackendError('rate_limited');
+                if (!this.issue('notice', pending.email, null)) throw new BackendError('rate_limited');
+                this.db.run('UPDATE pending_signups SET code=?,sentAt=?,sends=sends+1 WHERE binder=?', [
+                    digest(binder + code),
+                    Date.now(),
+                    digest(binder),
+                ]);
+                return pending;
+            })
+            .immediate();
+        if (!this.ownerOf(row.email))
+            this.send(mailer, {
+                to: row.email,
+                subject: 'Your Clowdy verification code',
+                text: `Your verification code is ${code}\n\nUse it before your signup expires. If you did not request it, ignore this email.`,
+            });
+        return { ok: true };
+    }
+    private pendingSignup(binder: string) {
+        return this.db
+            .query('SELECT * FROM pending_signups WHERE binder=? AND expiresAt>? AND attempts<5')
+            .get(digest(binder), Date.now()) as {
+            email: string;
+            name: string;
+            password: string;
+            code: string;
+            sends: number;
+            sentAt: number;
+        } | null;
+    }
+    verifySignup(origin: string, binder: string, code: unknown) {
+        this.require(origin, 'registration');
+        const result = this.db
+            .transaction(() => {
+                const pending = this.pendingSignup(binder);
+                if (!pending) return null;
+                this.db.run('UPDATE pending_signups SET attempts=attempts+1 WHERE binder=?', [digest(binder)]);
+                if (typeof code !== 'string' || !/^\d{6}$/.test(code) || digest(binder + code) !== pending.code)
+                    return null;
+                if (
+                    this.ownerOf(pending.email) ||
+                    this.db.query('SELECT 1 FROM account_passwords WHERE login=?').get(pending.email)
+                )
+                    return null;
+                const userId = crypto.randomUUID();
+                this.db.run('INSERT INTO users (id,name) VALUES (?,?)', [userId, pending.name]);
+                this.db.run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, pending.email, pending.password]);
+                this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, pending.email, Date.now()]);
+                this.db.run('DELETE FROM pending_signups WHERE email=?', [pending.email]);
+                this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [pending.email]);
+                this.auth.store.audit(this.actor(userId), 'user.created', null, userId);
+                this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
+                return this.auth.openSession(userId, origin);
+            })
+            .immediate();
+        if (!result) return gone();
+        return result;
     }
 
     register(origin: string, email: unknown): { ok: true } {
