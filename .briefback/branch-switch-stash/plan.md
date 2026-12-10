@@ -38,3 +38,17 @@
 **Done when:** the picker and change sidebar demonstrate the complete flow on a real repository with a daemon; failures remain recoverable and do not imply success.
 **Verify:** focused desktop tests and Electron interaction checks; integrated real repository scenario.
 **Commits:** `331f4cc85` — desktop switching and stash UI; 709 focused tests passed after independent review, desktop types and scoped Biome passed. Earlier Electron fixture and real daemon scenario passed before the reviewed diff-display fix; real-Git unusual-path diff verified after fix. Two wider transport tests fail MIME assertions (baseline unverified); Windows, real pointer and full suite not checked.
+
+## Stage 3 — Native stash diff preview
+
+**Depends on:** Stage 2.
+- [x] Complete
+  - [x] Read saved file sides from the immutable stash snapshot, not current checkout or reconstructed patch
+  - [x] Reuse the existing Changes diff renderer, preserving added/deleted, binary and too-large handling and file path selection
+  - [x] Verify equivalent visuals and real Git stash file cases
+
+**Read:** packages/protocol/src/git.ts, packages/file-manager/src/react/diff/DiffView.tsx, apps/daemon/src/git/changes.ts, apps/desktop/src/renderer/features/changes/DiffCard.tsx and BranchStash.tsx.
+**Files:** existing stash backend/protocol, renderer transport/fixture and stash view; reuse existing file-sides semantics.
+**Done when:** stashed file preview uses the same DiffView and line numbers, markers, syntax and theme as regular Changes, with safe limits and no raw patch as its primary preview.
+**Verify:** focused real Git and desktop tests, type checks and Electron screenshot comparisons.
+**Commits:** `593e37ecb` — native DiffView; 50 real Git and 82 focused desktop tests, desktop/protocol types, scoped lint and diff checks passed. Electron fixture screenshots visually compared. Live daemon/Electron integration, dark theme and Windows not checked; daemon types retain existing browser-test errors.
