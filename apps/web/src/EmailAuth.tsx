@@ -186,11 +186,11 @@ export function EmailAuth({
                         <AuthField
                             type="password"
                             label="New password"
-                            description="12 to 256 characters"
+                            description="6 to 256 characters"
                             value={password}
                             onChange={setPassword}
                             isRequired
-                            minLength={12}
+                            minLength={6}
                             maxLength={256}
                             autoComplete="new-password"
                             isDisabled={pending || !ready}

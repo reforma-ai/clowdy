@@ -426,11 +426,11 @@ export function App() {
                     <AuthField
                         type="password"
                         label="Password"
-                        description={setup ? '12 to 256 characters' : undefined}
+                        description={setup ? '6 to 256 characters' : undefined}
                         value={password}
                         onChange={setPassword}
                         isRequired
-                        minLength={12}
+                        minLength={6}
                         maxLength={256}
                         autoComplete={setup ? 'new-password' : 'current-password'}
                         isDisabled={pending}

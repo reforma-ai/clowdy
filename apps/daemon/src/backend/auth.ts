@@ -51,9 +51,9 @@ export function normalizeEmail(value: unknown): string | undefined {
     const email = value.trim().toLowerCase();
     return email.length <= 254 && EMAIL.test(email) ? email : undefined;
 }
-/** Passwords of 12 to 256 characters, like every other way of setting one. */
+/** Passwords of 6 to 256 characters, like every other way of setting one. */
 export function validPassword(password: unknown): password is string {
-    return typeof password === 'string' && password.length >= 12 && password.length <= 256;
+    return typeof password === 'string' && password.length >= 6 && password.length <= 256;
 }
 export const hashPassword = (password: string) =>
     Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 19456, timeCost: 2 });

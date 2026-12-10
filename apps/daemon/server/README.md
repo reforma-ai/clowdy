@@ -224,7 +224,7 @@ clowdy-server backend admin account-setup <user-id>
 `org-create` makes that user the first Organization administrator. `account-setup`
 returns a one-use token, valid for 30 minutes. Give the intended person a link to
 `<backend-origin>/#setup=<token>` through a private channel. The page removes the
-fragment immediately and asks for a login and a password of 12–256 characters.
+fragment immediately and asks for a login and a password of 6–256 characters.
 Hosted backends default to closed registration. Existing token-only users use the same setup path when browser authentication is enabled.
 
 After signing in at the backend address:

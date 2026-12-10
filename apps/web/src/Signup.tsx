@@ -12,7 +12,7 @@ import type { MouseEvent, ReactNode } from 'react';
 
 const CODE_LENGTH = 6;
 const EMAIL = /^\S+@\S+\.\S+$/;
-const PASSWORD_MIN = 12;
+const PASSWORD_MIN = 6;
 const PASSWORD_MAX = 256;
 
 const failure = (cause: unknown, fallback: string) => (cause instanceof AuthError ? cause.message : fallback);

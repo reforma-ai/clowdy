@@ -523,12 +523,12 @@ test('signup verifies a browser-bound code before creating an account and sessio
     const started = await b.call('/auth/register/start', {
         email: 'code@example.test',
         name: 'Person',
-        password: PASSWORD,
+        password: 'T3st!x',
     });
     expect(started.status).toBe(200);
     b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
     await flush();
-    expect((await b.signIn('code@example.test')).status).toBe(401);
+    expect((await b.signIn('code@example.test', 'T3st!x')).status).toBe(401);
     b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
     const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
     expect((await b.call('/auth/register/resend', {})).status).toBe(429);
@@ -541,7 +541,7 @@ test('signup verifies a browser-bound code before creating an account and sessio
     b.jar.proof = verified.body.proof as string;
     expect((await b.call('/auth/session')).status).toBe(200);
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
-    expect((await b.signIn('code@example.test')).status).toBe(200);
+    expect((await b.signIn('code@example.test', 'T3st!x')).status).toBe(200);
 });
 
 test('pending signup ends after five incorrect codes', async () => {

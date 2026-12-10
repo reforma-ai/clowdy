@@ -56,7 +56,7 @@ it('asks only for an email and a password, then a pasted code creates the accoun
     expect(host.querySelectorAll('input')).toHaveLength(2);
     expect(host.textContent).not.toContain('or');
     await fill(host.querySelector('input[type="email"]')!, 'max.k@example.test');
-    await fill(host.querySelector('input[type="password"]')!, 'long-enough-password');
+    await fill(host.querySelector('input[type="password"]')!, 'T3st!x');
     await submit(host);
     expect(host.querySelector('h1')!.textContent).toBe('Check your email');
     expect(host.textContent).toContain('Enter the 6-digit code we sent to max.k@example.test');
@@ -67,7 +67,7 @@ it('asks only for an email and a password, then a pasted code creates the accoun
     expect(requests).toEqual([
         {
             path: '/auth/register/start',
-            body: { email: 'max.k@example.test', name: 'max.k', password: 'long-enough-password' },
+            body: { email: 'max.k@example.test', name: 'max.k', password: 'T3st!x' },
         },
         { path: '/auth/register/verify', body: { code: '123456' } },
     ]);
@@ -83,7 +83,7 @@ it('checks the fields before sending anything', async () => {
     await submit(host);
     expect(fetch).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Enter a valid email address');
-    expect(host.textContent).toContain('Password must be at least 12 characters');
+    expect(host.textContent).toContain('Password must be at least 6 characters');
 });
 
 it('shows the password on request', async () => {
@@ -102,7 +102,7 @@ it('keeps a wrong code on the code step and goes back to the form on request', a
     );
     const { host, signedIn } = await mount();
     await fill(host.querySelector('input[type="email"]')!, 'person@example.test');
-    await fill(host.querySelector('input[type="password"]')!, 'long-enough-password');
+    await fill(host.querySelector('input[type="password"]')!, 'T3st!x');
     await submit(host);
     await fill(host.querySelector('input[aria-label="Confirmation code"]')!, '000000');
     expect(signedIn).not.toHaveBeenCalled();

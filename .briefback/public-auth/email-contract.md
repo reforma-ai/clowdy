@@ -43,7 +43,7 @@ A token is base64url, 43 characters (up to 128 accepted). Every token works once
 
 1. `POST /auth/register` `{ "email": string }` → `{ "ok": true }`. Always the same answer for a valid address, whether or not it has an account; say "Check your email". An address that already has an account receives a notice without a link. Invalid address → `400`. The address is trimmed and lowercased.
 2. The person opens `#register=TOKEN`. `POST /auth/register/inspect` `{ "token" }` → `{ "email": string, "expiresAt": number }`, or `409` when the link is used, expired or the address got an account meanwhile ("This link no longer works", offer to register again or sign in).
-3. `POST /auth/register/complete` `{ "token", "name", "password" }` → `{ "ok": true, "userId": string }`. `name` 1–200 characters after trimming; `password` 12–256 characters. `409` as in step 2. The password is chosen here, by whoever holds the mailbox, not at step 1.
+3. `POST /auth/register/complete` `{ "token", "name", "password" }` → `{ "ok": true, "userId": string }`. `name` 1–200 characters after trimming; `password` 6–256 characters. `409` as in step 2. The password is chosen here, by whoever holds the mailbox, not at step 1.
 4. No session is created. Sign in right away with `POST /auth/login` `{ "login": email, "password" }` using what was just typed, then continue to the Desktop consent screen when the page carries `?desktop=…&state=…`, or to the account page.
 
 Resend: call step 1 again. Extra requests are accepted with the same answer but send nothing when the address had a mail of that kind in the last minute, already holds 5 live links, or the backend reached its mail limit (300 a minute); tell the person that a new email can take a minute.
@@ -55,7 +55,7 @@ Resend: call step 1 again. Extra requests are accepted with the same answer but 
 ## Password recovery
 
 1. `POST /auth/recover` `{ "email" }` → `{ "ok": true }` for any valid address; only an active account with that verified address gets a `#reset=` link.
-2. `POST /auth/reset` `{ "token", "password" }` → `{ "ok": true }`; `409` when the link is used or expired, `400` for a password outside 12–256.
+2. `POST /auth/reset` `{ "token", "password" }` → `{ "ok": true }`; `409` when the link is used or expired, `400` for a password outside 6–256.
 3. A reset ends every browser session and Desktop sign-in of the account (as the administrator's recovery link does). Send the person to sign in with the new password.
 
 Accounts without a verified email recover only through the administrator's CLI link, as before.

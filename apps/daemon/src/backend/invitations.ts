@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { BackendAuth } from './auth';
+import { BackendAuth, validPassword } from './auth';
 import { BackendError, digest, nameOf } from './store';
 
 import type { BackendInvitation, BackendInvitationInput, BackendPrincipal } from '@clowdy/protocol';
@@ -188,13 +188,7 @@ export class BackendInvitations {
     async register(token: string, name: string, login: string, password: string) {
         this.pending(token);
         name = nameOf(name);
-        if (
-            typeof login !== 'string' ||
-            !/^[a-z0-9._-]{3,64}$/i.test(login) ||
-            typeof password !== 'string' ||
-            password.length < 12 ||
-            password.length > 256
-        )
+        if (typeof login !== 'string' || !/^[a-z0-9._-]{3,64}$/i.test(login) || !validPassword(password))
             throw new BackendError('invalid');
         login = login.toLowerCase();
         new BackendAuth(this.store).reserveInvitationRegistration();
