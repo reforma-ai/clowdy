@@ -45,6 +45,7 @@ import { GitHubRepositoryModes } from './github/repositoryModes';
 import { GitHubSetupService } from './github/setup';
 import { Glab } from './gitlab/glab';
 import { GitLabHosts } from './gitlab/hosts';
+import { GitLabMergeRequests } from './gitlab/mergeRequests';
 import { GitLabSetupService } from './gitlab/setup';
 import { BodyTooLarge, JSON_BODY_LIMIT, readText } from './http/body';
 import { startServer } from './http/server';
@@ -278,9 +279,15 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         // API operations follow the repository mode; new repositories publish through the existing gh login.
+        // GitLab goes through the user's own `glab`, and only to GitLab.com and the hosts the user added.
+        const glab = options.glab ?? new Glab();
+        const gitLabHosts = new GitLabHosts(store.db);
+        const gitLabMergeRequests = new GitLabMergeRequests(glab, gitLabHosts);
         const nativePullRequests =
             options.nativePullRequests ??
-            (options.pullRequests instanceof NativePullRequests ? options.pullRequests : new NativePullRequests());
+            (options.pullRequests instanceof NativePullRequests
+                ? options.pullRequests
+                : new NativePullRequests({ gitlab: gitLabMergeRequests }));
         const useApp = async (place: import('./domain/places').Place) => {
             const route = await gitNetwork.route({ cwd: place.path, remote: 'origin' }, inheritedEnv());
             return route !== undefined && githubModes.read(route.owner, route.name) === 'app';
@@ -298,9 +305,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 operationRunner,
                 announce: () => announceGitHubChanged(store),
             });
-        // GitLab goes through the user's own `glab`, and only to GitLab.com and the hosts the user added.
-        const glab = options.glab ?? new Glab();
-        const gitLabHosts = new GitLabHosts(store.db);
         const gitlab = new GitLabSetupService({
             glab,
             hosts: gitLabHosts,

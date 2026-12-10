@@ -1,0 +1,310 @@
+import { Database } from 'bun:sqlite';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { openDatabase } from '../src/db/connection';
+import { PullRequests } from '../src/git/nativePullRequest';
+import { Glab } from '../src/gitlab/glab';
+import { GitLabHosts } from '../src/gitlab/hosts';
+import { GitLabMergeRequests } from '../src/gitlab/mergeRequests';
+import { Store } from '../src/store';
+import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
+
+import type { Place } from '../src/domain/places';
+
+afterAll(cleanTempDirs);
+
+const withStandIns = process.platform !== 'win32' ? describe : describe.skip;
+
+const stops: Array<() => void> = [];
+
+afterEach(() => {
+    for (const stop of stops.splice(0)) stop();
+});
+
+/** A `glab` that answers `glab api --hostname <host> <endpoint>` from `state/routes.json` (`{ "<host> <endpoint>": { status, body } }`) and logs each call. */
+const GLAB = `#!${process.execPath}
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+const state = join(dirname(process.argv[1]), '..', 'state');
+const args = process.argv.slice(2);
+appendFileSync(join(state, 'calls.log'), args.join(' ') + '\\n');
+if (args[0] === '--version') { console.log('glab 1.117.0 (test)'); process.exit(0); }
+if (args[0] !== 'api') process.exit(2);
+const host = args[args.indexOf('--hostname') + 1];
+const endpoint = args[args.indexOf('--hostname') + 2];
+const routes = existsSync(join(state, 'routes.json')) ? JSON.parse(readFileSync(join(state, 'routes.json'), 'utf8')) : {};
+const route = routes[host + ' ' + endpoint] ?? { status: 404, body: { message: '404 Not Found' } };
+process.stdout.write(JSON.stringify(route.body));
+if ((route.status ?? 200) >= 300) { process.stderr.write('glab: ' + (route.body?.message ?? 'error') + ' (HTTP ' + route.status + ')\\n'); process.exit(1); }
+`;
+
+type Route = { status?: number; body: unknown };
+
+class GitLabStandIn {
+    readonly root = tempDir('gitlab-mr');
+    readonly bin = join(this.root, 'bin');
+    readonly state = join(this.root, 'state');
+    readonly routes: Record<string, Route> = {};
+    readonly db = new Database(':memory:');
+    readonly hosts: GitLabHosts;
+    readonly pullRequests: PullRequests;
+
+    constructor({ installed = true }: { installed?: boolean } = {}) {
+        mkdirSync(this.bin);
+        mkdirSync(this.state);
+        if (installed) {
+            writeFileSync(join(this.bin, 'glab'), GLAB);
+            chmodSync(join(this.bin, 'glab'), 0o755);
+        }
+        this.db.run('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+        this.hosts = new GitLabHosts(this.db);
+
+        const env = () => ({ PATH: this.bin, HOME: this.root });
+        const glab = new Glab({ env, fallbackPaths: [] });
+
+        // `gh` is never on this machine: a repository sent to it answers `no_gh`.
+        this.pullRequests = new PullRequests({
+            env,
+            fallbackPaths: [],
+            gitlab: new GitLabMergeRequests(glab, this.hosts),
+        });
+        stops.push(() => {
+            glab.stop();
+            this.pullRequests.stop();
+        });
+    }
+
+    reply(host: string, endpoint: string, body: unknown, status = 200): void {
+        this.routes[`${host} ${endpoint}`] = { status, body };
+        writeFileSync(join(this.state, 'routes.json'), JSON.stringify(this.routes));
+    }
+
+    signIn(host: string, username = 'maria'): void {
+        this.reply(host, 'user', { username });
+    }
+
+    calls(): string[] {
+        const path = join(this.state, 'calls.log');
+
+        return existsSync(path)
+            ? readFileSync(path, 'utf8')
+                  .trim()
+                  .split('\n')
+                  .filter(line => line !== '--version')
+            : [];
+    }
+}
+
+const placeAt = (path: string): Place => ({ folder: { id: 'fld_test', path }, path });
+
+/** A repository on the branch `feature`, one commit past `main`, with `origin` at `address`. */
+function repoOn(address: string): { path: string; place: Place; head: string } {
+    const path = makeRepo(tempDir('gitlab-mr-repo'), 'app');
+
+    git(path, 'checkout', '-q', '-b', 'feature');
+    writeFileSync(join(path, 'feature.txt'), 'one\n');
+    git(path, 'add', '.');
+    git(path, 'commit', '-q', '-m', 'Feature work');
+    git(path, 'remote', 'add', 'origin', address);
+
+    return { path, place: placeAt(path), head: git(path, 'rev-parse', 'HEAD') };
+}
+
+/** A merge request as GitLab's REST API lists it. */
+function mr(iid: number, fields: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        iid,
+        title: `Change ${iid}`,
+        state: 'opened',
+        draft: false,
+        web_url: `https://gitlab.com/acme/platform/app/-/merge_requests/${iid}`,
+        source_branch: 'feature',
+        target_branch: 'main',
+        sha: 'a'.repeat(40),
+        updated_at: '2026-12-01T10:00:00Z',
+        source_project_id: 1,
+        target_project_id: 1,
+        detailed_merge_status: 'mergeable',
+        ...fields,
+    };
+}
+
+const LIST = (project: string, branch = 'feature') =>
+    `projects/${project}/merge_requests?source_branch=${branch}&state=all&order_by=created_at&sort=desc&per_page=20`;
+const PAGE = (project: string, page: number) =>
+    `projects/${project}/merge_requests?source_branch=feature&state=all&order_by=created_at&sort=desc&per_page=100&page=${page}`;
+const NESTED = 'acme%2Fplatform%2Fapp';
+
+withStandIns('GitLab merge request of a branch', () => {
+    test('reads a nested group project on GitLab.com with its target branch, approvals, mergeability and jobs', async () => {
+        const gitlab = new GitLabStandIn();
+        const { place, head } = repoOn('git@gitlab.com:acme/platform/app.git');
+
+        gitlab.signIn('gitlab.com');
+        gitlab.reply('gitlab.com', LIST(NESTED), [mr(7, { target_branch: 'develop', sha: head })]);
+        gitlab.reply('gitlab.com', `projects/${NESTED}`, { default_branch: 'main' });
+        gitlab.reply('gitlab.com', `projects/${NESTED}/merge_requests/7`, {
+            ...mr(7, { target_branch: 'develop', sha: head, detailed_merge_status: 'not_approved' }),
+            head_pipeline: { id: 99, status: 'running' },
+        });
+        gitlab.reply('gitlab.com', `projects/${NESTED}/merge_requests/7/approvals`, {
+            approved: false,
+            approvals_left: 1,
+            approved_by: [],
+        });
+        gitlab.reply('gitlab.com', `projects/${NESTED}/pipelines/99/jobs?per_page=100`, [
+            { name: 'build', status: 'success', started_at: '2026-12-01T10:01:00Z' },
+            { name: 'test', status: 'failed', allow_failure: true, started_at: '2026-12-01T10:02:00Z' },
+            { name: 'lint', status: 'running', started_at: '2026-12-01T10:03:00Z' },
+            { name: 'deploy', status: 'manual' },
+        ]);
+
+        expect(await gitlab.pullRequests.read(place)).toEqual({
+            isRepository: true,
+            repo: { host: 'gitlab.com', owner: 'acme/platform', name: 'app' },
+            provider: 'gitlab',
+            gitLabCreate: true,
+            access: 'ready',
+            pullRequest: {
+                number: 7,
+                title: 'Change 7',
+                url: 'https://gitlab.com/acme/platform/app/-/merge_requests/7',
+                state: 'open',
+                base: 'develop',
+                head: 'feature',
+                headCommit: head,
+                updatedAt: Date.parse('2026-12-01T10:00:00Z'),
+                reviewDecision: 'review_required',
+                mergeability: 'blocked',
+                checks: { state: 'pending', passing: 2, failing: 0, pending: 1, skipped: 1 },
+            },
+        });
+        expect(gitlab.calls().every(call => call.startsWith('api --hostname gitlab.com '))).toBe(true);
+    });
+
+    test("chooses the branch's own open merge request over a fork's and an older merged one", async () => {
+        const gitlab = new GitLabStandIn();
+        const { place } = repoOn('https://gitlab.com/acme/platform/app.git');
+
+        gitlab.signIn('gitlab.com');
+        gitlab.reply('gitlab.com', LIST(NESTED), [
+            mr(12, { source_project_id: 2 }),
+            mr(9, { draft: true, detailed_merge_status: 'draft_status' }),
+            mr(4, { state: 'merged' }),
+        ]);
+        gitlab.reply('gitlab.com', `projects/${NESTED}`, { default_branch: 'main' });
+        gitlab.reply('gitlab.com', `projects/${NESTED}/merge_requests/9`, mr(9, { draft: true, head_pipeline: null }));
+        gitlab.reply('gitlab.com', `projects/${NESTED}/merge_requests/9/approvals`, { message: 'Forbidden' }, 403);
+
+        const info = await gitlab.pullRequests.read(place);
+
+        expect(info.isRepository && info.pullRequest && [info.pullRequest.number, info.pullRequest.state]).toEqual([
+            9,
+            'draft',
+        ]);
+    });
+
+    test('a self-managed host the user added is read with glab on its hostname; one not added never reaches glab', async () => {
+        const gitlab = new GitLabStandIn();
+        const added = repoOn('https://gitlab.example.com:8443/team/app.git');
+        const other = repoOn('https://git.example.org/team/app.git');
+
+        gitlab.hosts.add('gitlab.example.com');
+        gitlab.signIn('gitlab.example.com');
+        gitlab.reply('gitlab.example.com', LIST('team%2Fapp'), []);
+        gitlab.reply('gitlab.example.com', 'projects/team%2Fapp', { default_branch: 'main' });
+
+        const read = await gitlab.pullRequests.read(added.place);
+        const unknown = await gitlab.pullRequests.read(other.place);
+
+        expect([
+            read.isRepository && [read.provider, read.access, read.pullRequest],
+            unknown.isRepository && [unknown.provider, unknown.access],
+            gitlab.calls().filter(call => !call.includes('gitlab.example.com')),
+        ]).toEqual([['gitlab', 'ready', undefined], [undefined, 'no_gh'], []]);
+    });
+
+    test.each([
+        ['glab is not installed', false, undefined, 'no_gh'],
+        ['glab is not signed in on the host', true, 401, 'not_signed_in'],
+    ] as const)('%s', async (_name, installed, status, access) => {
+        const gitlab = new GitLabStandIn({ installed });
+        const { place } = repoOn('git@gitlab.com:acme/platform/app.git');
+
+        if (status) gitlab.reply('gitlab.com', 'user', { message: '401 Unauthorized' }, status);
+
+        const info = await gitlab.pullRequests.read(place);
+
+        expect([info.isRepository && info.access, gitlab.calls().filter(call => !call.endsWith(' user'))]).toEqual([
+            access,
+            [],
+        ]);
+    });
+
+    test('a login GitLab refuses during the read is not signed in, and a project GitLab does not show is an error', async () => {
+        const gitlab = new GitLabStandIn();
+        const signedOut = repoOn('git@gitlab.com:acme/platform/app.git');
+        const hidden = repoOn('git@gitlab.com:acme/secret.git');
+
+        gitlab.signIn('gitlab.com');
+        gitlab.reply('gitlab.com', LIST(NESTED), { message: '401 Unauthorized' }, 401);
+        gitlab.reply('gitlab.com', `projects/${NESTED}`, { default_branch: 'main' });
+
+        const refused = await gitlab.pullRequests.read(signedOut.place);
+
+        expect(refused.isRepository && refused.access).toBe('not_signed_in');
+        await expect(gitlab.pullRequests.read(hidden.place)).rejects.toThrow(
+            "GitLab doesn't show this project to the signed-in account"
+        );
+    });
+});
+
+withStandIns('GitLab merge request history of a branch', () => {
+    test('reads every page, leaves out forks, and keeps the history for when GitLab cannot be read', async () => {
+        const gitlab = new GitLabStandIn();
+        const { place } = repoOn('git@gitlab.com:acme/platform/app.git');
+        const store = new Store(openDatabase(join(tempDir('gitlab-history-db'), 'db.sqlite')));
+
+        stops.push(() => store.db.close());
+        gitlab.signIn('gitlab.com');
+        gitlab.reply(
+            'gitlab.com',
+            PAGE(NESTED, 1),
+            Array.from({ length: 100 }, (_, index) => mr(200 - index, { state: 'closed' }))
+        );
+        gitlab.reply('gitlab.com', PAGE(NESTED, 2), [mr(100, { state: 'merged' }), mr(99, { source_project_id: 5 })]);
+
+        const history = await gitlab.pullRequests.readHistory(store, place, 'feature');
+
+        expect([
+            history.provider,
+            history.access,
+            history.stale,
+            history.pullRequests.length,
+            history.pullRequests[0]?.number,
+            history.pullRequests.at(-1)?.number,
+        ]).toEqual(['gitlab', 'ready', undefined, 101, 200, 100]);
+
+        // Signed out since: the kept history is what shows, marked stale.
+        gitlab.reply('gitlab.com', 'user', { message: '401 Unauthorized' }, 401);
+        gitlab.pullRequests.clearModeCache();
+
+        const stale = await new PullRequests({
+            env: () => ({ PATH: gitlab.bin, HOME: gitlab.root }),
+            fallbackPaths: [],
+            gitlab: new GitLabMergeRequests(
+                new Glab({ env: () => ({ PATH: gitlab.bin }), fallbackPaths: [] }),
+                gitlab.hosts
+            ),
+        }).readHistory(store, place, 'feature');
+
+        expect([stale.provider, stale.access, stale.stale, stale.pullRequests.length]).toEqual([
+            'gitlab',
+            'not_signed_in',
+            true,
+            101,
+        ]);
+    });
+});
