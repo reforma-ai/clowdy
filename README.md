@@ -59,6 +59,21 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
 
+### Task-driven agent orchestration
+
+Clowdy's orchestrator does more than launch agents. For substantial work, it organizes them around tasks: durable units of engineering work with a defined outcome, ownership, dependencies and completion criteria.
+
+Imagine asking Clowdy to implement a new feature:
+
+1. The orchestrator investigates the project, settles important decisions with you and breaks the work into tasks.
+2. It assigns independent tasks to specialized agents, which can work in parallel in their own chats or worktrees.
+3. As tasks become ready, the orchestrator starts dependent work, coordinates integration and arranges independent review.
+4. Agents record findings and verification results on their tasks, so the orchestrator can see what is ready, what is blocked and what still needs attention.
+
+**Why task-driven orchestration works:** the task is the durable record of the work, not the conversation that happens to be running it. If an agent reaches its context limit, another agent can pick up the task with its decisions, references and remaining work intact. Dependencies give the orchestrator a way to reason about ordering; explicit ownership reduces overlapping changes; completion criteria give reviewers something concrete to verify.
+
+This is how Clowdy turns a collection of capable agents into a coordinated engineering team, with you in control. Simple requests can still be handled in one chat without unnecessary task overhead.
+
 ### Better decisions, better software
 
 In guided mode, Clowdy encourages agents to work like experienced engineers: investigate the project, ask about important decisions, plan complex work, implement, review and verify. Instead of micromanaging every edit, you decide what matters. Answer an agent’s interactive questions right in chat, including custom answers and attachments.
@@ -91,7 +106,7 @@ Clowdy records every call and shows workflow activity in chat. If the daemon res
 
 ### Tasks and specifications that keep everyone on track
 
-Your agents share tasks, dependencies, completion criteria and decisions. When context runs out or another agent takes over, the next agent knows what remains and what has been verified.
+The shared task board makes the task-driven process visible and editable for both you and your agents.
 
 Follow a Kanban board or filtered list, assign work to people or AI members, set priorities and estimates, and attach files to local tasks. Agents can start local tasks in independent chats with optional worktrees using `clowdy task start`.
 
