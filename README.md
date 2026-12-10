@@ -11,7 +11,7 @@
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
-![Clowdy workspace showing tasks, agents and task details](./assets/readme-workspace.png)
+![Clowdy workspace showing a chat, Git changes, tasks and agents](./assets/readme-workspace.png)
 
 ## Installation
 
