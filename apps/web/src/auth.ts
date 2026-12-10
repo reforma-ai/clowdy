@@ -15,13 +15,21 @@ export function readEntry(location: Pick<Location, 'href'>, history: Pick<Histor
     const url = new URL(location.href);
     const fragment = new URLSearchParams(url.hash.slice(1));
     const token = fragment.get('setup') ?? '';
-    const invitation = fragment.get('invite') ?? '';
+    const invitation = fragment.get('invite') ?? fragment.get('invitation') ?? '';
+    const emailEntry = ['register', 'reset', 'email'].find(key => fragment.has(key));
     if (url.hash) history.replaceState(null, '', `${url.pathname}${url.search}`);
     const id = url.searchParams.get('desktop');
     const state = url.searchParams.get('state');
     return {
         token,
         invitation,
+        ...(fragment.has('social') ? { social: fragment.get('social') } : {}),
+        ...(fragment.has('social-linked') ? { socialLinked: fragment.get('social-linked') } : {}),
+        ...(fragment.has('social-error') ? { socialError: fragment.get('social-error') } : {}),
+        ...(fragment.has('provider') ? { socialProvider: fragment.get('provider') } : {}),
+        ...(emailEntry
+            ? { emailEntry: { kind: emailEntry as 'register' | 'reset' | 'email', token: fragment.get(emailEntry)! } }
+            : {}),
         desktop: id && state ? { id, state } : null,
         invalidDesktop: !!(id || state) && !(id && state),
     };
@@ -63,10 +71,17 @@ export async function auth<T>(path: string, body?: object, csrf?: string): Promi
     if (!response.ok) {
         // Only the session check says the session is gone: a refused write (a wrong desktop code) keeps the proof.
         if (response.status === 401 && path === 'session') window.localStorage.removeItem(PROOF);
-        throw new AuthError(response.status);
+        let message: string | undefined;
+        try {
+            const error = await response.json();
+            if (typeof error.message === 'string' && error.message.length <= 1000) message = error.message;
+        } catch {
+            /* A non-JSON response must not replace the safe fallback */
+        }
+        throw new AuthError(response.status, message);
     }
     const result = (await response.json()) as T & { proof?: string };
-    if (path === 'login' && typeof result.proof === 'string') {
+    if ((path === 'login' || path === 'social/exchange') && typeof result.proof === 'string') {
         window.localStorage.setItem(PROOF, result.proof);
         delete result.proof;
     } else if (path === 'logout' || path === 'revoke-all') window.localStorage.removeItem(PROOF);

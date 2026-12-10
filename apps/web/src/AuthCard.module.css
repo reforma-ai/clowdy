@@ -1,26 +1,91 @@
 .page {
     display: grid;
     min-height: 100dvh;
-    place-items: center;
-    padding: var(--spacing-24) var(--spacing-xl);
+    background: var(--color-background);
 }
 
 .card {
-    width: min(100%, 25rem);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: var(--spacing-24) var(--spacing-xl);
+    background: var(--color-surface);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.brandIcon,
+.presentationIcon {
+    flex-shrink: 0;
+    background: center / contain no-repeat url('../../../assets/icon-light.svg');
+}
+
+:global([data-theme='dark']) .brandIcon,
+:global([data-theme='dark']) .presentationIcon {
+    background-image: url('../../../assets/icon-dark.svg');
+}
+
+.brandIcon {
+    width: var(--spacing-32);
+    height: var(--spacing-32);
 }
 
 .body {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xl);
-    padding: var(--spacing-24);
+    gap: var(--spacing-24);
+    width: min(100%, 26rem);
+    margin: auto;
+    padding-block: var(--spacing-40);
+    overflow-wrap: anywhere;
 }
 
 .header {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xxs);
-    overflow-wrap: anywhere;
+    gap: var(--spacing-sm);
+}
+
+.presentation {
+    display: none;
+    min-width: 0;
+    padding: var(--spacing-48);
+    border-left: 1px solid var(--color-surface-border);
+}
+
+.presentationContent {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-lg);
+    max-width: 28rem;
+    margin: auto;
+    text-align: center;
+}
+
+.presentationIcon {
+    width: var(--spacing-96);
+    height: var(--spacing-96);
+    margin-bottom: var(--spacing-lg);
+}
+
+/* Keep the form usable on narrow windows and at high browser zoom. */
+@media (min-width: 58rem) {
+    .page {
+        grid-template-columns: minmax(26rem, 40%) minmax(0, 1fr);
+    }
+
+    .card {
+        padding: var(--spacing-32);
+    }
+
+    .presentation {
+        display: flex;
+    }
 }
 
 .form {

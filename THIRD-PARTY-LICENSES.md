@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-419 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+421 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -455,6 +455,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `is-decimal` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-decimal |
 | `is-hexadecimal` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-hexadecimal |
 | `is-plain-obj` | 4.1.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (https://sindresorhus.com) | https://github.com/sindresorhus/is-plain-obj |
+| `jose` | 6.2.17 | MIT | Copyright (c) 2018 Filip Skokan | https://github.com/panva/jose |
 | `js-yaml` | 4.3.2 | MIT | Copyright (C) 2011-2015 by Vitaly Puzrin | https://github.com/nodeca/js-yaml |
 | `jsonfile` | 6.2.1 | MIT | Copyright (c) 2012-2015, JP Richardson \<jprichardson@gmail.com\> | https://github.com/jprichardson/node-jsonfile |
 | `katex` | 0.18.10 | MIT | Copyright (c) 2013-2020 Khan Academy and other contributors | https://github.com/KaTeX/KaTeX |
@@ -528,6 +529,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `motion-dom` | 13.5.1 | MIT | Copyright (c) 2024 \[Motion\](https://motion.dev) B.V. | https://github.com/motiondivision/motion |
 | `motion-utils` | 13.5.0 | MIT | Copyright (c) 2024 \[Motion\](https://motion.dev) B.V. | https://github.com/motiondivision/motion |
 | `ms` | 2.1.3 | MIT | Copyright (c) 2020 Vercel, Inc. | https://github.com/vercel/ms |
+| `nodemailer` | 10.6.4 | MIT-0 | Copyright (c) 2011-2023 Andris Reinman | https://github.com/nodemailer/nodemailer |
 | `oniguruma-parser` | 0.12.2 | MIT | Copyright (c) 2025-2026 Steven Levithan | https://github.com/slevithan/oniguruma-parser |
 | `oniguruma-to-es` | 4.3.6 | MIT | Copyright (c) 2024-2026 Steven Levithan | https://github.com/slevithan/oniguruma-to-es |
 | `orderedmap` | 2.1.1 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/marijnh/orderedmap |
@@ -2675,6 +2677,27 @@ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### MIT-0
+
+```text
+[The copyright notice of each package is in the table above]
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### Python-2.0

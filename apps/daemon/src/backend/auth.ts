@@ -42,15 +42,30 @@ const sameDigest = (a: string, b: string) => a.length === b.length && timingSafe
 const deny = (): never => {
     throw new BackendError('unauthorized');
 };
-function passwordInput(login: string, password: string): string {
-    if (
-        typeof login !== 'string' ||
-        !/^[a-z0-9._-]{3,64}$/i.test(login) ||
-        typeof password !== 'string' ||
-        password.length < 12 ||
-        password.length > 256
-    )
-        throw new BackendError('invalid');
+/** The WHATWG form validation pattern for an email address, lowercased; IDN domains arrive in their ASCII form. */
+const EMAIL =
+    /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+/** A lowercase email address, or `undefined` when the value cannot be one. */
+export function normalizeEmail(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const email = value.trim().toLowerCase();
+    return email.length <= 254 && EMAIL.test(email) ? email : undefined;
+}
+/** Passwords of 12 to 256 characters, like every other way of setting one. */
+export function validPassword(password: unknown): password is string {
+    return typeof password === 'string' && password.length >= 12 && password.length <= 256;
+}
+export const hashPassword = (password: string) =>
+    Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 19456, timeCost: 2 });
+/** A username (letters, digits, `.`, `_`, `-`) or, for sign-in only, a verified email address. */
+function passwordInput(login: string, password: string, email = false): string {
+    if (typeof login !== 'string' || !validPassword(password)) throw new BackendError('invalid');
+    if (email && login.includes('@')) {
+        const address = normalizeEmail(login);
+        if (!address) throw new BackendError('invalid');
+        return address;
+    }
+    if (!/^[a-z0-9._-]{3,64}$/i.test(login)) throw new BackendError('invalid');
     return login.toLowerCase();
 }
 /** All mutations which consume a proof are synchronous SQLite transactions after password hashing. */
@@ -83,6 +98,21 @@ export class BackendAuth {
             if (row.count > max) throw new BackendError('rate_limited');
         }
     }
+    /** Commits the reservation even when it exceeds a limit, so refused attempts keep counting. */
+    reserveAttempts(buckets: readonly (readonly [string, number])[]): void {
+        let limited = false;
+        this.store.db
+            .transaction(() => {
+                try {
+                    this.reserve(buckets);
+                } catch (error) {
+                    limited = true;
+                    if (!(error instanceof BackendError)) throw error;
+                }
+            })
+            .immediate();
+        if (limited) throw new BackendError('rate_limited');
+    }
     reserveInvitationRegistration(): void {
         // Commit the reservation even when it exceeds the limit, just like login's buckets.
         this.store.db.transaction(() => this.reserve([['invitation-register', 30]])).immediate();
@@ -113,6 +143,11 @@ export class BackendAuth {
                     [userId]
                 );
                 this.store.db.run('DELETE FROM desktop_authorizations WHERE userId=?', [userId]);
+                // Pending address changes and resets were asked for under the old credentials.
+                this.store.db.run("DELETE FROM email_links WHERE userId=? AND purpose IN ('email','reset')", [userId]);
+                // Provider round trips in flight end too: a link started by an ended session, a sign-in not yet exchanged.
+                this.store.db.run('DELETE FROM social_flows WHERE userId=?', [userId]);
+                this.store.db.run('DELETE FROM social_handoffs WHERE userId=?', [userId]);
                 this.audit('account.revoked', userId);
             })
             .immediate();
@@ -123,7 +158,7 @@ export class BackendAuth {
             .query('SELECT userId FROM account_links WHERE hash=? AND expiresAt>?')
             .get(digest(token), Date.now()) as { userId: string } | null;
         if (!candidate || !this.store.isActiveUser(candidate.userId)) return deny();
-        const hash = await Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 19456, timeCost: 2 });
+        const hash = await hashPassword(password);
         this.store.db
             .transaction(() => {
                 const link = this.store.db
@@ -145,26 +180,33 @@ export class BackendAuth {
             .immediate();
     }
     async login(login: string, password: string, origin: string) {
-        login = passwordInput(login, password);
-        const now = Date.now();
+        login = passwordInput(login, password, true);
+        // An email signs in only once verified, whatever its account's own username is.
+        const row = (
+            login.includes('@')
+                ? this.store.db
+                      .query(
+                          'SELECT p.userId,p.password FROM account_emails e JOIN account_passwords p ON p.userId=e.userId WHERE e.email=?'
+                      )
+                      .get(login)
+                : this.store.db.query('SELECT userId,password FROM account_passwords WHERE login=?').get(login)
+        ) as { userId: string; password: string } | null;
         // Reserve attempts before asynchronous hashing, including unknown accounts, so unknown logins and
-        // existing ones are throttled identically. The global bucket bounds the number of keys.
+        // existing ones are throttled identically. The global bucket bounds the number of keys; the account's own
+        // bucket keeps its username and its email from adding up to twice the guesses.
         this.store.db
             .transaction(() =>
                 this.reserve([
                     ['global', 100],
                     [digest(login), 8],
+                    ...(row ? [[`account:${row.userId}`, 8] as const] : []),
                 ])
             )
             .immediate();
-        const row = this.store.db.query('SELECT userId,password FROM account_passwords WHERE login=?').get(login) as {
-            userId: string;
-            password: string;
-        } | null;
         // Use a real hash computation for missing identities too.
         let valid = false;
         if (row) valid = await Bun.password.verify(password, row.password);
-        else await Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 19456, timeCost: 2 });
+        else await hashPassword(password);
         return (
             this.store.db
                 .transaction(() => {
@@ -175,25 +217,29 @@ export class BackendAuth {
                         this.audit('account.login-denied');
                         return null;
                     }
-                    const token = secret();
-                    const proof = secret();
-                    const csrf = secret();
-                    const id = crypto.randomUUID();
-                    const expiresAt = Date.now() + 7 * DAY;
-                    this.store.db.run('INSERT INTO browser_sessions VALUES (?,?,?,?,?,?,?)', [
-                        id,
-                        digest(token),
-                        digest(proof),
-                        digest(csrf),
-                        row.userId,
-                        origin,
-                        expiresAt,
-                    ]);
-                    this.audit('session.created', row.userId);
-                    return { id, userId: row.userId, token, proof, csrf, expiresAt };
+                    return this.openSession(row.userId, origin);
                 })
                 .immediate() ?? deny()
         );
+    }
+    /** A seven-day browser session bound to `origin`; call inside a write transaction that checked the account. */
+    openSession(userId: string, origin: string) {
+        const token = secret();
+        const proof = secret();
+        const csrf = secret();
+        const id = crypto.randomUUID();
+        const expiresAt = Date.now() + 7 * DAY;
+        this.store.db.run('INSERT INTO browser_sessions VALUES (?,?,?,?,?,?,?)', [
+            id,
+            digest(token),
+            digest(proof),
+            digest(csrf),
+            userId,
+            origin,
+            expiresAt,
+        ]);
+        this.audit('session.created', userId);
+        return { id, userId, token, proof, csrf, expiresAt };
     }
     /**
      * A browser session needs both the cookie and the proof. Cookies are not port scoped, so every backend on the same

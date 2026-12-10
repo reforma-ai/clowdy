@@ -12,3 +12,33 @@ CREATE INDEX desktop_authorizations_expiry ON desktop_authorizations(expiresAt);
 CREATE INDEX account_links_expiry ON account_links(expiresAt);
 CREATE INDEX login_attempts_until ON login_attempts(until);
 `;
+
+/**
+ * v15: verified emails, emailed one-time links and self-created Organizations. An address is stored only once verified;
+ * a pending registration is a `register` link, not an account. `notice` rows carry no usable link and only count mails.
+ */
+export const ACCOUNT_EMAIL_SCHEMA = `
+CREATE TABLE account_emails (userId TEXT PRIMARY KEY REFERENCES users(id), email TEXT UNIQUE NOT NULL, verifiedAt INTEGER NOT NULL);
+CREATE TABLE email_links (hash TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('register','email','reset','notice')), email TEXT NOT NULL, userId TEXT REFERENCES users(id), createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL);
+CREATE TABLE organization_creators (teamId TEXT PRIMARY KEY REFERENCES teams(id), userId TEXT NOT NULL REFERENCES users(id), createdAt INTEGER NOT NULL);
+
+CREATE INDEX email_links_address ON email_links(email,purpose);
+CREATE INDEX email_links_expiry ON email_links(expiresAt);
+CREATE INDEX organization_creators_user ON organization_creators(userId);
+`;
+
+/**
+ * v16: social sign-in. An identity is a provider account (`provider`, `subject`: Google's `sub`, GitHub's numeric id)
+ * connected to one account; `email` is what the provider reported last and never replaces `account_emails`. A flow is one
+ * provider round trip: its state is stored as a hash and its row is deleted on use. A handoff is the one-time code the
+ * callback gives the page to exchange for a session. Both last minutes and are bound to the browser that started them.
+ */
+export const SOCIAL_SCHEMA = `
+CREATE TABLE account_identities (provider TEXT NOT NULL CHECK(provider IN ('google','github')), subject TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id), email TEXT, linkedAt INTEGER NOT NULL, lastUsedAt INTEGER, PRIMARY KEY(provider,subject), UNIQUE(provider,userId));
+CREATE TABLE social_flows (hash TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK(provider IN ('google','github')), intent TEXT NOT NULL CHECK(intent IN ('sign-in','register','link')), binder TEXT NOT NULL, verifier TEXT NOT NULL, nonce TEXT, userId TEXT REFERENCES users(id), sessionId TEXT, desktopId TEXT, desktopState TEXT, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL);
+CREATE TABLE social_handoffs (hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), binder TEXT NOT NULL, expiresAt INTEGER NOT NULL);
+
+CREATE INDEX account_identities_user ON account_identities(userId);
+CREATE INDEX social_flows_expiry ON social_flows(expiresAt);
+CREATE INDEX social_handoffs_expiry ON social_handoffs(expiresAt);
+`;

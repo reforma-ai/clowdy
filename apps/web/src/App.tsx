@@ -5,21 +5,25 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { AccountEmail } from './AccountEmail';
 import { AuthCard, AuthField, authStyles } from './AuthCard';
 import { Administration } from './administration/Administration';
 import adminStyles from './administration/Administration.module.css';
 import { Policy } from './administration/Policy';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
+import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
+import { AccountSocial, SocialButtons, socialErrorMessage } from './SocialAuth';
 import { formatTime } from './time';
 
-import type { BackendBrowserDirectory } from '@clowdy/protocol';
+import type { BackendAuthCapabilities, BackendBrowserDirectory } from '@clowdy/protocol';
 
 /** Chrome compiles `pattern` with the `v` flag, where a bare `-` at the end of a class is a syntax error: escape it. */
 export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
+const socialAccountReturn = !!(entry.social || entry.socialLinked);
 
 /** Drops the desktop request from the address, so a reload does not ask again. */
 function forgetDesktopRequest() {
@@ -30,6 +34,9 @@ function forgetDesktopRequest() {
 }
 
 export function App() {
+    const [socialSignup, setSocialSignup] = useState(false);
+    const [capabilities, setCapabilities] = useState<BackendAuthCapabilities | null>(null);
+    const [emailFlow, setEmailFlow] = useState<EmailFlow | null>(entry.emailEntry ?? null);
     const [invitation, setInvitation] = useState(entry.invitation);
     const [token, setToken] = useState(entry.token);
     const [desktop, setDesktop] = useState(entry.desktop);
@@ -43,7 +50,9 @@ export function App() {
     const busy = useRef(false);
     const epoch = useRef(0);
     const recheck = useRef(false);
-    const [error, setError] = useState('');
+    const [error, setError] = useState(
+        entry.socialError ? socialErrorMessage(entry.socialError, entry.socialProvider) : ''
+    );
     const [notice, setNotice] = useState('');
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
     const [finished, setFinished] = useState<{ title: string; message: string } | null>(null);
@@ -102,7 +111,32 @@ export function App() {
         else void run(refresh);
     }, []);
     useEffect(() => {
-        void run(refresh);
+        void run(async () => {
+            if (entry.social) {
+                const code = entry.social;
+                entry.social = null;
+                await auth<Session>('social/exchange', { code });
+            }
+            try {
+                const result = await auth<BackendAuthCapabilities>('capabilities');
+                setCapabilities(
+                    result.publicOrigin === window.location.origin
+                        ? {
+                              ...result,
+                              registration: result.registration === true,
+                              passwordRecovery: result.passwordRecovery === true,
+                              emailVerification: result.emailVerification === true,
+                              organizationCreation: result.organizationCreation === true,
+                          }
+                        : null
+                );
+            } catch {
+                setCapabilities(null);
+            }
+            await refresh();
+            if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
+            if (entry.socialLinked) setNotice('Provider connected');
+        });
         const revalidate = accountChanged;
         window.addEventListener('storage', revalidate);
         window.addEventListener('focus', revalidate);
@@ -113,7 +147,7 @@ export function App() {
     }, []);
     const userId = session?.userId;
     useEffect(() => {
-        if (!userId || (!desktop && !invitation)) return;
+        if (!userId || (!desktop && !invitation && emailFlow?.kind !== 'email')) return;
         let active = true;
         void auth<BackendBrowserDirectory>('directory')
             .then(directory => {
@@ -123,7 +157,7 @@ export function App() {
         return () => {
             active = false;
         };
-    }, [userId, desktop, invitation]);
+    }, [userId, desktop, invitation, emailFlow?.kind]);
     const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
     function cancelDesktop() {
@@ -157,6 +191,66 @@ export function App() {
                 </Text>
             </AuthCard>
         );
+    const providers = capabilities?.providers ?? [];
+    const socialButtons = (intent: 'sign-in' | 'register') => (
+        <SocialButtons
+            providers={providers}
+            intent={intent}
+            desktop={desktop}
+            pending={pending}
+            start={action => void run(action)}
+        />
+    );
+    if (socialSignup)
+        return (
+            <AuthCard title="Create your account">
+                {feedback}
+                {capabilities?.socialRegistration && socialButtons('register')}
+                {capabilities?.registration && (
+                    <Button
+                        fullWidth
+                        onPress={() => {
+                            setSocialSignup(false);
+                            setEmailFlow({ kind: 'signup' });
+                        }}
+                    >
+                        Continue with email
+                    </Button>
+                )}
+                <Button fullWidth isDisabled={pending} onPress={() => setSocialSignup(false)}>
+                    Back to sign in
+                </Button>
+            </AuthCard>
+        );
+    if (emailFlow && (emailFlow.kind !== 'email' || session)) {
+        const available =
+            emailFlow.kind === 'signup' || emailFlow.kind === 'register'
+                ? capabilities?.registration
+                : emailFlow.kind === 'email'
+                  ? capabilities?.emailVerification
+                  : capabilities?.passwordRecovery;
+        if (!available)
+            return (
+                <AuthCard title="This feature is unavailable">
+                    <Text role="alert">This backend couldn’t enable this account flow</Text>
+                    <Button onPress={() => setEmailFlow(null)}>Back to sign in</Button>
+                </AuthCard>
+            );
+        return (
+            <EmailAuth
+                flow={emailFlow}
+                session={session}
+                accountName={accountName}
+                passwordReset={refresh}
+                close={() => setEmailFlow(null)}
+                signedIn={async current => {
+                    setSession(current);
+                    await refresh();
+                    setEmailFlow(null);
+                }}
+            />
+        );
+    }
     if (finished)
         return (
             <AuthCard title={finished.title}>
@@ -201,6 +295,9 @@ export function App() {
                     </Text>
                 )}
                 {feedback}
+                {emailFlow?.kind === 'email' && !session && (
+                    <Text>Sign in to the account that requested this email change</Text>
+                )}
                 <form
                     className={authStyles.form}
                     onSubmit={event => {
@@ -225,13 +322,13 @@ export function App() {
                 >
                     <AuthField
                         type="text"
-                        label="Login"
+                        label={setup ? 'Login' : 'Email or username'}
                         value={login}
                         onChange={setLogin}
                         isRequired
-                        minLength={3}
-                        maxLength={64}
-                        pattern={LOGIN_PATTERN}
+                        minLength={setup ? 3 : 1}
+                        maxLength={setup ? 64 : 254}
+                        pattern={setup ? LOGIN_PATTERN : undefined}
                         autoComplete="username"
                         isDisabled={pending}
                     />
@@ -271,6 +368,23 @@ export function App() {
                         )}
                     </div>
                 </form>
+                {!setup && socialButtons('sign-in')}
+                {!setup && (capabilities?.registration || capabilities?.socialRegistration) && (
+                    <Button
+                        fullWidth
+                        isDisabled={pending}
+                        onPress={() =>
+                            capabilities?.socialRegistration ? setSocialSignup(true) : setEmailFlow({ kind: 'signup' })
+                        }
+                    >
+                        Create account
+                    </Button>
+                )}
+                {!setup && capabilities?.passwordRecovery && (
+                    <Button fullWidth isDisabled={pending} onPress={() => setEmailFlow({ kind: 'recover' })}>
+                        Forgot password?
+                    </Button>
+                )}
                 {!setup && (
                     <Text variant="sm" color="secondary">
                         Ask your administrator for a setup or recovery link
@@ -339,9 +453,17 @@ export function App() {
         <Administration
             key={`${session.backendId}:${session.userId}`}
             session={session}
+            initialPage={socialAccountReturn ? 'account' : undefined}
+            canCreateOrganization={capabilities?.organizationCreation === true}
             account={(name, reload) => (
                 <SettingsLayout.Page>
                     {feedback}
+                    {capabilities?.emailVerification && (
+                        <SettingsLayout.Section title="Email">
+                            <AccountEmail session={session} />
+                        </SettingsLayout.Section>
+                    )}
+                    <AccountSocial session={session} providers={providers} />
                     <SettingsLayout.Section title="Account">
                         <SettingsLayout.Card divided>
                             <SettingsLayout.Row title={name} description={`Signed in to ${window.location.host}`}>

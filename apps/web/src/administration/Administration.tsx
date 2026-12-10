@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
+import { CreateOrganization } from './CreateOrganization';
 import { People } from './People';
 import { Policy } from './Policy';
 import { SpacePage, Spaces } from './Spaces';
@@ -25,8 +26,12 @@ export function Administration({
     session,
     account,
     onAccountChange,
+    canCreateOrganization = false,
+    initialPage,
 }: {
     session: Session;
+    canCreateOrganization?: boolean;
+    initialPage?: string;
     /** The account page, given the account's name and a way to read the directory again. */
     account: (name: string, refresh: () => void) => ReactNode;
     onAccountChange: () => void;
@@ -34,7 +39,7 @@ export function Administration({
     const initial = new URLSearchParams(window.location.search);
     const [organization, setOrganization] = useState(initial.get('organization') ?? '');
     const [spaceId, setSpaceId] = useState(initial.get('space') ?? '');
-    const [page, setPage] = useState(initial.get('page') ?? 'overview');
+    const [page, setPage] = useState(initialPage ?? initial.get('page') ?? 'overview');
     const [data, setData] = useState<BackendBrowserDirectory>();
     const [error, setError] = useState('');
     const [revision, setRevision] = useState(0);
@@ -210,14 +215,14 @@ export function Administration({
                                     Refresh
                                 </Button>
                             </header>
+                            {canCreateOrganization && (active === 'account' || !org) && (
+                                <CreateOrganization session={session} created={reload} />
+                            )}
                             {active === 'account' ? (
                                 account(data.account.name, reload)
                             ) : !org ? (
                                 <div className={styles.state}>
-                                    <Text color="secondary">
-                                        Ask an Organization administrator for an invitation. Organizations are created
-                                        by the server administrator.
-                                    </Text>
+                                    <Text color="secondary">Ask an Organization administrator for an invitation</Text>
                                     <div>
                                         <Button variant="bordered" size="sm" onPress={() => navigate('', 'account')}>
                                             Your account

@@ -13,7 +13,9 @@ import { join, resolve } from 'node:path';
 
 import { acquireLock } from '../instance';
 import { configuredGitHubIssuer } from './githubExecution';
+import { createBackendMailer } from './mail';
 import { readBackendTLS, readLocalBackendNetwork } from './network';
+import { readBackendPublicAuth } from './publicAuthConfig';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
@@ -81,6 +83,36 @@ try {
     const webDirectory = process.env.CLOWDY_BACKEND_WEB_DIR?.trim();
     const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
     if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
+    // Public registration and email flows: off unless configured, refused when half configured, never in local mode.
+    const publicAuth = readBackendPublicAuth(process.env, { local, web: !!web });
+    if (publicAuth.mail?.development)
+        console.warn('Backend mail is in development mode: never use it with real accounts');
+    // Emailed links lead to the public origin, so this backend must answer under its name.
+    if (publicAuth.publicOrigin) {
+        const name = new URL(publicAuth.publicOrigin).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+        if (
+            ![
+                '127.0.0.1',
+                'localhost',
+                '::1',
+                hostname.toLowerCase(),
+                ...allowedHosts.map(h => h.toLowerCase()),
+            ].includes(name)
+        )
+            throw new Error(
+                'CLOWDY_BACKEND_PUBLIC_URL names a host this backend does not answer to: add it to CLOWDY_BACKEND_ALLOWED_HOSTS'
+            );
+    }
+    const mailer = publicAuth.mail && createBackendMailer(publicAuth.mail);
+    mailer
+        ?.verify?.()
+        .catch(error =>
+            console.warn(
+                'Backend mail server check failed',
+                error instanceof Error ? error.name : 'unknown',
+                (error as { responseCode?: unknown })?.responseCode ?? ''
+            )
+        );
     server = startBackend(store, {
         port,
         hostname,
@@ -88,6 +120,7 @@ try {
         allowedHosts,
         githubIssuer: configuredGitHubIssuer(store),
         web,
+        publicAuth: { config: publicAuth, ...(mailer && { mailer }) },
         ...(network && { network: network.listener }),
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;

@@ -286,7 +286,9 @@ test('v13 upgrade recovers invitation authority without changing accepted member
     invites.accept(member.user.id, accepted.token);
     const pending = invites.issue(owner, input);
     const directory = dirname(store.db.filename);
-    store.db.exec('ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13');
+    store.db.exec(
+        'DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
+    );
     store.close();
     const upgraded = new BackendStore(directory);
     cleanup.push(() => upgraded.close());

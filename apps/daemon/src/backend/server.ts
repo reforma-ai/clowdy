@@ -10,13 +10,18 @@ import { BackendGitHub } from './github';
 import { EphemeralGitChannel } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
+import { BackendPublicAccounts } from './publicAccounts';
 import { BackendSettingsService } from './settings';
+import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
 import type { TeamGitHubIssuer } from './github';
+import type { BackendMailer } from './mail';
+import type { BackendPublicAuthConfig } from './publicAuthConfig';
+import type { BackendSocialOptions } from './social';
 import type { BackendExecution } from './tasks';
 import type { BackendWeb } from './web';
 
@@ -60,6 +65,8 @@ export interface BackendServeOptions {
     network?: BackendNetworkListener;
     /** The web pages to serve (`web.ts`); none without it. */
     web?: BackendWeb;
+    /** Public accounts (`publicAuthConfig.ts`); registration, email flows and social sign-in stay off without it. */
+    publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer; social?: BackendSocialOptions };
 }
 
 export interface BackendNetworkListener {
@@ -192,12 +199,18 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         githubIssuer,
         web,
         network,
+        publicAuth,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
         throw new Error('A backend on every address needs the host names it is reached by');
     const auth = new BackendAuth(store);
-    const browserAuth = new BackendAuthHttp(auth);
+    const browserAuth = new BackendAuthHttp(
+        auth,
+        undefined,
+        publicAuth && new BackendPublicAccounts(auth, publicAuth.config, publicAuth.mailer),
+        publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
+    );
     const github = new BackendGitHub(store);
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
@@ -842,15 +855,23 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 try {
                     const ratePath = new URL(request.url).pathname;
                     const credentialRoute =
-                        request.method === 'POST' &&
-                        (ratePath.startsWith('/auth/') ||
-                            ratePath === '/v1/pair' ||
-                            ratePath === '/v1/pairings' ||
-                            /^\/v1\/users(?:\/[^/]+\/(?:credentials|setup))?$/.test(ratePath));
+                        (request.method === 'POST' &&
+                            (ratePath.startsWith('/auth/') ||
+                                ratePath === '/v1/pair' ||
+                                ratePath === '/v1/pairings' ||
+                                /^\/v1\/users(?:\/[^/]+\/(?:credentials|setup))?$/.test(ratePath))) ||
+                        // A provider callback spends a one-time state and calls the provider: counted per peer as well.
+                        /^\/auth\/social\/[^/]+\/callback$/.test(ratePath);
                     if (credentialRoute)
                         browserAuth.limiter.consume(
                             `peer:${server.requestIP(request)?.address ?? 'unknown'}`,
                             AUTH_RATE_PEER_LIMIT
+                        );
+                    // A start needs no session and keeps a row for ten minutes: far fewer per peer than other routes.
+                    if (request.method === 'POST' && ratePath === '/auth/social/start')
+                        browserAuth.limiter.consume(
+                            `social-start:${server.requestIP(request)?.address ?? 'unknown'}`,
+                            SOCIAL_START_PEER_LIMIT
                         );
                     // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
                     // `Origin`. Only their exact paths, to GET and HEAD, from an allowed host; anything else meets the guards below.

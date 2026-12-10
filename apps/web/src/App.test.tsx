@@ -231,3 +231,145 @@ it('does not restore stale account data after a storage change during refresh', 
         passwordField: host.querySelector('input[type="password"]') !== null,
     }).toEqual({ sessionReads: 2, oldData: false, passwordField: true });
 });
+
+it.each(['failure', 'wrong-origin', 'enabled'])('discovers public auth capabilities safely: %s', async mode => {
+    window.history.replaceState(null, '', '/');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) => {
+        if (path === '/auth/capabilities') {
+            if (mode === 'failure') throw new Error('offline');
+            return Response.json({
+                publicOrigin: mode === 'wrong-origin' ? 'https://another.test' : window.location.origin,
+                registration: true,
+                passwordRecovery: true,
+            });
+        }
+        return Response.json({ error: 'unauthorized' }, { status: 401 });
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect({
+        actions: host.querySelectorAll('button').length,
+        login: host.querySelector('input[autocomplete="username"]')?.getAttribute('pattern'),
+    }).toEqual({ actions: mode === 'enabled' ? 3 : 1, login: null });
+});
+
+it('keeps an email confirmation in memory through sign-in and sends session CSRF only after consent', async () => {
+    window.history.replaceState(null, '', '/#email=confirmation-token');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let loggedIn = false;
+    const writes: unknown[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST')
+            writes.push({
+                path,
+                body: JSON.parse(String(init.body)),
+                csrf: new Headers(init.headers).get('x-clowdy-csrf'),
+            });
+        if (path === '/auth/capabilities')
+            return Response.json({ publicOrigin: window.location.origin, emailVerification: true });
+        if (path === '/auth/login') loggedIn = true;
+        if (path === '/auth/session' && !loggedIn) return Response.json({}, { status: 401 });
+        return Response.json(
+            path === '/auth/session' || path === '/auth/login'
+                ? { backendId: 'b', userId: 'u', csrf: 'session-csrf', expiresAt: 1 }
+                : []
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect({ hash: window.location.hash, writes, password: !!host.querySelector('input[type="password"]') }).toEqual({
+        hash: '',
+        writes: [],
+        password: true,
+    });
+    await act(async () => {
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(writes).toEqual([{ path: '/auth/login', body: { login: '', password: '' }, csrf: null }]);
+    await act(async () => {
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(writes).toEqual([
+        { path: '/auth/login', body: { login: '', password: '' }, csrf: null },
+        { path: '/auth/email/confirm', body: { token: 'confirmation-token' }, csrf: 'session-csrf' },
+    ]);
+});
+
+it('exchanges a social return once before showing explicit desktop consent', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof#social=one-use-code');
+    const writes: unknown[] = [];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST')
+            writes.push({ path, body: JSON.parse(String(init.body)), hash: window.location.hash });
+        return Response.json(
+            path === '/auth/social/exchange'
+                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'social-proof' }
+                : path === '/auth/session'
+                  ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }
+                  : path === '/auth/sessions' || path === '/auth/credentials'
+                    ? []
+                    : { ok: true }
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect({
+        writes,
+        proof: window.localStorage.getItem('clowdy-session-proof'),
+        code: !!host.querySelector('input[aria-label="Verification code"]'),
+    }).toEqual({
+        writes: [{ path: '/auth/social/exchange', body: { code: 'one-use-code' }, hash: '' }],
+        proof: 'social-proof',
+        code: true,
+    });
+});
+
+it.each(['social-linked=google', 'social=single-use-code'])('opens account methods after %s', async fragment => {
+    window.history.replaceState(null, '', `/#${fragment}`);
+    const reads: string[] = [];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) => {
+        reads.push(path);
+        return Response.json(
+            path === '/auth/session' || path === '/auth/social/exchange'
+                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'p' }
+                : path === '/auth/directory'
+                  ? { account: { id: 'u', name: 'Person' }, organizations: [], spaces: [] }
+                  : path === '/auth/social/identities'
+                    ? {
+                          password: false,
+                          identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
+                      }
+                    : path === '/auth/preferences'
+                      ? { values: {}, revision: 1 }
+                      : path === '/auth/capabilities'
+                        ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
+                        : []
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect({
+        hash: window.location.hash,
+        identities: reads.includes('/auth/social/identities'),
+        list: !!host.querySelector('[aria-label="Connected accounts"]'),
+    }).toEqual({ hash: '', identities: true, list: true });
+});

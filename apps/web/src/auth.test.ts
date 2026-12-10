@@ -62,3 +62,34 @@ it('removes the invitation bearer from history without storing it', () => {
     expect(result.invitation).toBe('one-use-secret');
     expect(replaceState.mock.calls).toEqual([[null, '', '/']]);
 });
+
+it.each(['register', 'reset', 'email'])('removes the %s bearer while preserving Desktop consent', kind => {
+    const replaceState = vi.fn();
+    const entry = readEntry(
+        { href: `https://backend.test/?desktop=d&state=s#${kind}=private-token` },
+        { replaceState }
+    );
+    expect({ email: entry.emailEntry, desktop: entry.desktop, history: replaceState.mock.calls }).toEqual({
+        email: { kind, token: 'private-token' },
+        desktop: { id: 'd', state: 's' },
+        history: [[null, '', '/?desktop=d&state=s']],
+    });
+});
+
+it('shows the server recovery guidance from a structured error', async () => {
+    vi.stubGlobal(
+        'fetch',
+        vi
+            .fn()
+            .mockResolvedValue(
+                Response.json(
+                    { error: 'forbidden', message: 'Verify your email to create an organization' },
+                    { status: 403 }
+                )
+            )
+    );
+    await expect(auth('organizations', { name: 'Example' }, 'csrf')).rejects.toMatchObject({
+        status: 403,
+        message: 'Verify your email to create an organization',
+    });
+});

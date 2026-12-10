@@ -178,8 +178,7 @@ account using `POST /auth/invitations/accept` with `{token}` and session/proof/C
 Alternatively `POST /auth/invitations/register` takes `{token,name,login,password}` to
 create an individual backend account, its password and membership atomically; then sign in.
 Registration uses the same login/password rules as setup, Argon2id and a persisted global
-limit of 30 attempts per minute before hashing. There is no public registration or typed-email
-identity assertion. An occupied login returns a generic conflict, never an account ID or Organization.
+limit of 30 attempts per minute before hashing. Invitation registration does not assert an email identity. Optional public registration uses verified email or a configured social identity. An occupied login returns a generic conflict, never an account ID or Organization.
 
 Acceptance is one-use under a SQLite immediate transaction. Concurrent registration has one
 winner, and the losing transaction creates no account. Existing membership returns conflict
@@ -209,3 +208,7 @@ invitations without verifiable provenance must be reissued. Existing memberships
 Re-pairing within one account preserves machine identity. After removal, pairing with a
 different account creates a fresh identity and leaves the former account's history attached
 to its original machine record. Pairing requires an active account.
+
+## Public account lifecycle (v15–16)
+
+Public registration is opt-in and bound to the configured external HTTPS origin. Registration verifies mailbox ownership before choosing a password; recovery revokes browser and Desktop sessions. Verified public users may create their own Organizations and join other Organizations only through invitations. Existing username and CLI accounts are preserved. Google and GitHub sign-in stores provider identities separately from verified email; linking requires an authenticated account and explicit consent. Provider sign-in does not approve Desktop authorization. See the [server configuration](../../server/README.md#public-account-registration).

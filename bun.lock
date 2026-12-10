@@ -47,6 +47,8 @@
         "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
         "@xterm/addon-serialize": "0.14.0",
         "@xterm/headless": "6.0.0",
+        "jose": "6.2.17",
+        "nodemailer": "10.6.4",
         "quickjs-emscripten-core": "0.32.0",
         "zod": "^4.6.7",
       },
@@ -58,7 +60,7 @@
     },
     "apps/desktop": {
       "name": "@clowdy/desktop",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "dependencies": {
         "@clowdy/components": "workspace:*",
         "@clowdy/constants": "workspace:*",
@@ -1882,6 +1884,8 @@
     "node-int64": ["node-int64@0.4.0", "", {}, "sha512-O5lz91xSOeoXP6DulyHfllpq+Eg00MWitZIbtPfoSEvqIHdl5gfcY6hYzDWnj0qD5tz52PI08u9qUvSVeUBeHw=="],
 
     "node-releases": ["node-releases@2.0.64", "", {}, "sha512-zAPCKqMcnqs2nGy6nlkm7JduFseiBJy3EXHGLh+8pFR+TxGCBxxiEN21+UROU5CKwX/f4TlUcYjiM+vs/tsyxw=="],
+
+    "nodemailer": ["nodemailer@10.6.4", "", {}, "sha512-uyC6SAynzDI8ANWhtOHb0crABGYgcCGXDLaavYYIH/NqL8upzRfAL/SW8LXPPx93JVFAqKMV6TFTPTc1HfRvxQ=="],
 
     "nopt": ["nopt@9.0.0", "", { "dependencies": { "abbrev": "^4.0.0" }, "bin": { "nopt": "bin/nopt.js" } }, "sha512-Zhq3a+yFKrYwSBluL4H9XP3m3y5uvQkB/09CwDruCiRmR/UJYnn9W4R48ry0uGC70aeTPKLynBtscP9efFFcPw=="],
 

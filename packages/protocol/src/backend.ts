@@ -78,7 +78,11 @@ export type BackendAuditAction =
     | 'desktop.started'
     | 'desktop.authorized'
     | 'desktop.cancelled'
-    | 'desktop.completed';
+    | 'desktop.completed'
+    | 'account.email-verified'
+    | 'account.password-reset'
+    | 'account.identity-linked'
+    | 'account.identity-unlinked';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -742,7 +746,113 @@ export interface BackendBrowserDirectory {
     organizations: BackendTeam[];
     spaces: BackendSpace[];
 }
+/**
+ * What the browser boundary offers at the origin that asked (`GET /auth/capabilities`, no session). Email flows are
+ * offered only at the backend's configured public origin and only with mail delivery configured; otherwise they are off.
+ */
+export interface BackendAuthCapabilities {
+    backendId: string;
+    /** The configured canonical external origin (`https://host[:port]`), or `null` when none is configured. */
+    publicOrigin: string | null;
+    /** `POST /auth/register` and its verification link. */
+    registration: boolean;
+    /** `POST /auth/recover` and `POST /auth/reset`. */
+    passwordRecovery: boolean;
+    /** `POST /auth/email` for a signed-in account. */
+    emailVerification: boolean;
+    /** `POST /auth/organizations` for a signed-in account with a verified email. */
+    organizationCreation: boolean;
+    /** Social sign-in providers configured here, in a stable order (Google, then GitHub); empty when none is. */
+    providers: BackendSocialProviderId[];
+    /** `intent: 'register'` of `POST /auth/social/start` creates accounts from a provider-verified email. */
+    socialRegistration: boolean;
+}
+/** A social sign-in provider: Google (OpenID Connect) or GitHub (OAuth). */
+export type BackendSocialProviderId = 'google' | 'github';
+/**
+ * Why a provider round trip started with `POST /auth/social/start` ends: `sign-in` signs in an account already connected to
+ * that provider account, `register` creates a new account from a provider-verified email (and signs in when the provider
+ * account is already connected), `link` connects the provider account to the signed-in account.
+ */
+export type BackendSocialIntent = 'sign-in' | 'register' | 'link';
+/** A Desktop sign-in the page was opened for (`?desktop=<id>&state=<state>`); the callback leads back to it. */
+export interface BackendSocialDesktopReturn {
+    id: string;
+    state: string;
+}
+/**
+ * Codes in `#social-error=<code>&provider=<id>` after a provider round trip that did not sign in or connect:
+ * - `expired`: the round trip was used, too old or unknown; start again.
+ * - `cancelled`: the provider reported an error or the person declined.
+ * - `failed`: the provider answer could not be verified, or the round trip ended in another browser.
+ * - `no_account`: no account is connected to this provider account (sign-in).
+ * - `email_taken`: the provider's verified email belongs to an account; sign in to it and connect the provider there.
+ * - `email_unverified`: the provider has no verified email to register with.
+ * - `registration_closed`: this backend does not register new accounts from providers.
+ * - `denied`: the account is disabled.
+ * - `identity_taken`: the provider account is connected to another account (link).
+ * - `already_linked`: the signed-in account is connected to another account of this provider (link).
+ * - `session_ended`: the session that started the link ended meanwhile (link).
+ */
+export type BackendSocialError =
+    | 'expired'
+    | 'cancelled'
+    | 'failed'
+    | 'no_account'
+    | 'email_taken'
+    | 'email_unverified'
+    | 'registration_closed'
+    | 'denied'
+    | 'identity_taken'
+    | 'already_linked'
+    | 'session_ended';
+/** A provider account connected to the signed-in account. `email` is what the provider reported last; informational only. */
+export interface BackendAccountIdentity {
+    provider: BackendSocialProviderId;
+    email: string | null;
+    linkedAt: number;
+    lastUsedAt: number | null;
+}
+/** How the signed-in account signs in: whether it has a password, and its connected provider accounts. */
+export interface BackendAccountSignIn {
+    password: boolean;
+    identities: BackendAccountIdentity[];
+}
+/** The signed-in account with its sign-in name and verified email, if any. */
+export interface BackendBrowserAccount {
+    id: string;
+    name: string;
+    /** The username of a legacy or invited account, or the email an account registered with; `null` without a password. */
+    login: string | null;
+    /** The verified email address, or `null`. */
+    email: string | null;
+}
 export interface BackendAuthRoutes {
+    'GET /auth/capabilities': { response: BackendAuthCapabilities };
+    'POST /auth/register': { body: { email: string }; response: { ok: true } };
+    'POST /auth/register/inspect': { body: { token: string }; response: { email: string; expiresAt: number } };
+    'POST /auth/register/complete': {
+        body: { token: string; name: string; password: string };
+        response: { ok: true; userId: string };
+    };
+    'POST /auth/recover': { body: { email: string }; response: { ok: true } };
+    'POST /auth/reset': { body: { token: string; password: string }; response: { ok: true } };
+    'GET /auth/account': { response: BackendBrowserAccount };
+    /** `link` needs a session and `x-clowdy-csrf`; navigate the page to `url`. `desktop` is not allowed with `link`. */
+    'POST /auth/social/start': {
+        body: { provider: BackendSocialProviderId; intent: BackendSocialIntent; desktop?: BackendSocialDesktopReturn };
+        response: { url: string };
+    };
+    /** The one-time code of `#social=<code>`, from the browser that started the round trip; within 60 seconds. */
+    'POST /auth/social/exchange': { body: { code: string }; response: BackendBrowserSession & { proof: string } };
+    'GET /auth/social/identities': { response: BackendAccountSignIn };
+    /** Refused (409) when it would leave the account without a password or another usable provider account. */
+    'POST /auth/social/unlink': { body: { provider: BackendSocialProviderId }; response: { ok: true } };
+    /** `password` is the current password of the signed-in account. */
+    'POST /auth/email': { body: { email: string; password: string }; response: { ok: true } };
+    /** Needs a session of the account that asked. */
+    'POST /auth/email/confirm': { body: { token: string }; response: { ok: true } };
+    'POST /auth/organizations': { body: { name: string }; response: BackendTeam };
     'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
@@ -794,6 +904,7 @@ export interface BackendAuthRoutes {
         response: { ok: true };
     };
 
+    /** `login` is a username or a verified email address. */
     'POST /auth/login': {
         body: { login: string; password: string };
         response: BackendBrowserSession & { proof: string };

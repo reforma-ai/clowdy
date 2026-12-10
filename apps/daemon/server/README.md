@@ -56,7 +56,7 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 13 upgrade to schema 14 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 15 upgrade to schema 16 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
@@ -127,6 +127,9 @@ The backend's schema is `PRAGMA user_version` of `backend.sqlite`. Release by re
 | Schema 10 → 11 | Writes a compatible `backend.v10-<time>-<id>.sqlite` copy, then adds authentication and credential lifecycle records in one transaction. Existing accounts and credentials remain. |
 | Schema 11 → 12 | Writes a compatible `backend.v11-<time>-<id>.sqlite` copy, then adds invitation records in one transaction. Older supported databases upgrade through each step. |
 | Schema 12 → 13 | Writes a compatible `backend.v12-<time>-<id>.sqlite` copy, then adds the shared Space archive timestamp in one transaction. |
+| Schema 13 → 14 | Records the issuing authority for invitations, with a private backup. |
+| Schema 14 → 15 | Adds verified email, email links and self-service Organization records. |
+| Schema 15 → 16 | Adds provider identities and social sign-in records. |
 | Any unsupported schema, older or newer | Refuses it and does not start. Older releases cannot open a newer schema or widen what Selected Spaces allow |
 
 With the backend role, `upgrade` (and `install` over another version) does this with the backend:
@@ -222,7 +225,7 @@ clowdy-server backend admin account-setup <user-id>
 returns a one-use token, valid for 30 minutes. Give the intended person a link to
 `<backend-origin>/#setup=<token>` through a private channel. The page removes the
 fragment immediately and asks for a login and a password of 12–256 characters.
-There is no public registration. Existing token-only users use the same setup path.
+Public registration is off by default. Existing token-only users use the same setup path.
 
 After signing in at the backend address:
 
@@ -241,8 +244,7 @@ After signing in at the backend address:
    it from ordinary navigation; turn on Show archived in administration,
    open it and choose Restore Space to use it again.
 
-The browser works without a desktop running. Organization creation and initial
-administrator provisioning remain server CLI operations. Each backend has its own
+The browser works without a desktop running. Initial administrator provisioning remains a server CLI operation. Verified public accounts can create their own Organizations when public registration is enabled. Each backend has its own
 accounts and sign-in sessions, even when display names match.
 
 For recovery, run `account-recover <user-id>` and deliver the new link in the same
@@ -271,6 +273,43 @@ or packaged schema-11 upgrade coverage. See
 [the authentication contract](../../../.briefback/team-administration/auth-contract.md)
 and [browser lifecycle evidence](../../../.briefback/team-administration/browser-lifecycle-checks.md)
 for current checks and remaining gaps.
+
+## Public account registration
+
+Set the canonical HTTPS origin in the backend service settings before enabling public
+registration. The Desktop local backend ignores these settings. Public accounts
+can create their own Organizations, up to ten per account, but must be invited
+to join an existing Organization.
+
+| Variable | Value |
+| --- | --- |
+| `CLOWDY_BACKEND_PUBLIC_URL` | External HTTPS origin, for example `https://cloud.clowdy.app` |
+| `CLOWDY_BACKEND_PUBLIC_SIGNUP` | `1` to enable public registration; requires mail or a configured social provider |
+| `CLOWDY_BACKEND_MAIL` | `smtp` |
+| `CLOWDY_BACKEND_MAIL_FROM` | Sender address, optionally with a display name |
+| `CLOWDY_BACKEND_SMTP_HOST`, `CLOWDY_BACKEND_SMTP_PORT` | Mail server and port |
+| `CLOWDY_BACKEND_SMTP_TLS` | `starttls` (default) or `implicit` |
+| `CLOWDY_BACKEND_SMTP_USER`, `CLOWDY_BACKEND_SMTP_PASSWORD_FILE` | Optional credentials, configured together |
+| `CLOWDY_BACKEND_GOOGLE_CLIENT_ID`, `CLOWDY_BACKEND_GOOGLE_CLIENT_SECRET_FILE` | Google's OAuth web client |
+| `CLOWDY_BACKEND_GITHUB_CLIENT_ID`, `CLOWDY_BACKEND_GITHUB_CLIENT_SECRET_FILE` | GitHub OAuth App for sign-in, separate from the GitHub App for Git operations |
+
+Register the exact callback URLs with the respective providers:
+`<public-origin>/auth/social/google/callback` and
+`<public-origin>/auth/social/github/callback`.
+Keep the secret files private. Configure providers independently; only configured
+providers appear on the sign-in page. Provider registration requires a verified
+email and does not merge accounts by email. Users sign in to an existing account
+before connecting a provider. Desktop authorization still requires explicit consent.
+
+With email delivery configured, users can register by confirming their email,
+recover a password, and add or change their verified address. Existing username
+accounts and invitations remain supported. Password recovery revokes existing
+browser sessions and Desktop credentials.
+
+For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
+`CLOWDY_BACKEND_SMTP_TLS=none` for a disposable SMTP capture service or
+`CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
+use development mail settings for real accounts.
 
 ## Where things are
 
