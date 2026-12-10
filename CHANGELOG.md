@@ -5,7 +5,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 ## 2026-12-10
 
 - Agents can start existing local tasks in independent root chats, optionally with a new worktree and provider/model overrides (implemented, awaiting integration).
-- Native GitLab integration through the GitLab CLI (`glab`): install and sign in from Settings for GitLab.com and self-managed hosts you add, merge request status and history with target branch, approvals and pipelines, Create MR and Publish repository to GitLab, nested groups included (implemented, awaiting integration).
+- Native GitLab integration through the GitLab CLI (`glab`): install and sign in from Settings for GitLab.com and self-managed hosts you add, merge request status and history with target branch, approvals and pipelines, Create MR and Publish repository to GitLab, nested groups included.
 - Managed branch stashes preserve uncommitted work when switching branches and can be inspected in the native diff viewer.
 - Reopen recently closed browser tabs with a keyboard shortcut.
 
