@@ -302,23 +302,26 @@ describe('Lightbox', () => {
             await render(GALLERY[0]!.src, true, gallery);
         }
 
-        it('lets the stage scroll', async () => {
+        it('marks a long image for overlay scrolling', async () => {
             await renderTall();
 
             expect(stage().hasAttribute('data-long')).toBe(true);
         });
 
         it('scrolls with up and down instead of stepping, and still steps with left and right', async () => {
-            const scrollBy = vi.spyOn(HTMLElement.prototype, 'scrollBy').mockImplementation(() => undefined);
-
             await renderTall(GALLERY);
+
+            const overlay = stage().closest<HTMLElement>('[data-modal-overlay]')!;
+            const scrollBy = vi.spyOn(overlay, 'scrollBy').mockImplementation(() => undefined);
 
             expect(pressKey('ArrowDown').defaultPrevented).toBe(true);
             expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ top: expect.any(Number) }));
             expect(image().src).toBe(GALLERY[0]!.src);
 
+            overlay.scrollTop = 500;
             pressKey('ArrowRight');
             expect(image().src).toBe(GALLERY[1]!.src);
+            expect(overlay.scrollTop).toBe(0);
         });
 
         it('leaves up and down alone for a single tall image with nothing to step to', async () => {

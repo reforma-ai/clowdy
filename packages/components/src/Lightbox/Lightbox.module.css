@@ -3,26 +3,26 @@
     animation: lightbox-backdrop-in 200ms ease-out both;
 }
 
-/* More specific than the shared overlay scroll styles, so the preview stays inside the viewport. */
+/* Let the shared overlay scroll the entire preview, including long images. */
 .overlay:global([data-modal-overlay]).overlay {
     --modal-overlay-background: color-mix(in srgb, var(--color-surface) 78%, transparent);
-    --lightbox-inset: var(--spacing-64);
+    --lightbox-inset: var(--spacing-40);
     /* The close button sits in the top-right corner, so the top margin clears it. */
-    --lightbox-inset-top: var(--spacing-64);
-    --lightbox-content-height: calc(100dvh - var(--lightbox-inset-top) - var(--lightbox-inset));
+    --lightbox-inset-y: var(--spacing-40);
+    --lightbox-content-height: calc(100dvh - 2 * var(--lightbox-inset-y));
     --lightbox-thumb-size: 3.5rem;
     --lightbox-title-height: 2.5rem;
     --lightbox-description-height: 6rem;
 
-    padding: var(--lightbox-inset-top) var(--lightbox-inset) var(--lightbox-inset);
-    overflow: hidden;
+    padding: var(--lightbox-inset-y) var(--lightbox-inset);
 }
 
 .overlay:global([data-modal-overlay]) .window:global([data-modal-window]) {
     width: fit-content;
     max-width: 100%;
     height: auto;
-    max-height: 100%;
+    max-height: none;
+    flex: none;
 }
 
 .overlay:global([data-modal-overlay]) :global([data-modal-data]) {
@@ -164,12 +164,9 @@
         justify-content: center;
     }
 
-    /* A very tall image fills the width and scrolls inside the stage. */
+    /* A very tall image fills the width and extends the overlay’s scroll area. */
     .stage[data-long] {
         align-items: flex-start;
-        max-height: var(--lightbox-image-max-height);
-        overflow-y: auto;
-        scrollbar-width: thin;
     }
 
     .stage[data-long] .image {
@@ -216,7 +213,6 @@
 @media (max-width: 639px) {
     .overlay:global([data-modal-overlay]).overlay {
         --lightbox-inset: var(--spacing-md);
-        --lightbox-inset-top: var(--spacing-48);
     }
 
     .overlay:global([data-modal-overlay]) .window:global([data-modal-window]) > :global([data-modal-close]) {
