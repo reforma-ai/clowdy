@@ -120,7 +120,7 @@
 
 **Depends on:** Stages 2–4.
 
-- [ ] Complete
+- [x] Complete
   - [x] Real `glab` against a local fake GitLab server in an isolated config: account, MR read, create, publish
   - [x] Independent review; scoped lint, typecheck, focused tests; record real-server gaps
 
