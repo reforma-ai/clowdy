@@ -24,6 +24,15 @@ void app.whenReady().then(async () => {
     const views = new BrowserViews(window, session.fromPartition('socket-check'), () => {});
     views.execute({ type: 'space', space: process.env.CLOWDY_CHECK_SPACE ?? '' });
     views.execute({ type: 'bounds', bounds: { x: 0, y: 0, width: 600, height: 368 } });
+    // Test-only command: reload the selected WebContents independently of an agent action.
+    process.stdin.on('data', data => {
+        if (data.toString().trim() !== 'reload') return;
+        const selected = views.state().selectedId;
+        if (selected) {
+            views.agentTab(process.env.CLOWDY_CHECK_SPACE ?? '', selected).contents.reload();
+            process.stdout.write(`${selected}\n`);
+        }
+    });
     const agent = new BrowserAgent((id, state) => control.state(id, state));
     const control = new BrowserControl(
         id => agent.end(id),

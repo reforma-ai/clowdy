@@ -964,9 +964,20 @@ ${MANUAL.replace(
             const cuaScreenshot = raw.type === 'cuaScreenshot';
             if (blankId && !goto && !attach && !select)
                 throw new Error('Blank tabs expose no content; navigate to an approved URL first');
+            const recovering = this.locationUnknown && raw.type === 'observe';
+            // Recovery is an explicit read on the retained lease, never an implicit resume or input retry.
+            if (
+                this.locationUnknown &&
+                !goto &&
+                !attach &&
+                !select &&
+                !(raw.type === 'observe' && !historyOnly && this.leaseId && this.currentTabId)
+            )
+                throw new Error(
+                    'Read the current page accessibility state before continuing; if unavailable, select the tab again'
+                );
             if (persistent && !this.leaseId && !attach && !goto && !resume && !select)
                 await action({ type: 'resume' }, actionSignal);
-            if (this.locationUnknown && !goto && !attach && !select) throw new Error('Open a page before continuing');
             // The probe is best effort: it does not bind later input to this document.
             if (this.leaseId && !goto && !attach) {
                 let context: BrowserContext;
@@ -1085,6 +1096,8 @@ ${MANUAL.replace(
             }
             const result = response.result;
             try {
+                if (recovering && result.tabId !== this.currentTabId)
+                    throw new Error('Browser tab identity is unavailable; select the tab again');
                 if (create && !result.tabId) throw new Error('Desktop did not provide a tab ID');
                 if (select && result.tabId !== raw.tabId) throw new Error('Browser tab identity changed');
                 if (!create && this.currentTabId && result.tabId && this.currentTabId !== result.tabId)
@@ -1218,7 +1231,7 @@ ${MANUAL.replace(
                 },
             });
             let diff = '';
-            if (acted && !observed && !handedOff && this.leaseId) {
+            if (acted && !observed && !handedOff && this.leaseId && !this.locationUnknown) {
                 if (++count > 200) throw new Error('Browser call exceeded 200 actions');
                 diff = await action({ type: 'observe' }, controller.signal);
             }
