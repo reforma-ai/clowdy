@@ -2,13 +2,15 @@
  * Transport baseline for CLO-745, stage 1: repeatable timings of foreground work (health, send acknowledgement, chat history
  * read, event delivery) under populated synthetic load, through a loopback latency proxy, with nothing of the person's.
  *
- *   bun scripts/check-transport-baseline.ts [--samples 20] [--rtt 0,50,100,200,500] [--only renderer|backend] [--out file.json]
+ *   bun scripts/check-transport-baseline.ts [--samples 20] [--rtt 0,50,100,200,500] [--only renderer|backend]
+ *       [--backend-mode pool|oneshot] [--out file.json]
  *
  * Two paths, both isolated:
  * - renderer: the app's own `HttpTransport` (metadata scheduler included) in a hidden Electron window with a temporary
  *   profile, cross-origin as in the app, against a synthetic daemon (Bun.serve with the daemon's CORS rules) serving
  *   seeded chats of 20, 300 and 2000 items, git metadata for several worktrees, an SSE feed and command acknowledgements;
- * - backend: the app's own `callBackend`, run in Electron's Node, against the real backend server (`apps/daemon/src/backend`)
+ * - backend: the app's own backend client, run in Electron's Node (a `BackendPool` per cell, or `callBackend` with one
+ *   connection per call in `--backend-mode oneshot`, the stage 1 baseline), against the real backend server (`apps/daemon/src/backend`)
  *   on a disposable store seeded with tasks, over plain HTTP and TLS with a pinned self-signed certificate.
  * The proxy delays each direction by half the RTT (plus optional jitter and a bandwidth limit); it does not model loss, SSH or
  * the worker WebSocket. Every temporary folder is removed at the end. It exits 1 when a cell failed to run.
@@ -33,7 +35,7 @@ import {
 } from './transport-baseline-lib';
 import { type LinkShape, startLatencyProxy } from './transport-baseline-proxy';
 
-import type { BackendCell, BackendTiming } from './transport-baseline-backend-client';
+import type { BackendCell, BackendCellStats, BackendMode, BackendTiming } from './transport-baseline-backend-client';
 
 function option(name: string, fallback: string): string {
     const index = process.argv.indexOf(`--${name}`);
@@ -43,6 +45,8 @@ function option(name: string, fallback: string): string {
 const SAMPLES = Number(option('samples', '20'));
 const RTTS = option('rtt', '0,50,100,200,500').split(',').map(Number);
 const ONLY = option('only', '');
+const BACKEND_MODE = option('backend-mode', 'pool') as BackendMode;
+if (BACKEND_MODE !== 'pool' && BACKEND_MODE !== 'oneshot') throw new Error('--backend-mode is pool or oneshot');
 const SEED = 745;
 const GIT_MS = 250;
 const SLOW_GIT_MS = 3000;
@@ -76,6 +80,7 @@ const report: Record<string, unknown> = {
     startedAt: new Date().toISOString(),
     samples: SAMPLES,
     seed: SEED,
+    backendMode: BACKEND_MODE,
 };
 
 // ---------- Synthetic daemon ----------
@@ -298,7 +303,17 @@ function summarizeTimings(timings: (RequestTiming | BackendTiming)[]) {
                     const value = (item as unknown as Record<string, unknown>)[name];
                     return typeof value === 'number' ? [value] : [];
                 });
-            const fields = ['total', 'schedulerQueue', 'browserStall', 'connect', 'tls', 'ttfb', 'body', 'server'];
+            const fields = [
+                'total',
+                'queue',
+                'schedulerQueue',
+                'browserStall',
+                'connect',
+                'tls',
+                'ttfb',
+                'body',
+                'server',
+            ];
             return [
                 op,
                 Object.fromEntries(
@@ -396,16 +411,23 @@ const page = Bun.serve({
         if (url.pathname === '/control/backend/result') {
             const result = (await request.json()) as {
                 name: string;
+                mode?: string;
+                limits?: unknown;
                 fatal?: string;
                 foreground: BackendTiming[];
                 background: BackendTiming[];
+                stats?: BackendCellStats;
             };
             const plan = backendPlans[backendIndex - 1];
             if (result.fatal) failures.push(`${result.name}: backend cell failed`);
             const all = [...(result.foreground ?? []), ...(result.background ?? [])];
             if (all.some(item => !item.ok)) failures.push(`${result.name}: backend calls failed`);
+            if (result.stats?.unmatched)
+                failures.push(`${result.name}: ${result.stats.unmatched} requests without a marker`);
             backendResults.push({
                 name: result.name,
+                mode: result.mode,
+                limits: result.limits,
                 shape: plan?.shape,
                 ...(result.fatal
                     ? { fatal: true }
@@ -415,6 +437,7 @@ const page = Bun.serve({
                           calls: all.length,
                           protocols: [...new Set(all.map(item => item.protocol))],
                           failed: all.filter(item => !item.ok).length,
+                          stats: result.stats,
                       }),
                 link: backendProxy?.counters(),
             });
@@ -511,6 +534,7 @@ async function runBackend() {
                 shape: { rttMs },
                 cell: {
                     name: `${secureLink ? 'tls' : 'http'}-rtt${rttMs}-${loaded ? 'loaded' : 'idle'}`,
+                    mode: BACKEND_MODE,
                     url: `${secureLink ? 'https' : 'http'}://127.0.0.1:${target.port}`,
                     token: boot.client.token,
                     ca: secureLink ? cert : null,
