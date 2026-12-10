@@ -1,0 +1,88 @@
+import { createServer } from 'node:http';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { scheduleMetadataReads } from './requestScheduler';
+
+const servers: ReturnType<typeof createServer>[] = [];
+afterEach(() => {
+    for (const server of servers.splice(0)) {
+        server.closeAllConnections();
+        server.close();
+    }
+});
+
+async function fixture() {
+    let reads = 0;
+    const server = createServer((req, res) => {
+        if (req.url === '/git/failure') {
+            res.writeHead(503, { 'content-type': 'application/json', 'x-retry': 'later' });
+            res.end(JSON.stringify({ error: { code: 'unavailable' } }));
+            return;
+        }
+        if (req.url?.includes('/git/')) {
+            reads++;
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.write('[');
+            return;
+        }
+        res.end('{}');
+    });
+    servers.push(server);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as { port: number };
+    return { base: `http://127.0.0.1:${address.port}`, reads: () => reads };
+}
+
+it('keeps chat, commands and health responsive while metadata bodies stall and queued reads expire', async () => {
+    const { base, reads } = await fixture();
+    const scheduled = scheduleMetadataReads(fetch, 150);
+    const background = Array.from({ length: 8 }, (_, i) =>
+        scheduled(`${base}/v1/projects/${i}/git/status`).catch(error => error.name)
+    );
+    await expect(scheduled(`${base}/v1/chats/c/items`).then(r => r.json())).resolves.toEqual({});
+    await expect(scheduled(`${base}/v1/commands`, { method: 'POST' }).then(r => r.json())).resolves.toEqual({});
+    await expect(scheduled(`${base}/health`).then(r => r.json())).resolves.toEqual({});
+    expect(reads()).toBeLessThanOrEqual(2);
+    expect(await Promise.all(background)).toEqual(Array(8).fill('TimeoutError'));
+    await expect(scheduled(`${base}/v1/skills`).then(r => r.json())).resolves.toEqual({});
+});
+
+it('removes an aborted queued read without sending it', async () => {
+    const { base, reads } = await fixture();
+    const scheduled = scheduleMetadataReads(fetch, 150);
+    const first = scheduled(`${base}/git/status`).catch(error => error.name);
+    const second = scheduled(`${base}/git/changes`).catch(error => error.name);
+    const controller = new AbortController();
+    const queued = scheduled(`${base}/git/head`, { signal: controller.signal });
+    controller.abort();
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.all([first, second]);
+    expect(reads()).toBe(2);
+});
+
+it('releases an active body read on caller cancellation so queued metadata can proceed', async () => {
+    const { base, reads } = await fixture();
+    const scheduled = scheduleMetadataReads(fetch, 1000);
+    const controller = new AbortController();
+    const first = scheduled(`${base}/git/status`, { signal: controller.signal });
+    const rejected = expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    const second = scheduled(`${base}/git/changes`).catch(error => error.name);
+    const next = scheduled(`${base}/v1/skills`);
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    controller.abort();
+    await rejected;
+    await expect(next.then(r => r.json())).resolves.toEqual({});
+    await second;
+});
+
+it('preserves a metadata refusal status, headers and body and releases its admission permit', async () => {
+    const { base } = await fixture();
+    const scheduled = scheduleMetadataReads(fetch);
+    const response = await scheduled(`${base}/git/failure`);
+    expect({ status: response.status, retry: response.headers.get('x-retry'), body: await response.json() }).toEqual({
+        status: 503,
+        retry: 'later',
+        body: { error: { code: 'unavailable' } },
+    });
+    await expect(scheduled(`${base}/v1/skills`).then(r => r.json())).resolves.toEqual({});
+});

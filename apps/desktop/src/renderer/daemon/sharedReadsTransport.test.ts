@@ -56,7 +56,23 @@ describe('reads several views ask for at once', () => {
         void transport.getProjectWorktrees('prj_a');
         await settle();
 
-        expect(calls.map(call => call.method)).toEqual(['GET', 'POST', 'GET']);
+        // Writes bypass metadata admission and can overtake the earlier read.
+        // The post-write read must still be a separate request.
+        expect(calls.map(call => call.method).sort()).toEqual(['GET', 'GET', 'POST']);
+    });
+
+    it('shares concurrent git status reads and gives each caller its own answer', async () => {
+        const { calls, fetchImpl } = heldFetch();
+        const transport = new HttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const first = transport.getGitStatus('prj_a', { folderId: 'folder' });
+        const second = transport.getGitStatus('prj_a', { folderId: 'folder' });
+        await settle();
+        expect(calls).toHaveLength(1);
+        calls[0]?.answer(json({ repository: false }));
+        const [a, b] = await Promise.all([first, second]);
+        expect(a).toEqual({ repository: false });
+        expect(b).toEqual(a);
+        expect(b).not.toBe(a);
     });
 
     it('never share a fresh read, which a removal acts on', async () => {
