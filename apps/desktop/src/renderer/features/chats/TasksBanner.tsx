@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { use } from 'react';
 
 import { TaskPreview } from '../../shared/TaskPreview';
+import { useTaskPreviewStart } from '../../shared/useTaskPreviewStart';
 import { useProjectState, useProjectUi } from '../../stores';
 import { StatusPill } from '../tasks/status';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, useCloseSummary } from './ComposerBanner';
@@ -20,6 +21,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
     const project = useProjectState();
     const ui = useProjectUi();
     const closeSummary = useCloseSummary();
+    const previewStart = useTaskPreviewStart();
     const { summary, rows } = progress;
     const continuingBranches = new Set<number>();
     const path: number[] = [];
@@ -90,7 +92,13 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                                     />
                                 );
                             })}
-                            <TaskPreview title={task.title} description={task.description} row placement="left">
+                            <TaskPreview
+                                title={task.title}
+                                description={task.description}
+                                start={previewStart(task.id, closeSummary)}
+                                row
+                                placement="left"
+                            >
                                 {() => (
                                     <>
                                         <Text variant="xs" color="secondary" className={styles.key}>
