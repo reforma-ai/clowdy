@@ -20,3 +20,20 @@
     display: flex;
     gap: var(--spacing-sm);
 }
+
+/* The hostname field takes the row's control width, and Add host keeps its own. */
+.addHost {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    width: 100%;
+
+    > :first-child {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    > button {
+        flex: none;
+    }
+}

@@ -263,32 +263,34 @@ function AddHostRow({ commands }: { commands: GitLabCommands }) {
                 )
             }
         >
-            <Input
-                type="text"
-                variant="bordered"
-                size="sm"
-                aria-label="GitLab hostname"
-                placeholder="gitlab.example.com"
-                isInvalid={problem !== undefined}
-                isDisabled={adding}
-                value={text}
-                onChange={value => {
-                    setText(value);
-                    setProblem(undefined);
-                }}
-                onKeyDown={event => {
-                    if (event.key === 'Enter') void add();
-                }}
-            />
-            <Button
-                variant="bordered"
-                size="sm"
-                isDisabled={text.trim() === ''}
-                isPending={adding}
-                onPress={() => void add()}
-            >
-                Add host
-            </Button>
+            <div className={styles.addHost}>
+                <Input
+                    type="text"
+                    variant="bordered"
+                    size="sm"
+                    aria-label="GitLab hostname"
+                    placeholder="gitlab.example.com"
+                    isInvalid={problem !== undefined}
+                    isDisabled={adding}
+                    value={text}
+                    onChange={value => {
+                        setText(value);
+                        setProblem(undefined);
+                    }}
+                    onKeyDown={event => {
+                        if (event.key === 'Enter') void add();
+                    }}
+                />
+                <Button
+                    variant="bordered"
+                    size="sm"
+                    isDisabled={text.trim() === ''}
+                    isPending={adding}
+                    onPress={() => void add()}
+                >
+                    Add host
+                </Button>
+            </div>
         </SettingsLayout.Row>
     );
 }
