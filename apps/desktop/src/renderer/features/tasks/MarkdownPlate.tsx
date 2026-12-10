@@ -13,8 +13,8 @@ export interface MarkdownPlateProps extends MarkdownEditorProps {
 }
 
 /**
- * The Markdown editor as a field of the detail panel: a bordered plate on an input's fill whose height follows the text and whose edge turns primary while the
- * editor has focus, with the editor's white toolbar always on top. The editor itself is the design system's, laid out for a panel through its own custom properties.
+ * The Markdown editor as a field of the detail panel: a bordered plate with a subtle fill whose height follows the text and whose edge turns primary while the
+ * editor has focus, with the editor's floating-surface toolbar always on top. The editor itself is the design system's, laid out for a panel through its own custom properties.
  */
 export function MarkdownPlate({ isBounded, footer, className, ...props }: MarkdownPlateProps) {
     return (
