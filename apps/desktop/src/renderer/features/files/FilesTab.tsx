@@ -88,7 +88,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
             displayPath={path => absolutePath(placePath(place), path)}
             scope={variant === 'docs' ? docsScopeOf(manager) : undefined}
             filterPlaceholder={variant === 'docs' ? 'Filter documents' : undefined}
-            emptyText={variant === 'docs' ? 'No documents found' : 'No files found'}
+            emptyText={variant === 'docs' ? 'No documents yet' : 'No files yet'}
             editorExtensions={addToChat}
             menuItems={targets => [
                 ...(canMentionFiles && targets.length > 0

@@ -116,19 +116,19 @@ describe('the rows of the tree', () => {
 
 describe('the empty text of the tree', () => {
     it('is shown while the folder holds nothing, and not while it holds a file', async () => {
-        draw({ emptyText: 'No files found' });
+        draw({ emptyText: 'No files yet' });
         await settle();
 
-        expect(container.textContent).not.toContain('No files found');
+        expect(container.textContent).not.toContain('No files yet');
 
         manager.dispose();
         manager = new FileManager({ provider: new MemoryFileSystem({}) });
         await manager.start();
-        draw({ emptyText: 'No files found' });
+        draw({ emptyText: 'No files yet' });
         await settle();
 
         expect(container.querySelectorAll('[role="treeitem"]').length).toBe(0);
-        expect(container.textContent).toContain('No files found');
+        expect(container.textContent).toContain('No files yet');
     });
 });
 
