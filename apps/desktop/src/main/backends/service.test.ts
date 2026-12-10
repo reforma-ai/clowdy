@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { callBackend } from './client';
+import { BackendPool, callBackend } from './client';
 import { BackendSecrets } from './secrets';
 import { BackendInputError, BackendService, checkBackendPath, checkBackendUrl } from './service';
 import { ConnectionStore } from './store';
 
+import type { Socket } from 'node:net';
 import type { BackendConnection } from '../../shared/backends';
 import type { SecureStorage } from '../remote/directSecrets';
 import type { DaemonCall, LocalBackendResult } from './localBackend';
@@ -140,7 +141,7 @@ function fakeDaemon(memberships: { backendId: string; machineId: string }[] = []
     return { call, calls, memberships };
 }
 
-async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeDaemon()) {
+async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeDaemon(), pool?: BackendPool) {
     const store = new ConnectionStore(dir);
 
     await store.load();
@@ -153,6 +154,7 @@ async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeD
         store,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         daemon: async () => daemon.call,
+        ...(pool && { pool }),
         startLocal: async () =>
             result ??
             (local
@@ -416,6 +418,92 @@ describe('BackendService', () => {
         expect((await instance.list())[1]).toMatchObject({ status: 'unreachable' });
         expect(changes).toEqual(['unauthorized', 'connected', 'unreachable']);
     });
+
+    test('requests of a saved connection share kept-alive sockets; sign-out revokes on them, then closes them', async () => {
+        const remote = await backend();
+        const { instance } = await service();
+        const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const open = new Set<Socket>();
+        let connections = 0;
+
+        remote.server.on('connection', socket => {
+            connections++;
+            open.add(socket);
+            socket.on('close', () => open.delete(socket));
+        });
+
+        for (let index = 0; index < 3; index++) {
+            await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
+        }
+        await instance.request({ connectionId: id, method: 'POST', path: '/v1/tasks', body: { title: 'x' } });
+        // One socket for the reads and one for the mutation.
+        expect(connections).toBe(2);
+        expect(open.size).toBe(2);
+
+        await instance.signOut(id);
+        expect(remote.seen.at(-1)).toMatchObject({
+            method: 'POST',
+            url: '/v1/session/revoke',
+            auth: `Bearer ${CLIENT}`,
+        });
+        expect(connections).toBe(2);
+
+        const end = Date.now() + 2000;
+
+        while (open.size > 0 && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5));
+        expect(open.size).toBe(0);
+    });
+
+    test('a request refused because its lane is full leaves the connection status as it was', async () => {
+        const remote = await backend();
+        const { instance } = await service(
+            undefined,
+            undefined,
+            undefined,
+            new BackendPool({ lanes: { read: { sockets: 0, queue: 0 } } })
+        );
+        const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const sent = remote.seen.length;
+
+        expect(await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' })).toMatchObject({
+            ok: false,
+            status: 0,
+            error: 'busy',
+        });
+        expect((await instance.list())[1]).toMatchObject({ status: 'connected' });
+        expect(await instance.request({ connectionId: id, method: 'POST', path: '/v1/tasks' })).toMatchObject({
+            ok: true,
+        });
+        expect(remote.seen.slice(sent).map(seen => seen.url)).toEqual(['/v1/tasks']);
+    });
+
+    test('a background check refused as busy keeps the status it had, at start and on retry', async () => {
+        const remote = await backend();
+        const lanes = { background: { sockets: 0, queue: 0 } };
+        const first = await service(undefined, undefined, undefined, new BackendPool({ lanes }));
+        const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const sent = remote.seen.length;
+
+        expect(await first.instance.retry(id)).toMatchObject({ status: 'connected' });
+
+        const second = await service(undefined, undefined, undefined, new BackendPool({ lanes }));
+
+        await second.instance.start();
+        expect((await second.instance.list())[1]).toMatchObject({ status: 'starting' });
+        expect(remote.seen.slice(sent)).toEqual([]);
+    });
+
+    test.each([401, 403])(
+        'an HTTP %i identity refusal remains unauthorized even if its error is busy',
+        async status => {
+            const remote = await backend();
+            const { instance } = await service();
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status, body: { error: 'busy' } };
+            expect(await instance.retry(id)).toMatchObject({ status: 'unauthorized' });
+        }
+    );
 
     test('a request on an unknown connection, a bad method or a refused path throws before anything is sent', async () => {
         const remote = await backend();

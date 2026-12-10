@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 
 import { parseHostKey } from '../remote/ssh';
 import { KnownHosts } from '../remote/trust';
+import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
 import { BackendTunnels } from './ssh';
@@ -28,6 +29,7 @@ let tunnels: BackendTunnels;
 let store: ConnectionStore;
 let seen: string[];
 let sshRefused: boolean;
+let runner: SshRunner;
 let beforeAnswer: (route: string) => Promise<void>;
 let failSave: boolean;
 let secrets: BackendSecrets;
@@ -61,7 +63,7 @@ beforeEach(async () => {
     proxyOnly = false;
     revoked = false;
     beforeAnswer = async () => undefined;
-    const runner: SshRunner = {
+    runner = {
         run: async program =>
             exit(
                 program === 'ssh-keyscan'
@@ -410,6 +412,31 @@ test('a credential the backend refuses over SSH reads as unauthorized, not unrea
         error: 'unauthorized',
     });
     expect((await service.list()).find(c => c.id === connection.id)?.status).toBe('unauthorized');
+});
+
+test('an SSH identity check refused as busy forwards nothing and does not mark the connection unreachable', async () => {
+    const connection = await add();
+    const busy = new BackendService({
+        store,
+        tunnels: new BackendTunnels(new KnownHosts(path.join(dir, 'known_hosts')), runner),
+        secrets,
+        daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
+        startLocal: async () => ({ kind: 'unavailable', detail: 'Fixture' }),
+        pool: new BackendPool({ lanes: { control: { sockets: 0, queue: 0 } } }),
+    });
+    const sent = seen.length;
+
+    try {
+        expect(await busy.request({ connectionId: connection.id, method: 'GET', path: '/v1/spaces' })).toMatchObject({
+            ok: false,
+            status: 0,
+            error: 'busy',
+        });
+        expect(seen.slice(sent)).toEqual([]);
+        expect((await busy.list()).find(c => c.id === connection.id)?.status).not.toBe('unreachable');
+    } finally {
+        busy.dispose();
+    }
 });
 
 test('enrollment is refused for a trailing-slash or uppercase pairings path', async () => {
