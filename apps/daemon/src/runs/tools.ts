@@ -39,7 +39,9 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
     // A delegated chat's role may deny Clowdy tools (`DelegationSnapshot.deny`). They are left out of the session: the bridge lists and calls only the
     // tools it was given, so neither the `clowdy` command nor the MCP server can reach them. A snapshot that cannot be read fails the turn.
     const denied = deniedToolNames(run.chatId ? getDelegationSnapshot(deps.store.db, run.chatId)?.deny : undefined);
-    return allTools(deps, run, mode, taskChannel).filter(tool => !denied.has(tool.name));
+    return allTools(deps, run, mode, taskChannel).filter(
+        tool => !denied.has(tool.name) && !(tool.name === 'task_start' && denied.has('thread_spawn'))
+    );
 }
 
 function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {

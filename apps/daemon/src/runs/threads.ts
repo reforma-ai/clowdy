@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import {
     delegationProfiles,
+    deniedToolNames,
     isTerminalRunStatus,
     mainFolder,
     mergeContext,
@@ -11,9 +12,11 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
+import { backendLinkOf } from '../backend/client';
 import {
     type DelegationSnapshot,
     delegatedSnapshot,
+    getDelegationSnapshot,
     readBranchPrefix,
     readDelegation,
     readRoleCatalog,
@@ -26,12 +29,13 @@ import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
 import { getWorkspace } from '../db/workspaces';
 import { chatDepth, chatFolder, createChat, inSameTree, isBelow, requireChat } from '../domain/chats';
-import { linkChatTask, requireNotArchived, resolveTask } from '../domain/tasks';
+import { linkChatTask, requireNotArchived, requireStartableTask, resolveTask } from '../domain/tasks';
 import { branchNameFor, readRepository } from '../domain/workspaces';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
 import { sendMessage } from './messages';
+import { PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from './prompts';
 import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
@@ -246,6 +250,7 @@ export interface Selection {
 /** What `spawn` gives back: the thread, and for one with a worktree of its own where it is and the branch to merge when it is done. */
 export interface Spawned {
     threadId: string;
+    runId?: string;
     title: string;
     state: ThreadState;
     worktree?: { path: string; branch?: string; base?: string };
@@ -302,7 +307,24 @@ export class ThreadService {
      * refused: the row and the chat are written in one transaction, and the disk is touched by the first turn only. What `worktree` is checked against is read
      * from git before that transaction (`readStart`), which runs none.
      */
+    async startTask(caller: Run, input: Omit<SpawnInput, 'role' | 'tasks'> & { task: string }) {
+        const result = await this.spawnChat(caller, input, input.task);
+        return {
+            chatId: result.threadId,
+            runId: result.runId,
+            worktree: result.worktree,
+            preparation: result.worktree ? 'pending' : 'not_requested',
+            note: result.worktree
+                ? 'Worktree location is planned; preparation runs on the first turn and failures remain visible and retryable'
+                : 'Independent root chat started',
+        };
+    }
+
     async spawn(caller: Run, input: SpawnInput): Promise<Spawned> {
+        return this.spawnChat(caller, input);
+    }
+
+    private async spawnChat(caller: Run, input: SpawnInput, rootTask?: string): Promise<Spawned> {
         const { store, config, runs } = this.deps;
         const start = input.worktree === true ? await this.readStartOf(caller.chatId) : undefined;
 
@@ -313,7 +335,7 @@ export class ThreadService {
             const depth = chatDepth(store, parent);
             const { maxThreadDepth, maxThreads, maxActiveThreads } = readThreadLimits(store.db, config);
 
-            if (depth + 1 > maxThreadDepth) {
+            if (!rootTask && depth + 1 > maxThreadDepth) {
                 throw conflict(
                     `Threads nest ${maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
                 );
@@ -322,7 +344,7 @@ export class ThreadService {
             // The workers of a workflow run are threads of the chat that started it, but not the agent's: the caps are on what the agent starts.
             const threads = listChildChats(store.db, parent.id).filter(thread => thread.workflowRunId === undefined);
 
-            if (threads.length >= maxThreads) {
+            if (!rootTask && threads.length >= maxThreads) {
                 throw conflict(
                     `This chat has started ${maxThreads} threads, the most one chat may start (finished ones count too). Give more work to the threads you have with thread_tell, or do it yourself.`
                 );
@@ -330,13 +352,31 @@ export class ThreadService {
 
             const working = threads.filter(thread => !this.isOver(thread)).length;
 
-            if (working >= maxActiveThreads) {
+            if (!rootTask && working >= maxActiveThreads) {
                 throw conflict(
                     `This chat has ${working} threads at work, the most it may have at once; a thread whose turn is over counts while its background work runs. Start the next when one is done (you are told each time one stops), or stop one with thread_stop.`
                 );
             }
 
-            const selection = this.resolveSelection(current, project, input);
+            if (rootTask) {
+                const denied = deniedToolNames(getDelegationSnapshot(store.db, parent.id)?.deny);
+                if (denied.has('task_start') || denied.has('thread_spawn')) {
+                    throw invalid('Task starts are denied by the caller delegation policy');
+                }
+                if (backendLinkOf(config.dataDir, project.id)) {
+                    throw invalid('Independent task starts are not supported for backend-linked spaces');
+                }
+            }
+            const selection = this.resolveSelection(current, project, input, rootTask !== undefined);
+            if (rootTask && input.model) {
+                const known = this.deps.modelsOf?.(selection.engine);
+                if (
+                    known?.state === 'ok' &&
+                    !known.models.some(model => model.id === input.model || model.resolvedId === input.model)
+                ) {
+                    throw invalid('The requested model is unavailable');
+                }
+            }
 
             if (input.worktree && input.cwd !== undefined) {
                 throw invalid(
@@ -365,22 +405,29 @@ export class ThreadService {
                 );
             }
 
-            const tasks = this.freeTasks(current, input.tasks ?? []);
+            const tasks = rootTask
+                ? [
+                      requireStartableTask(store, runs, resolveTask(store, project.id, rootTask).id, {
+                          projectId: project.id,
+                      }),
+                  ]
+                : this.freeTasks(current, input.tasks ?? []);
             const chat = this.createThreadChat(parent, project, input.worktree === true && { base, branch, start }, {
                 projectId: project.id,
                 title: input.title,
-                mode: 'autopilot',
+                mode: rootTask ? 'default' : 'autopilot',
                 engine: selection.engine,
                 model: selection.model,
                 effort: selection.effort,
-                parentChatId: parent.id,
-                delegationRole: selection.delegationRole,
+                ...(!rootTask && { parentChatId: parent.id, delegationRole: selection.delegationRole }),
                 // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
                 // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
                 folderId: parent.folderId,
             });
 
-            const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
+            const snapshot = rootTask
+                ? getDelegationSnapshot(store.db, parent.id)
+                : delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
             if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
@@ -388,12 +435,16 @@ export class ThreadService {
             }
 
             const { runId } = sendMessage(this.deps, chat.id, {
-                text: input.prompt,
-                from: fromChat(parent),
+                text: rootTask
+                    ? [taskMessage(tasks[0]!, project.folders), input.prompt, PULL_REQUEST_ATTRIBUTION_TURN].join(
+                          '\n\n'
+                      )
+                    : input.prompt,
+                ...(!rootTask && { from: fromChat(parent) }),
                 start: { cwd: input.cwd, assigned: tasks },
             });
 
-            if (selection.strictModel) {
+            if (selection.strictModel || (rootTask && selection.model)) {
                 setRunWork(store.db, runId, { strictModel: true });
             }
 
@@ -401,6 +452,7 @@ export class ThreadService {
 
             return {
                 threadId: chat.id,
+                ...(rootTask && { runId }),
                 title: requireChat(store, chat.id).title,
                 state: threadState(runs.require(runId)),
                 ...(input.worktree &&
@@ -427,7 +479,8 @@ export class ThreadService {
     resolveSelection(
         current: Pick<Run, 'engine' | 'model' | 'effort'>,
         project: Project,
-        input: Pick<SpawnInput, 'role' | 'engine' | 'model' | 'effort'>
+        input: Pick<SpawnInput, 'role' | 'engine' | 'model' | 'effort'>,
+        inheritCaller = false
     ): Selection {
         const settings = readDelegation(this.deps.store.db);
         const profiles = delegationProfiles(settings);
@@ -436,7 +489,7 @@ export class ThreadService {
         const own = profile.models;
         const pool = own?.length ? own : (profiles.find(profile => profile.id === 'default')?.models ?? []);
         let configured: (typeof pool)[number] | undefined;
-        if (input.engine === undefined && input.model === undefined && pool.length) {
+        if (!inheritCaller && input.engine === undefined && input.model === undefined && pool.length) {
             const candidates = pool.flatMap(choice => {
                 const status = this.deps.agents.knownStatus(choice.engine);
                 if (
