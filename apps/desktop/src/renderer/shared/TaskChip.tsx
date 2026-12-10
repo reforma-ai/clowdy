@@ -39,7 +39,15 @@ export function TaskChipButton({ task, onPress, onPressStart, className }: TaskC
         <TaskPreview
             title={current?.title ?? task.title}
             description={current?.description}
-            start={project.tasks.has(task.id) ? { blocked, onPress: () => startTask(project, ui, task.id) } : undefined}
+            start={
+                project.tasks.has(task.id)
+                    ? {
+                          blocked,
+                          prominent: status?.category === 'todo',
+                          onPress: () => startTask(project, ui, task.id),
+                      }
+                    : undefined
+            }
         >
             {previewId => (
                 <Chip
