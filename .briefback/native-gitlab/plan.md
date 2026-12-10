@@ -134,3 +134,7 @@
 - Windows and Linux installers for `glab` are unverified; Windows tests are skipped.
 - The browser MR form link is always `https://`, so a self-managed instance served over plain http gets a wrong link.
 - GitLab `internal` visibility is not offered by Publish.
+
+## Real server check (2026-12-10, read-only)
+
+After merging `next` (`1c4de791b`), an isolated test daemon (own data dir) used the user's real `glab` 1.117.0 (keyring login `max`) against `git.flexbe.net`, project `flexbe/frontend-main`, checkout `/Users/bionic/WORK/FLEXBE/frontend-main` on `kachurun/main` (HEAD `96290f1f`), origin default `master`. Only GET calls; no MR, push or remote change. `POST /v1/gitlab/hosts` with the pasted repository URL added `git.flexbe.net` (test daemon DB only); `GET /v1/gitlab` showed it signed in as `max` (gitlab.com signed out). `GET .../git/pull-request` answered `provider: gitlab`, `access: ready`, `gitLabCreate: true`, no current MR. History of `kachurun/main`: MR !3983 merged into `master`; history of `master`: 5 MRs (targets `k_header`, `k_zero`). `GET /v1/git/gitlab/account` answered `max` with 4 groups. No current MR is correct: !3983's head `55e4f0a8` is present locally, HEAD is not its ancestor and the branch has 1 commit of its own past it and `origin/master`. The Flexbe checkout stayed clean. Not checked: the desktop UI against this daemon, a self-managed terminal sign-in.
