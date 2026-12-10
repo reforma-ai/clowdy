@@ -28,13 +28,22 @@ const API_MAX_CHARS = 2 * 1024 * 1024;
 export const GLAB_NEVER_INHERITED =
     /^(?:GITLAB_TOKEN|GITLAB_ACCESS_TOKEN|OAUTH_TOKEN|CI_JOB_TOKEN|GITLAB_HOST|GITLAB_URI|GITLAB_URL|GL_HOST|GLAB_ENABLE_CI_AUTOLOGIN|GLAB_DEBUG_HTTP|CI|GITLAB_CI)$/i;
 
-/** The environment every `glab` run gets: the user's programs' own, without `GLAB_NEVER_INHERITED`, with no colour, no update check and no question asked. */
+/**
+ * The environment every `glab` run gets: the user's programs' own, without `GLAB_NEVER_INHERITED`, with no colour, no update check, no question asked, and no usage event (`glab`
+ * otherwise posts one to the host for each command it runs).
+ */
 export function glabEnv(env: Env): Record<string, string> {
     const result = Object.fromEntries(
         Object.entries(inheritedEnv(env)).filter(([name]) => !GLAB_NEVER_INHERITED.test(name))
     );
 
-    return { ...result, NO_COLOR: '1', GLAB_CHECK_UPDATE: 'false', GLAB_NO_PROMPT: 'true' };
+    return {
+        ...result,
+        NO_COLOR: '1',
+        GLAB_CHECK_UPDATE: 'false',
+        GLAB_NO_PROMPT: 'true',
+        GLAB_SEND_TELEMETRY: 'false',
+    };
 }
 
 /** What a run of `glab api` came to. */
