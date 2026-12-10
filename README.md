@@ -89,6 +89,18 @@ Keep the essentials visible, hide the things you rarely need, and make the app f
 
 Bring the agents you already use and choose the right one for each task. Work with them in the same workspace, then hand context to another agent in a new chat when you want a different perspective. Your existing installations and subscriptions come with you.
 
+### See what your agents are doing — and what they're spending
+
+You don't have to open every conversation to see which agents are busy, finished or waiting for your input. Clowdy gives you an activity overview across Spaces, with configurable notifications and a native macOS menu bar indicator.
+
+See available subscription usage and reset times at a glance, alongside the context usage and measured prompt cache hit rate of supported agents. Clowdy also bundles RTK for agent sessions to reduce unnecessary terminal output in their context. It's easier to decide when to continue a conversation, compact it, or delegate work to another model.
+
+### Give agents the right context, not another copy-paste
+
+Mention files, documents, tasks and other conversations directly in the composer. Attach images, refer to selected text, and bring the current browser page or code into your prompt. Your agent can find the relevant context without you having to repeat the project's entire history.
+
+Quick Search takes you straight to a recent chat, document, file or matching line of code. Recall and edit earlier prompts with the arrow keys. If an agent needs a decision, answer its question directly in the chat, with the option to provide your own answer and attachments.
+
 ### Ask without losing your place
 
 Open Ask beside your current chat to start a separate conversation, or select part of a message and ask about it. Keep multiple side chats open and dock the panel or let it float while you work.
@@ -171,6 +183,14 @@ Follow progress on the Kanban board or filtered list. Assign tasks to people or 
 Keep specifications, research, plans and technical documents close to the work they guide. The Docs view gathers documents across your Space, and tasks link to the files behind them, so decisions stay accessible as the work moves forward.
 
 Clowdy is not tied to one framework. Briefback is particularly well integrated, with support for its plans, research and workflow. The Docs view also recognizes documents from Spec Kit, OpenSpec and Kiro, alongside Clowdy's own documents.
+
+### Teach your agents how you work
+
+Your engineering practices should travel with your project. Clowdy includes system skills that teach agents how to coordinate tasks, delegate, work with project tools and follow a delivery process. Browse and manage global and project-specific skills in Settings, and enable the ones that fit your workflow.
+
+### Your workspace, your infrastructure
+
+Clowdy is open source and local-first. The desktop app connects to a daemon that stores your chats, tasks and workspace data on your machine, and runs independently of the window. Use your own provider accounts and choose where your agents execute instead of moving your entire development environment into a hosted service. Requests to AI providers are still governed by the providers you choose and their data policies.
 
 ### Never stop coding — even when your laptop is closed
 
