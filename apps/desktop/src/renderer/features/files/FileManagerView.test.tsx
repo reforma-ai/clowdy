@@ -291,6 +291,20 @@ describe('the menu of a row', () => {
     const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const menuItem = (text: string) => menuItems().find(item => item.textContent === text);
 
+    it('offers the hidden-files preference only in the empty root area', async () => {
+        const onToggleHidden = vi.fn();
+        draw({ onToggleHidden });
+        await settle();
+
+        await rightClick(container.querySelector<HTMLElement>('[role="tree"]')!);
+        expect(menuItem('Show hidden files')).toBeDefined();
+        await press(menuItem('Show hidden files')!);
+        expect(onToggleHidden).toHaveBeenCalledOnce();
+
+        await rightClick(container.querySelector<HTMLElement>('[role="treeitem"] [draggable="true"]')!);
+        expect(menuItem('Show hidden files')).toBeUndefined();
+    });
+
     it('draws the items a host adds, and one that has children as a submenu, whose child runs and shuts the menu', async () => {
         const open = vi.fn();
         const copy = vi.fn();

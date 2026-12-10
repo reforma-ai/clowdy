@@ -60,7 +60,12 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     });
 
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.
-    useEffect(() => manager.tree.setShowHidden(treeLayout.showHidden), [manager, treeLayout.showHidden]);
+    useEffect(() => {
+        if (manager.tree.showHidden !== treeLayout.showHidden) {
+            manager.tree.setShowHidden(treeLayout.showHidden);
+            void manager.filter(manager.filterQuery);
+        }
+    }, [manager, treeLayout.showHidden]);
 
     // Closing the last file, or the last document, shuts the panel the way the last shell does. Opening it again shows the empty editor; nothing is opened for the person.
     // An empty manager that just came on show (another place, or the other of Files and Docs) is that view's own state, so the panel stays.
@@ -110,6 +115,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                     : undefined
             }
             end={<ClosePanelButton />}
+            onToggleHidden={variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined}
             sidebarOpen={treeLayout.open}
             sidebarWidth={treeLayout.width}
             onSidebarToggle={() => treeLayout.toggle()}
