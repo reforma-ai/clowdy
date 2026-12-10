@@ -17,6 +17,7 @@ const audios: Array<EventTarget & { play: ReturnType<typeof vi.fn>; pause: Retur
 let preview: SoundPreview;
 
 beforeEach(() => {
+    notificationPreferences.setIndicator('header');
     notificationPreferences.setDelivery('system');
     notificationPreferences.setCompletionSound('notification-3');
     notificationPreferences.setAttentionSound('notification-6');
@@ -58,6 +59,24 @@ function draw() {
 }
 
 describe('notification settings', () => {
+    it.each([
+        ['darwin', true, true],
+        ['darwin', false, false],
+        ['win32', true, false],
+    ] as const)('limits native placement on %s with bridge %s', async (platform, bridge, supported) => {
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { platform, ...(bridge && { nativeActivity: {} }) },
+        });
+        notificationPreferences.setIndicator('menu-bar');
+        await draw();
+        await press(trigger(supported ? 'In menu bar' : 'In the app (header)'));
+        expect(!!row('In menu bar')).toBe(supported);
+        await press(row('Hidden'));
+        expect(notificationPreferences.indicator).toBe('hidden');
+        expect(notificationPreferences.delivery).toBe('system');
+    });
+
     it('updates the delivery guidance when the notification type changes', async () => {
         await draw();
         expect(element.textContent).toContain('Allow notifications in your system settings');

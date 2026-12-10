@@ -14,7 +14,7 @@ export type LoaderProps = {
 
 // The animation and the Lottie player load on first use, so a screen that never waits does not carry them.
 // A player that cannot start (no canvas, as in a test environment) leaves the loader empty: a loader must never be what breaks a screen.
-const LottieMark = lazy<ComponentType>(async () => {
+async function loadLottieMark(): Promise<{ default: ComponentType }> {
     try {
         const [{ Lottie }, animation] = await Promise.all([import('../Lottie'), import('./reforma-loader.json')]);
         const animationData = (animation as { default?: unknown }).default ?? animation;
@@ -27,7 +27,9 @@ const LottieMark = lazy<ComponentType>(async () => {
     } catch {
         return { default: () => null };
     }
-});
+}
+
+const LottieMark = lazy(loadLottieMark);
 
 /**
  * The brand mark as a loading animation (Lottie), forked from Reforma: it is the loader for a screen, a page or a panel that waits.

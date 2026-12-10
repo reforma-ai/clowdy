@@ -2,11 +2,16 @@
  * Dictation from the microphone to the draft, in an isolated Electron (own temporary profile, hidden window, no daemon):
  * Chromium's fake capture device plays a WAV file as the microphone, the renderer's fixture page records it with the
  * real recorder, the real preload and `SpeechService` transcribe it with the real worker, and the text must land in the
- * draft. The system's microphone permission is not asked (answered `granted`). Needs a Vite dev server of the renderer
- * (apps/desktop/AGENTS.md, "Checking the UI without a person") and an installed model folder.
+ * draft; the live words that show while it plays must never reach the draft. The system's microphone permission is
+ * not asked (answered `granted`). Needs a Vite dev server of the renderer (apps/desktop/AGENTS.md, "Checking the UI
+ * without a person") and an installed model folder.
  *
  *   bun scripts/check-dictation.ts --url 'http://127.0.0.1:5300/?fixtures=static' --model <folder> --wav <file>
- *     [--seconds 6] [--prefill <draft text>] [--expect word]...
+ *     [--seconds 6] [--prefill <draft text>] [--expect word]... [--old-shell]
+ *
+ * The bundled voice detector answers the page as in the app; `--old-shell` leaves it out of main and of the page's bridge, as a
+ * shell older than the detector does (the page then keeps the rolling live text). The
+ * result names the decodes sent after Stop (`afterStop`) and the time from Stop to the text in the draft (`finalMs`).
  *
  * Electron is the `electron` package's (`CLOWDY_ELECTRON` names another binary). Exit 0 when every expected word is in
  * the draft, the prefilled text is kept before it, and the level meter moved.
@@ -61,6 +66,13 @@ try {
         model: path.resolve(model),
         addon: path.join(desktopRoot, 'runtime', 'speech', target, 'sherpa-onnx.node'),
         worker: path.join(out, 'dist/main/speech/speechWorker.cjs'),
+        oldShell: process.argv.includes('--old-shell'),
+        voice: process.argv.includes('--old-shell')
+            ? undefined
+            : {
+                  worker: path.join(out, 'dist/main/speech/voiceWorker.cjs'),
+                  model: path.join(out, 'dist/main/speech/vad/silero_vad.onnx'),
+              },
         preload: path.join(out, 'dist/preload/index.cjs'),
         seconds: Number(option('seconds') ?? 6),
         expect,

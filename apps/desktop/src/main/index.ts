@@ -35,6 +35,7 @@ import {
     parseLinkDestinations,
     SYSTEM_LINK_DESTINATIONS,
 } from '../shared/linkDestinations';
+import { parseNativeActivitySnapshot } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
@@ -71,6 +72,7 @@ import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
 import { directInterfaces } from './directInterfaces';
 import { registerIpc } from './ipc';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
+import { NativeActivity } from './nativeActivity';
 import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type RunningBundle } from './ota';
@@ -124,6 +126,18 @@ const browserDownloads = new BrowserDownloads({
         const target = id === undefined ? null : BrowserWindow.fromId(id);
         if (target && !target.isDestroyed()) target.webContents.send(IPC_CHANNELS.browserDownloaded, notice);
     },
+});
+let activityWindow: BrowserWindow | undefined;
+const nativeActivity = new NativeActivity({
+    open: target => {
+        const window = activityWindow;
+        if (!window || window.isDestroyed()) return;
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+        if (target) window.webContents.send(IPC_CHANNELS.nativeActivityOpen, target);
+    },
+    quit: () => app.quit(),
 });
 let quitRequested = false;
 let restartRequested = false;
@@ -219,6 +233,26 @@ function start(): void {
     // opened then would load without a daemon and be followed by a second one.
     let firstWindowOpen = false;
 
+    if (process.platform === 'darwin') {
+        ipcMain.handle(IPC_CHANNELS.nativeActivity, (event, value: unknown) => {
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (
+                !window ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted activity sender');
+            if (activityWindow && activityWindow !== window && !activityWindow.isDestroyed())
+                throw new Error('Activity already has an owner');
+            const snapshot = parseNativeActivitySnapshot(value);
+            if (!snapshot) throw new Error('Invalid activity snapshot');
+            activityWindow = window;
+            nativeActivity.update(snapshot);
+            // Turning the setting off must not leave an unreachable hidden window.
+            if (!snapshot.enabled && !window.isVisible()) window.close();
+        });
+        app.on('will-quit', () => nativeActivity.dispose());
+    }
     app.on('before-quit', () => {
         quitRequested = true;
     });
@@ -258,6 +292,7 @@ function start(): void {
         }
 
         if (window.isMinimized()) window.restore();
+        window.show();
         window.focus();
     });
 
@@ -267,7 +302,13 @@ function start(): void {
     });
 
     app.on('activate', () => {
-        if (firstWindowOpen && BrowserWindow.getAllWindows().length === 0) openWindow();
+        if (!firstWindowOpen) return;
+        const window = activityWindow;
+        if (window && !window.isDestroyed()) {
+            if (window.isMinimized()) window.restore();
+            window.show();
+            window.focus();
+        } else if (BrowserWindow.getAllWindows().length === 0) openWindow();
     });
 
     void app.whenReady().then(async () => {
@@ -394,6 +435,7 @@ function start(): void {
             // A site-data import is writing into the same session: deleting under it would leave a half import.
             if (browserImportService?.busy || browserSessionGate?.busy) throw new Error('Browser is busy');
             await clearBrowsingData(browserSession, parsed);
+            for (const browser of browsers.values()) browser.forgetClosedTabs();
         });
         ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
             if (
@@ -1039,6 +1081,22 @@ function openWindow(): BrowserWindow {
         )
     );
 
+    // Hidden windows continue the daemon feed and local draft/seen-state reactions.
+    if (process.platform === 'darwin') {
+        window.webContents.setBackgroundThrottling(false);
+        window.webContents.on('did-start-loading', () => {
+            if (activityWindow === window) nativeActivity.unavailable();
+        });
+        window.webContents.on('render-process-gone', () => {
+            if (activityWindow === window) nativeActivity.unavailable();
+        });
+        window.once('closed', () => {
+            if (activityWindow === window) {
+                nativeActivity.dispose();
+                activityWindow = undefined;
+            }
+        });
+    }
     attachContextMenu(window);
     const releaseSpace = () => browsers.get(window.id)?.annotationSpaceReleased();
     attachAskOverlay(window);
@@ -1078,6 +1136,11 @@ function openWindow(): BrowserWindow {
         });
     });
     window.on('close', event => {
+        if (!quitRequested && nativeActivity.enabled && activityWindow === window) {
+            event.preventDefault();
+            window.hide();
+            return;
+        }
         if (approved) {
             setImmediate(() => {
                 if (event.defaultPrevented) cancelApprovedClose();

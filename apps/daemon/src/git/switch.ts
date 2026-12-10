@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { MAX_GIT_SIDE_BYTES } from '@clowdy/protocol';
 
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { gitAnswer, gitRead } from '../domain/git';
@@ -8,6 +9,7 @@ import { CommandError, conflict, errorMessage, invalid, unavailable } from '../e
 import { disconnectedTransport } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { failureLine, printedLines, shownLine, writeLine } from './commit';
+import { ManagedStashes } from './stash';
 import {
     baseOf,
     commitOf,
@@ -28,6 +30,8 @@ import type {
     GitBranchDeleteResult,
     GitErrorDetails,
     GitHead,
+    GitStashRequest,
+    GitStashResult,
     GitSwitchResult,
     GitSwitchStart,
     Project,
@@ -75,7 +79,7 @@ interface Plan {
 
 /**
  * Changes the branch checked out in a place (`POST /v1/projects/:id/git/switch`): this moves files the person and their agents are working with, so it is
- * refused rather than negotiated, and nothing is stashed, carried along or forced. The person's own `git switch` runs in the place with their configuration and the write environment
+ * guarded before Git runs. Dirty named branches require an explicit leave/carry policy; changes are saved through ManagedStashes, never forced. The person's own `git switch` runs in the place with their configuration and the write environment
  * (`WriteEnvironment`), on the place's one line of writes (`writeLine`, shared with the commit and the moves to and from `origin`), no shell, argv only:
  *
  * - an existing local branch is `git switch --no-guess -- <branch>` (never the form that guesses a remote branch from the name);
@@ -88,7 +92,7 @@ interface Plan {
  * and right before git runs, since the tree may have changed while the switch waited its turn: a name that is no branch name (a leading dash can never reach git, and `@{-1}` is no
  * name), a branch that does not exist, a new branch that exists already (locally, or on `origin`), a repository with no commit, a branch that another worktree has checked out
  * (`Checked out in <path>`), a run working in the place (`2 chats are working here`: `chatsWorkingIn`), a merge, rebase, cherry-pick, revert or bisect under way, and a tree with any
- * change, tracked, staged or untracked (`Commit or discard the changes first`, with how many files). Switching to the branch that is checked out is the answer it already is.
+ * change without an explicit policy, tracked, staged or untracked (`dirty_choice_required`, with how many files). Switching to the branch that is checked out is the answer it already is.
  *
  * A hook (`post-checkout`) runs as the person's git runs it. git's exit status for the switch is the hook's, though the branch has changed: when HEAD is on the branch after a failed
  * run, or after one that was cut off at the limit, the switch is answered as made with the hook's line as `warning`; when it is not, the failure is git's first `fatal:` or `error:` line,
@@ -124,7 +128,7 @@ export class GitSwitch {
     async switch(
         project: Project,
         place: Place,
-        request: { branch: string; create?: { start: string } }
+        request: { branch: string; create?: { start: string }; dirtyPolicy?: 'leave' | 'carry' }
     ): Promise<GitSwitchResult> {
         const start = request.create === undefined ? undefined : startOf(request.create);
         const name = await this.#nameOf(place, request.branch);
@@ -138,8 +142,83 @@ export class GitSwitch {
             const repo = await switchRepositoryKey(cwd);
 
             return exclusive(this.#store, repo, this.#stopper.signal, () =>
-                this.#switchLocked(project, place, name, start)
+                this.#switchLocked(project, place, name, start, undefined, request.dirtyPolicy)
             );
+        });
+    }
+
+    #stashes(cwd: string, env: Record<string, string>): ManagedStashes {
+        return new ManagedStashes(async (args, extraEnv) => {
+            if (args[0] === 'cat-file') {
+                const read = await gitRead(cwd, args, {
+                    maxBytes: 2 * MAX_GIT_SIDE_BYTES + 1024,
+                    env,
+                    signal: this.#stopper.signal,
+                });
+                if (!read.ok) throw unavailable('Could not read the saved file');
+                return read.stdout;
+            }
+            const run = await runProgram('git', args, {
+                cwd,
+                env: { ...env, ...extraEnv },
+                timeoutMs: this.#timeoutMs,
+                maxChars: MAX_PRINTED_CHARS,
+                signal: this.#stopper.signal,
+                stopSignal: 'SIGTERM',
+            });
+            if (run.error || run.timedOut || run.code !== 0) throw conflict(failureLine(run.stderr, run.stdout));
+            if (run.stdout.length >= MAX_PRINTED_CHARS) throw unavailable('The saved changes are too large to display');
+            return run.stdout;
+        });
+    }
+
+    async stash(project: Project, place: Place, request: GitStashRequest): Promise<GitStashResult> {
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+            if (!(await workingTreeRoot(place.path))) throw invalid('The folder is not the root of a git repository');
+            return exclusive(this.#store, await switchRepositoryKey(place.path), this.#stopper.signal, async () => {
+                const stashes = this.#stashes(place.path, await this.environment.of(place.path));
+                if (request.action === 'list') return { stashes: await stashes.list() };
+                await stashes.require(request.branch, request.oid);
+                if (request.action === 'file') return { sides: await stashes.fileSides(request.oid, request.path) };
+                if (request.action === 'diff' || request.action === 'files')
+                    return {
+                        files: (
+                            await stashes.git([
+                                'stash',
+                                'show',
+                                '--include-untracked',
+                                '--name-only',
+                                '-z',
+                                request.oid,
+                            ])
+                        )
+                            .split('\0')
+                            .filter(Boolean),
+                        diff:
+                            request.action === 'files'
+                                ? ''
+                                : await stashes.git([
+                                      'stash',
+                                      'show',
+                                      '--include-untracked',
+                                      '--patch',
+                                      '--no-ext-diff',
+                                      '--no-textconv',
+                                      request.oid,
+                                  ]),
+                    };
+                if (request.action === 'restore') {
+                    if (!(await this.#isOn(place.path, request.branch)))
+                        throw conflict('Switch to the saved branch before restoring');
+                    await stashes.restore(request.branch, request.oid, () =>
+                        this.#refuseWhileUnsettled(project, place)
+                    );
+                } else {
+                    await this.#refuseWhileUnsettled(project, place, undefined, true);
+                    await stashes.remove(request.branch, request.oid);
+                }
+                return { done: true };
+            });
         });
     }
 
@@ -376,7 +455,8 @@ export class GitSwitch {
         place: Place,
         name: string,
         start: GitSwitchStart | undefined,
-        leaving?: { branch: string; commit: string }
+        leaving?: { branch: string; commit: string },
+        dirtyPolicy?: 'leave' | 'carry'
     ): Promise<GitSwitchResult> {
         const cwd = place.path;
         const head = await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
@@ -390,9 +470,29 @@ export class GitSwitch {
         // Prepare the environment first so the final safety checks happen just before git runs.
         const env = await this.environment.of(cwd);
 
-        await this.#refuseWhileUnsettled(project, place, leaving);
-
-        return await this.#run(cwd, plan, env);
+        const source = await gitAnswer(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+        const changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+        if (changes === 0) return await this.#run(cwd, plan, env);
+        if (!source) throw conflict('Save changes on a branch before switching', { reason: 'dirty_detached_head' });
+        if (dirtyPolicy === undefined)
+            throw conflict('Commit or discard the changes first', {
+                reason: 'dirty_choice_required',
+                hint: `${changes} ${changes === 1 ? 'file' : 'files'} changed`,
+            });
+        const stashes = this.#stashes(cwd, env);
+        const saved = await stashes.save(source, async () => {
+            if (!(await this.#isOn(cwd, source))) throw conflict('The checkout changed before saving');
+            return this.#refuseWhileUnsettled(project, place, leaving, true);
+        });
+        try {
+            await this.#refuseWhileUnsettled(project, place, leaving);
+            const result = await this.#run(cwd, plan, env);
+            if (dirtyPolicy === 'carry')
+                await stashes.restore(source, saved.oid, () => this.#refuseWhileUnsettled(project, place));
+            return result;
+        } catch (error) {
+            throw conflict(errorMessage(error), { reason: 'stash_switch_failed', branch: source, oid: saved.oid });
+        }
     }
 
     /** The branch name the request means, or why it is none: git's own rules (`check-ref-format --branch`) after the ones that keep a name away from an option or an expression. */
@@ -485,8 +585,9 @@ export class GitSwitch {
     async #refuseWhileUnsettled(
         project: Project,
         place: Place,
-        leaving?: { branch: string; commit: string }
-    ): Promise<void> {
+        leaving?: { branch: string; commit: string },
+        allowDirty = false
+    ): Promise<number> {
         const cwd = place.path;
         const worktreeBlock = place.workspace ? await worktreeSwitchBlock(place) : undefined;
         const underWay = await operationUnderWay(cwd);
@@ -511,12 +612,14 @@ export class GitSwitch {
 
         if (changes === undefined) throw unavailable('git did not answer');
 
-        if (changes > 0)
+        if (changes > 0 && !allowDirty)
             throw conflict('Commit or discard the changes first', {
                 hint: `${changes} ${changes === 1 ? 'file' : 'files'} changed`,
+                reason: 'dirty_choice_required',
             } satisfies GitErrorDetails);
 
         if (worktreeBlock) throw conflict(worktreeBlock);
+        return changes;
     }
 
     /** Runs the switch and tells where HEAD is after it. */

@@ -36,6 +36,8 @@ export function finishBrowserCall(
               navigationUrl?: string;
               /** The title of the page that was opened, to name its card. */
               pageTitle?: string;
+              /** The desktop tab the page was opened in, so its card can show that tab again while it is open. */
+              tabId?: string;
               /** What the call did (`click`, `scroll`, ...), for the icon of its row. */
               operations?: string[];
           }
@@ -73,6 +75,10 @@ export function finishBrowserCall(
         const pageTitle =
             result.state === 'done' ? result.pageTitle?.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
         const operations = result.state === 'done' ? result.operations?.slice(0, 10) : undefined;
+        const tabId =
+            result.state === 'done' && typeof result.tabId === 'string' && /^[\w-]{1,200}$/.test(result.tabId)
+                ? result.tabId
+                : undefined;
         if (images) replaceToolImages(store.db, current.id, images);
         return updateItem(store, current.runId, current.seq, {
             ...current.body,
@@ -81,6 +87,7 @@ export function finishBrowserCall(
                 ...(input.code !== undefined && { code: input.code }),
                 ...(result.state === 'done' && result.navigationUrl && { url: result.navigationUrl }),
                 ...(result.state === 'done' && result.navigationUrl && pageTitle && { pageTitle }),
+                ...(result.state === 'done' && result.navigationUrl && tabId && { tabId }),
                 ...(operations?.length && { operations }),
             },
             state: result.state,

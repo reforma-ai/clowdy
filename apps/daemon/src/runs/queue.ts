@@ -93,7 +93,7 @@ function holdFor(run: Run): QueuePause | undefined {
 
 /**
  * What the person writes while a chat's orchestrator works waits on the chat (`Chat.queue`), and its bubble reaches the stream only when the agent gets
- * the message. When the orchestrator comes to rest the head of the queue becomes its next turn, one message per turn, steers first, exactly like a message
+ * the message. When the orchestrator comes to rest the head of the queue becomes its next turn, ordinary messages one per turn, steers batched first, exactly like a message
  * sent to a chat at rest; Stop and a failed turn hold the queue until the person sends a message from it. A steer goes to the running turn as soon as the
  * agent can take one (`RunDriver.steer`): its bubble is written at that moment, between what the agent said before and after.
  */
@@ -144,7 +144,10 @@ export class ChatQueue {
         saveChat(store, withQueue(chat, placeQueued(queueOf(chat), item), chat.queuePaused));
 
         if (item.mode === 'steer') {
-            store.afterCommit(() => this.steerAll(chat.id));
+            store.afterCommit(() => {
+                if (!input.from) this.deps.runs.limits.retry(run.engine, run.id);
+                this.steerAll(chat.id);
+            });
         }
 
         return item;
@@ -325,6 +328,7 @@ export class ChatQueue {
             const item = this.requireItem(chat, itemId);
             const run = runs.require(chat.orchestratorRunId as string);
             requireEnabled(this.deps.agents, run.engine);
+            store.afterCommit(() => runs.limits.retry(run.engine, run.id));
 
             if (!isAtRest(run)) {
                 if (isCompact(item)) {
@@ -469,7 +473,10 @@ export class ChatQueue {
                 : queueOf(settled).find(item => !isCompact(item) || this.canCompact(current));
 
             if (next) {
-                this.dispatch(settled, current, next);
+                const steers = queue.filter(item => item.mode === 'steer');
+                // If the turn ended before it could take the steers, deliver them together in the next turn.
+                const batch = current.status !== 'cancelled' && steers[0]?.id === next.id ? steers : [next];
+                this.dispatch(settled, current, next, batch);
             }
             // A queue that does not move is written only when this changes it (every start of the daemon settles it again): it starts to hold, or steers
             // become next turns.
@@ -483,29 +490,34 @@ export class ChatQueue {
      * Gives the orchestrator a queued message as its next turn, as `chat.send` does for a chat at rest: the person's bubble, then the turn. A compact item's
      * turn is the command alone, with no bubble. Sending a message from the queue is what lets a paused one flow again.
      */
-    private dispatch(chat: Chat, run: Run, item: QueuedMessage): void {
+    private dispatch(chat: Chat, run: Run, item: QueuedMessage, batch = [item]): void {
         const { store, runs, driver } = this.deps;
+        const ids = new Set(batch.map(entry => entry.id));
 
         saveChat(
             store,
             withQueue(
                 chat,
-                queueOf(chat).filter(entry => entry.id !== item.id),
+                queueOf(chat).filter(entry => !ids.has(entry.id)),
                 undefined
             )
         );
 
-        if (!isCompact(item)) {
-            appendItem(store, run.id, userItemOf(item));
-        }
+        const messages = isCompact(item) ? [] : batch.map(entry => appendItem(store, run.id, userItemOf(entry)));
 
         // A turn that stop and send ended: the agent is told it did not end it itself.
         const stopped = run.status === 'cancelled' && run.statusReason === STOPPED_TO_SEND_REASON && !isCompact(item);
 
-        runs.resume(run.id, stopped ? `${STOPPED_TURN_MESSAGE}\n\n${item.content}` : item.content, [
-            ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
-            ...(item.attachments ?? []).map(file => file.id),
-        ]);
+        const content = batch.map(entry => entry.content).join('\n\n');
+        runs.resume(
+            run.id,
+            stopped ? `${STOPPED_TURN_MESSAGE}\n\n${content}` : content,
+            batch.flatMap(entry => [
+                ...(entry.annotations ?? []).map(annotation => annotation.screenshotId),
+                ...(entry.attachments ?? []).map(file => file.id),
+            ]),
+            messages.length === 1 && !stopped ? messages[0] : undefined
+        );
         driver.launch(run.id);
     }
 
@@ -537,42 +549,42 @@ export class ChatQueue {
     }
 
     /**
-     * Hands the queue's steers to the orchestrator's running turn, in order, until the agent takes none: one that is refused, and every steer after it,
+     * Hands the queue's pending steers to the running turn as one ordered prompt. If refused, the batch and every steer after it
      * keeps its place for the next turn. The orchestrator may have come to rest while a steer was out, which the queue did not settle then; it does now.
      */
     private async steerPass(chatId: string): Promise<void> {
         const { store, driver } = this.deps;
-        const tried = new Set<string>();
         let runId: string | undefined;
 
         for (;;) {
             const chat = getChat(store.db, chatId);
             // A held queue steers nothing: a turn the person started by hand after a Stop or a failure gets only what they send now.
-            const item =
-                chat && !chat.queuePaused
-                    ? queueOf(chat).find(entry => entry.mode === 'steer' && !tried.has(entry.id))
-                    : undefined;
+            const items = chat && !chat.queuePaused ? queueOf(chat).filter(entry => entry.mode === 'steer') : [];
 
             runId = chat?.orchestratorRunId;
 
-            if (!runId || !item) {
+            if (!runId || items.length === 0) {
                 break;
             }
 
-            tried.add(item.id);
-            this.steering.add(item.id);
+            for (const item of items) this.steering.add(item.id);
             this.steeringChats.add(chatId);
 
             let taken = false;
             const target = runId;
 
             try {
-                taken = await driver.steer(target, item.content, () => this.taken(chatId, target, item), [
-                    ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
-                    ...(item.attachments ?? []).map(file => file.id),
-                ]);
+                taken = await driver.steer(
+                    target,
+                    items.map(item => item.content).join('\n\n'),
+                    () => this.taken(chatId, target, items),
+                    items.flatMap(item => [
+                        ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
+                        ...(item.attachments ?? []).map(file => file.id),
+                    ])
+                );
             } finally {
-                this.steering.delete(item.id);
+                for (const item of items) this.steering.delete(item.id);
                 this.steeringChats.delete(chatId);
                 store.activitySettled();
             }
@@ -589,20 +601,21 @@ export class ChatQueue {
         }
     }
 
-    /** The agent took a steer: it leaves the queue, and the person's bubble goes into the stream where the agent got it. */
-    private taken(chatId: string, runId: string, item: QueuedMessage): void {
+    /** The agent took the batch: all its items leave the queue atomically, retaining their individual stream bubbles. */
+    private taken(chatId: string, runId: string, items: QueuedMessage[]): void {
         const { store } = this.deps;
         const chat = requireChat(store, chatId);
+        const ids = new Set(items.map(item => item.id));
 
         saveChat(
             store,
             withQueue(
                 chat,
-                queueOf(chat).filter(entry => entry.id !== item.id),
+                queueOf(chat).filter(entry => !ids.has(entry.id)),
                 chat.queuePaused
             )
         );
-        appendItem(store, runId, userItemOf(item));
+        for (const item of items) appendItem(store, runId, userItemOf(item));
     }
 
     private requireItem(chat: Chat, itemId: string): QueuedMessage {

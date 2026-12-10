@@ -3,9 +3,10 @@
  * temporary folder and runs the worker in an Electron utility process on WAV files (16 kHz mono 16-bit), with the
  * recognizer of `runtime/speech/<this machine>` and an installed model folder. Prints what it heard per file. With
  * `--cancel`, the first clip is cancelled mid-way first (the process is killed, as the service does) and the rest run
- * in a new one.
+ * in a new one. With `--live <seconds>`, each clip is also decoded as live dictation does it while recording: the
+ * audio heard so far every `<seconds>`, one decode at a time, and the time of each decode is printed.
  *
- *   bun scripts/check-speech.ts --model <model folder> [--cancel] <wav>...
+ *   bun scripts/check-speech.ts --model <model folder> [--cancel] [--live <seconds>] <wav>...
  *
  * On macOS, `say -o x.aiff "<text>" && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff x.wav` makes a clip (`say -v Milena`
  * for Russian). Electron is the `electron` package's (`CLOWDY_ELECTRON` names another binary).
@@ -21,7 +22,11 @@ const args = process.argv.slice(2);
 const modelAt = args.indexOf('--model');
 const model = modelAt >= 0 ? args[modelAt + 1] : undefined;
 const cancel = args.includes('--cancel');
-const wavs = args.filter((arg, index) => !arg.startsWith('--') && index !== modelAt + 1).map(wav => path.resolve(wav));
+const liveAt = args.indexOf('--live');
+const live = liveAt >= 0 ? Number(args[liveAt + 1]) : undefined;
+const wavs = args
+    .filter((arg, index) => !arg.startsWith('--') && index !== modelAt + 1 && (liveAt < 0 || index !== liveAt + 1))
+    .map(wav => path.resolve(wav));
 
 if (!model || wavs.length === 0)
     throw new Error('Usage: bun scripts/check-speech.ts --model <folder> [--cancel] <wav>...');
@@ -44,6 +49,7 @@ try {
         model: path.resolve(model),
         wavs,
         cancel,
+        live,
     });
 
     const child = Bun.spawn([electron, path.join(import.meta.dir, 'check-speech-main.cjs')], {

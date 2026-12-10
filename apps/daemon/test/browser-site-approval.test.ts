@@ -379,7 +379,7 @@ test('a failed action cannot leak its error or allow further access to an unknow
         expect(requests).toEqual(['open', 'context', 'observe', 'context', 'screenshot', 'context', 'click']);
         expect(JSON.stringify(listItems(h.store.db, runId, 0))).not.toContain('SECRET FROM UNAPPROVED SITE');
         await expect(repl.execute('return await tab.getAXState()', new AbortController().signal)).rejects.toThrow(
-            'Open a page before continuing'
+            'Read the current page accessibility state'
         );
         expect(requests).toEqual(['open', 'context', 'observe', 'context', 'screenshot', 'context', 'click']);
         expect(JSON.stringify(listItems(h.store.db, runId, 0))).not.toContain('SECRET FROM UNAPPROVED SITE');
@@ -937,4 +937,111 @@ test('handoff completes when the desktop announces the handoff with its reply', 
     expect(result.text).toContain('Handed off');
     expect(actions).toEqual(['open', 'context', 'handoff']);
     broker.disconnect(connection);
+});
+
+test.each(['denied', 'changed', 'hidden', 'paused', 'revoked'] as const)(
+    'explicit recovery preserves the %s guard after an action failure',
+    async guard => {
+        const broker = new BrowserBroker();
+        const owner = { runId: 'recovery-run', chatId: 'recovery-chat' };
+        let failed = false;
+        let leaseId = '';
+        const requests: string[] = [];
+        const connection: BrowserConnection = {
+            send(message) {
+                if (message.type !== 'action') return;
+                leaseId = message.leaseId;
+                requests.push(message.action.type);
+                queueMicrotask(() => {
+                    const probe = message.action.type === 'context';
+                    if (message.action.type === 'click') failed = true;
+                    broker.reply(
+                        connection,
+                        message.leaseId,
+                        message.actionId,
+                        probe
+                            ? context(failed && guard === 'changed' ? 'http://127.0.0.1:9999' : 'http://127.0.0.1:8888')
+                            : { url: 'http://127.0.0.1:8888/', tabId: 'fixture-tab', title: 'Fixture', generation: 1 },
+                        message.action.type === 'click'
+                            ? BROWSER_ERROR.staleRef(1)
+                            : failed && probe && (guard === 'hidden' || guard === 'paused')
+                              ? guard === 'hidden'
+                                  ? BROWSER_ERROR.tabHidden
+                                  : BROWSER_ERROR.paused
+                              : undefined
+                    );
+                });
+            },
+            close() {},
+        };
+        broker.connect(connection);
+        broker.hello(connection, {
+            type: 'hello',
+            version: BROWSER_CONTRACT_VERSION,
+            actions: [...BROWSER_ACTION_TYPES],
+        });
+        const repl = new BrowserRepl(
+            broker,
+            owner,
+            async origin => !(failed && guard === 'denied') && origin === 'http://127.0.0.1:8888'
+        );
+        try {
+            await repl.execute('await tab.goto("http://127.0.0.1:8888/")', AbortSignal.timeout(5000));
+            await expect(repl.execute('await tab.click(1)', AbortSignal.timeout(5000))).rejects.toThrow();
+            if (guard === 'revoked') broker.closeRun(owner.runId);
+            requests.length = 0;
+            await expect(repl.execute('await tab.getAXState()', AbortSignal.timeout(5000))).rejects.toThrow();
+            expect(requests).toEqual(guard === 'revoked' ? [] : ['context']);
+            expect(broker.valid(owner, leaseId)).toBe(guard !== 'revoked');
+            await expect(repl.execute('await tab.click({x:10,y:10})', AbortSignal.timeout(5000))).rejects.toThrow();
+            expect(requests).toEqual(guard === 'revoked' ? [] : ['context']);
+        } finally {
+            broker.disconnect(connection);
+        }
+    }
+);
+
+test('caught input failure cannot trigger automatic recovery after successful input', async () => {
+    const broker = new BrowserBroker();
+    const requests: string[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'action') return;
+            requests.push(message.action.type);
+            const stale = message.action.type === 'click' && 'ref' in message.action.target;
+            queueMicrotask(() =>
+                broker.reply(
+                    connection,
+                    message.leaseId,
+                    message.actionId,
+                    message.action.type === 'context'
+                        ? context('http://127.0.0.1:8888')
+                        : {
+                              url: 'http://127.0.0.1:8888/',
+                              tabId: 'fixture-tab',
+                              title: 'Fixture',
+                              generation: 1,
+                          },
+                    stale ? BROWSER_ERROR.staleRef(1) : undefined
+                )
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
+    const repl = new BrowserRepl(broker, { runId: 'run', chatId: 'chat' }, async () => true);
+    try {
+        await repl.execute('await tab.goto("http://127.0.0.1:8888/")', AbortSignal.timeout(5000));
+        requests.length = 0;
+        await repl.execute(
+            'await tab.click({x:10,y:10}); try { await tab.click(1) } catch {}',
+            AbortSignal.timeout(5000)
+        );
+        expect(requests).toEqual(['context', 'click', 'context', 'click']);
+        await expect(repl.execute('await tab.click({x:10,y:10})', AbortSignal.timeout(5000))).rejects.toThrow();
+        expect(requests).toEqual(['context', 'click', 'context', 'click']);
+    } finally {
+        broker.disconnect(connection);
+    }
 });

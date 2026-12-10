@@ -392,6 +392,16 @@ describe('the empty tab card', () => {
         expect([overlay?.textContent, container.querySelector('[data-action]')]).toEqual(['', null]);
     });
 
+    it('hides the native page under it only when it covers one', async () => {
+        await setup();
+        vi.spyOn(transport, 'listServers').mockReturnValue(new Promise(() => undefined));
+        await render(<Card coversPage={false} />);
+
+        expect(container.querySelector('[aria-label="New tab"]')?.hasAttribute('data-browser-page-overlay')).toBe(
+            false
+        );
+    });
+
     it('says in a card as tall as one row to add a server to a project that lists none, and adds it from the settings button', async () => {
         await setup({ none: true });
         await render(<Card />);

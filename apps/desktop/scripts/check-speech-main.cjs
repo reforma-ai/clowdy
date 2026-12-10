@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { app, utilityProcess } = require('electron');
 
-const { worker, addon, model, wavs, cancel } = JSON.parse(process.env.CLOWDY_SPEECH_CHECK);
+const { worker, addon, model, wavs, cancel, live } = JSON.parse(process.env.CLOWDY_SPEECH_CHECK);
 
 /** 16-bit PCM mono WAV at 16 kHz, as `afconvert -f WAVE -d LEI16@16000 -c 1` writes it. */
 function samplesOf(file) {
@@ -45,6 +45,20 @@ const setup = {
     threads: 4,
 };
 
+/** Decodes `samples` in `child` and resolves with the reply. */
+function decode(child, id, samples) {
+    return new Promise((resolve, reject) => {
+        const onExit = code => reject(new Error(`worker exited ${code}`));
+
+        child.once('message', reply => {
+            child.off('exit', onExit);
+            resolve(reply);
+        });
+        child.once('exit', onExit);
+        child.postMessage({ type: 'transcribe', id, samples, sampleRate: 16_000, setup });
+    });
+}
+
 app.whenReady().then(async () => {
     const results = [];
     let child = utilityProcess.fork(worker, [], { serviceName: 'Clowdy Speech check', stdio: 'inherit' });
@@ -82,6 +96,25 @@ app.whenReady().then(async () => {
                 ms: Date.now() - started,
                 reply,
             });
+
+            if (!live) continue;
+
+            // What live dictation decodes while recording: the audio heard so far, every `live` seconds.
+            const steps = [];
+
+            for (let end = live * 16_000; end < samples.length + live * 16_000; end += live * 16_000) {
+                const heard = samples.subarray(0, Math.min(end, samples.length));
+                const at = Date.now();
+                const partial = await decode(child, `live-${index}-${steps.length}`, heard);
+
+                steps.push({
+                    seconds: Number((heard.length / 16_000).toFixed(1)),
+                    ms: Date.now() - at,
+                    text: partial.text,
+                });
+            }
+
+            results.push({ wav: path.basename(wav), live: steps });
         }
 
         console.log(JSON.stringify(results));

@@ -7,6 +7,7 @@ import { Text } from '@clowdy/components/Text';
 
 import { PressesHotkey } from '../../hotkeys';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
 import { panelOrder } from '../sidePanel/panelOrder';
 import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
@@ -17,7 +18,7 @@ export function PanelOrderSettings() {
 
     return (
         <SettingsLayout.Section title="Side panel">
-            <SettingsLayout.Card>
+            <SettingsLayout.Card divided>
                 <SettingsLayout.Row
                     title="Always show chat info"
                     description="Show chat info when no other side panel is open"
@@ -27,6 +28,17 @@ export function PanelOrderSettings() {
                         size="sm"
                         isSelected={alwaysShow}
                         onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
+                    />
+                </SettingsLayout.Row>
+                <SettingsLayout.Row
+                    title="Close panel with last tab"
+                    description="Close the side panel when you close its last file, terminal, browser tab or Ask chat"
+                >
+                    <Switch
+                        aria-label="Close panel with last tab"
+                        size="sm"
+                        isSelected={closeWithLastTab.enabled}
+                        onChange={enabled => closeWithLastTab.setEnabled(enabled)}
                     />
                 </SettingsLayout.Row>
             </SettingsLayout.Card>

@@ -5,9 +5,14 @@ import styles from './BranchPicker.module.css';
 
 import type { BranchSwitch } from './BranchSwitch';
 
-/** What the daemon said when a switch was not made, as the popover shows it: the reason, selectable, and under it the line the daemon adds (`3 files changed`). Nothing while there is nothing to say. */
-export function SwitchReasons({ model }: { model: BranchSwitch }) {
+/**
+ * What the daemon said when a switch was not made, as the popover shows it: the reason, selectable, and under it the line the daemon adds (`3 files changed`). Nothing while there is nothing
+ * to say. `showRunning` adds a line while a switch runs, for a pane that has no row to put its spinner on.
+ */
+export function SwitchReasons({ model, showRunning = true }: { model: BranchSwitch; showRunning?: boolean }) {
     const { failure, warning, listFailure, running } = model;
+
+    if (running !== undefined && !showRunning) return null;
 
     if (running !== undefined) {
         return (

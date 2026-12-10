@@ -1,157 +1,222 @@
 import { Button } from '@clowdy/components/Button';
-import { Meter, ProgressBar } from '@clowdy/components/ProgressBar';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { Close } from '@clowdy/icons/14';
-import { StopBold } from '@clowdy/icons/16';
-import { useEffect, useRef, useState } from 'react';
+import { SendBold, StopBold } from '@clowdy/icons/16';
+import { type RefObject, useEffect, useRef } from 'react';
 
 import { formatElapsed } from './audio';
 import styles from './Dictation.module.css';
-import { dictation } from './dictationStore';
+import { type DictationPhase, dictation } from './dictationStore';
+import { VoiceWaveform } from './VoiceWaveform';
 
 import type { DictationTarget } from './useDictationTarget';
 
-/** How often the level meter reads the microphone, in ms: smooth enough to look alive, rare enough to cost nothing. */
-const METER_INTERVAL = 66;
-
-/** The microphone's level, read on its own clock so the rest of the box does not draw again for it. */
-function LevelMeter() {
-    const [level, setLevel] = useState(0);
-
-    useEffect(() => {
-        const timer = window.setInterval(() => setLevel(Math.round(dictation.level() * 50) / 50), METER_INTERVAL);
-
-        return () => window.clearInterval(timer);
-    }, []);
-
-    return <Meter aria-label="Microphone level" value={level} maxValue={1} className={styles.meter} />;
+/** Whether the phase takes the place of the box's controls: from the wait for the microphone to the end of the transcription. */
+export function isDictating(phase: DictationPhase): boolean {
+    return phase.kind === 'permission' || phase.kind === 'recording' || phase.kind === 'transcribing';
 }
 
-/**
- * The line of the message box while it dictates: the level and the time while recording, with Stop and Cancel; a bar and Cancel while the clip is
- * transcribed; the reason when it failed. Escape anywhere in the box cancels. Its live region tells a screen reader what changed, and stays after
- * the line goes, so the end of a dictation is told too.
- */
-export function DictationStrip({ target }: { target: DictationTarget }) {
-    const strip = useRef<HTMLDivElement>(null);
-    const primary = useRef<HTMLButtonElement>(null);
-    const phase = dictation.phaseFor(target.instance, target.key);
-    const active = phase.kind === 'permission' || phase.kind === 'recording' || phase.kind === 'transcribing';
-    // An error stays until it is dismissed: Escape and the focus treat it like the other phases.
-    const shown = active || phase.kind === 'error';
-    // The live region outlives the strip, so the box also says how the dictation ended.
-    const { announcement } = dictation;
-    const spoken = announcement?.instance === target.instance ? announcement.text : '';
+const readLevel = () => dictation.level();
 
-    // Escape in the box cancels, or dismisses an error, before the field or a menu of the box take it.
+/**
+ * Escape anywhere in the box cancels, or dismisses an error, before the field or a menu of the box take it; and when the bar or the error comes, the
+ * focus moves to its main control unless it was elsewhere on the page (the microphone button it was on is gone).
+ */
+function useDictationKeys(
+    element: RefObject<HTMLElement | null>,
+    primary: RefObject<HTMLButtonElement | null>,
+    kind: string
+) {
+    const shown = kind !== 'idle';
+
     useEffect(() => {
-        const box = strip.current?.closest('[data-chat-composer]');
+        const box = element.current?.closest('[data-chat-composer]');
 
         if (!shown || !box) return;
 
-        const onKeyDown = (event: Event) => {
-            if ((event as KeyboardEvent).key !== 'Escape') return;
+        // On the window, in the capture phase: a tooltip that a focused button shows closes on Escape from a capture listener on the document,
+        // which would take the first Escape before one on the box.
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || !(event.target instanceof Node) || !box.contains(event.target)) return;
 
             event.preventDefault();
             event.stopPropagation();
             dictation.cancel();
         };
 
-        box.addEventListener('keydown', onKeyDown, true);
+        window.addEventListener('keydown', onKeyDown, true);
 
-        return () => box.removeEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [shown]);
 
-    // The microphone button goes while the box dictates: the focus moves to the strip's main control (Dismiss after a failure), unless it was
-    // elsewhere on the page.
     useEffect(() => {
         if (!shown) return;
 
         const focused = document.activeElement;
-        const box = strip.current?.closest('[data-chat-composer]');
+        const box = element.current?.closest('[data-chat-composer]');
 
         if (!focused || focused === document.body || box?.contains(focused)) primary.current?.focus();
-    }, [phase.kind]);
+    }, [kind]);
+}
+
+/**
+ * The box's live region: what changed in a dictation of the draft it shows, said to a screen reader. It stays on the page when the bar goes, so the
+ * end of a dictation is said too.
+ */
+export function DictationLive({ target }: { target: DictationTarget }) {
+    return (
+        <span aria-live="polite" className={styles.live}>
+            {dictation.announcementFor(target.instance, target.key)}
+        </span>
+    );
+}
+
+/**
+ * The line that takes the place of the box's controls while it dictates: Cancel at the start, the voice as it is heard, the time, then Stop, which
+ * adds the text to the draft, and Send, which adds it and sends the message at once. While the clip is transcribed the voice stops and the button
+ * that was pressed spins; Cancel drops the clip.
+ */
+export function DictationBar({ target, sendLabel = 'Send' }: { target: DictationTarget; sendLabel?: string }) {
+    const bar = useRef<HTMLDivElement>(null);
+    const primary = useRef<HTMLButtonElement>(null);
+    const cancel = useRef<HTMLButtonElement>(null);
+    const phase = dictation.phaseFor(target.instance, target.key);
+    const recording = phase.kind === 'recording';
+    const delivery = phase.kind === 'transcribing' ? phase.delivery : undefined;
+
+    // Stop is where the focus goes while recording; Cancel is the one control left while waiting.
+    useDictationKeys(bar, recording ? primary : cancel, isDictating(phase) ? phase.kind : 'idle');
+
+    if (!isDictating(phase)) return null;
 
     return (
-        <>
-            <span aria-live="polite" className={styles.live}>
-                {spoken}
-            </span>
-            {phase.kind !== 'idle' && (
-                <div ref={strip} className={styles.strip} data-phase={phase.kind}>
-                    {phase.kind === 'permission' && (
-                        <Text variant="sm" color="secondary" className={styles.status}>
-                            Waiting for the microphone
-                        </Text>
-                    )}
-                    {phase.kind === 'recording' && (
-                        <div className={styles.status}>
-                            <span className={styles.dot} aria-hidden />
-                            <LevelMeter />
-                            <Text
-                                variant="sm"
-                                className={styles.time}
-                                aria-label={`Recorded ${dictation.elapsed} seconds`}
-                            >
-                                {formatElapsed(dictation.elapsed)}
-                            </Text>
-                        </div>
-                    )}
-                    {phase.kind === 'transcribing' && (
-                        <div className={styles.status}>
-                            <Text variant="sm" color="secondary">
-                                Transcribing
-                            </Text>
-                            <ProgressBar aria-label="Transcribing" isIndeterminate className={styles.meter} />
-                        </div>
-                    )}
-                    {phase.kind === 'error' && (
-                        <Text variant="sm" color="danger" className={styles.status} role="alert">
-                            {phase.message}
-                        </Text>
-                    )}
-                    <div className={styles.stripActions}>
-                        {phase.kind === 'error' ? (
-                            <Button
-                                ref={primary}
-                                variant="transparent"
-                                color="secondary"
-                                size="xs"
-                                iconOnly
-                                aria-label="Dismiss"
-                                tooltip="Dismiss"
-                                onPress={() => dictation.cancel()}
-                            >
-                                <Close />
-                            </Button>
-                        ) : (
-                            <Button
-                                ref={phase.kind === 'recording' ? undefined : primary}
-                                variant="filling"
-                                color="secondary"
-                                size="sm"
-                                aria-label="Cancel dictation"
-                                onPress={() => dictation.cancel()}
-                            >
-                                Cancel
-                            </Button>
-                        )}
-                        {phase.kind === 'recording' && (
-                            <Button
-                                ref={primary}
-                                color="primary"
-                                size="sm"
-                                aria-label="Stop dictation"
-                                onPress={() => void dictation.finish()}
-                            >
-                                <StopBold aria-hidden />
-                                Stop
-                            </Button>
-                        )}
-                    </div>
-                </div>
+        <div ref={bar} className={styles.bar} data-phase={phase.kind} role="group" aria-label="Dictation">
+            <Button
+                ref={cancel}
+                variant="ghost"
+                color="secondary"
+                size="sm"
+                iconOnly
+                rounded
+                aria-label={delivery ? 'Cancel transcription' : 'Cancel dictation'}
+                tooltip="Cancel"
+                onPress={() => dictation.cancel()}
+            >
+                <Close />
+            </Button>
+
+            <div className={styles.voice}>
+                {phase.kind === 'permission' ? (
+                    <Text variant="sm" color="secondary" className={styles.status}>
+                        Waiting for the microphone
+                    </Text>
+                ) : (
+                    <VoiceWaveform level={readLevel} active={recording} />
+                )}
+            </div>
+
+            {phase.kind === 'recording' && (
+                <Text
+                    variant="sm"
+                    color="secondary"
+                    className={styles.time}
+                    role="timer"
+                    aria-label={`Recording, ${dictation.elapsed} seconds`}
+                >
+                    {formatElapsed(dictation.elapsed)}
+                </Text>
             )}
-        </>
+            {delivery && (
+                <Text variant="sm" color="secondary" className={styles.time}>
+                    Transcribing
+                </Text>
+            )}
+
+            <Button
+                ref={primary}
+                variant="filling"
+                color="secondary"
+                size="sm"
+                iconOnly
+                rounded
+                aria-label="Stop and add to draft"
+                tooltip="Stop and add to draft"
+                isDisabled={!recording && delivery !== 'draft'}
+                isPending={delivery === 'draft'}
+                onPress={() => void dictation.finish('draft')}
+            >
+                <StopBold />
+            </Button>
+            <Button
+                color="primary"
+                size="sm"
+                iconOnly
+                rounded
+                aria-label={`Stop and ${sendLabel.toLowerCase()}`}
+                tooltip={`Stop and ${sendLabel.toLowerCase()}`}
+                isDisabled={!recording && delivery !== 'send'}
+                isPending={delivery === 'send'}
+                onPress={() => void dictation.finish('send')}
+            >
+                <SendBold />
+            </Button>
+        </div>
+    );
+}
+
+/**
+ * The words heard so far while the box dictates (experimental live text): under the draft, muted and slanted, so they read as not yet written. They
+ * are never part of the draft: Stop and Send add the text of the whole recording, Cancel drops them. At most three lines show: the box keeps to the
+ * newest words as they come, and scrolls back to the older ones, with faded edges and no bar; scrolled back, it stays there until it is scrolled to the
+ * end again. Hidden from screen readers, which would read every change; the live region says when the text is added.
+ */
+export function DictationProvisional({ target }: { target: DictationTarget }) {
+    const text = dictation.provisionalFor(target.instance, target.key);
+
+    if (!text) return null;
+
+    return (
+        <Scrollable
+            className={styles.provisional}
+            scrollbar={false}
+            edgeFade
+            stickToBottom
+            data-dictation-provisional=""
+            aria-hidden="true"
+        >
+            <span>{text}</span>
+        </Scrollable>
+    );
+}
+
+/** Why a dictation of the draft the box shows failed, above the box's controls, until it is dismissed (Escape or its cross). */
+export function DictationError({ target }: { target: DictationTarget }) {
+    const strip = useRef<HTMLDivElement>(null);
+    const dismiss = useRef<HTMLButtonElement>(null);
+    const phase = dictation.phaseFor(target.instance, target.key);
+
+    useDictationKeys(strip, dismiss, phase.kind === 'error' ? 'error' : 'idle');
+
+    if (phase.kind !== 'error') return null;
+
+    return (
+        <div ref={strip} className={styles.strip} data-phase="error">
+            <Text variant="sm" color="danger" className={styles.status} role="alert">
+                {phase.message}
+            </Text>
+            <Button
+                ref={dismiss}
+                variant="transparent"
+                color="secondary"
+                size="xs"
+                iconOnly
+                aria-label="Dismiss"
+                tooltip="Dismiss"
+                onPress={() => dictation.cancel()}
+            >
+                <Close />
+            </Button>
+        </div>
     );
 }

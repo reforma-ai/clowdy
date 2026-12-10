@@ -19,18 +19,18 @@ describe('reading the link destinations', () => {
         expect(readLinkDestinations(storage)).toEqual({ web: 'clowdy', local: 'system' });
     });
 
-    it('keeps the answer of the switch the two choices replaced', () => {
+    it('uses defaults when only the obsolete switch is stored', () => {
         expect(readLinkDestinations(storageOf({ 'clowdy:browser:internal-links': true }))).toEqual({
-            web: 'clowdy',
+            web: 'system',
             local: 'clowdy',
         });
         expect(readLinkDestinations(storageOf({ 'clowdy:browser:internal-links': false }))).toEqual({
             web: 'system',
-            local: 'system',
+            local: 'clowdy',
         });
     });
 
-    it('prefers the new choices over the old switch and ignores a stored value that is not both choices', () => {
+    it('keeps the current choices when the old switch is also present and ignores a stored value that is not both choices', () => {
         expect(
             readLinkDestinations(
                 storageOf({

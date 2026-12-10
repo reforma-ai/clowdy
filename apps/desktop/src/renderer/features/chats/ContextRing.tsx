@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAgents } from '../../stores';
 import styles from './ContextRing.module.css';
 import { compactState } from './compactState';
-import { type ContextFill, contextFill } from './contextUsage';
+import { type ContextFill, cacheReadout, contextFill } from './contextUsage';
 import { useCompact } from './useCompact';
 
 import type { AgentInfo, Chat, Run } from '@clowdy/protocol';
@@ -39,6 +39,7 @@ function ContextRingReadout({
     fill: ContextFill;
     agents: readonly AgentInfo[];
 }) {
+    const cache = cacheReadout(run.usage);
     const { available, queued } = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -131,6 +132,12 @@ function ContextRingReadout({
                     }}
                 >
                     <ContextReadout fill={fill}>
+                        {cache && (
+                            <div className={styles.readout}>
+                                <span>Cache hit rate</span>
+                                <span>{cache.label}</span>
+                            </div>
+                        )}
                         {available && (
                             <Button
                                 variant="ghost"

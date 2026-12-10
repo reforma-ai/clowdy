@@ -17,9 +17,11 @@
     background: var(--color-surface);
 }
 
-/* A page drawn at a size of its own sits in the middle of the area, which shows around it: a surface of its own tells the page from the panel. */
-.pageSized {
-    background: var(--color-secondary-light);
+/* The native page sits above the renderer. Draw its outline just outside its fitted bounds without changing the viewport. */
+.viewportFrame {
+    position: absolute;
+    pointer-events: none;
+    box-shadow: 0 0 0 1px var(--color-surface-border);
 }
 
 .toolbar {

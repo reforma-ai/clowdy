@@ -1,4 +1,4 @@
-import type { EngineId } from '@clowdy/protocol';
+import type { AgentUsage, EngineId } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { EngineEvent } from '../engine/types';
 
@@ -99,6 +99,55 @@ export interface LimitOptions {
  * lower the base cap (`engineCaps` in the config) for a while, or stop the engine until its quota resets.
  */
 export class EngineLimits {
+    readonly changes = new Set<(engine: EngineId) => void>();
+    private retries = new Set<string>();
+    private rejectedAt = new Map<EngineId, number>();
+
+    retry(engine: EngineId, runId: string): void {
+        if (!this.pausedUntil(engine)) return;
+        this.retries.add(runId);
+        this.changed(engine);
+    }
+
+    canRetry(runId: string): boolean {
+        return this.retries.has(runId);
+    }
+
+    consumeRetry(runId: string): void {
+        this.retries.delete(runId);
+    }
+
+    reconcile(engine: EngineId, usage: AgentUsage, startedAt: number): void {
+        if (
+            !this.pausedUntil(engine) ||
+            usage.state !== 'ok' ||
+            usage.fetchedAt === undefined ||
+            !Number.isFinite(usage.fetchedAt) ||
+            usage.fetchedAt < startedAt ||
+            startedAt <= (this.rejectedAt.get(engine) ?? 0)
+        )
+            return;
+        const quotas = usage.windows.filter(window => window.kind === 'quota');
+        if (!quotas.length || quotas.some(window => !Number.isFinite(window.usedPercent) || window.usedPercent < 0))
+            return;
+        const exhausted = quotas.filter(window => window.usedPercent >= 100);
+        if (
+            exhausted.some(
+                window => !window.resetsAt || !Number.isFinite(window.resetsAt) || window.resetsAt <= this.now()
+            )
+        )
+            return;
+        const until = exhausted.length ? Math.max(...exhausted.map(window => window.resetsAt!)) : 0;
+        if (until === this.state(engine).pausedUntil) return;
+        this.state(engine).pausedUntil = until;
+        this.store?.save(engine, until || undefined);
+        this.changed(engine);
+    }
+
+    private changed(engine: EngineId): void {
+        for (const listener of [...this.changes]) listener(engine);
+    }
+
     private states = new Map<EngineId, EngineState>();
     private store: LimitOptions['store'];
     private clock: () => number;
@@ -166,6 +215,7 @@ export class EngineLimits {
      * otherwise every run would retry at once, be rejected again, and loop.
      */
     pause(engine: EngineId, resetsAt?: number): number {
+        this.rejectedAt.set(engine, this.now());
         const state = this.state(engine);
         const known = resetsAt !== undefined && resetsAt > this.now();
         const until = (known ? resetsAt : this.now() + UNKNOWN_RESET_PAUSE_MS) + this.random() * this.jitterMs;
@@ -206,9 +256,25 @@ export class EngineLimits {
     }
 
     /** Resolves once the engine is no longer paused (immediately if it is not); rejects when `signal` aborts first. */
-    async untilResumed(engine: EngineId, signal: AbortSignal): Promise<void> {
+    async untilResumed(engine: EngineId, signal: AbortSignal, runId?: string): Promise<void> {
         for (let until = this.pausedUntil(engine); until !== undefined; until = this.pausedUntil(engine)) {
-            await sleep(until - this.now() + 1, signal);
+            if (runId && this.canRetry(runId)) return;
+            const wake = new AbortController();
+            const changed = (id: EngineId) => {
+                if (id === engine) wake.abort();
+            };
+            const abort = () => wake.abort();
+            this.changes.add(changed);
+            signal.addEventListener('abort', abort, { once: true });
+            try {
+                if (signal.aborted) throw signal.reason;
+                await sleep(until - this.now() + 1, wake.signal).catch(() => {
+                    if (signal.aborted) throw signal.reason;
+                });
+            } finally {
+                this.changes.delete(changed);
+                signal.removeEventListener('abort', abort);
+            }
         }
     }
 

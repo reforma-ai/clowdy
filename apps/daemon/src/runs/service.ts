@@ -4,6 +4,7 @@ import { toAttachment } from '../attachments/service';
 import { readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
+    canReusePendingSession,
     findApproval,
     findQuestion,
     listOpenApprovals,
@@ -30,7 +31,7 @@ import {
     setRunWork,
     upsertRun,
 } from '../db/runs';
-import { appendItem, updateItem } from '../domain/items';
+import { appendItem, publishItemFlags, updateItem } from '../domain/items';
 import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
@@ -51,6 +52,7 @@ import type {
     RunContext,
     RunStatus,
     RunUsage,
+    StreamItem,
     Task,
 } from '@clowdy/protocol';
 import type { AgentFile } from '../attachments/message';
@@ -428,7 +430,18 @@ export class RunService {
             }
 
             upsertRun(this.store.db, next);
+            if (status === 'running' && run.activeSince === undefined) {
+                // After the first slot, the prompt may reach the provider: only a normal rewind remains safe.
+                setRunWork(this.store.db, runId, { pendingEditItemId: null });
+            }
             this.store.emit(run.projectId, { type: 'run.upserted', run: next });
+
+            if (status === 'cancelled' && next.activeSince === undefined) {
+                const { pendingEditItemId } = getRunWork(this.store.db, runId);
+                if (pendingEditItemId && canReusePendingSession(this.store.db, runId, pendingEditItemId)) {
+                    publishItemFlags(this.store, next, pendingEditItemId);
+                }
+            }
 
             if (run.origin !== 'native' && (run.status === 'running' || status === 'queued')) {
                 this.store.afterCommit(() => this.scheduler.tick());
@@ -444,19 +457,43 @@ export class RunService {
         });
     }
 
-    /** Puts a finished or waiting run back in the queue for its next turn, with the message that starts it (none continues the conversation). */
-    resume(runId: string, prompt?: string, attachmentIds?: string[]): Run {
+    /** Puts a finished or waiting run back in the queue for its next turn. `message` identifies a single own prompt in the stream, never a batch. */
+    resume(runId: string, prompt?: string, attachmentIds?: string[], message?: StreamItem): Run {
         return this.store.tx(() => {
             const run = this.require(runId);
             if (run.chatId) assertChatAvailable(this.store, run.chatId);
-            const { cwd } = getRunWork(this.store.db, runId);
+            const { cwd, pendingEditItemId, lostBackground } = getRunWork(this.store.db, runId);
             if (cwd !== undefined) assertWorkspaceAvailable(this.store, cwd);
+
+            // An own message that starts a fresh turn on an existing session may have no rewind point before it.
+            // Until this turn gets its first slot, we can still replace that one pending prompt without touching the session.
+            const candidate =
+                isTerminalRunStatus(run.status) &&
+                run.role === 'orchestrator' &&
+                run.chatId !== undefined &&
+                run.sessionId &&
+                !run.sessionId.startsWith('clowdy-promoted:') &&
+                this.store.forkable(run.engine) &&
+                !lostBackground?.length &&
+                message?.body.kind === 'user' &&
+                !message.body.from &&
+                !message.canEdit
+                    ? message.id
+                    : null;
+
             setRunWork(this.store.db, runId, {
                 nextPrompt: prompt ?? null,
                 nextAttachments: attachmentIds?.length ? attachmentIds : null,
+                pendingEditItemId: candidate,
             });
 
-            return this.setStatus(runId, 'queued');
+            const next = this.setStatus(runId, 'queued');
+            // A new turn invalidates the older stopped, undelivered message's exceptional edit flag.
+            if (run.status === 'cancelled' && run.activeSince === undefined && pendingEditItemId) {
+                publishItemFlags(this.store, next, pendingEditItemId);
+            }
+
+            return next;
         });
     }
 
@@ -943,6 +980,7 @@ export class RunService {
     }
 
     unregister(runId: string): void {
+        this.limits.consumeRetry(runId);
         this.controllers.delete(runId);
     }
 
@@ -1260,7 +1298,7 @@ export class RunService {
 
     /**
      * Takes a chat's orchestrator, at rest, back to the conversation as it stands after an edit of a message cut its stream: `sessionId` is the agent's copy of
-     * the session cut at the point before the edited message, and none for the first message of the chat, whose turn starts a fresh session. What the
+     * the session cut at the point before the edited message, the unchanged session of an undelivered message, or none for the first message of the chat. What the
      * dropped part left on the run is forgotten: the reading of the context window, what its session had lost in the background, a message not sent yet.
      * Usage stays (it is what was spent). The result and the error are cleared by the turn that follows (`resume`).
      */
@@ -1271,7 +1309,12 @@ export class RunService {
 
                 return sessionId ? { ...rest, sessionId } : rest;
             });
-            setRunWork(this.store.db, runId, { nextPrompt: null, nextAttachments: null, lostBackground: null });
+            setRunWork(this.store.db, runId, {
+                nextPrompt: null,
+                nextAttachments: null,
+                lostBackground: null,
+                pendingEditItemId: null,
+            });
         });
     }
 
@@ -1286,6 +1329,15 @@ export class RunService {
                 inputTokens: (run.usage?.inputTokens ?? 0) + usage.inputTokens,
                 outputTokens: (run.usage?.outputTokens ?? 0) + usage.outputTokens,
             };
+            const previousCache = run.usage?.cache;
+            const cache = usage.cache;
+            if (previousCache || cache) {
+                total.cache = {
+                    inputTokens: (previousCache?.inputTokens ?? 0) + (cache?.inputTokens ?? 0),
+                    readTokens: (previousCache?.readTokens ?? 0) + (cache?.readTokens ?? 0),
+                    writeTokens: (previousCache?.writeTokens ?? 0) + (cache?.writeTokens ?? 0),
+                };
+            }
             const cost = (run.usage?.costUsd ?? 0) + (usage.costUsd ?? 0);
 
             if (run.usage?.costUsd !== undefined || usage.costUsd !== undefined) {

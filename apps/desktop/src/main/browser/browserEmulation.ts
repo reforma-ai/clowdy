@@ -130,6 +130,8 @@ export const CLEAR_EMULATION: readonly EmulationCommand[] = [
 export class TabEmulation {
     readonly #contents: WebContents;
     #viewport: BrowserViewport | undefined;
+    /** What the page is drawn at: the chosen size, or the panel's size while the page is a compact preview of itself. */
+    #drawn: BrowserViewport | undefined;
     #scale = 1;
     /** Whether the debugger on the tab is the one this class attached. */
     #owned = false;
@@ -151,9 +153,13 @@ export class TabEmulation {
         return this.#viewport;
     }
 
-    /** Sets what the page should be drawn at, and carries it out. A repeat of what is already carried sends nothing. */
-    set(viewport: BrowserViewport | undefined, scale: number): void {
+    /**
+     * Sets what the page should be drawn at, and carries it out. A repeat of what is already carried sends nothing. `drawn` is what the page is drawn at when that is not a
+     * size anyone chose: the size it had in the panel, kept while the page is shown as a compact preview, so its layout does not change under it.
+     */
+    set(viewport: BrowserViewport | undefined, scale: number, drawn: BrowserViewport | undefined = viewport): void {
         this.#viewport = viewport;
+        this.#drawn = viewport ?? drawn;
         this.#scale = scale;
         this.#sync();
     }
@@ -178,6 +184,7 @@ export class TabEmulation {
     /** The tab is closing: it must not hold the debugger, nor take one again. */
     release(): void {
         this.#viewport = undefined;
+        this.#drawn = undefined;
         this.#detach();
         this.#sent = '';
     }
@@ -195,7 +202,7 @@ export class TabEmulation {
     #sync(): void {
         const contents = this.#contents;
         if (contents.isDestroyed()) return;
-        const viewport = this.#viewport;
+        const viewport = this.#drawn;
         const key = viewport ? JSON.stringify([viewport, this.#scale]) : '';
         if (key === this.#sent) return;
         let attached = false;

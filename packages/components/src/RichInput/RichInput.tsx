@@ -88,6 +88,8 @@ export type RichInputProps = {
     'aria-label'?: string;
     onSubmit?: (doc: ComposerDoc, origin?: { mod: boolean }) => void;
     onEscape?: () => void;
+    /** Unmodified vertical arrows outside a menu or IME. Return a replacement document or true to consume the key. */
+    onHistoryArrow?: (key: 'ArrowUp' | 'ArrowDown', doc: ComposerDoc, empty: boolean) => ComposerDoc | true | undefined;
     onPasteFiles?: (files: File[]) => void;
     /**
      * Plain-text paste hook. Return true to consume the paste (no doc insert).
@@ -120,6 +122,7 @@ type Bridge = {
     serializeMention?: RichInputMentionSerializer;
     onSubmit?: (doc: ComposerDoc, origin?: { mod: boolean }) => void;
     onEscape?: () => void;
+    onHistoryArrow?: RichInputProps['onHistoryArrow'];
     setMenu: (menu: MenuState | null) => void;
     getMenu: () => MenuState | null;
     setMenuItems: (items: RichInputTriggerItem[]) => void;
@@ -407,6 +410,7 @@ export function RichInput({
     'aria-label': ariaLabel,
     onSubmit,
     onEscape,
+    onHistoryArrow,
     onPasteFiles,
     onPasteText,
     id,
@@ -448,6 +452,7 @@ export function RichInput({
     bridge.serializeMention = serializeMention;
     bridge.onSubmit = onSubmit;
     bridge.onEscape = onEscape;
+    bridge.onHistoryArrow = onHistoryArrow;
 
     const triggerKey = triggers.map(t => `${t.char}:${t.position ?? 'any'}`).join('|');
     const inputRoot = useRef<HTMLDivElement>(null);
@@ -581,6 +586,39 @@ export function RichInput({
                         view.state.doc.childCount === 1 &&
                         view.state.doc.firstChild?.type.name === 'paragraph' &&
                         view.state.doc.firstChild.content.size === 0;
+                    if (
+                        bridge.onHistoryArrow &&
+                        view.editable &&
+                        !bridge.getMenu() &&
+                        view.state.selection.empty &&
+                        ((event.key === 'ArrowUp' &&
+                            view.state.selection.from === Selection.atStart(view.state.doc).from) ||
+                            (event.key === 'ArrowDown' &&
+                                view.state.selection.from === Selection.atEnd(view.state.doc).from)) &&
+                        !event.defaultPrevented &&
+                        !event.shiftKey &&
+                        !event.altKey &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.isComposing &&
+                        !view.composing
+                    ) {
+                        const result = bridge.onHistoryArrow(event.key, bridge.getEditorDoc(), empty);
+                        if (result) {
+                            event.preventDefault();
+                            if (result !== true) {
+                                const doc = view.state.schema.nodeFromJSON(result);
+                                const tr = closeHistory(view.state.tr).replaceWith(
+                                    0,
+                                    view.state.doc.content.size,
+                                    doc.content
+                                );
+                                tr.setSelection(Selection.near(tr.doc.resolve(tr.doc.content.size), -1));
+                                view.dispatch(tr.scrollIntoView());
+                            }
+                            return true;
+                        }
+                    }
                     if (
                         text &&
                         empty &&

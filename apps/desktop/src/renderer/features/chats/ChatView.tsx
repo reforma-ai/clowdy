@@ -20,6 +20,7 @@ import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
+import { docOfMessage, isDoc, messageOf } from './composerDrafts';
 import { LastRunBanner } from './LastRunBanner';
 import { clearMessageTarget, useMessageTarget } from './messageNavigation';
 import { chatProgress } from './progress';
@@ -148,6 +149,46 @@ export function ChatView({
                 : undefined,
         [editedId, editDraftKey, edit.cancel, edit.submit, edit.pending, chat, run]
     );
+    const recallMessage = (arrow: 'ArrowUp' | 'ArrowDown', currentId?: string) => {
+        if (stream?.status !== 'ready') return undefined;
+        const items = stream.items;
+        const history = items.filter(
+            item => item.body.kind === 'user' && !item.body.from && item.seq > (chat.forkedFrom?.atSeq ?? 0)
+        );
+        const latest = history.at(-1);
+
+        if (
+            currentId === undefined &&
+            latest &&
+            run?.status === 'cancelled' &&
+            (run.statusReason === 'Cancelled by user' ||
+                (run.statusReason === undefined && chat.queuePaused === 'stopped')) &&
+            !items.some(item => item.seq > latest.seq)
+        ) {
+            // Never duplicate an interrupted prompt that we should amend. A provider without
+            // a safe rewind point cannot edit it yet.
+            if (!latest.canEdit) return undefined;
+            edit.begin(latest.id);
+            return true as const;
+        }
+
+        const prompts = history.filter(item => item.body.kind === 'user' && item.body.text.trim());
+        const current = currentId === undefined ? prompts.length : prompts.findIndex(item => item.id === currentId);
+        if (current < 0) return undefined;
+        const previous = prompts[current + (arrow === 'ArrowUp' ? -1 : 1)];
+        if (arrow === 'ArrowDown' && current === prompts.length - 1) return { doc: docOfMessage('') };
+        if (previous?.body.kind !== 'user') return undefined;
+
+        const { text, handoffDoc, attachments } = previous.body;
+        return {
+            id: previous.id,
+            doc:
+                !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
+                    ? handoffDoc
+                    : docOfMessage(text),
+        };
+    };
+
     const errorAction = useCallback(
         (item: StreamItem) => (item.id === overflowAt ? <CompactAction chatId={chat.id} /> : null),
         [overflowAt, chat.id]
@@ -230,6 +271,7 @@ export function ChatView({
                                 hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
                                 suppressSuggestions={edit.session !== undefined}
                                 onSendMessage={followLatest}
+                                recallMessage={recallMessage}
                                 hidden={asked !== undefined}
                             />
                         ) : (

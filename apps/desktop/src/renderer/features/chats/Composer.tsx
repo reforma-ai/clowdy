@@ -86,7 +86,14 @@ import {
     useReplyQuote,
 } from './composerQuotes';
 import { DictationButton } from './dictation/DictationButton';
-import { DictationStrip } from './dictation/DictationStrip';
+import {
+    DictationBar,
+    DictationError,
+    DictationLive,
+    DictationProvisional,
+    isDictating,
+} from './dictation/DictationStrip';
+import { dictation } from './dictation/dictationStore';
 import { withDictatedText } from './dictation/insertion';
 import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
@@ -275,6 +282,11 @@ export interface ComposerProps {
     editMode?: EditMode;
     /** The history editor takes precedence over suggestions in the bottom composer. */
     suppressSuggestions?: boolean;
+    /** Recall the last message, or open its edit frame and consume the arrow instead. */
+    recallMessage?: (
+        arrow: 'ArrowUp' | 'ArrowDown',
+        currentId?: string
+    ) => { id?: string; doc: ComposerDoc } | true | undefined;
     /** What the line under the box holds at its start (where the chat works); the mode stands at its end. An edit frame has no line. */
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
@@ -303,6 +315,7 @@ export function Composer({
     minLines,
     editMode,
     suppressSuggestions,
+    recallMessage,
     controls,
     onSendMessage,
     hidden,
@@ -537,21 +550,82 @@ export function Composer({
                   : undefined
             : undefined;
 
+    // Only the recall insertion (not a later editor update, even an undo) arms Down.
+    const recalled = useRef<{ key: string; id: string; doc: ComposerDoc } | undefined>(undefined);
+    const insertingRecall = useRef<string | undefined>(undefined);
     const edit = (next: ComposerDoc) => {
+        recalled.current = insertingRecall.current ? { key, id: insertingRecall.current, doc: next } : undefined;
+        insertingRecall.current = undefined;
         dismissSuggestion.current?.();
         saveDraft(key, next);
         start?.onDraftChange?.(next);
         setShown({ key, doc: next });
     };
 
-    // Dictated text goes to the end of the draft the box shows when it arrives, through the same save path as typing; it is never sent.
+    const historyArrow = (arrow: 'ArrowUp' | 'ArrowDown', doc: ComposerDoc, empty: boolean) => {
+        if (
+            !chat ||
+            !recallMessage ||
+            editMode ||
+            suppressSuggestions ||
+            hidden ||
+            draftLocked ||
+            inFlight ||
+            checking ||
+            isStopping ||
+            dictating ||
+            hasOther ||
+            filesOf(key).length ||
+            replyQuoteOf(key) ||
+            annotationsOf(key).length ||
+            annotationDraftOf(key).annotationEdit
+        ) {
+            recalled.current = undefined;
+            return undefined;
+        }
+
+        const current = recalled.current;
+        const untouched = current?.key === key && JSON.stringify(current.doc) === JSON.stringify(doc);
+        if (!untouched && !(arrow === 'ArrowUp' && empty)) return undefined;
+
+        const result = recallMessage(arrow, untouched ? current.id : undefined);
+        if (!result || result === true) return result;
+
+        if (result.id && JSON.stringify(result.doc) === JSON.stringify(doc)) {
+            recalled.current = { key, id: result.id, doc };
+            return true;
+        }
+
+        insertingRecall.current = result.id;
+        recalled.current = undefined;
+        return result.doc;
+    };
+
+    // Dictated text goes to the end of the draft the box shows when it arrives, through the same save path as typing; the bar's Send then sends the
+    // message as the box's Send does. A chat's dictation goes on while another chat is open: its text then goes to the chat's stored draft, never sent.
+    const chatDraftId = chat && !editMode ? chat.id : undefined;
     const dictationTarget = useDictationTarget({
         key,
         canInsert: () =>
             Boolean(field.current) && !draftLocked && !inFlight && !checking && !hidden && !editMode?.isPending,
-        insert: text => edit(withDictatedText(field.current?.getDoc() ?? currentDoc(), text)),
+        insert: (text, delivery) => {
+            const next = withDictatedText(field.current?.getDoc() ?? currentDoc(), text);
+
+            edit(next);
+            if (delivery !== 'send') return;
+            if (editMode) submitEdit(next);
+            else void send(next);
+        },
         focus: () => field.current?.focus(),
+        chatDraft: chatDraftId
+            ? {
+                  alive: () => project.chats.has(chatDraftId),
+                  canKeep: () => !isDraftSending(chatDraftId),
+                  keep: text => saveDraft(chatDraftId, withDictatedText(draftOf(chatDraftId), text)),
+              }
+            : undefined,
     });
+    const dictating = isDictating(dictation.phaseFor(dictationTarget.instance, dictationTarget.key));
 
     const quote = (text: string) => {
         if (draftLocked) return;
@@ -1570,10 +1644,12 @@ export function Composer({
                                     editMode ? submitEdit(next) : void send(next, origin?.mod === true)
                                 }
                                 onEscape={editMode?.onCancel}
+                                onHistoryArrow={recallMessage && historyArrow}
                                 // Files before text, as the zone around the page does: a file copied in Finder also puts its name on the clipboard as text.
                                 onPasteFiles={pasted}
                             />
                         </div>
+                        <DictationProvisional target={dictationTarget} />
                         {(canCollapse || collapsed) && (
                             <Button
                                 className={styles.collapse}
@@ -1590,99 +1666,110 @@ export function Composer({
                             </Button>
                         )}
 
-                        <DictationStrip target={dictationTarget} />
+                        <DictationLive target={dictationTarget} />
 
-                        <div className={styles.row}>
-                            <div className={styles.start}>
-                                {!editMode && (model.noProvider || needsSignIn) && (
-                                    <Button
-                                        variant="bordered"
-                                        size="sm"
-                                        onPress={() => root.ui.openSettings('providers')}
-                                    >
-                                        {model.noProvider ? 'Set up a provider' : `Sign in to ${agentName}`}
-                                    </Button>
-                                )}
-                                <Button
-                                    variant="filling"
-                                    color="secondary"
-                                    size="sm"
-                                    iconOnly
-                                    isDisabled={draftLocked}
-                                    aria-label="Attach files"
-                                    tooltip="Attach files"
-                                    onPress={() => picker.current?.click()}
-                                >
-                                    <Clip />
-                                </Button>
-                            </div>
-                            <input
-                                ref={picker}
-                                type="file"
-                                multiple
-                                hidden
-                                aria-hidden
-                                tabIndex={-1}
-                                onChange={event => {
-                                    attach.add(Array.from(event.currentTarget.files ?? []));
-                                    // The same file may be picked again.
-                                    event.currentTarget.value = '';
-                                    field.current?.focus();
-                                }}
-                            />
+                        {/* While the box dictates, its bar takes the place of the controls: attach, the model and Send come back when it ends. */}
+                        {dictating ? (
+                            <DictationBar target={dictationTarget} sendLabel={editMode ? 'Submit edit' : 'Send'} />
+                        ) : (
+                            <>
+                                <DictationError target={dictationTarget} />
 
-                            <div className={styles.end}>
-                                {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
-                                {!editMode && (
-                                    <>
-                                        {!simplified && !hideContextRing && <ContextRing chat={chat} run={run} />}
-
-                                        {model.noProvider ? (
-                                            <Unavailable label="Model" hint={NO_PROVIDER_HINT}>
-                                                <ModelPickerOff />
-                                            </Unavailable>
-                                        ) : (
-                                            <ModelPicker
-                                                choice={model.choice}
-                                                providers={model.providers}
-                                                onPick={model.pick}
-                                            />
+                                <div className={styles.row}>
+                                    <div className={styles.start}>
+                                        {!editMode && (model.noProvider || needsSignIn) && (
+                                            <Button
+                                                variant="bordered"
+                                                size="sm"
+                                                onPress={() => root.ui.openSettings('providers')}
+                                            >
+                                                {model.noProvider ? 'Set up a provider' : `Sign in to ${agentName}`}
+                                            </Button>
                                         )}
-                                    </>
-                                )}
+                                        <Button
+                                            variant="filling"
+                                            color="secondary"
+                                            size="sm"
+                                            iconOnly
+                                            isDisabled={draftLocked}
+                                            aria-label="Attach files"
+                                            tooltip="Attach files"
+                                            onPress={() => picker.current?.click()}
+                                        >
+                                            <Clip />
+                                        </Button>
+                                    </div>
+                                    <input
+                                        ref={picker}
+                                        type="file"
+                                        multiple
+                                        hidden
+                                        aria-hidden
+                                        tabIndex={-1}
+                                        onChange={event => {
+                                            attach.add(Array.from(event.currentTarget.files ?? []));
+                                            // The same file may be picked again.
+                                            event.currentTarget.value = '';
+                                            field.current?.focus();
+                                        }}
+                                    />
 
-                                <DictationButton target={dictationTarget} isDisabled={draftLocked} />
+                                    <div className={styles.end}>
+                                        {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
+                                        {!editMode && (
+                                            <>
+                                                {!simplified && !hideContextRing && (
+                                                    <ContextRing chat={chat} run={run} />
+                                                )}
 
-                                <ComposerSendSlot
-                                    docBox={docBox}
-                                    docKey={key}
-                                    pageDoc={start?.draftDoc}
-                                    hasOther={hasOther}
-                                    blockedHint={blocked}
-                                    tooltipHint={retryNote}
-                                    inFlight={inFlight}
-                                    label={editMode ? 'Submit edit' : undefined}
-                                    isPending={editMode?.isPending || inFlight || checking}
-                                    running={running && !editMode}
-                                    waits={busy && !editMode ? busyEnter.mode : undefined}
-                                    isStopping={isStopping}
-                                    onSend={() => {
-                                        const words = currentDoc();
+                                                {model.noProvider ? (
+                                                    <Unavailable label="Model" hint={NO_PROVIDER_HINT}>
+                                                        <ModelPickerOff />
+                                                    </Unavailable>
+                                                ) : (
+                                                    <ModelPicker
+                                                        choice={model.choice}
+                                                        providers={model.providers}
+                                                        onPick={model.pick}
+                                                    />
+                                                )}
+                                            </>
+                                        )}
 
-                                        if (editMode) {
-                                            submitEdit(words);
+                                        <DictationButton target={dictationTarget} isDisabled={draftLocked} />
 
-                                            return;
-                                        }
+                                        <ComposerSendSlot
+                                            docBox={docBox}
+                                            docKey={key}
+                                            pageDoc={start?.draftDoc}
+                                            hasOther={hasOther}
+                                            blockedHint={blocked}
+                                            tooltipHint={retryNote}
+                                            inFlight={inFlight}
+                                            label={editMode ? 'Submit edit' : undefined}
+                                            isPending={editMode?.isPending || inFlight || checking}
+                                            running={running && !editMode}
+                                            waits={busy && !editMode ? busyEnter.mode : undefined}
+                                            isStopping={isStopping}
+                                            onSend={() => {
+                                                const words = currentDoc();
 
-                                        void send(words);
-                                        // The button is off once the text is gone; the caret goes back to the field.
-                                        field.current?.focus();
-                                    }}
-                                    onStop={() => void stop()}
-                                />
-                            </div>
-                        </div>
+                                                if (editMode) {
+                                                    submitEdit(words);
+
+                                                    return;
+                                                }
+
+                                                void send(words);
+                                                // The button is off once the text is gone; the caret goes back to the field.
+                                                field.current?.focus();
+                                            }}
+                                            onStop={() => void stop()}
+                                        />
+                                    </div>
+                                </div>
+                            </>
+                        )}
                     </div>
                 </div>
             </div>

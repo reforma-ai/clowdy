@@ -3,6 +3,7 @@ import type {
     ApprovalSubject,
     BackgroundItem,
     EngineId,
+    RunUsage,
     ToolImageData,
     ToolState,
 } from '@clowdy/protocol';
@@ -282,7 +283,7 @@ export type EngineEvent =
     | { type: 'process'; pid: number; pgid?: number; startedAt?: number }
     /** How full the session's context window is: tokens in it and the window's size. Only agents that report it send one. */
     | { type: 'context'; used: number; size: number }
-    | { type: 'usage'; inputTokens: number; outputTokens: number; costUsd?: number }
+    | ({ type: 'usage' } & RunUsage)
     /**
      * What the agent has open in the background (a command, a sub-agent, a workflow, a timer of its own that the layer holds the session for: a `Monitor`, a
      * wakeup): the complete list, not a change, sent again whenever it changes, so an item that is missing

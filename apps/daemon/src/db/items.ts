@@ -13,10 +13,32 @@ interface ItemRow {
     opens?: number;
 }
 
+/** Only a single known prompt which never acquired a run slot can reuse the previous session without a provider rewind point. The candidate is
+ * cleared when the next turn is scheduled, and a historical message or a message followed by any other item cannot reuse the session. */
+const CAN_REUSE_PENDING_SESSION = `EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.id = s.run_id AND r.pending_edit_item_id = s.id AND r.status = 'cancelled'
+        AND r.active_since IS NULL AND r.next_prompt IS NOT NULL AND r.session_id IS NOT NULL
+        AND r.session_id NOT LIKE 'clowdy-promoted:%'
+        AND (r.lost_background IS NULL OR r.lost_background = '[]')
+) AND NOT EXISTS (
+    SELECT 1 FROM stream_items later WHERE later.run_id = s.run_id AND later.seq > s.seq
+)`;
+
+/** Used by chat.edit as well as the stream flag; an old flag is never sufficient to reuse a session. */
+export function canReusePendingSession(db: Database, runId: string, itemId: string): boolean {
+    return (
+        db
+            .query(`SELECT 1 FROM stream_items s WHERE s.run_id = ? AND s.id = ? AND ${CAN_REUSE_PENDING_SESSION}`)
+            .get(runId, itemId) !== null
+    );
+}
+
 /**
  * The columns of an item, and what its flags are made of: whether it holds a rewind point (`provider_ref`), and whether it is a message of the person's own
  * (a `user` item without `from`) that starts a turn, which is the first item of the stream, or the first one after an item that holds a point. Notes and
- * the agent's reasoning are not part of a turn's story, so the item before is the last one that is neither. The subquery runs for `user` items only.
+ * the agent's reasoning are not part of a turn's story, so the item before is the last one that is neither. A provably undelivered stopped message can also
+ * be edited in the unchanged session. The subqueries run for `user` items only.
  */
 const FLAGGED = `
     SELECT s.id, s.run_id, s.seq, s.at, s.body, s.provider_ref IS NOT NULL AS point,
@@ -24,7 +46,7 @@ const FLAGGED = `
             SELECT p.provider_ref IS NOT NULL FROM stream_items p
             WHERE p.run_id = s.run_id AND p.seq < s.seq AND json_extract(p.body, '$.kind') NOT IN ('note', 'reasoning')
             ORDER BY p.seq DESC LIMIT 1
-        ), 1) ELSE 0 END AS opens
+        ), 1) OR (${CAN_REUSE_PENDING_SESSION}) ELSE 0 END AS opens
     FROM stream_items s`;
 
 /**

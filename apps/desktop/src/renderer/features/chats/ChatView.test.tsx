@@ -21,7 +21,7 @@ import { filesStoreOf } from '../files/useFilesStore';
 import { ChatView } from './ChatView';
 import styles from './ConversationView.module.css';
 import { draftOf, editDraftKey, messageOf, saveDraft } from './composerDrafts';
-import { filesOf } from './composerFiles';
+import { filesOf, setFiles } from './composerFiles';
 import { dropReplyQuote } from './composerQuotes';
 import { swipeToReply } from './swipeReplyPreference';
 
@@ -1543,6 +1543,151 @@ describe('Edit in a chat', () => {
         await act(async () => submitButton()!.click());
 
         expect(editsSent(command)[0][0]).not.toHaveProperty('reply');
+    });
+
+    describe('composer history arrows', () => {
+        it('recalls the last sent message and clears it on Down', async () => {
+            await start(undefined, withTurns());
+            await draw('c-2');
+
+            await press(bottomField()!, 'ArrowUp');
+            expect(bottomField()?.editor.getText()).toBe(STEER);
+            await press(bottomField()!, 'ArrowDown');
+            expect(bottomField()?.editor.getText()).toBe('');
+        });
+
+        it('walks older and newer prompts only from the respective cursor boundaries', async () => {
+            await start(undefined, withTurns());
+            await draw('c-2');
+
+            const field = bottomField()!;
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(STEER);
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(STEER);
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(SECOND);
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowDown');
+            expect(field.editor.getText()).toBe(SECOND);
+            await act(async () => {
+                field.editor.commands.focus('end');
+            });
+            await press(field, 'ArrowDown');
+            expect(field.editor.getText()).toBe(STEER);
+            await press(field, 'ArrowDown');
+            expect(field.editor.getText()).toBe('');
+        });
+
+        it('advances past consecutive identical prompts', async () => {
+            await start(undefined, fixtures => {
+                withTurns()(fixtures);
+                const items = fixtures.items['r-orch-2'];
+                const last = items.at(-1)!;
+                items.push({ ...last, id: 'repeated-steer', seq: last.seq + 1 });
+            });
+            await draw('c-2');
+            const field = bottomField()!;
+            await press(field, 'ArrowUp');
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowUp');
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(SECOND);
+        });
+
+        it('does not replace an existing draft or erase an edited recall', async () => {
+            await start(undefined, withTurns());
+            await draw('c-2');
+
+            await press(bottomField()!, 'ArrowUp');
+            await typeIn(bottomField()!, ' again');
+            await press(bottomField()!, 'ArrowUp');
+            await press(bottomField()!, 'ArrowDown');
+
+            expect(bottomField()?.editor.getText()).toBe(`${STEER} again`);
+        });
+
+        it('does not recall into an attachment-only draft', async () => {
+            await start(undefined, withTurns());
+            setFiles('c-2', [{ key: notes.id, ...notes, status: 'ready', attachment: notes }]);
+            try {
+                await draw('c-2');
+
+                await press(bottomField()!, 'ArrowUp');
+                expect(bottomField()?.editor.getText()).toBe('');
+                expect(tilesIn(container)).toHaveLength(1);
+            } finally {
+                await act(async () => {
+                    setFiles('c-2', []);
+                });
+            }
+        });
+
+        it('leaves modified arrows available for text navigation', async () => {
+            await start(undefined, withTurns());
+            await draw('c-2');
+
+            await press(bottomField()!, 'ArrowUp', { metaKey: true });
+            expect(bottomField()?.editor.getText()).toBe('');
+        });
+
+        it('opens the edit frame instead of recalling a message stopped before an answer', async () => {
+            await start(undefined, fixtures => {
+                withTurns()(fixtures);
+                fixtures.items['r-orch-2'].splice(-2);
+                const run = fixtures.runs.find(candidate => candidate.id === 'r-orch-2')!;
+                run.status = 'cancelled';
+                run.statusReason = 'Cancelled by user';
+            });
+            await draw('c-2');
+
+            await press(bottomField()!, 'ArrowUp');
+            expect(editField()?.editor.getText()).toBe(SECOND);
+            expect(bottomField()?.editor.getText()).toBe('');
+            await press(editField()!, 'ArrowDown');
+            expect(editField()?.editor.getText()).toBe(SECOND);
+        });
+
+        it('does not duplicate an early stopped message when the provider cannot edit it', async () => {
+            await start(undefined, fixtures => {
+                withTurns()(fixtures);
+                fixtures.items['r-orch-2'].splice(-2);
+                delete fixtures.items['r-orch-2'].at(-1)!.canEdit;
+                const run = fixtures.runs.find(candidate => candidate.id === 'r-orch-2')!;
+                run.status = 'cancelled';
+                run.statusReason = 'Cancelled by user';
+            });
+            await draw('c-2');
+
+            await press(bottomField()!, 'ArrowUp');
+            expect(frame()).toBeNull();
+            expect(bottomField()?.editor.getText()).toBe('');
+        });
+
+        it('recalls a stopped turn with visible activity rather than opening its edit frame', async () => {
+            await start(undefined, fixtures => {
+                withTurns()(fixtures);
+                fixtures.items['r-orch-2'].pop();
+                const run = fixtures.runs.find(candidate => candidate.id === 'r-orch-2')!;
+                run.status = 'cancelled';
+                run.statusReason = 'Cancelled by user';
+            });
+            await draw('c-2');
+
+            await press(bottomField()!, 'ArrowUp');
+            expect(frame()).toBeNull();
+            expect(bottomField()?.editor.getText()).toBe(SECOND);
+        });
     });
 
     describe('the button', () => {

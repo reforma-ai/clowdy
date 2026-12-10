@@ -11,6 +11,7 @@ import {
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
+import { parseNativeActivityTarget } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
@@ -79,6 +80,8 @@ async function invokePlain<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 const speech: SpeechBridge = {
+    voiceActivity: (id, samples) => invokePlain(SPEECH_CHANNELS.voiceActivity, id, samples),
+    closeVoiceActivity: id => invokePlain(SPEECH_CHANNELS.closeVoiceActivity, id),
     state: async () => {
         const state = parseSpeechState(await invokePlain(SPEECH_CHANNELS.state));
 
@@ -172,6 +175,11 @@ const desktop: DesktopBridge = {
             ipcRenderer.on(IPC_CHANNELS.browserFocusAddress, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserFocusAddress, handler);
         },
+        onPageShortcut: listener => {
+            const handler = (_event: unknown, request: Parameters<typeof listener>[0]) => listener(request);
+            ipcRenderer.on(IPC_CHANNELS.browserPageShortcut, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserPageShortcut, handler);
+        },
         onNewTab: listener => {
             const handler = () => listener();
             ipcRenderer.on(IPC_CHANNELS.browserNewTab, handler);
@@ -189,6 +197,7 @@ const desktop: DesktopBridge = {
         },
         setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
         freeze: () => ipcRenderer.invoke(IPC_CHANNELS.browserFreeze),
+        compactPreview: true,
         setLinkDestinations: destinations => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, destinations),
         setDownloads: preferences => ipcRenderer.invoke(IPC_CHANNELS.browserDownloads, preferences),
         onDownload: listener => {
@@ -214,6 +223,20 @@ const desktop: DesktopBridge = {
         },
     },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
+    ...(process.platform === 'darwin' &&
+        ({
+            nativeActivity: {
+                update: snapshot => ipcRenderer.invoke(IPC_CHANNELS.nativeActivity, snapshot),
+                onOpen: listener => {
+                    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+                        const target = parseNativeActivityTarget(value);
+                        if (target) listener(target);
+                    };
+                    ipcRenderer.on(IPC_CHANNELS.nativeActivityOpen, handler);
+                    return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeActivityOpen, handler);
+                },
+            },
+        } satisfies Pick<DesktopBridge, 'nativeActivity'>)),
     showNotification: notification => ipcRenderer.invoke(IPC_CHANNELS.showNotification, notification),
     onNotificationClick: listener => {
         const handler = (_event: unknown, value: unknown) => {

@@ -61,6 +61,8 @@ body:has([data-browser-toast-anchor]) [data-toast-region] > [data-toast] {
 }
 
 html[data-window-buttons-leading] {
+    /* Overlay geometry can leave a fractional trailing inset even with all controls on the left. */
+    --titlebar-inset-end: 0px;
     --titlebar-leading-height: var(--titlebar-height);
 }
 

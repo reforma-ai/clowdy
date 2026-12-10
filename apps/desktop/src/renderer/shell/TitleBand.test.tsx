@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { useCommands } from '../hotkeys';
 import { RootStore, RootStoreProvider } from '../stores';
@@ -68,6 +69,24 @@ afterEach(async () => {
 });
 
 describe('the search button of the title band', () => {
+    it.each([
+        ['header', 'darwin', true, true],
+        ['hidden', 'darwin', true, false],
+        ['menu-bar', 'darwin', true, false],
+        ['menu-bar', 'darwin', false, true],
+        ['menu-bar', 'win32', true, true],
+    ] as const)('shows activity for %s on %s with bridge %s', async (placement, platform, bridge, visible) => {
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { platform, ...(bridge && { nativeActivity: {} }) },
+        });
+        notificationPreferences.setIndicator('header');
+        notificationPreferences.setIndicator(placement);
+        await draw();
+        expect(!!container.querySelector('button[aria-label^="Agent activity:"]')).toBe(visible);
+        notificationPreferences.setIndicator('header');
+    });
+
     it('shows an icon-only search button', async () => {
         await draw();
         // The command is registered in an effect, so the keys are known for the draw after the first.

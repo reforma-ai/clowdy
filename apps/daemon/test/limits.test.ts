@@ -50,6 +50,64 @@ function clocked(
 }
 
 describe('engine limits', () => {
+    test.each([MINUTE, 10 * MINUTE])('fresh quota changes an existing reset by %i ms', async delay => {
+        const { limits, now, advance } = clocked();
+        limits.pause('claude', now() + 5 * MINUTE);
+        const waiting = limits.untilResumed('claude', new AbortController().signal);
+        advance(1);
+        const until = now() + delay;
+        limits.reconcile(
+            'claude',
+            {
+                state: 'ok',
+                fetchedAt: now(),
+                windows: [{ id: 'session', label: 'Session', kind: 'quota', usedPercent: 100, resetsAt: until }],
+            },
+            now()
+        );
+        expect(limits.pausedUntil('claude')).toBe(until);
+        advance(1);
+        limits.reconcile(
+            'claude',
+            {
+                state: 'ok',
+                fetchedAt: now(),
+                windows: [{ id: 'session', label: 'Session', kind: 'quota', usedPercent: 20 }],
+            },
+            now()
+        );
+        await waiting;
+        expect(limits.pausedUntil('claude')).toBeUndefined();
+    });
+
+    test('failed, stale and scoped readings preserve a rejection', () => {
+        const { limits, now, advance } = clocked();
+        const until = limits.pause('claude', now() + MINUTE);
+        const old = now();
+        advance(1);
+        const quota = { id: 'session', label: 'Session', kind: 'quota' as const, usedPercent: 10 };
+        limits.reconcile('claude', { state: 'error', fetchedAt: now(), windows: [quota] }, now());
+        limits.reconcile('claude', { state: 'ok', fetchedAt: old, windows: [quota] }, old);
+        limits.reconcile('claude', { state: 'ok', fetchedAt: now(), windows: [{ ...quota, kind: 'scoped' }] }, now());
+        expect(limits.pausedUntil('claude')).toBe(until);
+    });
+
+    test('manual retry wakes only its run and leaves the engine pause intact', async () => {
+        const { limits, now } = clocked();
+        const until = limits.pause('claude', now() + MINUTE);
+        const waiting = limits.untilResumed('claude', new AbortController().signal, 'chosen');
+        limits.retry('claude', 'chosen');
+        await waiting;
+        expect([limits.canRetry('chosen'), limits.canRetry('other'), limits.pausedUntil('claude')]).toEqual([
+            true,
+            false,
+            until,
+        ]);
+        limits.consumeRetry('chosen');
+        limits.pause('claude', now() + MINUTE);
+        expect(limits.canRetry('chosen')).toBe(false);
+    });
+
     test('a warning halves the cap for ten minutes; more warnings only extend that', () => {
         const { limits, advance } = clocked();
 
@@ -281,6 +339,43 @@ describe('the scheduler and the engine caps', () => {
 describe('subscription limits', () => {
     const resetIn = (ms: number) => Date.now() + ms;
 
+    test.each([200, 1200])('fresh usage moves active and queued countdowns to a %i ms reset', async delay => {
+        const { h, engine, start, limits } = await setup(async function* ({ signal, number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 1) {
+                yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 700 };
+                await untilAborted(signal);
+            }
+            yield { type: 'done', result: 'resumed' };
+        });
+        const first = start('First');
+        await waitFor(() => h.run(first).status === 'blocked', 'blocked first run');
+        const second = start('Second');
+        await waitFor(() => h.run(second).usageLimitUntil !== undefined, 'queued countdown');
+        await Bun.sleep(2);
+        const now = Date.now();
+        const reset = now + delay;
+        limits.reconcile(
+            'fake',
+            {
+                state: 'ok',
+                fetchedAt: now,
+                windows: [{ id: 'session', label: 'Session', kind: 'quota', usedPercent: 100, resetsAt: reset }],
+            },
+            now
+        );
+        expect([h.run(first).usageLimitUntil, h.run(second).usageLimitUntil]).toEqual([reset, reset]);
+        expect(h.store.db.query('SELECT until FROM engine_pauses').get()).toEqual({ until: reset });
+        await Bun.sleep(100);
+        expect(engine.turns).toHaveLength(1);
+        await waitFor(
+            () => h.run(first).status === 'succeeded' && h.run(second).status === 'succeeded',
+            'both runs resume',
+            4000
+        );
+        expect(Date.now()).toBeGreaterThanOrEqual(reset);
+    });
+
     test('a usage limit reported as an error waits instead of failing after retries', async () => {
         const { h, start } = await setup(async function* () {
             yield { type: 'error', code: 'usage_limit', message: 'usage limit reached', retryable: true };
@@ -288,6 +383,36 @@ describe('subscription limits', () => {
         const id = start('A');
         await waitFor(() => h.run(id).usageLimitUntil !== undefined, 'the usage limit to hold the run');
         expect(h.run(id).status).toBe('blocked');
+    });
+
+    test('fresh available quota during interruption resumes the turn instead of settling its aborted result', async () => {
+        let refresh: () => void = () => undefined;
+        const { h, start, limits } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 1) {
+                yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 60_000 };
+                await Bun.sleep(2);
+                refresh();
+                yield { type: 'done', result: 'aborted result' };
+                return;
+            }
+            yield { type: 'done', result: 'resumed' };
+        });
+        refresh = () => {
+            const now = Date.now();
+            limits.reconcile(
+                'fake',
+                {
+                    state: 'ok',
+                    fetchedAt: now,
+                    windows: [{ id: 'session', label: 'Session', kind: 'quota', usedPercent: 10 }],
+                },
+                now
+            );
+        };
+        const id = start('First');
+        await waitFor(() => h.run(id).status === 'succeeded', 'refreshed run');
+        expect(h.run(id).result).toBe('resumed');
     });
 
     test('a result arriving after a limit interruption does not finish the run', async () => {

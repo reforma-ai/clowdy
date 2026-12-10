@@ -2150,8 +2150,8 @@ it('removes pending history-navigation listeners when control ends', async () =>
 
 it('keeps the lease busy until an asynchronous capture finishes', async () => {
     let attached = false;
-    const captureStarted = Promise.withResolvers<void>();
-    const capture = Promise.withResolvers<{ toPNG: () => Buffer }>();
+    let captureStarted = Promise.withResolvers<void>();
+    let capture = Promise.withResolvers<{ toPNG: () => Buffer }>();
     const contents = {
         debugger: {
             attach: () => {
@@ -2189,7 +2189,14 @@ it('keeps the lease busy until an asynchronous capture finishes', async () => {
     );
     capture.resolve({ toPNG: () => Buffer.from('image') });
     expect((await pending).image?.mimeType).toBe('image/png');
+    captureStarted = Promise.withResolvers<void>();
+    capture = Promise.withResolvers<{ toPNG: () => Buffer }>();
+    const cancelled = agent.execute(request({ type: 'screenshot' }), view);
+    const rejected = expect(cancelled).rejects.toThrow();
+    await waitForActionEvent(captureStarted.promise, cancelled);
     agent.end('l');
+    capture.resolve({ toPNG: () => Buffer.from('image') });
+    await rejected;
 });
 
 it('captures a bounded full-page image and rejects oversized pages', async () => {

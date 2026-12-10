@@ -11,6 +11,7 @@ import { app, BrowserWindow, net, systemPreferences, utilityProcess } from 'elec
 import { type MicrophoneAccess, SPEECH_CHANNELS } from '../../shared/speech';
 import { PARAKEET_V3 } from './catalog';
 import { type SpeechRuntime, SpeechService, type SpeechWorker } from './service';
+import { VoiceActivityService, type VoiceWorker } from './voiceService';
 
 const ADDON = 'sherpa-onnx.node';
 
@@ -37,10 +38,26 @@ export function recognizerThreads(cores: number = availableParallelism()): numbe
 }
 
 export function createSpeechService(): SpeechService {
+    const runtime = speechRuntime();
+    const voice =
+        'addon' in runtime
+            ? new VoiceActivityService({
+                  addon: runtime.addon,
+                  model: app.isPackaged
+                      ? path.join(process.resourcesPath, 'speech/vad/silero_vad.onnx')
+                      : path.join(app.getAppPath(), 'dist/main/speech/vad/silero_vad.onnx'),
+                  fork: () =>
+                      utilityProcess.fork(path.join(app.getAppPath(), 'dist/main/speech/voiceWorker.cjs'), [], {
+                          serviceName: 'Clowdy Voice Detection',
+                          stdio: 'inherit',
+                      }) as unknown as VoiceWorker,
+              })
+            : undefined;
     return new SpeechService({
         model: PARAKEET_V3,
         root: path.join(app.getPath('userData'), 'speech'),
-        runtime: speechRuntime(),
+        runtime,
+        voice,
         fetch: (url, init) => net.fetch(url, init),
         threads: recognizerThreads(),
         fork: () =>

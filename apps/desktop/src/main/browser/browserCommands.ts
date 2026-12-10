@@ -38,6 +38,23 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
             if (typeof input.url === 'string' && input.url.length <= 8192 && browserUserUrl(input.url))
                 return { type: 'new', url: input.url };
             break;
+        case 'revealOrOpen':
+            if (
+                typeof input.space === 'string' &&
+                input.space.length > 0 &&
+                input.space.length <= 128 &&
+                typeof input.url === 'string' &&
+                input.url.length <= 8192 &&
+                browserUserUrl(input.url) &&
+                (input.id === undefined || (typeof input.id === 'string' && /^[\w-]{1,200}$/.test(input.id)))
+            )
+                return {
+                    type: 'revealOrOpen',
+                    space: input.space,
+                    url: input.url,
+                    ...(input.id !== undefined && { id: input.id as string }),
+                };
+            break;
         case 'navigate':
             if (typeof input.url === 'string' && input.url.length <= 8192 && browserUserUrl(input.url))
                 return { type: 'navigate', url: input.url };
@@ -81,12 +98,18 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                     findNext: input.findNext === true,
                 };
             break;
+        case 'reopen':
+            if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)
+                return { type: 'reopen', space: input.space };
+            break;
         case 'space':
             if (input.space === null) return { type: 'space', space: null };
             if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)
                 return { type: 'space', space: input.space };
             break;
         case 'bounds': {
+            // Only a page that is on screen can be a preview; anything but `true` is not a flag.
+            if (input.preview !== undefined && (input.preview !== true || input.bounds === null)) break;
             if (input.bounds === null) return { type: 'bounds', bounds: null };
             if (!input.bounds || typeof input.bounds !== 'object') break;
             const bounds = input.bounds as Record<string, unknown>;
@@ -103,6 +126,7 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                 return {
                     type: 'bounds',
                     bounds: { x: x as number, y: y as number, width: w as number, height: h as number },
+                    ...(input.preview === true && { preview: true as const }),
                 };
             break;
         }

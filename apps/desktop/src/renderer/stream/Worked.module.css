@@ -15,6 +15,17 @@
     font-weight: 500;
 }
 
+.trigger svg {
+    flex-shrink: 0;
+}
+
+.label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .heading {
     display: flex;
     align-items: center;

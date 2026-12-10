@@ -1,4 +1,5 @@
 import {
+    canReusePendingSession,
     deleteItemsFrom,
     getItem,
     insertItem,
@@ -9,7 +10,7 @@ import {
     setItemRef,
     updateItemBody,
 } from '../db/items';
-import { deleteRuns, getStreamOwner, runsStartedAfter } from '../db/runs';
+import { deleteRuns, getStreamOwner, runsStartedAfter, setRunWork } from '../db/runs';
 import { copyToolImages } from '../db/toolImages';
 import { notFound } from '../errors';
 import { newId } from '../ids';
@@ -44,6 +45,12 @@ export function streamItem(store: Store, run: StreamOwner, itemId: string): Stre
     const seq = itemSeqOf(store.db, run.id, itemId);
 
     return seq === undefined ? undefined : getItem(store.db, run.id, seq, offersRewind(store, run));
+}
+
+/** Republishes the capabilities of an existing item when a pending message becomes editable or stops being so. */
+export function publishItemFlags(store: Store, run: StreamOwner, itemId: string): void {
+    const item = streamItem(store, run, itemId);
+    if (item) store.emit(run.projectId, { type: 'stream.item', item }, itemKey(itemId));
 }
 
 /**
@@ -97,7 +104,17 @@ export function appendItem(store: Store, runId: string, body: StreamItemBody): S
 
         const item: StreamItem = { id: newId('itm'), runId, seq: nextSeq(store.db, runId), at: Date.now(), body };
 
+        const previousPending = run.stoppedPendingEditItemId;
+        const invalidatesPending = previousPending && canReusePendingSession(store.db, runId, previousPending);
+
         insertItem(store.db, item);
+
+        // Late stream activity makes the exceptional pending edit unavailable. Update the earlier row
+        // as well as publishing the new one, even if the run has not started another turn.
+        if (previousPending && invalidatesPending) {
+            setRunWork(store.db, runId, { pendingEditItemId: null });
+            publishItemFlags(store, run, previousPending);
+        }
 
         const published =
             body.kind === 'user' && body.from === undefined && offersRewind(store, run)

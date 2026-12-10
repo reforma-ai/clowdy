@@ -1,8 +1,9 @@
 import { appendTextToDoc, type ComposerDoc } from '@clowdy/components/RichInput';
 
 /**
- * The draft with dictated text at its end: everything in it stays (words, chips, quotes), and a space separates the new words only when the draft
- * ends in a word of its own. A quote at the end gets a new line after it, as typing there would.
+ * The draft with dictated text at its end, on a line of its own: everything in it stays (words, chips, quotes). A draft whose last line has something
+ * on it gets a line break first; an empty draft, and one that ends in a line break or an empty line, takes the words where it ends, so no blank line
+ * comes between. A quote or another block at the end gets a new line after it, as typing there would.
  */
 export function withDictatedText(doc: ComposerDoc, text: string): ComposerDoc {
     const words = text.replace(/\s+/g, ' ').trim();
@@ -11,15 +12,14 @@ export function withDictatedText(doc: ComposerDoc, text: string): ComposerDoc {
 
     const blocks = doc.content ?? [];
     const last = blocks[blocks.length - 1];
-    let separator = '';
+    const end = last?.type === 'paragraph' ? last.content?.[last.content.length - 1] : undefined;
 
-    if (last?.type === 'paragraph') {
-        const inline = last.content ?? [];
-        const end = inline[inline.length - 1];
+    if (!end || end.type === 'hardBreak') return appendTextToDoc(doc, words);
 
-        if (end?.type === 'text') separator = /\s$/.test(end.text ?? '') ? '' : ' ';
-        else if (end && end.type !== 'hardBreak') separator = ' ';
-    }
+    const next = structuredClone(doc);
+    const paragraph = next.content![next.content!.length - 1]!;
 
-    return appendTextToDoc(doc, `${separator}${words}`);
+    paragraph.content = [...paragraph.content!, { type: 'hardBreak' }];
+
+    return appendTextToDoc(next, words);
 }

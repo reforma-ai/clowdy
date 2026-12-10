@@ -32,7 +32,7 @@ describe('notification preferences', () => {
         p.setDelivery('system');
         p.setOpenChat('sound');
         const restored = new NotificationPreferences(storage);
-        expect(restored.delivery).toBe('system');
+        expect(restored.delivery).toEqual('system');
         expect([
             restored.indicator,
             restored.scope,
@@ -42,22 +42,40 @@ describe('notification preferences', () => {
         ]).toEqual(['hidden', 'chats-and-threads', 'none', 'senpai', 'sound']);
     });
 
-    it('keeps the old open chat switch as sound and notification', () => {
-        expect(new NotificationPreferences(memory({ 'clowdy:notifications-play-in-open-chat': 'true' })).openChat).toBe(
-            'sound-and-notification'
+    it('ignores obsolete local preference keys', () => {
+        const p = new NotificationPreferences(
+            memory({
+                'clowdy:notifications-menu-bar': 'true',
+                'clowdy:notifications-indicator': '"hidden"',
+                'clowdy:notifications-play-in-open-chat': 'true',
+            })
         );
-        expect(
-            new NotificationPreferences(memory({ 'clowdy:notifications-play-in-open-chat': 'false' })).openChat
-        ).toBe('off');
-        expect(
-            new NotificationPreferences(
-                memory({
-                    'clowdy:notifications-play-in-open-chat': 'true',
-                    'clowdy:notifications-open-chat': '"notification"',
-                })
-            ).openChat
-        ).toBe('notification');
+        expect([p.indicator, p.openChat]).toEqual(['header', 'off']);
     });
+
+    it.each(['header', 'hidden', 'menu-bar'] as const)('restores current placement %s', placement => {
+        const p = new NotificationPreferences(memory({ 'clowdy:activity-placement': JSON.stringify(placement) }));
+        expect([p.indicator, p.effectiveIndicator(false)]).toEqual([
+            placement,
+            placement === 'menu-bar' ? 'header' : placement,
+        ]);
+    });
+
+    it('restores menu bar after temporarily using an unsupported shell', () => {
+        const storage = memory();
+        const p = new NotificationPreferences(storage);
+        p.setIndicator('menu-bar');
+        expect(p.effectiveIndicator(false)).toBe('header');
+        expect(new NotificationPreferences(storage).effectiveIndicator(true)).toBe('menu-bar');
+    });
+
+    it.each(['sound-and-notification', 'sound', 'notification', 'off'] as const)(
+        'restores current open chat choice %s',
+        choice => {
+            const p = new NotificationPreferences(memory({ 'clowdy:notifications-open-chat': JSON.stringify(choice) }));
+            expect(p.openChat).toBe(choice);
+        }
+    );
 
     it('says whether the open chat gets a sound and a notification', () => {
         const p = new NotificationPreferences(memory());
@@ -75,7 +93,7 @@ describe('notification preferences', () => {
 
     it('falls back from unknown stored choices and ignores removed sounds', () => {
         const storage = memory({
-            'clowdy:notifications-indicator': '"macos"',
+            'clowdy:activity-placement': '"macos"',
             'clowdy:notifications-scope': '"everywhere"',
             'clowdy:notifications-completion-sound': '"interface-back"',
             'clowdy:notifications-attention-sound': '"koto-hit"',

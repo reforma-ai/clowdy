@@ -441,7 +441,8 @@ export class BrowserBroker {
         action: BrowserAction,
         signal: AbortSignal,
         permit?: BrowserContext,
-        title?: string
+        title?: string,
+        navigationThumbnail?: true
     ): Promise<{ actionId: string; result: BrowserResult }> {
         owner = { ...owner };
         const lease = this.#leases.get(leaseId);
@@ -451,7 +452,7 @@ export class BrowserBroker {
         lease.operation = true;
         let actionId: string | undefined;
         try {
-            const response = await this.#dispatch(owner, leaseId, action, signal, permit, title);
+            const response = await this.#dispatch(owner, leaseId, action, signal, permit, title, navigationThumbnail);
             actionId = response.actionId;
             if (
                 signal.aborted ||
@@ -483,7 +484,8 @@ export class BrowserBroker {
         action: BrowserAction,
         signal: AbortSignal,
         _permit?: BrowserContext,
-        title?: string
+        title?: string,
+        navigationThumbnail?: true
     ): Promise<{ actionId: string; result: BrowserResult }> {
         const lease = this.#leases.get(leaseId);
         if (!lease || lease.runId !== owner.runId || lease.chatId !== owner.chatId || !this.#active(owner))
@@ -541,6 +543,7 @@ export class BrowserBroker {
                     leaseId,
                     action: structuredClone(issuedAction),
                     ...(normalizedTitle && { callTitle: normalizedTitle }),
+                    ...(navigationThumbnail && action.type === 'screenshot' && { navigationThumbnail }),
                 });
             } catch {
                 this.#end(leaseId, 'Browser desktop disconnected');

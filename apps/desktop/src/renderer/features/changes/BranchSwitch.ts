@@ -4,6 +4,7 @@ import { makeAutoObservable, runInAction } from 'mobx';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { cachedBranchListing, clearBranchListing, readBranchListing } from './branchListings';
 import { type PlaceFacts, placeRef } from './gitFacts';
+import { stashHint, stashRefusal } from './stashWords';
 
 import type { GitSwitchRequest, GitSwitchResult } from '@clowdy/protocol';
 import type { BranchListing } from './branchChoices';
@@ -18,8 +19,21 @@ export interface SwitchFailure {
     hint?: string;
 }
 
-/** How a switch ended, for a caller that closes its popover on a switch that was made. */
-export type SwitchOutcome = { ok: true; result: GitSwitchResult } | { ok: false; failure: SwitchFailure };
+/** How a switch ended, for a caller that closes its popover on a switch that was made. `choice` is set when the daemon asks what happens to the changes in the tree first. */
+export type SwitchOutcome =
+    | { ok: true; result: GitSwitchResult }
+    | { ok: false; failure: SwitchFailure; choice?: DirtyChoice };
+
+/** What happens to the changes in the tree on a switch: they stay with the branch they were made on (saved as its stash), or they come along. */
+export type DirtyPolicy = NonNullable<GitSwitchRequest['dirtyPolicy']>;
+
+/** A switch the daemon held back because the tree has changes, waiting for the person to say what happens to them. Nothing has been changed yet. */
+export interface DirtyChoice {
+    branch: string;
+    create?: GitSwitchRequest['create'];
+    /** The daemon's count of the changes (`3 files changed`). */
+    changes?: string;
+}
 
 /**
  * What the Changes sidebar's branch button holds of one place: the branches the popover lists (read each time it opens, since a branch changes in a terminal or by an agent), the switch that
@@ -39,6 +53,8 @@ export class BranchSwitch {
     running: string | undefined;
     /** Why the last switch was refused or failed. */
     failure: SwitchFailure | undefined;
+    /** A switch held back until the person says what happens to the changes in the tree (`choose`, `cancelChoice`). */
+    choice: DirtyChoice | undefined;
     /** What the daemon says of a switch that was made (a `post-checkout` hook that failed, the commits a detached HEAD left on no branch): the branch changed, and this is the one thing the person is told. */
     warning: { branch: string; line: string } | undefined;
     #latest = 0;
@@ -98,7 +114,12 @@ export class BranchSwitch {
      * Switches the folder's checkout to a branch, or makes one (`create`) and switches to it, and says how it ended; it never rejects. One at a time: while one runs another is refused at once,
      * with nothing sent. The daemon judges everything (the tree, the runs, the name, the other worktrees); this only asks, and keeps the reason it gives.
      */
-    async switchTo(branch: string, create?: GitSwitchRequest['create'], createOnly = false): Promise<SwitchOutcome> {
+    async switchTo(
+        branch: string,
+        create?: GitSwitchRequest['create'],
+        createOnly = false,
+        dirtyPolicy?: DirtyPolicy
+    ): Promise<SwitchOutcome> {
         if (this.busy) return { ok: false, failure: { message: 'A switch is running' } };
 
         const { key } = this.facts;
@@ -111,7 +132,7 @@ export class BranchSwitch {
             const result =
                 createOnly && create && this.transport.createGitBranch
                     ? await this.transport.createGitBranch(key.projectId, placeRef(key), branch, create)
-                    : await this.transport.switchGitBranch(key.projectId, placeRef(key), branch, create);
+                    : await this.transport.switchGitBranch(key.projectId, placeRef(key), branch, create, dirtyPolicy);
 
             runInAction(() => {
                 // The old list says the old branch is the current one.
@@ -123,10 +144,24 @@ export class BranchSwitch {
 
             return { ok: true, result };
         } catch (error) {
-            const failure: SwitchFailure = {
-                message: errorMessage(error),
-                ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
-            };
+            const refusal = stashRefusal(error);
+            const hint = (error instanceof TransportError ? error.hint : undefined) ?? (refusal && stashHint(refusal));
+            const failure: SwitchFailure = { message: errorMessage(error), ...(hint !== undefined && { hint }) };
+
+            // A tree with changes is held back, with nothing changed, until the person says what happens to them.
+            if (dirtyPolicy === undefined && !createOnly && refusal?.reason === 'dirty_choice_required') {
+                const choice: DirtyChoice = {
+                    branch,
+                    ...(create && { create }),
+                    ...(failure.hint && { changes: failure.hint }),
+                };
+
+                runInAction(() => {
+                    this.choice = choice;
+                });
+
+                return { ok: false, failure, choice };
+            }
 
             runInAction(() => {
                 this.failure = failure;
@@ -181,10 +216,27 @@ export class BranchSwitch {
         this.refresh();
     }
 
-    /** Clears what the last switch said, for a popover that opens again. */
+    /** Makes the switch that waits for a choice, with what the person chose for the changes. The choice is closed first, so the list shows the switch running on its row. */
+    async choose(policy: DirtyPolicy): Promise<SwitchOutcome> {
+        const { choice } = this;
+
+        if (!choice) return { ok: false, failure: { message: 'Nothing is waiting to switch' } };
+
+        this.choice = undefined;
+
+        return await this.switchTo(choice.branch, choice.create, false, policy);
+    }
+
+    /** Drops the switch that waits for a choice: nothing was sent for it, and nothing is. */
+    cancelChoice(): void {
+        this.choice = undefined;
+    }
+
+    /** Clears what the last switch said, for a popover that opens again. A switch that waited for a choice is dropped with it. */
     dismiss(): void {
         this.failure = undefined;
         this.warning = undefined;
+        this.choice = undefined;
     }
 }
 

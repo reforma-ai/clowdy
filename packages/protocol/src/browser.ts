@@ -316,6 +316,8 @@ export const browserActionRequestSchema = z
         chatId: id,
         spaceId: id,
         action: browserActionSchema,
+        /** Daemon-only fallback for the automatic navigation card; never part of the agent action schema. */
+        navigationThumbnail: z.literal(true).optional(),
         permit: browserContextSchema.optional(),
         callTitle: browserCallTitleSchema.optional(),
     })
