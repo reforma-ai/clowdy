@@ -108,7 +108,7 @@ See available subscription usage and reset times at a glance, alongside the cont
 
 ### Give agents the right context, not another copy-paste
 
-Mention files, documents, tasks and other conversations directly in the composer. Attach images, refer to selected text, and bring the current browser page or code into your prompt. Your agent can find the relevant context without you having to repeat the project's entire history.
+Mention files, documents, tasks and other conversations directly in the composer. Attach images, quote selected terminal output, code and chat messages, add Git diffs or bring the current browser page into your prompt. Your agent can find the relevant context without you having to repeat the project's entire history.
 
 Quick Search takes you straight to a recent chat, document, file or matching line of code. Recall and edit earlier prompts with the arrow keys. If an agent needs a decision, answer its question directly in the chat, with the option to provide your own answer and attachments.
 
@@ -199,9 +199,11 @@ Clowdy is not tied to one framework. Briefback is particularly well integrated, 
 
 Your engineering practices should travel with your project. Clowdy includes system skills that teach agents how to coordinate tasks, delegate, work with project tools and follow a delivery process. Browse and manage global and project-specific skills in Settings, and enable the ones that fit your workflow.
 
-### Your workspace, your infrastructure
+### No tracking. Your agents, your accounts.
 
-Clowdy is open source and local-first. The desktop app connects to a daemon that stores your chats, tasks and workspace data on your machine, and runs independently of the window. Use your own provider accounts and choose where your agents execute instead of moving your entire development environment into a hosted service. Requests to AI providers are still governed by the providers you choose and their data policies.
+Clowdy does not collect product analytics or track how you use the app. It is not an AI proxy: it communicates with your chosen agents through the Agent Client Protocol (ACP), using adapters where necessary, and those agents connect to their own providers. There is no Clowdy inference service between you and your agent.
+
+Network access is used for functionality such as updates, Git hosting integrations, remote connections and the agent providers you choose. Your providers' own data policies still apply.
 
 ### Never stop coding — even when your laptop is closed
 
