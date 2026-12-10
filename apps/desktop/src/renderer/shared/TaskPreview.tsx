@@ -20,7 +20,7 @@ export function TaskPreview({
     title: string;
     description?: string;
     children: (id: string | undefined) => ReactNode;
-    start?: { onPress: () => boolean; blocked?: string | null };
+    start?: { onPress: () => boolean; blocked?: string | null; prominent?: boolean };
     row?: boolean;
     placement?: 'top' | 'left';
 }) {
@@ -203,7 +203,7 @@ export function TaskPreview({
                             <Button
                                 data-start=""
                                 size="xs"
-                                color="primary"
+                                color={start.prominent ? 'contrast' : 'secondary'}
                                 isDisabled={!!start.blocked}
                                 disabledReason={start.blocked ?? undefined}
                                 onPress={() => {
