@@ -1,0 +1,44 @@
+/* The stash of the current branch: a row of its own between the facts and the commit box. */
+.entry {
+    flex-shrink: 0;
+    padding: var(--spacing-xs) var(--spacing-xs);
+    border-bottom: 1px solid var(--color-surface-border);
+}
+
+/* The files at the left, the diff of the one chosen at the right; each scrolls on its own. */
+.body {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) 2.5fr;
+    gap: var(--spacing-md);
+    height: min(420px, 60vh);
+    min-height: 0;
+}
+
+.files {
+    min-width: 0;
+    overflow: auto;
+}
+
+.diff {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    border: 1px solid var(--color-surface-border);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.patch {
+    min-height: 100%;
+}
+
+.note {
+    display: block;
+    padding: var(--spacing-md);
+}
+
+.loading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}

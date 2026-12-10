@@ -40,6 +40,7 @@ import type {
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
+    GitManagedStash,
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
@@ -48,6 +49,7 @@ import type {
     GitPushRequest,
     GitRemoteResult,
     GitScope,
+    GitStashResult,
     GitStatus,
     GitSwitchRequest,
     GitSwitchResult,
@@ -223,7 +225,8 @@ export interface Transport {
      * Commits the files of a place that the person ticked (`POST git/commit`): `git add` and `git commit -m <message>` of those paths alone, with the person's own git configuration, signing
      * and hooks included, so every other change of the place is left as it is. `paths` are `GitChangedFile.path`s of the place's uncommitted changes. Rejects with a `TransportError` carrying
      * the daemon's reason (git's own `fatal:`, `error:` or hook line, and `hint` when the line names the signing key): 400 for no paths, no message or a path that is not a changed file,
-     * 409 for a merge in progress or a commit git refused, 503 for one that did not end in time. Not retried: a commit is not asked for twice.
+     * 409 for a merge in progress or a commit git refused, 503 for one that did not end in time. A tree with changes is refused with `details.reason: 'dirty_choice_required'` until `dirtyPolicy` says
+     * whether they stay with the branch they were made on (`leave`, saved as its managed stash) or come along (`carry`). Not retried: a commit is not asked for twice.
      */
     commitGit: (
         projectId: ProjectId,
@@ -374,7 +377,7 @@ export interface Transport {
     ) => Promise<GitBranchDeleteResult>;
     /**
      * Changes the branch of the folder's own checkout (`POST git/switch`): to an existing local branch, to one only `origin` has (a local branch that tracks it), or with `create` to a new branch
-     * cut from the current branch or the default one. Never for a chat's worktree. Nothing is stashed or carried along: a change in the tree, a merge or rebase under way, a run working in the
+     * cut from the current branch or the default one. A change in the tree, a merge or rebase under way, a run working in the
      * place and a branch that another worktree has checked out are refused with the daemon's short reason. Rejects with a `TransportError`: 400 for a worktree place, a name that is no branch name, a
      * branch that does not exist or a new one that does, 409 for a refusal that is the repository's state (its `message` is the reason, and `hint` says how many files or what to do) or a switch git
      * refused, 503 for one that did not end in time. Not retried: a switch is not asked for twice. `warning` in the answer is what the person is told of a switch that was made: what a failed `post-checkout` hook said, or the commits a detached HEAD left on no branch.
@@ -383,8 +386,23 @@ export interface Transport {
         projectId: ProjectId,
         place: PlaceRef,
         branch: string,
-        create?: GitSwitchRequest['create']
+        create?: GitSwitchRequest['create'],
+        dirtyPolicy?: GitSwitchRequest['dirtyPolicy']
     ) => Promise<GitSwitchResult>;
+    /**
+     * The Clowdy-managed stashes of the place's repository (`POST git/stash`, `action: 'list'`): one snapshot per branch, shared by the repository's worktrees, apart from git's own stashes.
+     * Rejects as `getGitStatus` does.
+     */
+    listGitStashes: (projectId: ProjectId, place: PlaceRef) => Promise<GitManagedStash[]>;
+    /** The files and the patch of one managed stash, untracked files included. 409 `stash_changed` when the snapshot is no longer the one named. */
+    getGitStashDiff: (projectId: ProjectId, place: PlaceRef, stash: GitManagedStash) => Promise<GitStashDiff>;
+    /**
+     * Applies a managed stash to the place, staged state included, and removes it only when that worked. The place has to be on the stash's branch with nothing changed. 409 with
+     * `details.reason` (`stash_changed`, `stash_restore_failed`) for a refusal or a failure; a failed restore keeps the snapshot.
+     */
+    restoreGitStash: (projectId: ProjectId, place: PlaceRef, stash: GitManagedStash) => Promise<void>;
+    /** Deletes a managed stash; never the working files. 409 `stash_changed` when the snapshot is no longer the one named. */
+    deleteGitStash: (projectId: ProjectId, place: PlaceRef, stash: GitManagedStash) => Promise<void>;
     createGitBranch: (
         projectId: ProjectId,
         place: PlaceRef,
@@ -571,6 +589,9 @@ export interface Transport {
     /** Ends the server called `name` and its process tree, and answers its row. Rejects as `startServer` does; a server that is not the daemon's (`external`) is 409. */
     stopServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
 }
+
+/** The files and the patch of one managed stash (`POST git/stash`, `action: 'diff'`). */
+export type GitStashDiff = Extract<GitStashResult, { diff: string }>;
 
 /** The daemon could not be reached, or answered something other than the contract. */
 export class TransportError extends Error {
