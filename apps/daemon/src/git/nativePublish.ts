@@ -191,7 +191,10 @@ export interface GitPublishOptions {
     /** The clock, in milliseconds. */
     now?: () => number;
     /** GitLab hosts and the user's `glab`, for publishing to GitLab. */
-    gitlab?: { hosts: Pick<GitLabHosts, 'has'>; glab: Pick<Glab, 'api' | 'login' | 'find' | 'run' | 'forget'> };
+    gitlab?: {
+        hosts: Pick<GitLabHosts, 'has'> & Partial<Pick<GitLabHosts, 'refresh'>>;
+        glab: Pick<Glab, 'api' | 'login' | 'find' | 'run' | 'forget'>;
+    };
 }
 
 /** A GitLab namespace's full path: groups and subgroups. */
@@ -251,6 +254,7 @@ export class GitPublish {
 
     /** `GET /v1/git/gitlab/account?host=`: who `glab` is signed in as on a GitLab host, and the groups where they may create a project. */
     async gitLabAccount(text: string): Promise<GitLabAccountResult> {
+        await this.#gitlab?.hosts.refresh?.();
         const host = this.#gitLabHost(text);
 
         return this.#gitLabAccounts.get(host, async () => {
@@ -364,6 +368,7 @@ export class GitPublish {
     /** `POST /v1/projects/:id/git/publish`. */
     async publish(place: Place, request: GitPublishRequest): Promise<GitPublishResult> {
         if (request.provider === 'gitlab') {
+            await this.#gitlab?.hosts.refresh?.();
             const gitlab = this.#wantedGitLab(request);
 
             return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {

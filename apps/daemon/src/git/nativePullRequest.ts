@@ -390,6 +390,7 @@ export class PullRequests {
 
     /** The repository of a folder, regardless of which branch it has checked out. Never takes a remote address from the client. */
     async #historyRepository(place: Place, branch: string): Promise<GitHubRepo | undefined> {
+        await this.#gitlab?.refresh();
         await checkHistoryBranch(branch);
         if (!(await workingTreeRoot(place.path))) return undefined;
 
@@ -567,6 +568,7 @@ export class PullRequests {
         githubCom: boolean;
         address?: string;
     }> {
+        await this.#gitlab?.refresh();
         const [branch, commit, address] = await Promise.all([
             gitAnswer(cwd, ['branch', '--show-current']),
             gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
