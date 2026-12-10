@@ -7,7 +7,7 @@
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
   <p>Clowdy is an open-source Agentic Development Environment (ADE). Orchestrate agents across providers, manage parallel development, and stay in control of your entire engineering process — using the models and subscriptions you already have.</p>
-  <p>Works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
+  <p>Works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
   <p>
     <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg"><strong>Download for Mac (Apple silicon)</strong></a> |
@@ -16,7 +16,7 @@
   </p>
 </div>
 
-![Clowdy workspace showing a chat, Git changes, tasks and agents](./assets/readme-workspace.png)
+![Demo workspace showing active development chats, agent activity, tasks and worktree information](./assets/readme-workspace.png)
 
 ## More agents. More control. Less friction.
 
@@ -59,7 +59,7 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
 
-![Demo workspace showing cross-provider agent threads, reports and activity](./assets/readme-orchestration.png)
+![Demo of opening delegated Codex and Claude agent chats and returning to the orchestrator](./assets/readme-orchestration.gif)
 
 ### Task-driven agent orchestration
 
@@ -76,13 +76,19 @@ Imagine asking Clowdy to implement a new feature:
 
 This is how Clowdy turns a collection of capable agents into a coordinated engineering team, with you in control. Simple requests can still be handled in one chat without unnecessary task overhead.
 
+![Demo task board with a selected engineering task, its dependency, linked agent chats and results](./assets/readme-task-orchestration.png)
+
 ### Better decisions, better software
 
 In guided mode, Clowdy encourages agents to work like experienced engineers: investigate the project, ask about important decisions, plan complex work, implement, review and verify. Instead of micromanaging every edit, you decide what matters. Answer an agent’s interactive questions right in chat, including custom answers and attachments.
 
-Turn **Autopilot** on to delegate an entire job, from planning through verification and delivery. The orchestrator manages tasks and coordinates agents, stopping when it needs something only you can provide. You can still steer a running agent or queue a follow-up.
+Turn **Autopilot** on to delegate an entire job, from planning through verification and delivery. The orchestrator manages tasks and coordinates agents, stopping when it needs something only you can provide. You can still step in whenever you need to.
+
+**Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
 Built-in system skills teach agents the engineering process and coordination tools. Manage global and project-specific skills in Settings to make your own practices part of the workflow.
+
+![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
 
 ### A workspace built for parallel development
 
@@ -98,9 +104,9 @@ The main Git action adapts to your branch. Start a sync, fetch and integrate ups
 
 Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Managed branch stashes preserve unfinished changes while you switch branches.
 
-Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts you add, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser.
+Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Awaiting integration: existing authenticated `glab` hosts are discovered automatically before Changes opens; manual host registration remains available.
 
-![Demo workspace showing a separate worktree, code diff, pull request and Git controls](./assets/readme-git.png)
+![Demo of switching between the main checkout and a feature worktree, reviewing a diff and opening Git actions](./assets/readme-worktrees.gif)
 
 ### Multi-agent workflows
 
@@ -114,8 +120,6 @@ The shared task board makes the task-driven process visible and editable for bot
 
 Follow a Kanban board or filtered list, assign work to people or AI members, set priorities and estimates, and attach files to local tasks. Agents can start local tasks in independent chats with optional worktrees using `clowdy task start`.
 
-![Clowdy Tasks Kanban board with an open task and its completed sub-tasks](./assets/readme-tasks.png)
-
 The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
 
 ### A polished interface, down to the smallest detail
@@ -128,6 +132,8 @@ Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme,
 
 **Know when your attention is needed.** See working agents, new replies and questions across Spaces. Jump straight to a chat from the activity list or native macOS menu bar. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
 
+![Demo of the Space switcher, opening a worktree file beside the conversation and returning to the chat layout](./assets/readme-workspace-layout.gif)
+
 ### Your entire project, within reach
 
 Clowdy brings the developer tools and the conversation together:
@@ -138,6 +144,8 @@ Clowdy brings the developer tools and the conversation together:
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits.
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
 - **Voice dictation:** Speak your prompt with live offline transcription and microphone selection.
+
+![Demo of opening the responsive browser preview, selecting an element and sending a visual comment to the agent](./assets/readme-browser-feedback.gif)
 
 ### Never stop coding — even when your laptop is closed
 
@@ -153,21 +161,64 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 ## Supported agents
 
-**Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
+**Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
 
 Capabilities and permissions vary by agent. For example, Pi does not ask for approval before running commands or changing files. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
-## What's next
+## What's next — the bigger vision
 
-The features above describe the development tree; some require a newer release. Follow the [feature changelog](./CHANGELOG.md) for recent additions and integration status.
+Clowdy starts with one developer and a team of agents. The ambition is to bring that same level of control to the entire software development process, from the first product specification to shipped code, across people, agents and machines.
 
-- **Scheduled automations:** Schedule unattended development work.
-- **Software factories:** Pick up ready backlog tasks and turn them into working software automatically.
-- **Mobile app:** Monitor and manage development from your phone.
+Here's where we want to take it:
+
+- **Teams and Clowdy Cloud:** Build together in shared Spaces, coordinate people and agents on the same tasks, and manage access to shared repositories and execution machines. Build on the self-hosted collaboration preview with a managed cloud option.
+- **Mobile app:** Check on your agents, answer their questions and steer development from your phone, while the work continues elsewhere.
+- **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
+- **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
+- **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.
+- **Space dashboards:** Get an overview of a project's development activity, including branches, worktrees, merges and task progress, without opening every repository or chat.
+- **Agent-powered code review:** Find open pull requests, request independent agent reviews and inspect findings alongside your code.
+- **Connected issue trackers:** Bring external work into Clowdy through integrations such as Linear, with the goal of letting issues trigger and participate in software factory workflows.
+
+The roadmap describes our direction, not release commitments. Some foundations are already in preview; other ideas are still at the design stage. Follow the [feature changelog](./CHANGELOG.md) for what's actually available in the development tree and what is awaiting integration.
 
 ## Built with Clowdy
 
 Clowdy is developed using Clowdy itself. We use its agents, tasks, worktrees, Git tools and review workflows every day. The features you see here come from the problems we encounter while building and shipping real software.
+
+## FAQ
+
+**Do I need a Clowdy subscription or separate API keys?**
+
+No Clowdy subscription is required. Bring your existing agent accounts and subscriptions, or API keys when your chosen provider requires them. Clowdy does not proxy or sell model access.
+
+**Can I use Clowdy with just one agent?**
+
+Absolutely. Start an ordinary chat in any folder or worktree. Delegation, task boards and Autopilot are available when you need them, not mandatory.
+
+**Can I mix agents from different providers in one project?**
+
+Yes. Choose the provider and model for each chat or delegated role, and hand off conversations between providers without starting over.
+
+**Can I prepare follow-up instructions while an agent is busy?**
+
+Yes. Choose Queue to let the current turn finish first, or Steer to deliver your instructions as soon as the agent can receive them. Set your preferred default in Settings → Chat.
+
+**Will agents interfere with each other's code?**
+
+You can give each parallel job its own Git worktree. Clowdy shows the changes for that checkout, and you decide when to merge them. Agents sharing a checkout still need to coordinate their edits.
+
+**Does Clowdy upload my code or chat history?**
+
+Clowdy does not collect product analytics or route prompts through its own AI service. Your chosen agents communicate with their providers under their respective data policies. Connecting to a remote or shared backend also means data may be stored on that infrastructure.
+
+**Can I run agents on another machine?**
+
+Remote Linux execution and self-hosted collaboration are available in preview. See the [server guide](./apps/daemon/server/README.md) for setup.
+
+**Is Clowdy open source? Can I contribute?**
+
+Yes. The code is licensed under Apache 2.0. Explore the [development guide](./DEVELOPING.md), report issues or submit contributions on GitHub.
 
 ## Development and license
 

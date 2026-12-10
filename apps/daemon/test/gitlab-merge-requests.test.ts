@@ -40,6 +40,72 @@ class GitLabStandIn extends GlabStandIn {
     }
 }
 
+withStandIns('authenticated host discovery before Changes', () => {
+    test('recognizes multiple authenticated hosts despite another failing, and refresh removes stale discoveries', async () => {
+        const machine = new GitLabStandIn();
+        const { place } = repoOn('git@git.flexbe.net:flexbe/platform/app.git');
+        machine.signIn('git.flexbe.net', 'max');
+        machine.reply(
+            'git.flexbe.net',
+            'projects/flexbe%2Fplatform%2Fapp/merge_requests?source_branch=feature&state=all&order_by=created_at&sort=desc&per_page=20',
+            []
+        );
+        machine.reply('git.flexbe.net', 'projects/flexbe%2Fplatform%2Fapp', { default_branch: 'main' });
+        writeFileSync(
+            join(machine.state, 'auth.json'),
+            JSON.stringify({
+                code: 1,
+                output: 'gitlab.com\n  x API call failed\ngit.flexbe.net\n  ✓ Logged in to git.flexbe.net as max (keyring)\ncode.example.org\n  ✓ Logged in to code.example.org as maria (config file)\n',
+            })
+        );
+        expect(await machine.pullRequests.read(place)).toMatchObject({
+            provider: 'gitlab',
+            access: 'ready',
+            gitLabCreate: true,
+        });
+        expect(machine.hosts.all()).toEqual(['gitlab.com', 'git.flexbe.net', 'code.example.org']);
+        machine.hosts.add('manual.example.org');
+        writeFileSync(
+            join(machine.state, 'auth.json'),
+            JSON.stringify({ code: 1, output: 'git.flexbe.net\n  x API call failed\n' })
+        );
+        expect(await machine.pullRequests.read(place)).toMatchObject({ access: 'unknown_host' });
+        expect(machine.hosts.all()).toEqual(['gitlab.com', 'manual.example.org']);
+    });
+
+    test('refreshes the login when glab switches accounts on the same host', async () => {
+        const machine = new GitLabStandIn();
+        const status = join(machine.state, 'auth.json');
+        machine.signIn('git.flexbe.net', 'max');
+        writeFileSync(
+            status,
+            JSON.stringify({ code: 0, output: 'git.flexbe.net\n  ✓ Logged in to git.flexbe.net as max (keyring)\n' })
+        );
+        await machine.hosts.refresh();
+        expect(await machine.glab.login('git.flexbe.net')).toEqual({ signedIn: true, login: 'max' });
+        machine.signIn('git.flexbe.net', 'maria');
+        writeFileSync(
+            status,
+            JSON.stringify({ code: 0, output: 'git.flexbe.net\n  ✓ Logged in to git.flexbe.net as maria (keyring)\n' })
+        );
+        await machine.hosts.refresh();
+        expect(await machine.glab.login('git.flexbe.net')).toEqual({ signedIn: true, login: 'maria' });
+    });
+
+    test.each([
+        { code: 2, output: 'git.flexbe.net\n  ✓ Logged in to git.flexbe.net as max (keyring)\n' },
+        { code: 1, output: 'git.flexbe.net\n  ✓ Logged in to other.example.org as max (keyring)\n' },
+        { code: 1, output: 'github.com\n  ✓ Logged in to github.com as max (keyring)\n' },
+        { code: 1, output: 'git.flexbe.net\n  ✓ Logged in to git.flexbe.net as' },
+        { code: 0, output: 'git.flexbe.net\n  ✓ Logged in to git.flexbe.net as max (keyring)' },
+    ])('rejects untrusted discovery output %#', async auth => {
+        const machine = new GitLabStandIn();
+        writeFileSync(join(machine.state, 'auth.json'), JSON.stringify(auth));
+        await machine.hosts.refresh();
+        expect(machine.hosts.all()).toEqual(['gitlab.com']);
+    });
+});
+
 const placeAt = (path: string): Place => ({ folder: { id: 'fld_test', path }, path });
 
 /** A repository on the branch `feature`, one commit past `main`, with `origin` at `address`. */
@@ -124,7 +190,12 @@ withStandIns('GitLab merge request of a branch', () => {
                 checks: { state: 'pending', passing: 2, failing: 0, pending: 1, skipped: 1 },
             },
         });
-        expect(gitlab.calls().every(call => call.startsWith('api --hostname gitlab.com '))).toBe(true);
+        expect(
+            gitlab
+                .calls()
+                .filter(call => call !== 'auth status --all')
+                .every(call => call.startsWith('api --hostname gitlab.com '))
+        ).toBe(true);
     });
 
     test("chooses the branch's own open merge request over a fork's and an older merged one", async () => {
@@ -165,7 +236,7 @@ withStandIns('GitLab merge request of a branch', () => {
         expect([
             read.isRepository && [read.provider, read.access, read.pullRequest],
             unknown.isRepository && [unknown.provider, unknown.access],
-            gitlab.calls().filter(call => !call.includes('gitlab.example.com')),
+            gitlab.calls().filter(call => call !== 'auth status --all' && !call.includes('gitlab.example.com')),
         ]).toEqual([['gitlab', 'ready', undefined], [undefined, 'no_gh'], []]);
     });
 
@@ -180,10 +251,10 @@ withStandIns('GitLab merge request of a branch', () => {
 
         const info = await gitlab.pullRequests.read(place);
 
-        expect([info.isRepository && info.access, gitlab.calls().filter(call => !call.endsWith(' user'))]).toEqual([
-            access,
-            [],
-        ]);
+        expect([
+            info.isRepository && info.access,
+            gitlab.calls().filter(call => call !== 'auth status --all' && !call.endsWith(' user')),
+        ]).toEqual([access, []]);
     });
 
     test('a login GitLab refuses during the read is not signed in, and a project GitLab does not show is an error', async () => {

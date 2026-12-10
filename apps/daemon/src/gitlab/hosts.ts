@@ -4,6 +4,7 @@ import { invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
 import type { GitHubRepo } from '@clowdy/protocol';
+import type { Glab } from './glab';
 
 /** The `app_settings` key of the self-managed GitLab hosts the user added: a JSON list of hostnames. */
 const KEY = 'gitlabHosts';
@@ -17,11 +18,35 @@ export function hostnameOf(repo: Pick<GitHubRepo, 'host'>): string {
 }
 
 /**
- * The GitLab hosts: GitLab.com, always, and the self-managed hosts the user added in Settings > Source control, kept on the daemon. A host is never added by the daemon itself, so
- * a remote on any other host is not treated as GitLab and nothing is sent to it.
+ * GitLab.com, explicitly registered hosts, and glab-authenticated configured hosts. Discovery stays in memory; arbitrary remotes never supply discovery candidates.
  */
 export class GitLabHosts {
-    constructor(private readonly db: Database) {}
+    #discovered: Array<{ host: string; login: string }> = [];
+    #refresh?: Promise<void>;
+
+    constructor(
+        private readonly db: Database,
+        private readonly glab?: Glab,
+        private readonly changed = () => {}
+    ) {}
+
+    /** Refresh before classification, sharing concurrent reads but never retaining a stale discovery result. */
+    refresh(): Promise<void> {
+        const glab = this.glab;
+        if (!glab) return Promise.resolve();
+        if (this.#refresh) return this.#refresh;
+        this.#refresh = (async () => {
+            const hosts = await glab.authenticatedHosts().catch(() => []);
+            if (JSON.stringify(hosts) !== JSON.stringify(this.#discovered)) {
+                this.#discovered = hosts;
+                glab.forget();
+                this.changed();
+            }
+        })().finally(() => {
+            this.#refresh = undefined;
+        });
+        return this.#refresh;
+    }
 
     /** The self-managed hosts, in the order they were added. */
     custom(): string[] {
@@ -44,14 +69,14 @@ export class GitLabHosts {
 
     /** Every GitLab host: GitLab.com first. */
     all(): string[] {
-        return [GITLAB_COM, ...this.custom()];
+        return [...new Set([GITLAB_COM, ...this.custom(), ...this.#discovered.map(entry => entry.host)])];
     }
 
     /** Whether the hostname (a port is ignored) is a GitLab host. */
     has(host: string): boolean {
         const name = host.toLowerCase().replace(/:\d+$/, '');
 
-        return name === GITLAB_COM || this.custom().includes(name);
+        return this.all().includes(name);
     }
 
     /** Whether the repository is on a GitLab host. */

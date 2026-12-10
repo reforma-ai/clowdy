@@ -214,7 +214,10 @@ export class CreatePullRequests {
         readonly providers: Pick<ProvidersService, 'signedIn'>,
         readonly writer: DescriptionWriter,
         /** GitLab hosts, whose merge requests are created through `glab`. */
-        readonly gitlab?: { hosts: Pick<GitLabHosts, 'holds'>; glab: Pick<Glab, 'api'> }
+        readonly gitlab?: {
+            hosts: Pick<GitLabHosts, 'holds'> & Partial<Pick<GitLabHosts, 'refresh'>>;
+            glab: Pick<Glab, 'api'>;
+        }
     ) {}
 
     /** The calls of the repository's host: GitLab's through `glab` for a GitLab host, else GitHub's through `gh`. */
@@ -240,6 +243,7 @@ export class CreatePullRequests {
         if (!(await workingTreeRoot(place.path))) throw invalid('Choose a repository');
         const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
         const repo = address && parseRemote(address);
+        await this.gitlab?.hosts.refresh?.();
         const gitlab = repo && this.gitlab?.hosts.holds(repo);
         if (!repo || (!gitlab && remoteAccess(repo))) throw invalid('Add a supported GitHub origin remote');
         const noun = gitlab ? 'merge request' : 'pull request';

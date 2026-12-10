@@ -116,19 +116,19 @@ describe('the rows of the tree', () => {
 
 describe('the empty text of the tree', () => {
     it('is shown while the folder holds nothing, and not while it holds a file', async () => {
-        draw({ emptyText: 'No files found' });
+        draw({ emptyText: 'No files yet' });
         await settle();
 
-        expect(container.textContent).not.toContain('No files found');
+        expect(container.textContent).not.toContain('No files yet');
 
         manager.dispose();
         manager = new FileManager({ provider: new MemoryFileSystem({}) });
         await manager.start();
-        draw({ emptyText: 'No files found' });
+        draw({ emptyText: 'No files yet' });
         await settle();
 
         expect(container.querySelectorAll('[role="treeitem"]').length).toBe(0);
-        expect(container.textContent).toContain('No files found');
+        expect(container.textContent).toContain('No files yet');
     });
 });
 
@@ -176,7 +176,36 @@ describe('the button that shows and hides the file tree', () => {
         expect(buttons()).toHaveLength(0);
     });
 
-    it('keeps the tree toggle in the editor strip and reflects whether the tree is shown', async () => {
+    it('previews the tree without adding a resize handle and keeps it open while the pointer enters the tree', async () => {
+        const onSidebarToggle = vi.fn();
+        await manager.open('a.ts');
+        draw({ onSidebarToggle, sidebarOpen: false });
+        await settle();
+
+        const button = buttons()[0]!;
+        const pointer = (target: Element, type: string, relatedTarget?: Element) =>
+            act(() =>
+                target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', relatedTarget }))
+            );
+
+        pointer(button, 'pointerover');
+        await settle();
+        const tree = container.querySelector('aside')!;
+        expect(tree).not.toBeNull();
+        expect(container.querySelector('[aria-label="Resize the file tree"]')).toBeNull();
+
+        pointer(button, 'pointerout', tree);
+        pointer(tree, 'pointerover', button);
+        await act(async () => new Promise(resolve => setTimeout(resolve, 220)));
+        expect(container.querySelector('aside')).toBe(tree);
+
+        pointer(tree, 'pointerout', container);
+        await act(async () => new Promise(resolve => setTimeout(resolve, 220)));
+        expect(container.querySelector('aside')).toBeNull();
+        expect(onSidebarToggle).not.toHaveBeenCalled();
+    });
+
+    it('keeps the tree toggle by the close action and reflects whether the tree is shown', async () => {
         const onSidebarToggle = vi.fn();
 
         await manager.open('a.ts');
@@ -185,7 +214,7 @@ describe('the button that shows and hides the file tree', () => {
 
         expect(buttons()).toHaveLength(1);
         expect(buttons()[0]!.getAttribute('aria-pressed')).toBe('true');
-        expect(buttons()[0]!.closest('aside')).toBeNull();
+        expect(buttons()[0]!.closest('aside')).not.toBeNull();
 
         await press(buttons()[0]!);
 
@@ -261,6 +290,20 @@ describe('the menu of a row', () => {
         });
     const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const menuItem = (text: string) => menuItems().find(item => item.textContent === text);
+
+    it('offers the hidden-files preference only in the empty root area', async () => {
+        const onToggleHidden = vi.fn();
+        draw({ onToggleHidden });
+        await settle();
+
+        await rightClick(container.querySelector<HTMLElement>('[role="tree"]')!);
+        expect(menuItem('Show hidden files')).toBeDefined();
+        await press(menuItem('Show hidden files')!);
+        expect(onToggleHidden).toHaveBeenCalledOnce();
+
+        await rightClick(container.querySelector<HTMLElement>('[role="treeitem"] [draggable="true"]')!);
+        expect(menuItem('Show hidden files')).toBeUndefined();
+    });
 
     it('draws the items a host adds, and one that has children as a submenu, whose child runs and shuts the menu', async () => {
         const open = vi.fn();
@@ -343,7 +386,7 @@ describe('the filter in the header of the file tree', () => {
         });
     }
 
-    it('is the sidebar header while the tree toggle stays in the editor', async () => {
+    it('is the sidebar header alongside the tree toggle', async () => {
         await manager.open('a.ts');
         draw({ onSidebarToggle: () => undefined });
         await settle();
@@ -352,7 +395,7 @@ describe('the filter in the header of the file tree', () => {
 
         expect(field().closest('aside')).not.toBeNull();
         expect(field().placeholder).toBe('Filter files');
-        expect(toggle.closest('aside')).toBeNull();
+        expect(toggle.closest('aside')).toBe(field().closest('aside'));
         expect(container.querySelector('aside [role="tablist"]')).toBeNull();
     });
 

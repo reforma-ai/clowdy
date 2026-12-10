@@ -18,6 +18,11 @@ const state = join(dirname(process.argv[1]), '..', 'state');
 const args = process.argv.slice(2);
 appendFileSync(join(state, 'calls.log'), args.join(' ') + '\\n');
 if (args[0] === '--version') { console.log('glab 1.117.0 (test)'); process.exit(0); }
+if (args[0] === 'auth') {
+    const file = join(state, 'auth.json');
+    const auth = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { code: 1, output: '' };
+    process.stderr.write(auth.output); process.exit(auth.code);
+}
 if (args[0] === 'config') {
     const host = args[args.indexOf('--host') + 1];
     const file = join(state, 'protocol-' + host);
@@ -62,8 +67,8 @@ export class GlabStandIn {
             chmodSync(join(this.bin, 'glab'), 0o755);
         }
         this.db.run('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-        this.hosts = new GitLabHosts(this.db);
         this.glab = new Glab({ env: this.env, fallbackPaths: [] });
+        this.hosts = new GitLabHosts(this.db, this.glab);
     }
 
     env = (): Record<string, string> => ({ PATH: this.bin, HOME: this.root });
