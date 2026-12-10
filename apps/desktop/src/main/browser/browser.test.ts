@@ -162,6 +162,23 @@ describe('browser command boundary', () => {
         });
     });
 
+    it('takes a compact preview only for a page that is on screen in the window, and only as a flag', () => {
+        const bounds = { x: 840, y: 60, width: 144, height: 90 };
+        expect(parseBrowserCommand({ type: 'bounds', bounds, preview: true }, 1000, 800)).toEqual({
+            type: 'bounds',
+            bounds,
+            preview: true,
+        });
+        // The same checks as for the panel's page: a preview outside the window is refused.
+        expect(() =>
+            parseBrowserCommand({ type: 'bounds', bounds: { ...bounds, x: 900 }, preview: true }, 1000, 800)
+        ).toThrow();
+        // A hidden page is no preview, and anything but `true` is not the flag.
+        expect(() => parseBrowserCommand({ type: 'bounds', bounds: null, preview: true }, 1000, 800)).toThrow();
+        for (const preview of [false, 'true', 1, null])
+            expect(() => parseBrowserCommand({ type: 'bounds', bounds, preview }, 1000, 800)).toThrow();
+    });
+
     it('refuses unrecognized commands', () => {
         expect(() => parseBrowserCommand({ type: 'execute', script: 'alert(1)' }, 1000, 800)).toThrow();
         expect(parseBrowserCommand({ type: 'agentRetry', id: 'tab' }, 1000, 800)).toEqual({

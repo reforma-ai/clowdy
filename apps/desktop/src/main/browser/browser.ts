@@ -80,6 +80,8 @@ function firstKeyRepeatDelay(): number {
 }
 
 const BROWSER_RADIUS = 12;
+/** What a preview draws a page at when the panel has not been on show in this window yet. */
+const PREVIEW_FALLBACK_AREA = { width: 1280, height: 800 };
 
 /** Native browser views belong to one app window and never receive its preload. */
 export class BrowserViews {
@@ -99,6 +101,10 @@ export class BrowserViews {
     /** The selected tab of each space that is not shown. */
     readonly #selection = new Map<string | null, string>();
     #bounds: BrowserBounds | null = null;
+    /** The page is on show as the compact preview: drawn into `#bounds` at the size of the panel's page area, scaled down. */
+    #preview = false;
+    /** The size of the panel's page area when it was last on show, which a preview keeps the page at. */
+    #panelArea: { width: number; height: number } | null = null;
     readonly #annotations: BrowserAnnotationController;
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
@@ -172,9 +178,9 @@ export class BrowserViews {
         // A close is refused while a debugger is attached; the tab's own session is not the agent's to wait for.
         const sized = tab.emulation.viewport;
         tab.emulation.release();
-        // A page that refuses to close stays open, and keeps the size it had.
+        // A page that refuses to close stays open, and keeps the size it had (a preview's too).
         const keepSize = () => {
-            if (!sized || contents.isDestroyed() || !this.#tabs.includes(tab)) return;
+            if ((!sized && !this.#preview) || contents.isDestroyed() || !this.#tabs.includes(tab)) return;
             this.#setViewport(tab, sized);
             this.#show();
             this.#emit();
@@ -232,11 +238,13 @@ export class BrowserViews {
     } {
         const tab = this.#tabs.find(item => item.id === id);
         const viewport = tab?.emulation.viewport;
+        // A preview is the page drawn small: the page itself keeps the panel's size.
+        const drawn = tab && this.#drawnAt(tab);
         const area = tab?.view.getBounds();
         return {
             ...(viewport && { viewport }),
-            width: viewport?.width ?? area?.width ?? 0,
-            height: viewport?.height ?? area?.height ?? 0,
+            width: drawn?.width ?? area?.width ?? 0,
+            height: drawn?.height ?? area?.height ?? 0,
             deviceScaleFactor:
                 viewport?.deviceScaleFactor ?? screen.getDisplayMatching(this.#window.getBounds()).scaleFactor,
         };
@@ -256,8 +264,33 @@ export class BrowserViews {
      * debugger and from the system arrives. 1 for a page that fills the area, or fits it.
      */
     agentInputScale(id: string): number {
-        const viewport = this.#tabs.find(tab => tab.id === id)?.emulation.viewport;
+        const tab = this.#tabs.find(item => item.id === id);
+        const viewport = tab && this.#drawnAt(tab);
         return viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1;
+    }
+
+    /** The preview is on show: the selected page is drawn small, at the panel's size. */
+    get previewShown(): boolean {
+        return this.#preview && this.#bounds !== null;
+    }
+
+    /**
+     * What a tab's page is drawn at: the size the person or the agent chose, or, while it is the compact preview, the panel's page area (a size it had a moment ago, at this
+     * display's ratio), so the page is scaled down as a whole instead of laid out again for a box a few pixels wide. Nothing for a page that fills its area.
+     */
+    #drawnAt(tab: Tab): BrowserViewport | undefined {
+        return this.#drawnFor(tab.emulation.viewport);
+    }
+
+    #drawnFor(viewport: BrowserViewport | undefined): BrowserViewport | undefined {
+        if (viewport || !this.#preview) return viewport;
+        const area = this.#panelArea ?? PREVIEW_FALLBACK_AREA;
+        return {
+            width: area.width,
+            height: area.height,
+            mobile: false,
+            deviceScaleFactor: screen.getDisplayMatching(this.#window.getBounds()).scaleFactor,
+        };
     }
 
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
@@ -410,16 +443,18 @@ export class BrowserViews {
             if (visible && this.#bounds) {
                 const { x, y, width, height } = this.#bounds;
                 // A page at a chosen size is drawn at that size in the middle of the area, scaled down when it is larger; one with none fills the area.
-                const viewport = tab.emulation.viewport;
+                const viewport = this.#drawnAt(tab);
                 const fit = viewport ? fitViewport(viewport, { width, height }) : undefined;
                 const rect = fit ?? { x: 0, y: 0, width, height, scale: 1 };
-                // The page's top corners are square where it meets the toolbar, so the mask reaches above it; a page that floats in the area has all four rounded.
-                const above = rect.y === 0 ? BROWSER_RADIUS : 0;
+                // The page's top corners are square where it meets the toolbar, so the mask reaches above it; a page that floats in the area, and the preview, have all four rounded.
+                const above = rect.y === 0 && !this.#preview ? BROWSER_RADIUS : 0;
                 tab.container.setBounds({ x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height });
                 tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
                 tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.height });
-                tab.emulation.set(viewport, rect.scale);
-            }
+                tab.emulation.set(tab.emulation.viewport, rect.scale, viewport);
+            } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
+                // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
+                tab.emulation.set(undefined, 1);
             tab.container.setVisible(visible);
             if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
@@ -874,7 +909,9 @@ export class BrowserViews {
 
     /** Sets what a tab's page is drawn at, or (with none) gives it back to the area. The layout of the view follows in `#show`. */
     #setViewport(tab: Tab, viewport: BrowserViewport | undefined): void {
-        tab.emulation.set(viewport, viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1);
+        // A size given back while the page is a preview leaves it at the panel's size: the page is not laid out for the preview's few pixels even for a moment.
+        const drawn = this.#drawnFor(viewport);
+        tab.emulation.set(viewport, drawn && this.#bounds ? fitViewport(drawn, this.#bounds).scale : 1, drawn);
     }
 
     #new(url = 'about:blank'): void {
@@ -1052,6 +1089,9 @@ export class BrowserViews {
                 break;
             case 'bounds':
                 this.#bounds = command.bounds;
+                this.#preview = command.bounds !== null && command.preview === true;
+                if (command.bounds && !this.#preview)
+                    this.#panelArea = { width: command.bounds.width, height: command.bounds.height };
                 break;
             case 'space':
                 this.setSpace(command.space);
@@ -1158,6 +1198,7 @@ export class BrowserViews {
     hide(): void {
         this.#annotations.stop();
         this.#bounds = null;
+        this.#preview = false;
         this.#show();
     }
 

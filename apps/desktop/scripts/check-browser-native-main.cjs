@@ -143,9 +143,16 @@ async function checkEmptyTab(base, requests, BrowserViews) {
     assert.deepEqual(browser.state().tabs, []);
     assert.equal(browser.state().selectedId, null);
     assert.equal(blank.container.getVisible(), false);
-    assert.throws(() => browser.execute({ type: 'revealOrOpen', space: 'check-space', id: blank.id, url: `${base}/stale` }));
+    assert.throws(() =>
+        browser.execute({ type: 'revealOrOpen', space: 'check-space', id: blank.id, url: `${base}/stale` })
+    );
     assert.deepEqual(browser.state().tabs, []);
-    const fallback = browser.execute({ type: 'revealOrOpen', space: 'check-other', id: 'missing', url: `${base}/fallback` });
+    const fallback = browser.execute({
+        type: 'revealOrOpen',
+        space: 'check-other',
+        id: 'missing',
+        url: `${base}/fallback`,
+    });
     assert.equal(fallback.tabs.length, 1);
     browser.execute({ type: 'close', id: fallback.selectedId });
     await waitFor(() => browser.state().tabs.length === 0, 'fallback tab did not close');
@@ -860,6 +867,133 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     window.destroy();
 }
 
+/**
+ * The compact preview (CLO-730): the panel's page is drawn small in the window's corner, at the size it had in the panel, scaled down. The page is not laid out again, the
+ * agent's guards see a page on screen and its clicks land where it means them, expanding and collapsing keep the same page without loading it again, and a hidden or
+ * minimized window, another project and a pause all stop the agent as they do for the panel.
+ */
+async function checkPreview(base, BrowserViews, BrowserAgent) {
+    const window = await openOffscreenWindow();
+    const views = new BrowserViews(window, session.fromPartition('persist:browser-preview-check'), () => undefined);
+    const area = { x: 10, y: 20, width: 700, height: 500 };
+    const corner = { x: 800, y: 60, width: 144, height: 90 };
+    views.execute({ type: 'space', space: 'p' });
+    views.execute({ type: 'bounds', bounds: area });
+    const agent = new BrowserAgent(() => undefined);
+    const ask = action =>
+        agent.execute(
+            { type: 'action', actionId: 'a', leaseId: 'lp', runId: 'r', chatId: 'c', spaceId: 'p', action },
+            views
+        );
+    await ask({ type: 'open', url: `${base}/viewport` });
+    const tabId = views.state().selectedId;
+    const contents = views.agentTab('p', tabId).contents;
+    contents.setBackgroundThrottling(false);
+    await waitFor(() => !contents.isLoading(), 'the agent’s page did not load');
+    await settle(contents, { width: 700, height: 500 }, 'the page does not fill the panel');
+    const container = window.contentView.children.find(child => child.getVisible());
+    const view = container.children[0].children[0];
+    assert.equal(view.webContents, contents);
+    let loads = 0;
+    contents.on('did-start-loading', () => loads++);
+
+    // 1. The preview: the page keeps the panel's size and is drawn into the corner scaled down, with all four corners rounded.
+    views.execute({ type: 'bounds', bounds: corner, preview: true });
+    assert.equal(views.previewShown, true);
+    assert.equal(views.controlVisible, true, 'the preview is not a page on screen');
+    assert.equal(views.agentVisible(tabId, 'p'), true, 'the agent does not see the preview as its page on screen');
+    const scale = Math.min(144 / 700, 90 / 500);
+    const width = Math.floor(700 * scale);
+    const height = Math.floor(500 * scale);
+    assert.deepEqual(container.getBounds(), {
+        x: corner.x + Math.floor((144 - width) / 2),
+        y: corner.y + Math.floor((90 - height) / 2),
+        width,
+        height,
+    });
+    assert(width <= 144 && height <= 90, `the preview is ${width} x ${height}`);
+    assert.deepEqual(view.getBounds(), { x: 0, y: 0, width, height });
+    assert.equal(views.agentInputScale(tabId), scale);
+    await settle(contents, { width: 700, height: 500 }, 'the page was laid out again for the preview');
+    assert.equal(views.state().tabs.find(tab => tab.id === tabId).viewport, undefined, 'the preview shows as a size');
+    const read = JSON.parse((await ask({ type: 'viewport' })).text);
+    assert.equal(read.width, 700);
+    assert.equal(read.height, 500);
+    assert.equal(read.emulated, false);
+
+    // 2. The agent works in the preview: a click at a point of the page lands there, as the view is the page scaled down.
+    await contents.executeJavaScript('window.clicks = []');
+    await ask({ type: 'click', target: { x: 200, y: 350 } });
+    await pause(150);
+    const hit = await contents.executeJavaScript('window.clicks');
+    assert.equal(hit.length, 1, `the click reached the page ${hit.length} times`);
+    assert.equal(hit[0][2], 'target', `the click hit "${hit[0][2]}" at ${hit[0][0]},${hit[0][1]}`);
+    const shot = await ask({ type: 'screenshot' });
+    const bytes = Buffer.from(shot.image.data, 'base64');
+    console.log(`preview screenshot: ${bytes.readUInt32BE(16)} x ${bytes.readUInt32BE(20)}`);
+
+    // 3. Expand: the panel's page again, the same page, not loaded again, and no size left on it.
+    views.execute({ type: 'bounds', bounds: null });
+    views.execute({ type: 'bounds', bounds: area });
+    assert.equal(views.previewShown, false);
+    assert.deepEqual(container.getBounds(), area);
+    assert.deepEqual(view.getBounds(), { x: 0, y: 12, width: 700, height: 500 });
+    assert.equal(views.agentInputScale(tabId), 1);
+    await settle(contents, { width: 700, height: 500 }, 'the page lost its size when the panel came back');
+    // 4. Collapse: the preview again.
+    views.execute({ type: 'bounds', bounds: null });
+    views.execute({ type: 'bounds', bounds: corner, preview: true });
+    assert.equal(container.getBounds().width, width);
+    assert.equal(views.state().selectedId, tabId);
+    assert.equal(loads, 0, 'expanding or collapsing loaded the page again');
+    assert.equal(views.agentTab('p', tabId).contents, contents);
+
+    // 5. A minimized window and a hidden preview stop the agent, and no action runs behind them.
+    window.isMinimized = () => true;
+    assert.equal(views.controlVisible, false, 'a minimized window still counts as on screen');
+    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable/i);
+    delete window.isMinimized;
+    assert.equal(views.controlVisible, true);
+    views.execute({ type: 'bounds', bounds: null });
+    assert.equal(views.agentVisible(tabId, 'p'), false);
+    assert.equal(container.getVisible(), false);
+    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable/i);
+
+    // 6. Pause before hiding: a paused agent does nothing, shown or not.
+    views.execute({ type: 'bounds', bounds: corner, preview: true });
+    views.execute({ type: 'agentPause' });
+    assert.equal(views.state().tabs.find(tab => tab.id === tabId).control?.phase, 'paused');
+    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /paused/i);
+    views.execute({ type: 'agentResume' });
+    assert.equal(views.state().tabs.find(tab => tab.id === tabId).control?.phase, 'active');
+
+    // 7. Another project on show: its own tabs only, the page of the first is hidden and out of the agent's reach.
+    views.execute({ type: 'space', space: 'q' });
+    assert.equal(views.agentVisible(tabId, 'p'), false);
+    assert.equal(container.getVisible(), false);
+    assert.equal(views.state().tabs.length, 0);
+    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable|changed/i);
+    views.execute({ type: 'space', space: 'p' });
+    assert.equal(views.agentVisible(tabId, 'p'), true);
+    await settle(
+        contents,
+        { width: 700, height: 500 },
+        'the preview did not keep the panel’s size back in its project'
+    );
+
+    // 8. The lease ends in the preview, and the panel comes back: no debugger is left on a page with no size.
+    agent.end('lp');
+    views.execute({ type: 'bounds', bounds: area });
+    await settle(contents, { width: 700, height: 500 }, 'the page did not return to the panel');
+    await waitFor(() => !contents.debugger.isAttached(), 'the preview left a debugger on the page');
+    assert.equal(loads, 0, 'the page was loaded again');
+
+    agent.endAll();
+    assert.equal(await views.closeAll(), true);
+    views.dispose();
+    window.destroy();
+}
+
 app.whenReady()
     .then(async () => {
         const { BrowserViews } = require(path.join(root, 'browser.cjs'));
@@ -1003,6 +1137,7 @@ app.whenReady()
             BrowserViews,
             BrowserAgent
         );
+        await checkPreview(`http://127.0.0.1:${address.port}`, BrowserViews, BrowserAgent);
         server.close();
         console.log('Browser native check passed');
         app.exit(0);

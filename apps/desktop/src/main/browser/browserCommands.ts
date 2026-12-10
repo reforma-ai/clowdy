@@ -104,6 +104,8 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                 return { type: 'space', space: input.space };
             break;
         case 'bounds': {
+            // Only a page that is on screen can be a preview; anything but `true` is not a flag.
+            if (input.preview !== undefined && (input.preview !== true || input.bounds === null)) break;
             if (input.bounds === null) return { type: 'bounds', bounds: null };
             if (!input.bounds || typeof input.bounds !== 'object') break;
             const bounds = input.bounds as Record<string, unknown>;
@@ -120,6 +122,7 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                 return {
                     type: 'bounds',
                     bounds: { x: x as number, y: y as number, width: w as number, height: h as number },
+                    ...(input.preview === true && { preview: true as const }),
                 };
             break;
         }

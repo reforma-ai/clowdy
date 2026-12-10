@@ -7,14 +7,14 @@ const OVERLAYS =
 /** The least of the page that is worth showing above a toast: a sliver of a page is no page, so a toast that leaves less than this hides it as before. */
 const MIN_PAGE_HEIGHT = 160;
 
-function touchesOverlay(node: Node, host: HTMLElement): boolean {
+function touchesOverlay(node: Node, host: HTMLElement, overlays: string): boolean {
     if (!(node instanceof Element)) return false;
     return (
         node === host ||
         node.contains(host) ||
-        node.matches(OVERLAYS) ||
-        node.closest(OVERLAYS) !== null ||
-        node.querySelector(OVERLAYS) !== null
+        node.matches(overlays) ||
+        node.closest(overlays) !== null ||
+        node.querySelector(overlays) !== null
     );
 }
 
@@ -25,8 +25,11 @@ function touchesOverlay(node: Node, host: HTMLElement): boolean {
  */
 export function watchBrowserBounds(
     host: HTMLElement,
-    send: (bounds: BrowserBounds | null, covered: boolean) => void
+    send: (bounds: BrowserBounds | null, covered: boolean) => void,
+    /** More of what the window draws that hides the page where it overlaps it: the compact preview sits where the app's find bar opens. */
+    options: { overlays?: string } = {}
 ): () => void {
+    const selector = options.overlays ? `${OVERLAYS}, ${options.overlays}` : OVERLAYS;
     let frame = 0;
     let previous = '';
     let stopped = false;
@@ -43,7 +46,7 @@ export function watchBrowserBounds(
             node.getAnimations?.().some(animation => animation.playState === 'running' || animation.pending);
         // Native views cannot inherit the panel's opening opacity or clipping.
         const panelAnimating = ancestors.some(node => node.hasAttribute('data-side-panel') && isAnimating(node));
-        const overlays = [...document.querySelectorAll<HTMLElement>(OVERLAYS)];
+        const overlays = [...document.querySelectorAll<HTMLElement>(selector)];
         const covering = overlays.filter(overlay => {
             if (
                 (overlay.matches('[data-toast]') &&
@@ -99,8 +102,8 @@ export function watchBrowserBounds(
         if (
             records.some(
                 record =>
-                    touchesOverlay(record.target, host) ||
-                    [...record.addedNodes, ...record.removedNodes].some(node => touchesOverlay(node, host)) ||
+                    touchesOverlay(record.target, host, selector) ||
+                    [...record.addedNodes, ...record.removedNodes].some(node => touchesOverlay(node, host, selector)) ||
                     (record.type === 'attributes' && record.attributeName === 'role')
             )
         )
