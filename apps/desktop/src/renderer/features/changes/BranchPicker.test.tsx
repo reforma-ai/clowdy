@@ -37,6 +37,14 @@ vi.mock('./BranchList', async importOriginal => ({
 vi.mock('./NewBranchForm', async importOriginal => ({
     NewBranchForm: observer((await importOriginal<typeof import('./NewBranchForm')>()).NewBranchForm),
 }));
+vi.mock('./DirtyChoiceForm', async importOriginal => ({
+    DirtyChoiceForm: observer((await importOriginal<typeof import('./DirtyChoiceForm')>()).DirtyChoiceForm),
+}));
+vi.mock('./BranchStash', async importOriginal => {
+    const original = await importOriginal<typeof import('./BranchStash')>();
+
+    return { ...original, BranchStashEntry: observer(original.BranchStashEntry) };
+});
 vi.mock('./SwitchReasons', async importOriginal => ({
     SwitchReasons: observer((await importOriginal<typeof import('./SwitchReasons')>()).SwitchReasons),
 }));
@@ -101,6 +109,10 @@ const buttonOf = (text: string) =>
         candidate => candidate.textContent?.trim() === text
     );
 const radios = () => [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+const stashRow = () =>
+    [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(candidate =>
+        candidate.textContent?.includes('Stashed changes')
+    );
 
 let currentPlace: Place;
 
@@ -525,6 +537,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
             FIXTURE_PROJECT_ID,
             { folderId: 'fld_car_rental' },
             'feature/search',
+            undefined,
             undefined
         );
         expect(trigger()?.textContent).toBe('feature/search');
@@ -561,24 +574,146 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         expect(switchTo).not.toHaveBeenCalled();
     });
 
-    it('says why a switch was refused inside the popover, with the line the daemon adds, and shuts nothing', async () => {
+    it('asks what happens to the changes of a dirty tree before switching, and sends nothing more until the person chooses', async () => {
         await start({ branches: ['dirty'] });
+
+        const switchTo = vi.spyOn(transport, 'switchGitBranch');
+
         await open();
         await press(row('dev'));
         await settle();
         await settle();
 
         expect(popover()).not.toBeNull();
-        expect(alert()?.textContent).toBe(
-            'Commit or discard the changes firstthree files changed'.replace('three', '3')
-        );
+        expect(alert()).toBeNull();
+        expect(popover()?.textContent).toContain('Switch to dev');
+        expect(popover()?.textContent).toContain('3 files changed on main');
+        expect(radios().map(radio => radio.closest('label')?.textContent)).toEqual([
+            'Leave my changes on mainThey are saved as its stash, ready to restore when you come back',
+            'Bring my changes to devThey come along and stay uncommitted',
+        ]);
+        // Nothing is chosen for the person.
+        expect(radios().map(radio => radio.checked)).toEqual([false, false]);
+        expect(buttonOf('Switch branch')?.disabled).toBe(true);
+        expect(switchTo).toHaveBeenCalledTimes(1);
         expect(trigger()?.textContent).toBe('main');
-        // Another try is possible, and what is said goes with the next press.
+    });
+
+    it('goes back to the list without switching when the choice is cancelled, and Escape sends nothing', async () => {
+        await start({ branches: ['dirty'] });
+
+        const switchTo = vi.spyOn(transport, 'switchGitBranch');
+
+        await open();
         await press(row('dev'));
         await settle();
         await settle();
-        expect(alert()?.textContent).toContain('Commit or discard the changes first');
-        expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+        await press(document.querySelector('button[aria-label="Back without switching"]')!);
+        await settle();
+
+        expect(search()).not.toBeNull();
+        expect(radios()).toHaveLength(0);
+        expect(trigger()?.textContent).toBe('main');
+
+        await press(row('dev'));
+        await settle();
+        await settle();
+        await keyOn(radios()[0]!, 'Escape');
+        await settle();
+
+        expect(popover()).toBeNull();
+        expect(switchTo).toHaveBeenCalledTimes(2);
+        expect(switchTo.mock.calls.every(call => call[4] === undefined)).toBe(true);
+        expect(trigger()?.textContent).toBe('main');
+    });
+
+    it('leaves the changes on the branch as its stash: the checkout is clean on the new branch, and the stash shows on the way back', async () => {
+        await start({ branches: ['dirty'] });
+
+        const switchTo = vi.spyOn(transport, 'switchGitBranch');
+
+        await open();
+        await press(row('dev'));
+        await settle();
+        await settle();
+        await press(radios()[0]!);
+        await press(buttonOf('Switch branch')!);
+        await settle();
+        await settle();
+
+        expect(switchTo).toHaveBeenLastCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: 'fld_car_rental' },
+            'dev',
+            undefined,
+            'leave'
+        );
+        expect(popover()).toBeNull();
+        expect(trigger()?.textContent).toBe('dev');
+        expect(await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })).toMatchObject({
+            entries: [],
+        });
+        expect(stashRow()).toBeUndefined();
+
+        await open();
+        await press(row('main'));
+        await settle();
+        await settle();
+        await settle();
+
+        expect(trigger()?.textContent).toBe('main');
+        expect(stashRow()?.textContent).toContain('Stashed changes');
+    });
+
+    it('brings the changes along: the new branch has them and no stash is left', async () => {
+        await start({ branches: ['dirty'] });
+        await open();
+        await press(row('dev'));
+        await settle();
+        await settle();
+        await press(radios()[1]!);
+        await press(buttonOf('Switch branch')!);
+        await settle();
+        await settle();
+
+        expect(trigger()?.textContent).toBe('dev');
+        const status = await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
+        expect(status.isRepository && status.entries).toHaveLength(3);
+        expect(await transport.listGitStashes(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })).toEqual([]);
+    });
+
+    it('never replaces a stash: leaving changes on a branch that has one is refused, with what to do', async () => {
+        await start({ branches: ['dirty', 'stashed'] });
+        await open();
+        await press(row('dev'));
+        await settle();
+        await settle();
+        await press(radios()[0]!);
+        await press(buttonOf('Switch branch')!);
+        await settle();
+        await settle();
+
+        expect(popover()).not.toBeNull();
+        expect(alert()?.textContent).toBe(
+            'This branch already has saved changesRestore or delete the stash of main first'
+        );
+        expect(trigger()?.textContent).toBe('main');
+    });
+
+    it('refuses a dirty switch from a detached head without offering a choice', async () => {
+        await start();
+        vi.spyOn(transport, 'switchGitBranch').mockRejectedValue(
+            new TransportError('Save changes on a branch before switching', 409, undefined, {
+                reason: 'dirty_detached_head',
+            })
+        );
+        await open();
+        await press(row('dev'));
+        await settle();
+        await settle();
+
+        expect(alert()?.textContent).toBe('Save changes on a branch before switching');
+        expect(radios()).toHaveLength(0);
     });
 
     it('says the chats working there as the daemon says them', async () => {
@@ -591,7 +726,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         expect(alert()?.textContent).toBe('2 chats are working hereStop them or wait until they finish');
     });
 
-    it('shows the spinner on the button and the branch in the popover while a switch runs, and no second press goes out', async () => {
+    it('spins on the target row and the button while a switch runs, keeps the check on the current branch, and no second press goes out', async () => {
         await start({ branches: ['slow'] });
 
         const switchTo = vi.spyOn(transport, 'switchGitBranch');
@@ -605,7 +740,11 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         });
 
         expect(trigger()?.querySelector('[data-size]')).not.toBeNull();
-        expect(popover()?.querySelector('[role="status"]')?.textContent).toBe('Switching to dev');
+        expect(row('dev').querySelector('[aria-label="Switching to dev"]')).not.toBeNull();
+        expect(row('main').querySelector('[aria-label="Current"]')).not.toBeNull();
+        expect(row('main').querySelector('[aria-label^="Switching"]')).toBeNull();
+        // No line under the list says it as well.
+        expect(popover()?.textContent).not.toContain('Switching to');
 
         await press(row('dev'));
         expect(switchTo).toHaveBeenCalledTimes(1);
@@ -690,7 +829,8 @@ describe('the form of a new branch in the popover', () => {
             FIXTURE_PROJECT_ID,
             { folderId: 'fld_car_rental' },
             'feature/weekend',
-            { start: 'default' }
+            { start: 'default' },
+            undefined
         );
         expect(popover()).toBeNull();
         expect(trigger()?.textContent).toBe('feature/weekend');
@@ -711,9 +851,13 @@ describe('the form of a new branch in the popover', () => {
         await settle();
         await settle();
 
-        expect(switchTo).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' }, 'wip', {
-            start: 'current',
-        });
+        expect(switchTo).toHaveBeenCalledExactlyOnceWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: 'fld_car_rental' },
+            'wip',
+            { start: 'current' },
+            undefined
+        );
         expect(trigger()?.textContent).toBe('wip');
     });
 
@@ -736,17 +880,55 @@ describe('the form of a new branch in the popover', () => {
     });
 
     it('goes back to the list with the arrow, and the reason of the form does not follow it there', async () => {
-        await openForm(['dirty']);
+        await openForm(['refused']);
         await type(fieldNamed('Name'), 'x');
         await press(buttonOf('Create branch')!);
         await settle();
         await settle();
-        expect(alert()?.textContent).toContain('Commit or discard the changes first');
+        expect(alert()?.textContent).toContain('2 chats are working here');
 
         await press(document.querySelector('button[aria-label="Back to the branches"]')!);
         await settle();
         expect(search()).not.toBeNull();
         expect(alert()).toBeNull();
+    });
+
+    it('asks about the changes of a dirty tree for a new branch too, keeps the name on the way back, and creates it with the choice', async () => {
+        await openForm(['dirty']);
+
+        const switchTo = vi.spyOn(transport, 'switchGitBranch');
+
+        await type(fieldNamed('Name'), 'feature/x');
+        await press(buttonOf('Create branch')!);
+        await settle();
+        await settle();
+
+        expect(popover()?.textContent).toContain('Create feature/x');
+        await press(document.querySelector('button[aria-label="Back without switching"]')!);
+        await settle();
+        expect(fieldNamed('Name').value).toBe('feature/x');
+
+        await press(buttonOf('Create branch')!);
+        await settle();
+        await settle();
+        await press(radios().find(radio => radio.value === 'carry')!);
+        await press(
+            [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+                button => button.textContent === 'Create branch' && button.closest('form[aria-label="Your changes"]')
+            )!
+        );
+        await settle();
+        await settle();
+
+        expect(switchTo).toHaveBeenLastCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: 'fld_car_rental' },
+            'feature/x',
+            { start: 'default' },
+            'carry'
+        );
+        expect(popover()).toBeNull();
+        expect(trigger()?.textContent).toBe('feature/x');
     });
 
     it('shuts on Escape from the form', async () => {
@@ -755,6 +937,165 @@ describe('the form of a new branch in the popover', () => {
         await settle();
 
         expect(popover()).toBeNull();
+    });
+});
+
+describe('the stash of the current branch in the Changes sidebar', () => {
+    const CHECKOUT_PLACE = { folderId: 'fld_car_rental' };
+    const dialog = () =>
+        [...document.querySelectorAll<HTMLElement>('[data-modal-window]')].find(panel =>
+            panel.textContent?.includes('Stash of main')
+        );
+    const confirmation = () =>
+        [...document.querySelectorAll<HTMLElement>('[data-modal-window]')].find(panel =>
+            panel.textContent?.includes('Delete the stash of main?')
+        );
+    const inDialog = (text: string) =>
+        [...(dialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+            button => button.textContent?.trim() === text
+        );
+    // A confirmation opened from the dialog is anchored to it and shuts when its anchor has no box, which every element is under happy-dom: the dialog gets one here.
+    beforeEach(() => {
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+            () => [new DOMRect(0, 0, 100, 100)] as unknown as DOMRectList
+        );
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 100, 100));
+    });
+    const openStash = async () => {
+        await press(stashRow()!);
+        await settle();
+        await settle();
+        await settle();
+    };
+
+    it('shows no stash row for a branch that has none', async () => {
+        await start();
+
+        expect(stashRow()).toBeUndefined();
+    });
+
+    it('opens the stash with its files and the diff of the one chosen', async () => {
+        await start({ branches: ['stashed'] });
+
+        expect(stashRow()?.textContent).toBe('Stashed changesSaved on main');
+        await openStash();
+
+        expect(dialog()?.textContent).toContain('3 files saved on main, not committed');
+        const files = [...dialog()!.querySelectorAll<HTMLElement>('[aria-label="Stashed files"] [role="option"]')];
+        expect(files.map(file => file.textContent)).toEqual(['notes.md', 'src/booking/price.ts', 'src/limits.ts']);
+        expect(files[0]?.getAttribute('aria-selected')).toBe('true');
+        // The highlighter is a lazy chunk: its first draw comes in a moment.
+        await vi.waitFor(() => expect(dialog()?.textContent).toContain('Ask about weekend prices'));
+
+        await press(files[2]!);
+        await vi.waitFor(() => expect(dialog()?.textContent).toContain('export const MAX_DAYS = 45;'));
+        expect(dialog()?.textContent).not.toContain('Ask about weekend prices');
+    });
+
+    it('restores the changes into a clean checkout: the stash goes and the files are back', async () => {
+        await start({ branches: ['stashed'] });
+
+        const restore = vi.spyOn(transport, 'restoreGitStash');
+
+        await openStash();
+        await press(inDialog('Restore')!);
+        await settle();
+        await settle();
+        await settle();
+
+        expect(restore).toHaveBeenCalledOnce();
+        expect(dialog()).toBeUndefined();
+        expect(stashRow()).toBeUndefined();
+        const status = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT_PLACE);
+        expect(status.isRepository && status.entries).toHaveLength(3);
+    });
+
+    it('keeps Restore off while the checkout has changes, and says why', async () => {
+        await start({ branches: ['stashed', 'dirty'] });
+        await openStash();
+
+        expect(inDialog('Restore')?.disabled).toBe(true);
+        expect(dialog()?.textContent).not.toContain('Restored');
+    });
+
+    it('keeps the stash and says so when a restore fails, and reads the checkout again', async () => {
+        await start({ branches: ['stashed', 'restore-fails'] });
+
+        const status = vi.spyOn(transport, 'getGitStatus');
+
+        await openStash();
+        status.mockClear();
+        await press(inDialog('Restore')!);
+        await settle();
+        await settle();
+        await settle();
+
+        expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+            'Saved changes could not be fully restoredThe stash of main is kept until you delete it'
+        );
+        expect(status).toHaveBeenCalled();
+        expect(stashRow()).not.toBeUndefined();
+        expect(await transport.listGitStashes(FIXTURE_PROJECT_ID, CHECKOUT_PLACE)).toHaveLength(1);
+        // The conflicted files are in the checkout now, so another restore is off.
+        expect(inDialog('Restore')?.disabled).toBe(true);
+    });
+
+    it('deletes the stash only after a confirmation, and leaves the files of the checkout alone', async () => {
+        await start({ branches: ['stashed'] });
+
+        const remove = vi.spyOn(transport, 'deleteGitStash');
+
+        await openStash();
+        await press(inDialog('Delete stash…')!);
+        await settle();
+        expect(confirmation()?.textContent).toContain('The saved changes are deleted for good');
+
+        const cancel = [...confirmation()!.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent?.trim() === 'Cancel'
+        )!;
+        await press(cancel);
+        await settle();
+        expect(remove).not.toHaveBeenCalled();
+        expect(dialog()).not.toBeUndefined();
+
+        await press(inDialog('Delete stash…')!);
+        await settle();
+        const confirm = [...confirmation()!.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent?.trim() === 'Delete stash'
+        )!;
+        await press(confirm);
+        await settle();
+        await settle();
+        await settle();
+
+        expect(remove).toHaveBeenCalledOnce();
+        expect(dialog()).toBeUndefined();
+        expect(stashRow()).toBeUndefined();
+        const status = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT_PLACE);
+        expect(status.isRepository && status.entries).toHaveLength(0);
+    });
+
+    it('says in the confirmation why a delete failed and keeps the stash in view', async () => {
+        await start({ branches: ['stashed'] });
+        vi.spyOn(transport, 'deleteGitStash').mockRejectedValue(
+            new TransportError('The saved changes changed, refresh and try again', 409, undefined, {
+                reason: 'stash_changed',
+                branch: 'main',
+            })
+        );
+
+        await openStash();
+        await press(inDialog('Delete stash…')!);
+        await settle();
+        const confirm = [...confirmation()!.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent?.trim() === 'Delete stash'
+        )!;
+        await press(confirm);
+        await settle();
+        await settle();
+
+        expect(confirmation()?.textContent).toContain('The saved changes changed, refresh and try again');
+        expect(stashRow()).not.toBeUndefined();
     });
 });
 
@@ -775,6 +1116,7 @@ describe("the branch of the Changes sidebar, for a chat's worktree", () => {
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
             'dev',
+            undefined,
             undefined
         );
         expect(trigger()?.textContent).toBe('dev');
@@ -784,19 +1126,27 @@ describe("the branch of the Changes sidebar, for a chat's worktree", () => {
         });
     });
 
-    it.each([
-        [true, 'Merge this branch into origin/main before switching'],
-        [false, 'Commit or discard the changes first'],
-    ])('keeps the picker open with the reason a worktree cannot switch (clean: %s)', async (clean, reason) => {
-        await start({ key: WORKTREE, clean });
+    it('keeps the picker open with the reason a clean worktree cannot switch', async () => {
+        await start({ key: WORKTREE, clean: true });
         await open();
         await press(row('dev'));
         await settle();
         await settle();
 
-        expect(alert()?.textContent).toContain(reason);
+        expect(alert()?.textContent).toContain('Merge this branch into origin/main before switching');
         expect(trigger()?.textContent).toBe('clowdy/ab12cd34');
         expect(popover()).not.toBeNull();
+    });
+
+    it('asks what happens to the changes of a dirty worktree, and switches nothing yet', async () => {
+        await start({ key: WORKTREE, clean: false });
+        await open();
+        await press(row('dev'));
+        await settle();
+        await settle();
+
+        expect(popover()?.textContent).toContain('Leave my changes on clowdy/ab12cd34');
+        expect(trigger()?.textContent).toBe('clowdy/ab12cd34');
     });
 });
 

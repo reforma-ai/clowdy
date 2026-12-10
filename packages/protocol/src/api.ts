@@ -130,8 +130,9 @@ export interface RunPromptSuggestion {
  * POST /v1/git/clone                    -> SSE `GitCloneEvent` (clones `url` into `path` with the person's own git, no prompt for a password; closing the request cancels). Body `GitCloneRequest`.
  * POST /v1/projects/:id/git/sync          -> SSE `GitSyncEvent` (fetch, integrate and send a branch on origin). Body `GitSyncRequest`.
  * GET  /v1/projects/:id/git/branches?folderId=&workspaceId= -> GitBranches (the branches a place can switch to: local, those only `origin` has, the recent ones)
- * POST /v1/projects/:id/git/switch        -> GitSwitchResult (changes the branch of the folder's own checkout, never a chat's worktree, and only when nothing would be lost or disturbed:
- *                                            no change in the tree, no operation under way, no run working there). Body `GitSwitchRequest`. Both are described in `git.ts`
+ * POST /v1/projects/:id/git/switch        -> GitSwitchResult (switches a place with the existing operation, active-run and worktree guards;
+ *                                            dirty trees require an explicit leave/carry dirtyPolicy). Body `GitSwitchRequest` in `git.ts`
+ * POST /v1/projects/:id/git/stash         -> GitStashResult (list, diff, restore or delete managed branch snapshots). Body `GitStashRequest` in `git.ts`
  * POST /v1/projects/:id/git/branch-create -> GitSwitchResult. Body `GitSwitchRequest` with `create`; makes a branch from the chosen start without switching a checkout.
  * POST /v1/projects/:id/git/merge         -> GitBranchMergeResult (preview, merge, push, or abort between branches). Body in `git.ts`
  * GET  /v1/projects/:id/worktrees?fresh= -> FolderWorktrees[] (one entry per folder of the project, in the project's order: whether it is the root of a repository and, if
@@ -256,6 +257,7 @@ export const ROUTES = {
     projectGitGitHubAccess: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/github-access`,
     projectGitMessage: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/message`,
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
+    projectGitStash: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/stash`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,
     projectGitBranchCreate: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branch-create`,
     projectGitBranchDelete: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branch-delete`,

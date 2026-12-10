@@ -9,6 +9,7 @@ import {
     type FeedStatus,
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
+    type GitStashDiff,
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
@@ -66,6 +67,7 @@ import type {
     GitLabHostRequest,
     GitLabSetup,
     GitLabSignInRequest,
+    GitManagedStash,
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
@@ -75,6 +77,8 @@ import type {
     GitRemoteRequest,
     GitRemoteResult,
     GitScope,
+    GitStashRequest,
+    GitStashResult,
     GitStatus,
     GitSwitchRequest,
     GitSwitchResult,
@@ -772,13 +776,59 @@ export class HttpTransport implements Transport {
         projectId: ProjectId,
         place: PlaceRef,
         branch: string,
-        create?: GitSwitchRequest['create']
+        create?: GitSwitchRequest['create'],
+        dirtyPolicy?: GitSwitchRequest['dirtyPolicy']
     ): Promise<GitSwitchResult> {
         return this.#write(ROUTES.projectGitSwitch(projectId), {
             ...place,
             branch,
             ...(create && { create }),
+            ...(dirtyPolicy && { dirtyPolicy }),
         } satisfies GitSwitchRequest);
+    }
+
+    async listGitStashes(projectId: ProjectId, place: PlaceRef): Promise<GitManagedStash[]> {
+        const result = await this.#stash(projectId, { ...place, action: 'list' });
+
+        if (!('stashes' in result)) throw new TransportError('The daemon answered no stashes', 502);
+
+        return result.stashes;
+    }
+
+    async getGitStashFile(
+        projectId: ProjectId,
+        place: PlaceRef,
+        stash: GitManagedStash,
+        path: string
+    ): Promise<GitFileSides> {
+        const result = await this.#stash(projectId, { ...place, action: 'file', ...stash, path });
+        if (!('sides' in result)) throw new TransportError('The daemon answered no file', 502);
+        return result.sides;
+    }
+
+    async getGitStashDiff(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<GitStashDiff> {
+        const result = await this.#stash(projectId, {
+            ...place,
+            action: 'files',
+            branch: stash.branch,
+            oid: stash.oid,
+        });
+
+        if (!('diff' in result)) throw new TransportError('The daemon answered no diff', 502);
+
+        return result;
+    }
+
+    async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
+        await this.#stash(projectId, { ...place, action: 'restore', branch: stash.branch, oid: stash.oid });
+    }
+
+    async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
+        await this.#stash(projectId, { ...place, action: 'delete', branch: stash.branch, oid: stash.oid });
+    }
+
+    #stash(projectId: ProjectId, request: GitStashRequest): Promise<GitStashResult> {
+        return this.#write(ROUTES.projectGitStash(projectId), request);
     }
 
     createGitBranch(

@@ -22,6 +22,7 @@ function transport() {
     const switches: Array<{
         branch: string;
         create?: unknown;
+        policy?: unknown;
         resolve: (answer: GitSwitchResult) => void;
         reject: (error: unknown) => void;
     }> = [];
@@ -30,9 +31,9 @@ function transport() {
             () => new Promise<GitBranches>((resolve, reject) => void reads.push({ resolve, reject }))
         ),
         switchGitBranch: vi.fn(
-            (_project, _place, branch, create) =>
+            (_project, _place, branch, create, policy) =>
                 new Promise<GitSwitchResult>(
-                    (resolve, reject) => void switches.push({ branch, create, resolve, reject })
+                    (resolve, reject) => void switches.push({ branch, create, policy, resolve, reject })
                 )
         ),
     };
@@ -127,7 +128,13 @@ describe('BranchSwitch', () => {
         expect(branches.busy).toBe(true);
         // The place's moves to and from origin wait for it (`RemoteActions.busy`).
         expect(facts.switching).toBe(true);
-        expect(stand.switchGitBranch).toHaveBeenCalledExactlyOnceWith('p-1', { folderId: 'f-1' }, 'dev', undefined);
+        expect(stand.switchGitBranch).toHaveBeenCalledExactlyOnceWith(
+            'p-1',
+            { folderId: 'f-1' },
+            'dev',
+            undefined,
+            undefined
+        );
         expect(refresh).not.toHaveBeenCalled();
 
         switches[0]!.resolve(RESULT);
@@ -145,9 +152,13 @@ describe('BranchSwitch', () => {
         const { model: branches } = model(stand);
         const pending = branches.switchTo('feature/new', { start: 'current' });
 
-        expect(stand.switchGitBranch).toHaveBeenCalledWith('p-1', { folderId: 'f-1' }, 'feature/new', {
-            start: 'current',
-        });
+        expect(stand.switchGitBranch).toHaveBeenCalledWith(
+            'p-1',
+            { folderId: 'f-1' },
+            'feature/new',
+            { start: 'current' },
+            undefined
+        );
         switches[0]!.resolve({ ...RESULT, created: true });
         await pending;
     });
@@ -293,6 +304,101 @@ describe('BranchSwitch', () => {
             await first;
             expect(facts.switching).toBe(false);
             expect(refresh).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('a tree with changes', () => {
+        const dirty = () =>
+            new TransportError('Commit or discard the changes first', 409, '3 files changed', {
+                reason: 'dirty_choice_required',
+                hint: '3 files changed',
+            });
+
+        it('holds the switch back for a choice, with no reason shown and nothing else sent', async () => {
+            const { stand, switches } = transport();
+            const { model: branches } = model(stand);
+            const pending = branches.switchTo('dev');
+
+            switches[0]!.reject(dirty());
+            const outcome = await pending;
+
+            expect(outcome).toMatchObject({ ok: false, choice: { branch: 'dev', changes: '3 files changed' } });
+            expect(branches.choice).toEqual({ branch: 'dev', changes: '3 files changed' });
+            expect(branches.failure).toBeUndefined();
+            // The list is not read again for a choice: nothing changed.
+            expect(stand.getGitBranches).not.toHaveBeenCalled();
+            expect(stand.switchGitBranch).toHaveBeenCalledTimes(1);
+        });
+
+        it('switches with the policy chosen, for an existing branch and for a new one', async () => {
+            const { stand, switches } = transport();
+            const { model: branches } = model(stand);
+
+            const first = branches.switchTo('dev');
+            switches[0]!.reject(dirty());
+            await first;
+            const leave = branches.choose('leave');
+
+            expect(branches.choice).toBeUndefined();
+            expect(branches.running).toBe('dev');
+            expect(switches[1]).toMatchObject({ branch: 'dev', create: undefined, policy: 'leave' });
+            switches[1]!.resolve(RESULT);
+            expect(await leave).toEqual({ ok: true, result: RESULT });
+
+            const second = branches.switchTo('feature/x', { start: 'current' });
+            switches[2]!.reject(dirty());
+            await second;
+            expect(branches.choice).toEqual({
+                branch: 'feature/x',
+                create: { start: 'current' },
+                changes: '3 files changed',
+            });
+            const carry = branches.choose('carry');
+
+            expect(switches[3]).toMatchObject({ branch: 'feature/x', create: { start: 'current' }, policy: 'carry' });
+            switches[3]!.resolve({ ...RESULT, created: true });
+            await carry;
+        });
+
+        it('sends nothing when the choice is cancelled or dismissed', async () => {
+            const { stand, switches } = transport();
+            const { model: branches } = model(stand);
+            const pending = branches.switchTo('dev');
+
+            switches[0]!.reject(dirty());
+            await pending;
+            branches.cancelChoice();
+            expect(branches.choice).toBeUndefined();
+            expect(await branches.choose('leave')).toMatchObject({ ok: false });
+
+            const again = branches.switchTo('dev');
+            switches[1]!.reject(dirty());
+            await again;
+            branches.dismiss();
+            expect(branches.choice).toBeUndefined();
+            expect(stand.switchGitBranch).toHaveBeenCalledTimes(2);
+        });
+
+        it('says what became of the saved changes when a stash refusal has no line of its own', async () => {
+            const { stand, switches } = transport();
+            const { model: branches } = model(stand);
+            const pending = branches.switchTo('dev', undefined, false, 'leave');
+
+            switches[0]!.reject(
+                new TransportError('This branch already has saved changes', 409, undefined, {
+                    reason: 'stash_occupied',
+                    branch: 'main',
+                })
+            );
+
+            expect(await pending).toEqual({
+                ok: false,
+                failure: {
+                    message: 'This branch already has saved changes',
+                    hint: 'Restore or delete the stash of main first',
+                },
+            });
+            expect(branches.choice).toBeUndefined();
         });
     });
 
