@@ -77,6 +77,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
         id: 'tasks',
         label: 'Tasks',
         tools: [
+            'task_start',
             'task_get',
             'task_list',
             'task_comments',

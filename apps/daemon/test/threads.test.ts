@@ -402,6 +402,126 @@ describe('chat.promote', () => {
     });
 });
 
+describe('task_start', () => {
+    test('starts an independent task root and refuses a concurrent duplicate', async () => {
+        const { root, exec, chatOf, runOf } = await setup();
+        const parent = await root('Start work', latch());
+        const { task } = await exec(parent.run, 'task_create', { title: 'Independent work' });
+        const results = await Promise.allSettled([
+            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement only this task' }),
+            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement only this task' }),
+        ]);
+        const started = results[0] as PromiseFulfilledResult<any>;
+        expect(started.status).toBe('fulfilled');
+        expect(results[1]).toMatchObject({ status: 'rejected', reason: { code: 'already_running' } });
+        expect(chatOf(started.value.chatId)).toMatchObject({
+            mode: 'default',
+            engine: parent.run.engine,
+        });
+        expect(chatOf(started.value.chatId).parentChatId).toBeUndefined();
+        expect(runOf(started.value.chatId).id).toBe(started.value.runId);
+        expect(started.value.preparation).toBe('not_requested');
+    });
+
+    test('returns a planned root worktree and refuses parallel worktree starts for the same task', async () => {
+        const { root, exec, chatOf } = await setup();
+        const parent = await root('Prepare root worktree', latch());
+        const { task } = await exec(parent.run, 'task_create', { title: 'Worktree task' });
+        const results = await Promise.allSettled([
+            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement scope', worktree: true }),
+            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement scope', worktree: true }),
+        ]);
+        const successes = results.filter(result => result.status === 'fulfilled');
+        expect(successes).toHaveLength(1);
+        expect(results.filter(result => result.status === 'rejected')).toMatchObject([
+            { reason: { code: 'already_running' } },
+        ]);
+        const started = (successes[0] as PromiseFulfilledResult<any>).value;
+        expect(started.preparation).toBe('pending');
+        expect(started.worktree.path).toBe(chatOf(started.chatId).workspace?.path);
+        expect(chatOf(started.chatId).parentChatId).toBeUndefined();
+    });
+
+    test('preserves the requested scope and attribution in an independent root', async () => {
+        const { root, exec, bodies, chatOf } = await setup();
+        const parent = await root('Payload parent', latch());
+        const { task } = await exec(parent.run, 'task_create', { title: 'Payload task' });
+        const result = await exec(parent.run, 'task_start', {
+            task: task.key,
+            prompt: 'Only change the parser; no commits',
+        });
+        const user = bodies(result.runId).find(body => body.kind === 'user');
+        expect(JSON.stringify(user)).toContain('Only change the parser; no commits');
+        expect(JSON.stringify(user)).toContain('clowdy git pr-attribution');
+        expect(chatOf(result.chatId).parentChatId).toBeUndefined();
+    });
+
+    test('refuses a previously obtained tool after delegation is revoked', async () => {
+        const { h, root, exec, store } = await setup();
+        const parent = await root('Permission parent', latch());
+        const { task } = await exec(parent.run, 'task_create', { title: 'Denied task' });
+        const tool = toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').find(
+            item => item.name === 'task_start'
+        )!;
+        setDelegationSnapshot(store.db, parent.chat.id, { id: 'restricted', deny: { tools: ['thread_spawn'] } });
+        await expect(
+            tool.execute({ task: task.key, prompt: 'Do work' }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(
+            toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').some(item => item.name === 'task_start')
+        ).toBe(false);
+    });
+
+    test('inherits the caller model and accepts explicit overrides', async () => {
+        const { root, exec, runOf } = await setup();
+        const parent = await root('Model parent', latch(), { model: 'big', effort: 'high' });
+        const { task } = await exec(parent.run, 'task_create', { title: 'Inherited model' });
+        const inherited = await exec(parent.run, 'task_start', { task: task.key, prompt: 'Use caller selection' });
+        expect(runOf(inherited.chatId)).toMatchObject({ model: 'big', effort: 'high' });
+        const { task: other } = await exec(parent.run, 'task_create', { title: 'Override model' });
+        const explicit = await exec(parent.run, 'task_start', {
+            task: other.key,
+            prompt: 'Use selected model',
+            engine: 'claude',
+            model: 'opus',
+            effort: 'low',
+        });
+        expect(runOf(explicit.chatId)).toMatchObject({ engine: 'claude', model: 'opus', effort: 'low' });
+    });
+
+    test('refuses an unavailable base without consuming the task', async () => {
+        const { root, exec, chatOf } = await setup();
+        const parent = await root('Base parent', latch());
+        const { task } = await exec(parent.run, 'task_create', { title: 'Retry base' });
+        await expect(
+            exec(parent.run, 'task_start', {
+                task: task.key,
+                prompt: 'Use worktree',
+                worktree: true,
+                base: 'missing-base',
+            })
+        ).rejects.toMatchObject({ code: 'invalid' });
+        const started = await exec(parent.run, 'task_start', {
+            task: task.key,
+            prompt: 'Retry valid base',
+            worktree: true,
+            base: 'main',
+        });
+        expect(started.worktree).toMatchObject({ base: 'main' });
+        expect(chatOf(started.chatId).parentChatId).toBeUndefined();
+    });
+
+    test('refuses task starts from a stopped caller', async () => {
+        const { h, root, exec } = await setup();
+        const parent = await root('Stopped caller', latch());
+        const { task } = await exec(parent.run, 'task_create', { title: 'Do not start' });
+        h.ok('run.cancel', { runId: parent.run.id });
+        await expect(exec(parent.run, 'task_start', { task: task.key, prompt: 'Do work' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+    });
+});
+
 describe('thread_spawn', () => {
     test('records a parent reply while a thread still works', async () => {
         const { root, spawn, chatOf } = await setup();

@@ -5,7 +5,7 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ArrowUpRight } from '@clowdy/icons/14';
-import { Github } from '@clowdy/icons/logo';
+import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
 import { useId } from 'react';
@@ -22,12 +22,13 @@ import {
     gitLabMergeRequestLink,
     pullRequestPushState,
 } from './changesActions';
+import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
 import { currentPullRequestAttribution } from './sourceControlPreferences';
 import { useRemoteActions } from './useRemoteActions';
 
-import type { GitHubRepo } from '@clowdy/protocol';
+import type { GitHubRepo, GitPullRequestInfo } from '@clowdy/protocol';
 import type { PlaceFacts } from './gitFacts';
 
 /** Shown when this button must not push because the daemon has not verified the push destination. */
@@ -41,6 +42,18 @@ function sameRepository(left: GitHubRepo | undefined, right: GitHubRepo | undefi
         left.owner === right.owner &&
         left.name === right.name
     );
+}
+
+type Kind = 'generated' | 'github' | 'gitlab';
+
+/**
+ * Whether the daemon verified that the app may push to origin before this kind of creation: `gitLabCreate` for GitLab's form and for a merge request the daemon creates on a GitLab
+ * host, `gitHubCreate` for the rest.
+ */
+function mayPush(info: Extract<GitPullRequestInfo, { isRepository: true }> | undefined, kind: Kind): boolean {
+    const onGitLab = kind === 'gitlab' || (kind === 'generated' && info?.provider === 'gitlab');
+
+    return (onGitLab ? info?.gitLabCreate : info?.gitHubCreate) === true;
 }
 
 function openPullRequest(state: string | undefined): boolean {
@@ -63,7 +76,10 @@ function creationOf(facts: PlaceFacts): Creation {
     return creation;
 }
 
-/** Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. */
+/**
+ * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
+ * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
+ */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const comparisonId = useId();
     const creation = creationOf(facts);
@@ -71,9 +87,12 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
-    const gitLabLink = gitLabMergeRequestLink(status, facts.repo);
+    const provider = facts.github?.provider;
+    const gitlab = provider === 'gitlab';
+    const words = forgeWords(provider);
+    const gitLabLink = gitLabMergeRequestLink(status, facts.repo, provider);
 
-    const execute = async (kind: 'generated' | 'github' | 'gitlab', link?: string) => {
+    const execute = async (kind: Kind, link?: string) => {
         const initial = facts.status.value;
         const needsPush = pullRequestPushState(initial) === 'push';
         if (
@@ -87,12 +106,11 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             initial.head.kind !== 'branch' ||
             !pullRequestPushState(initial) ||
             initial !== status ||
-            (needsPush &&
-                (kind === 'gitlab' ? facts.github?.gitLabCreate !== true : facts.github?.gitHubCreate !== true)) ||
+            (needsPush && !mayPush(facts.github, kind)) ||
             (kind === 'github' &&
                 (facts.github?.gitHubCreate !== true || gitHubPullRequestLink(initial, facts.repo) !== link)) ||
             (kind === 'gitlab' &&
-                (facts.github?.gitLabCreate !== true || gitLabMergeRequestLink(initial, facts.repo) !== link))
+                (facts.github?.gitLabCreate !== true || gitLabMergeRequestLink(initial, facts.repo, provider) !== link))
         )
             return;
         const { name: branch, commit } = initial.head;
@@ -106,10 +124,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const request = kind === 'generated' ? new AbortController() : undefined;
         const progress = request
             ? toast.progress({
-                  title: 'Creating pull request',
+                  title: `Creating ${words.request}`,
                   total: 1,
                   initialValue: null,
-                  format: () => 'Creating pull request',
+                  format: () => `Creating ${words.request}`,
               })
             : undefined;
         runInAction(() => {
@@ -125,7 +143,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
                     throw new Error('Cannot verify the push destination. Refresh and try again');
                 }
-                if (kind === 'gitlab' ? destination.gitLabCreate !== true : destination.gitHubCreate !== true) {
+                if (!mayPush(destination, kind)) {
                     throw new Error(PUSH_FIRST);
                 }
                 await transport.pushGit(facts.key.projectId, place, { branch, commit });
@@ -153,7 +171,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 throw new Error('Cannot verify the push destination. Refresh and try again');
             }
             if (openPullRequest(destination.pullRequest?.state)) {
-                throw new Error('A pull request already exists for this branch');
+                throw new Error(`A ${words.request} already exists for this branch`);
             }
             if (
                 base &&
@@ -166,9 +184,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             if (
                 (kind === 'github' &&
                     (destination.gitHubCreate !== true || gitHubPullRequestLink(current, destination.repo) !== link)) ||
-                (kind === 'generated' && needsPush && destination.gitHubCreate !== true) ||
+                (kind === 'generated' && needsPush && !mayPush(destination, 'generated')) ||
                 (kind === 'gitlab' &&
-                    (destination.gitLabCreate !== true || gitLabMergeRequestLink(current, destination.repo) !== link))
+                    (destination.gitLabCreate !== true ||
+                        gitLabMergeRequestLink(current, destination.repo, destination.provider) !== link))
             ) {
                 throw changed;
             }
@@ -187,7 +206,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     },
                     request?.signal
                 );
-                toast.success({ message: 'Pull request created' });
+                toast.success({ message: `${words.Request} created` });
             } else if (link) {
                 openEffects.openUrl(link);
             }
@@ -195,7 +214,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             if (!request?.signal.aborted)
                 runInAction(() => {
                     showGitFailure(
-                        'Could not create pull request',
+                        `Could not create ${words.request}`,
                         {
                             message: errorMessage(error),
                             details: error instanceof TransportError ? error.details : undefined,
@@ -218,7 +237,13 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         }
     };
 
-    if (!creation.request && gitLabLink && facts.github?.gitLabCreate === true && facts.access === 'unsupported') {
+    // GitLab without `glab` (or not signed in on the host), and GitLab.com as the daemon answered before it read GitLab: GitLab's own form is the only way.
+    if (
+        !creation.request &&
+        gitLabLink &&
+        facts.github?.gitLabCreate === true &&
+        (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'))
+    ) {
         const disabled =
             remote.busy ||
             facts.status.stale ||
@@ -252,8 +277,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         );
     }
 
-    const gitHubLink = gitHubPullRequestLink(status, facts.repo);
-    const browserAvailable = !!gitHubLink && facts.github?.gitHubCreate === true && facts.pullRequest.settled;
+    const browserKind = gitlab ? 'gitlab' : 'github';
+    const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
+    const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
     const browserDisabled =
         remote.busy ||
         facts.creatingPullRequest ||
@@ -261,15 +287,15 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.status.loading ||
         facts.pullRequest.stale ||
         facts.pullRequest.loading;
-    const openBrowser = () => void execute('github', gitHubLink);
+    const openBrowser = () => void execute(browserKind, browserLink);
     const browserButton = browserAvailable && (
         <Button
             variant="bordered"
             color="secondary"
             size="sm"
             className={styles.button}
-            aria-label="Create pull request on GitHub"
-            tooltip="Open GitHub to create a pull request"
+            aria-label={`Create ${words.request} on ${words.site}`}
+            tooltip={`Open ${words.site} to create a ${words.request}`}
             tooltipPlacement="bottom"
             isDisabled={browserDisabled}
             onPress={openBrowser}
@@ -278,8 +304,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 {facts.creatingPullRequest
                     ? phase === 'push'
                         ? 'Pushing origin'
-                        : 'Opening GitHub'
-                    : 'Create PR on GitHub'}
+                        : `Opening ${words.site}`
+                    : `Create ${words.short} on ${words.site}`}
             </Text>
             {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
         </Button>
@@ -298,14 +324,14 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const ahead = status?.isRepository && status.base.state === 'ready' ? status.base.ahead : 0;
-    const comparison = ahead ? `${commitsWords(ahead)} to include in the pull request` : undefined;
+    const comparison = ahead ? `${commitsWords(ahead)} to include in the ${words.request}` : undefined;
     const held =
         remote.busy ||
         facts.status.stale ||
         facts.status.loading ||
         facts.pullRequest.stale ||
         facts.pullRequest.loading;
-    const pushUnverified = pullRequestPushState(status) === 'push' && facts.github?.gitHubCreate !== true;
+    const pushUnverified = pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
     const generating = !!creation.request;
     const label = facts.creatingPullRequest
         ? creation.stopping
@@ -313,15 +339,19 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             : phase === 'push'
               ? 'Pushing origin'
               : generating
-                ? 'Creating PR'
-                : 'Opening GitHub'
-        : 'Generate PR';
+                ? `Creating ${words.short}`
+                : `Opening ${words.site}`
+        : `Generate ${words.short}`;
     const content = (
         <>
             {generating ? (
                 <Spinner size="xxs" className={styles.generateProgress} aria-hidden="true" />
             ) : !facts.creatingPullRequest ? (
-                <Github size={14} aria-hidden="true" />
+                gitlab ? (
+                    <Gitlab size={14} aria-hidden="true" />
+                ) : (
+                    <Github size={14} aria-hidden="true" />
+                )
             ) : null}
             <Text truncate>{label}</Text>
             {!facts.creatingPullRequest && ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
@@ -334,11 +364,11 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         isPending: facts.creatingPullRequest && !generating,
         isDisabled: generating ? creation.stopping : facts.creatingPullRequest || held || pushUnverified,
         disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? PUSH_FIRST : undefined,
-        'aria-label': generating ? 'Stop generating pull request' : 'Generate PR',
+        'aria-label': generating ? `Stop generating ${words.request}` : `Generate ${words.short}`,
         'aria-describedby': comparison ? comparisonId : undefined,
         tooltip: generating
-            ? 'Stop generating pull request'
-            : 'AI writes the title and description, then creates the pull request',
+            ? `Stop generating ${words.request}`
+            : `AI writes the title and description, then creates the ${words.request}`,
         tooltipPlacement: 'bottom' as const,
         onPress: () => {
             if (creation.request) {
@@ -362,11 +392,11 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 fullWidth
                 showMenu={browserAvailable}
                 isMenuDisabled={browserDisabled}
-                menuLabel="More pull request actions"
+                menuLabel={`More ${words.request} actions`}
                 menuWidth={220}
                 menu={
-                    <Menu aria-label="Pull request actions" size="sm" onAction={openBrowser}>
-                        <MenuItem id="browser" text="Create PR on GitHub" />
+                    <Menu aria-label={`${words.Request} actions`} size="sm" onAction={openBrowser}>
+                        <MenuItem id="browser" text={`Create ${words.short} on ${words.site}`} />
                     </Menu>
                 }
             >

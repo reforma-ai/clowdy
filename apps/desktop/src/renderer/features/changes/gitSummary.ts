@@ -40,10 +40,22 @@ export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `
 export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 
 /**
- * Actionable guidance when GitHub.com cannot be asked: `gh` is missing or signed out (the default, Git and GitHub CLI), or a repository switched to the Clowdy GitHub App is not granted.
+ * Actionable guidance when GitHub.com or a GitLab host (`provider`) cannot be asked: `gh` is missing or signed out (the default, Git and GitHub CLI), or a repository switched to the Clowdy GitHub App is not granted.
  * Other hosts cannot be identified reliably from their addresses.
  */
-export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
+export function accessHint(
+    access: GitHubAccess | undefined,
+    repo: GitHubRepo | undefined,
+    provider?: 'gitlab'
+): string | undefined {
+    // GitLab (any host the daemon reads as one): `glab` is missing or not signed in on the repository's host.
+    if (provider === 'gitlab') {
+        if (access === 'no_gh') return 'Install glab to see merge requests';
+        if (access === 'not_signed_in') return 'Sign in with glab';
+
+        return undefined;
+    }
+
     if (repo?.host !== 'github.com') return undefined;
 
     if (access === 'no_gh') return 'Install gh to see pull requests';
@@ -54,7 +66,18 @@ export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | 
 }
 
 /** What the hint's tooltip tells the person pressing it does: it opens Settings > Source control, where GitHub is set up. */
-export function accessHintTitle(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
+export function accessHintTitle(
+    access: GitHubAccess | undefined,
+    repo: GitHubRepo | undefined,
+    provider?: 'gitlab'
+): string | undefined {
+    if (provider === 'gitlab') {
+        if (access === 'no_gh') return 'Opens Settings to install GitLab CLI';
+        if (access === 'not_signed_in') return `Opens Settings to sign in to ${repo?.host ?? 'GitLab'}`;
+
+        return undefined;
+    }
+
     if (repo?.host !== 'github.com') return undefined;
 
     if (access === 'no_gh') return 'Opens Settings to install GitHub CLI';

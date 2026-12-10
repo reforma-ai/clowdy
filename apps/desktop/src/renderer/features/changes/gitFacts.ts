@@ -217,6 +217,11 @@ export class PlaceFacts {
         return this.github?.repo;
     }
 
+    /** `gitlab` when `origin` is on a GitLab host, whose pull requests are merge requests read through `glab`; absent for GitHub. */
+    get provider(): 'gitlab' | undefined {
+        return this.github?.provider;
+    }
+
     /** A check of an open pull request is not finished: the reason to read it again soon. */
     get checksPending(): boolean {
         const { pr } = this;

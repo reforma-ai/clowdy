@@ -1,0 +1,72 @@
+import { Box } from '@clowdy/components/Box';
+import { Button } from '@clowdy/components/Button';
+import { Text } from '@clowdy/components/Text';
+import { reaction } from 'mobx';
+import { useEffect, useId } from 'react';
+
+import { useRootStore } from '../../stores';
+import { gitLabHostName } from '../settings/gitlab/gitLabView';
+import styles from './GitHubSetup.module.css';
+import { gitFactsOf } from './gitFacts';
+
+import type { GitLabSetup as GitLabSetupState } from '@clowdy/protocol';
+import type { PlaceFacts } from './gitFacts';
+
+/** What the setup of GitLab says that the merge request read depends on: whether `glab` is there and who it is signed in as on each host. Nothing until something has read it. */
+const readiness = (setup: GitLabSetupState | undefined): string | undefined =>
+    setup &&
+    `${setup.glab.installed}:${setup.hosts.map(host => `${host.host}=${host.signIn?.status}:${host.signIn?.login}`).join(',')}`;
+
+/** What the note says is missing: the GitLab CLI, or a login on the repository's host. */
+export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): string {
+    if (facts.access === 'no_gh') return 'GitLab CLI is not installed';
+
+    return facts.repo ? `Not signed in to ${gitLabHostName(facts.repo.host)}` : 'GitLab CLI is not signed in';
+}
+
+/**
+ * The sidebar's note that GitLab cannot be asked (`glab` is missing, or not signed in on the repository's host): what is missing and the way to Settings > Source control, where GitLab is set
+ * up. The merge request is read again when the GitLab setup changes what `glab` is, and on Recheck GitLab for a setup made some other way (`glab auth login` in a terminal of one's own).
+ */
+export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
+    const root = useRootStore();
+    const statusId = useId();
+    const { key } = facts;
+
+    useEffect(
+        () =>
+            reaction(
+                () => readiness(root.gitlab.setup),
+                (_, before) => {
+                    if (before !== undefined) gitFactsOf(root.transport).refresh(key);
+                }
+            ),
+        [root, key]
+    );
+
+    return (
+        <Box className={styles.group} gap="md" align="start" role="group" aria-label="GitLab CLI setup">
+            <Text id={statusId} variant="xs" color="secondary" role="status">
+                {gitLabSetupStatus(facts)}
+            </Text>
+            <Button
+                size="sm"
+                variant="bordered"
+                color="secondary"
+                aria-describedby={statusId}
+                onPress={() => root.ui.openSettings('source-control')}
+            >
+                Set up GitLab
+            </Button>
+            <Button
+                size="sm"
+                variant="bordered"
+                color="secondary"
+                isDisabled={facts.pullRequest.loading}
+                onPress={() => gitFactsOf(root.transport).refresh(key)}
+            >
+                Recheck GitLab
+            </Button>
+        </Box>
+    );
+}

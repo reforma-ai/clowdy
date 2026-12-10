@@ -66,8 +66,8 @@ const SLOW_MS = 2500;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-/** What the daemon says of a name GitHub would not take, or nothing for a name it would. */
-function nameProblem(name: string): string | undefined {
+/** What the daemon says of a name GitHub would not take, or nothing for a name it would. GitLab's fixture judges a project's name the same way. */
+export function fixtureRepositoryNameProblem(name: string): string | undefined {
     if (name === '' || name === '.' || name === '..' || name.length > 100 || !/^[A-Za-z0-9._-]+$/.test(name))
         return 'The name can have 1 to 100 letters, digits, dots, dashes and underscores';
 }
@@ -107,7 +107,7 @@ export class FixtureGitPublish {
     ): Promise<GitPublishResult> {
         const account = this.#signedIn();
         const { name, description, organization } = request;
-        const problem = nameProblem(name);
+        const problem = fixtureRepositoryNameProblem(name);
 
         if (problem) throw new TransportError(problem, 400);
 

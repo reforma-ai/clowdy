@@ -40,6 +40,8 @@ import type {
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
+    GitLabAccountResult,
+    GitLabSetup,
     GitManagedStash,
     GitMessage,
     GitPublishRequest,
@@ -304,6 +306,31 @@ export interface Transport {
     startGitHubSignIn: () => Promise<void>;
     /** Stops the sign-in in progress (`POST /v1/github/sign-in/cancel`). */
     cancelGitHubSignIn: () => Promise<void>;
+
+    /**
+     * What Settings > Source control > GitLab shows (`GET /v1/gitlab`): whether the GitLab CLI (`glab`) is on the machine the daemon runs on, the GitLab hosts (GitLab.com and the self-managed
+     * ones the user added) with who `glab` is signed in as on each, and the install and sign-in the daemon runs. Read again when `gitlab.changed` arrives. Rejects with a `TransportError` when the
+     * daemon cannot say.
+     */
+    getGitLabSetup: () => Promise<GitLabSetup>;
+    /** Runs the machine's installer for `glab` in a terminal (`POST /v1/gitlab/install`) and answers at once; the progress is `GitLabTool.maintenance`. 409 while one runs, 400 without an installer. */
+    installGitLab: () => Promise<void>;
+    /**
+     * Signs `glab` in on a GitLab host (`POST /v1/gitlab/sign-in`) and answers at once: GitLab.com prints a one-time code and a link (`GitLabSetup.signInSession`), a self-managed host runs
+     * `glab auth login` in a terminal the user answers (`GitLabSetup.terminalSignIn`). 400 for a host that is not a GitLab host or without `glab`, 409 while one runs. Not retried.
+     */
+    startGitLabSignIn: (host: string) => Promise<void>;
+    /** Ends the GitLab sign-in in progress (`POST /v1/gitlab/sign-in/cancel`). */
+    cancelGitLabSignIn: () => Promise<void>;
+    /** Adds a self-managed GitLab host (`POST /v1/gitlab/hosts`) and answers the setup after it. 400 with the daemon's reason for a hostname that is not one, GitLab.com or GitHub's. */
+    addGitLabHost: (host: string) => Promise<GitLabSetup>;
+    /** Removes a self-managed GitLab host (`DELETE /v1/gitlab/hosts?host=`) and answers the setup after it. 400 for GitLab.com. */
+    removeGitLabHost: (host: string) => Promise<GitLabSetup>;
+    /**
+     * Who `glab` is signed in as on a GitLab host and the groups they can create projects in (`GET git/gitlab/account?host=`), for the dialog that publishes a repository. `no_gh` (no `glab`)
+     * and `not_signed_in` are answers, not failures. Rejects with a `TransportError` when `glab` cannot be asked.
+     */
+    getGitLabAccount: (host: string) => Promise<GitLabAccountResult>;
 
     publishGit: (
         projectId: ProjectId,

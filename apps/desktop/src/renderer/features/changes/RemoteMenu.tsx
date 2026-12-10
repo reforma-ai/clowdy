@@ -30,6 +30,7 @@ import {
     syncButton,
     updateFromBase,
 } from './changesActions';
+import { forgeWords } from './forgeWords';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { GitHubModeMenu } from './GitHubModeMenu';
 import { NOT_WITH_TEAM } from './gitHubIdentityRules';
@@ -229,7 +230,7 @@ export function RemoteMenu({
         !facts.changingBase &&
         (creating || (!mergePrimary && view.action === undefined) || facts.switching || mainGated !== undefined);
     const offHint = creating
-        ? 'A pull request is being created'
+        ? `A ${forgeWords(facts.provider).request} is being created`
         : facts.switching
           ? 'The branch is being changed'
           : (mainGated ?? view.title);

@@ -116,6 +116,11 @@ describe('parseSignInOutput', () => {
                 '\u001B]8;;https://cursor.com/loginDeepControl?x=1\u001B\\open this\u001B]8;;\u001B\\ and https://cursor.com/docs'
             )
         ).toEqual({ url: 'https://cursor.com/loginDeepControl?x=1' });
+        expect(
+            parseSignInOutput(
+                'First copy your one-time code: QKBIQDWP\nThen open this URL on any device to authorize: https://gitlab.com/oauth/device\n'
+            )
+        ).toEqual({ url: 'https://gitlab.com/oauth/device', code: 'QKBIQDWP' });
         expect(parseSignInOutput('error: access_denied')).toEqual({ denied: true });
         expect(parseSignInOutput('nothing to see')).toEqual({});
     });

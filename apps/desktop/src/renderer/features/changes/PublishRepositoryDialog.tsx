@@ -17,12 +17,18 @@ import { openEffects } from '../openWith';
 import { GitHubAccessActions } from './GitHubAccessActions';
 import styles from './PublishRepositoryDialog.module.css';
 import {
-    accountWords,
+    destinationAccountWords,
+    destinationKey,
+    destinationLabel,
+    GITHUB_DESTINATION,
+    gitLabDestinations,
     isAfterCreation,
     leavesOrigin,
     MAX_REPOSITORY_DESCRIPTION,
     MAX_REPOSITORY_NAME,
+    type PublishDestination,
     publishRepository,
+    publishRequestOf,
     repositoryNameOf,
     repositoryNameProblem,
     PUBLISH_DIALOG_TEXT as TEXT,
@@ -43,7 +49,12 @@ export interface PublishRepositoryOptions {
 /** What the dialog knows of the person's GitHub login: it is being read, there is one, `gh` cannot tell (missing, no login) or it could not be asked. */
 type AccountState =
     | { kind: 'loading' }
-    | { kind: 'ready'; login: string; organizations: string[] }
+    | {
+          kind: 'ready';
+          login: string;
+          /** The organizations of GitHub, or the groups of GitLab. */
+          groups: string[];
+      }
     | { kind: 'no_gh' | 'not_signed_in' }
     | { kind: 'failed'; message: string };
 
@@ -67,7 +78,7 @@ const failureOf = (error: unknown): Failure => {
     };
 };
 
-/** The key of the organization select's first choice, which no login can be (a login has no colon). */
+/** The key of the organization or group select's first choice, which no login can be (a login has no colon). */
 const NONE = 'none:';
 const orgKey = (login: string) => `org:${login}`;
 
@@ -82,24 +93,38 @@ export function openPublishRepositoryDialog(options: PublishRepositoryOptions): 
     });
 }
 
-/** Reads the account when the dialog opens and again when the person asks. */
-function useGitHubAccount(transport: Transport): { account: AccountState; retry: () => void } {
+/** Reads the account of a destination when the dialog opens, when another destination is chosen and when the person asks. */
+function useAccount(
+    transport: Transport,
+    destination: PublishDestination
+): { account: AccountState; retry: () => void } {
     const [account, setAccount] = useState<AccountState>({ kind: 'loading' });
     const [attempt, setAttempt] = useState(0);
+    const host = destination.kind === 'gitlab' ? destination.host : undefined;
 
     useEffect(() => {
         let active = true;
+        const read =
+            host === undefined
+                ? transport
+                      .getGitHubAccount()
+                      .then(result =>
+                          result.state === 'ready'
+                              ? ({ kind: 'ready', login: result.login, groups: result.organizations } as const)
+                              : ({ kind: result.state } as const)
+                      )
+                : transport
+                      .getGitLabAccount(host)
+                      .then(result =>
+                          result.state === 'ready'
+                              ? ({ kind: 'ready', login: result.login, groups: result.groups } as const)
+                              : ({ kind: result.state } as const)
+                      );
 
         setAccount(current => (current.kind === 'loading' ? current : { kind: 'loading' }));
-        transport.getGitHubAccount().then(
-            result => {
-                if (!active) return;
-
-                setAccount(
-                    result.state === 'ready'
-                        ? { kind: 'ready', login: result.login, organizations: result.organizations }
-                        : { kind: result.state }
-                );
+        read.then(
+            next => {
+                if (active) setAccount(next);
             },
             error => {
                 if (active) setAccount({ kind: 'failed', message: errorMessage(error) });
@@ -109,9 +134,31 @@ function useGitHubAccount(transport: Transport): { account: AccountState; retry:
         return () => {
             active = false;
         };
-    }, [transport, attempt]);
+    }, [transport, host, attempt]);
 
     return { account, retry: () => setAttempt(count => count + 1) };
+}
+
+/** The GitLab hosts to offer, read once when the dialog opens. A failed or slow read leaves GitHub alone: nothing is offered until it answers. */
+function useGitLabDestinations(transport: Transport): PublishDestination[] {
+    const [destinations, setDestinations] = useState<PublishDestination[]>([]);
+
+    useEffect(() => {
+        let active = true;
+
+        transport.getGitLabSetup().then(
+            setup => {
+                if (active) setDestinations(gitLabDestinations(setup));
+            },
+            () => {}
+        );
+
+        return () => {
+            active = false;
+        };
+    }, [transport]);
+
+    return destinations;
 }
 
 /** A callout in the dialog's body, with the icon of a problem: what is wrong and what to do about it. */
@@ -143,11 +190,15 @@ function Setup({ title, hint, onSetup }: { title: string; hint: string; onSetup:
 
 export function PublishRepositoryDialog({ transport, facts, folderPath, openSettings }: PublishRepositoryOptions) {
     const { modal } = useModalContext();
-    const { account, retry } = useGitHubAccount(transport);
+    const gitLab = useGitLabDestinations(transport);
+    const [destination, setDestination] = useState<PublishDestination>(GITHUB_DESTINATION);
+    const { account, retry } = useAccount(transport, destination);
+    const isGitLab = destination.kind === 'gitlab';
+    const where = destinationLabel(destination);
     const [name, setName] = useState(() => repositoryNameOf(folderPath));
     const [description, setDescription] = useState('');
     const [isPrivate, setPrivate] = useState(true);
-    const [organization, setOrganization] = useState<string>();
+    const [group, setGroup] = useState<string>();
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState<Failure>();
     const problem = repositoryNameProblem(name);
@@ -165,12 +216,16 @@ export function PublishRepositoryDialog({ transport, facts, folderPath, openSett
         setPending(true);
 
         try {
-            await publishRepository(facts, transport, {
-                name: name.trim(),
-                ...(description.trim() !== '' && { description: description.trim() }),
-                private: isPrivate,
-                ...(organization !== undefined && { organization }),
-            });
+            await publishRepository(
+                facts,
+                transport,
+                publishRequestOf(destination, {
+                    name: name.trim(),
+                    ...(description.trim() !== '' && { description: description.trim() }),
+                    private: isPrivate,
+                    ...(group !== undefined && { group }),
+                })
+            );
             modal.cancel();
         } catch (error) {
             setFailure(failureOf(error));
@@ -183,11 +238,17 @@ export function PublishRepositoryDialog({ transport, facts, folderPath, openSett
         openSettings();
     };
     const hint = failure?.hint ?? (failure && leavesOrigin(failure.message) ? TEXT.createdHint : undefined);
-    const organizations = ready ? account.organizations : [];
+    const groups = ready ? account.groups : [];
+    const groupLabel = isGitLab ? TEXT.group : TEXT.organization;
     const choices = [
-        { id: NONE, label: TEXT.noOrganization },
-        ...organizations.map(login => ({ id: orgKey(login), label: login })),
+        { id: NONE, label: isGitLab ? TEXT.noGroup : TEXT.noOrganization },
+        ...groups.map(login => ({ id: orgKey(login), label: login })),
     ];
+    const destinations = [GITHUB_DESTINATION, ...gitLab].map(choice => ({
+        id: destinationKey(choice),
+        label: destinationLabel(choice),
+        choice,
+    }));
 
     return (
         <DialogLayout
@@ -209,18 +270,47 @@ export function PublishRepositoryDialog({ transport, facts, folderPath, openSett
                 </>
             }
         >
+            {gitLab.length > 0 && (
+                <FormField layout="vertical" size="sm" isDisabled={pending}>
+                    <FormField.Label>{TEXT.destination}</FormField.Label>
+                    <Select
+                        aria-label={TEXT.destination}
+                        size="sm"
+                        variant="bordered"
+                        items={destinations}
+                        selectedKey={destinationKey(destination)}
+                        onSelectionChange={(key: unknown) => {
+                            const picked = destinations.find(item => item.id === key);
+
+                            if (!picked || picked.id === destinationKey(destination)) return;
+
+                            setDestination(picked.choice);
+                            setGroup(undefined);
+                            setFailure(undefined);
+                        }}
+                    >
+                        {item => <ListBoxItem id={item.id} text={item.label} />}
+                    </Select>
+                </FormField>
+            )}
             {account.kind === 'loading' && (
                 <Text variant="sm" color="secondary" role="status" className={styles.status}>
-                    {TEXT.loading}
+                    {isGitLab ? TEXT.loadingGitLab : TEXT.loading}
                 </Text>
             )}
-            {account.kind === 'no_gh' && <Setup title={TEXT.noGh} hint={TEXT.noGhHint} onSetup={setup} />}
+            {account.kind === 'no_gh' && (
+                <Setup title={isGitLab ? TEXT.noGlab : TEXT.noGh} hint={TEXT.noGhHint} onSetup={setup} />
+            )}
             {account.kind === 'not_signed_in' && (
-                <Setup title={TEXT.notSignedIn} hint={TEXT.notSignedInHint} onSetup={setup} />
+                <Setup
+                    title={isGitLab ? TEXT.notSignedInGitLab(where) : TEXT.notSignedIn}
+                    hint={TEXT.notSignedInHint}
+                    onSetup={setup}
+                />
             )}
             {account.kind === 'failed' && (
                 <Notice color="danger">
-                    <AlertTitle>{TEXT.accountFailed}</AlertTitle>
+                    <AlertTitle>{isGitLab ? TEXT.accountFailedGitLab : TEXT.accountFailed}</AlertTitle>
                     <AlertDescription className="select-text">{account.message}</AlertDescription>
                     <AlertAction>
                         <Button variant="bordered" size="sm" onPress={retry}>
@@ -237,7 +327,7 @@ export function PublishRepositoryDialog({ transport, facts, folderPath, openSett
                             type="text"
                             size="sm"
                             variant="bordered"
-                            value={accountWords(account.login)}
+                            value={destinationAccountWords(destination, account.login)}
                             isReadOnly
                         />
                     </FormField>
@@ -279,19 +369,19 @@ export function PublishRepositoryDialog({ transport, facts, folderPath, openSett
                         <Text variant="sm">{TEXT.private}</Text>
                     </Checkbox>
 
-                    {organizations.length > 0 && (
+                    {groups.length > 0 && (
                         <FormField layout="vertical" size="sm" isDisabled={pending}>
-                            <FormField.Label>{TEXT.organization}</FormField.Label>
+                            <FormField.Label>{groupLabel}</FormField.Label>
                             <Select
-                                aria-label={TEXT.organization}
+                                aria-label={groupLabel}
                                 size="sm"
                                 variant="bordered"
                                 items={choices}
-                                selectedKey={organization === undefined ? NONE : orgKey(organization)}
+                                selectedKey={group === undefined ? NONE : orgKey(group)}
                                 onSelectionChange={(key: unknown) => {
                                     const picked = choices.find(choice => choice.id === key);
 
-                                    if (picked) setOrganization(picked.id === NONE ? undefined : picked.label);
+                                    if (picked) setGroup(picked.id === NONE ? undefined : picked.label);
                                 }}
                             >
                                 {choice => <ListBoxItem id={choice.id} text={choice.label} />}

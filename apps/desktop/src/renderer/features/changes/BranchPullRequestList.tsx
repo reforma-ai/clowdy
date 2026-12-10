@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import styles from './BranchPullRequestList.module.css';
 import { partitionPullRequests } from './branchPullRequests';
+import { forgeWords } from './forgeWords';
 import { PullRequestChip } from './PullRequestChip';
 
 import type { GitChecks, GitPullRequest, GitPullRequestSummary } from '@clowdy/protocol';
@@ -40,17 +41,29 @@ export function pullRequestRows(
     return rows;
 }
 
-export function BranchPullRequestList({ rows, onOpen }: { rows: readonly PullRequestRow[]; onOpen?: () => void }) {
+export function BranchPullRequestList({
+    rows,
+    provider,
+    onOpen,
+}: {
+    rows: readonly PullRequestRow[];
+    /** `gitlab` for merge requests. */
+    provider?: 'gitlab';
+    onOpen?: () => void;
+}) {
     const [expanded, setExpanded] = useState(false);
     const { visible, archived } = partitionPullRequests(rows);
     if (!rows.length) return null;
 
-    const row = (pr: PullRequestRow) => <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} onOpen={onOpen} />;
+    const words = forgeWords(provider);
+    const row = (pr: PullRequestRow) => (
+        <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} provider={provider} onOpen={onOpen} />
+    );
 
     return (
-        <div className={styles.list} role="group" aria-label="Branch pull requests">
+        <div className={styles.list} role="group" aria-label={`Branch ${words.request}s`}>
             {visible.length > 0 && (
-                <GridList size="sm" aria-label="Pull requests">
+                <GridList size="sm" aria-label={`${words.Request}s`}>
                     {visible.map(row)}
                 </GridList>
             )}
@@ -64,11 +77,11 @@ export function BranchPullRequestList({ rows, onOpen }: { rows: readonly PullReq
                         aria-expanded={expanded}
                         onPress={() => setExpanded(value => !value)}
                     >
-                        Archived PR
+                        Archived {words.short}
                         {expanded ? <ChevronDown /> : <ChevronRight />}
                     </Button>
                     {expanded && (
-                        <GridList size="sm" aria-label="Archived pull requests">
+                        <GridList size="sm" aria-label={`Archived ${words.request}s`}>
                             {archived.map(row)}
                         </GridList>
                     )}

@@ -124,3 +124,35 @@ it('opens from anywhere on a task row and supports keyboard access', async () =>
     expect(document.querySelector('[role="region"]')).toBeNull();
     await act(async () => root.unmount());
 });
+
+it('tabs from the description to Start and closes after opening the draft', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const start = vi.fn(() => true);
+    await act(async () =>
+        root.render(
+            <TaskPreview title="Task title" description="Task description" start={{ onPress: start }}>
+                {id => (
+                    <button type="button" aria-describedby={id}>
+                        CLO-3
+                    </button>
+                )}
+            </TaskPreview>
+        )
+    );
+    const chip = host.querySelector('button')!;
+    await act(async () => chip.focus());
+    const tab = (element: Element) =>
+        element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    await act(async () => void tab(chip));
+    const description = document.querySelector<HTMLElement>('[data-description]')!;
+    expect(document.activeElement).toBe(description);
+    await act(async () => void tab(description));
+    const action = document.querySelector<HTMLButtonElement>('[data-start]')!;
+    expect(document.activeElement).toBe(action);
+    await act(async () => action.click());
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-start]')).toBeNull();
+    await act(async () => root.unmount());
+});

@@ -23,6 +23,7 @@ import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubGateNote } from './GitHubGateNote';
 import { GitHubIdentityPicker } from './GitHubIdentityPicker';
 import { GitHubSetup } from './GitHubSetup';
+import { GitLabSetup } from './GitLabSetup';
 import { gitFactsOf, placeRef } from './gitFacts';
 import { gitHubLookupBlock } from './gitHubIdentityGate';
 import { TEAM_PR_STATUS, TEAM_UPSTREAM } from './gitHubIdentityRules';
@@ -112,12 +113,21 @@ export function ChangesSidebar({
     }, [history, repo, pr, prStale]);
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, facts.pullRequest.stale);
     const hasOpen = rows.some(row => row.state === 'open' || row.state === 'draft');
-    const hint = accessHint(facts.access, facts.repo);
+    // A repository on a GitLab host (GitLab.com, or a self-managed host the user added) has merge requests, read through `glab`: the daemon says so, whatever the host's name.
+    const gitlab =
+        facts.provider === 'gitlab' || history?.value?.provider === 'gitlab' ? ('gitlab' as const) : undefined;
+    const hint = accessHint(facts.access, facts.repo, gitlab);
     // A folder that is no repository gets the sync button too, in its state that makes one.
     const offersRepository = !git?.gone && createRepositoryButton(status, workspaceId, false) !== undefined;
     const repository = repositoryLink(git);
     const host = repository && new URL(repository).hostname;
-    const provider = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : undefined;
+    const provider = gitlab
+        ? 'GitLab'
+        : host === 'github.com'
+          ? 'GitHub'
+          : host === 'gitlab.com'
+            ? 'GitLab'
+            : undefined;
     const refreshAccess = useCallback(() => gitFactsOf(transport).refresh(facts.key), [transport, facts.key]);
     const github = useGitHubRepositoryAccess({
         transport,
@@ -203,7 +213,7 @@ export function ChangesSidebar({
                             !pr &&
                             !hasOpen &&
                             (gate ? <TeamPullRequest facts={facts} /> : <CreatePullRequest facts={facts} />)}
-                        <BranchPullRequestList key={historyBranch} rows={rows} />
+                        <BranchPullRequestList key={historyBranch} rows={rows} provider={gitlab} />
                         {!git?.gone && note && <GitHubGateNote gate={note} />}
                         {!git?.gone && gate?.kind === 'team' && (
                             <Text variant="xs" color="secondary" role="note">
@@ -216,6 +226,9 @@ export function ChangesSidebar({
                                     <GitHubSetup facts={facts} />
                                 )}
                             </GitHubAccessCard>
+                        )}
+                        {!git?.gone && gitlab && (facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
+                            <GitLabSetup facts={facts} />
                         )}
                     </div>
                 )}

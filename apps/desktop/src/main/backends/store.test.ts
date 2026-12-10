@@ -44,8 +44,8 @@ describe('ConnectionStore', () => {
 
         const file = path.join(root, 'connections.json');
 
-        expect((await stat(root)).mode & 0o777).toBe(0o700);
-        expect((await stat(file)).mode & 0o777).toBe(0o600);
+        if (process.platform !== 'win32') expect((await stat(root)).mode & 0o777).toBe(0o700);
+        if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
         expect(await readFile(file, 'utf8')).not.toMatch(/token|secret|bearer/i);
 
         const again = new ConnectionStore(root);
@@ -84,7 +84,7 @@ describe('BackendSecrets', () => {
 
         const file = path.join(dir, 'secrets', `${connection.id}.secret`);
 
-        expect((await stat(file)).mode & 0o777).toBe(0o600);
+        if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
         expect((await readFile(file)).includes(TOKEN)).toBe(false);
         expect(await secrets.get(connection.id)).toBe(TOKEN);
 

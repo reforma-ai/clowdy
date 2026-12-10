@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import {
@@ -66,8 +67,10 @@ describe('endpoint.json and local-credentials.json', () => {
 
 describe('launch settings', () => {
     test('the backend entry sits beside the daemon entry, in a checkout and in a bundle', () => {
-        expect(backendEntry('/repo/apps/daemon/src/main.ts')).toBe('/repo/apps/daemon/src/backend/main.ts');
-        expect(backendEntry('/bundle/daemon/main.js')).toBe('/bundle/daemon/backend.js');
+        expect(backendEntry(path.resolve('/repo/apps/daemon/src/main.ts'))).toBe(
+            path.resolve('/repo/apps/daemon/src/backend/main.ts')
+        );
+        expect(backendEntry(path.resolve('/bundle/daemon/main.js'))).toBe(path.resolve('/bundle/daemon/backend.js'));
     });
 
     test('the environment pins the data folder and drops Electron, network and web page settings', () => {
@@ -82,10 +85,14 @@ describe('launch settings', () => {
                 CLOWDY_BACKEND_ALLOWED_HOSTS: 'x',
                 CLOWDY_BACKEND_WEB_DIR: '/web',
             },
-            '/data/backend'
+            path.resolve('/data/backend')
         );
 
-        expect(env).toEqual({ PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: '/data/backend', CLOWDY_BACKEND_LOCAL: '1' });
+        expect(env).toEqual({
+            PATH: '/bin',
+            CLOWDY_BACKEND_DATA_DIR: path.resolve('/data/backend'),
+            CLOWDY_BACKEND_LOCAL: '1',
+        });
     });
 });
 
@@ -98,8 +105,8 @@ function fakeHost(options: { running?: boolean; launches?: 'starts' | 'exits' | 
     let up = false;
 
     if (options.running) {
-        files.set('/data/endpoint.json', JSON.stringify(ENDPOINT));
-        files.set('/data/local-credentials.json', CREDENTIALS);
+        files.set(path.resolve('/data/endpoint.json'), JSON.stringify(ENDPOINT));
+        files.set(path.resolve('/data/local-credentials.json'), CREDENTIALS);
         alive = true;
         up = true;
     }
@@ -112,14 +119,14 @@ function fakeHost(options: { running?: boolean; launches?: 'starts' | 'exits' | 
             time += ms;
 
             if (options.launches === 'starts' && launched.length > 0 && time >= 300) {
-                files.set('/data/endpoint.json', JSON.stringify(ENDPOINT));
-                files.set('/data/local-credentials.json', CREDENTIALS);
+                files.set(path.resolve('/data/endpoint.json'), JSON.stringify(ENDPOINT));
+                files.set(path.resolve('/data/local-credentials.json'), CREDENTIALS);
                 alive = true;
                 up = true;
             }
         },
         now: () => time,
-        exists: file => (options.files ?? ['/repo/apps/daemon/src/backend/main.ts']).includes(file),
+        exists: file => (options.files ?? [path.resolve('/repo/apps/daemon/src/backend/main.ts')]).includes(file),
         probe: async (_endpoint, token) =>
             up && token === TOKEN
                 ? { backendId: 'b1', protocol: 1, principal: { backendId: 'b1', kind: 'client', userId: 'u1' } }
@@ -135,12 +142,12 @@ function fakeHost(options: { running?: boolean; launches?: 'starts' | 'exits' | 
     return { host, launched };
 }
 
-const runtime = { bun: '/bun', daemonEntry: '/repo/apps/daemon/src/main.ts' };
+const runtime = { bun: path.resolve('/bun'), daemonEntry: path.resolve('/repo/apps/daemon/src/main.ts') };
 
 describe('ensureLocalBackend', () => {
     test('attaches to a healthy backend without launching one', async () => {
         const { host, launched } = fakeHost({ running: true });
-        const result = await ensureLocalBackend({ host, env: {}, dataDir: '/data', runtime });
+        const result = await ensureLocalBackend({ host, env: {}, dataDir: path.resolve('/data'), runtime });
 
         expect(result).toMatchObject({ kind: 'running', launched: false, endpoint: ENDPOINT });
         expect(launched).toEqual([]);
@@ -148,30 +155,35 @@ describe('ensureLocalBackend', () => {
 
     test('launches a detached backend with its own data folder and waits for it', async () => {
         const { host, launched } = fakeHost({ launches: 'starts' });
-        const result = await ensureLocalBackend({ host, env: { PATH: '/bin' }, dataDir: '/data', runtime });
+        const result = await ensureLocalBackend({
+            host,
+            env: { PATH: '/bin' },
+            dataDir: path.resolve('/data'),
+            runtime,
+        });
 
         expect(result).toMatchObject({ kind: 'running', launched: true });
         expect(launched).toEqual([
             {
-                bun: '/bun',
-                entry: '/repo/apps/daemon/src/backend/main.ts',
-                cwd: '/repo/apps/daemon',
-                env: { PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: '/data', CLOWDY_BACKEND_LOCAL: '1' },
-                logPath: '/data/backend.log',
+                bun: path.resolve('/bun'),
+                entry: path.resolve('/repo/apps/daemon/src/backend/main.ts'),
+                cwd: path.resolve('/repo/apps/daemon'),
+                env: { PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: path.resolve('/data'), CLOWDY_BACKEND_LOCAL: '1' },
+                logPath: path.resolve('/data/backend.log'),
             },
         ]);
     });
 
     test('a launched backend that exits and leaves nobody is a failure with the log tail', async () => {
         const { host } = fakeHost({ launches: 'exits' });
-        const result = await ensureLocalBackend({ host, env: {}, dataDir: '/data', runtime });
+        const result = await ensureLocalBackend({ host, env: {}, dataDir: path.resolve('/data'), runtime });
 
         expect(result).toEqual({ kind: 'failed', detail: 'The backend exited with code 1: Error: port in use' });
     });
 
     test('a backend that never answers times out', async () => {
         const { host } = fakeHost({ launches: 'hangs' });
-        const result = await ensureLocalBackend({ host, env: {}, dataDir: '/data', runtime });
+        const result = await ensureLocalBackend({ host, env: {}, dataDir: path.resolve('/data'), runtime });
 
         expect(result.kind).toBe('failed');
         expect(result).toMatchObject({ detail: expect.stringContaining('did not answer within 15 seconds') });
@@ -181,7 +193,7 @@ describe('ensureLocalBackend', () => {
         const { host, launched } = fakeHost({ running: true, launches: 'exits' });
         const dead: BackendHost = { ...host, alive: () => false };
 
-        await ensureLocalBackend({ host: dead, env: {}, dataDir: '/data', runtime });
+        await ensureLocalBackend({ host: dead, env: {}, dataDir: path.resolve('/data'), runtime });
 
         expect(launched).toHaveLength(1);
     });
@@ -189,16 +201,18 @@ describe('ensureLocalBackend', () => {
     test('without a runtime, or without a backend entry in this build, nothing is launched and the state says why', async () => {
         const none = fakeHost();
 
-        expect(await ensureLocalBackend({ host: none.host, env: {}, dataDir: '/data' })).toMatchObject({
+        expect(await ensureLocalBackend({ host: none.host, env: {}, dataDir: path.resolve('/data') })).toMatchObject({
             kind: 'unavailable',
         });
 
         const bare = fakeHost({ files: [] });
 
-        expect(await ensureLocalBackend({ host: bare.host, env: {}, dataDir: '/data', runtime })).toEqual({
-            kind: 'unavailable',
-            detail: 'This version has no local backend yet',
-        });
+        expect(await ensureLocalBackend({ host: bare.host, env: {}, dataDir: path.resolve('/data'), runtime })).toEqual(
+            {
+                kind: 'unavailable',
+                detail: 'This version has no local backend yet',
+            }
+        );
         expect(none.launched.concat(bare.launched)).toEqual([]);
     });
 });
@@ -275,11 +289,14 @@ function staleHost(
     } = {}
 ) {
     const files = new Map<string, string>([
-        ['/data/endpoint.json', JSON.stringify({ ...ENDPOINT, ...(options.version && { version: options.version }) })],
-        ['/data/local-credentials.json', CREDENTIALS],
+        [
+            path.resolve('/data/endpoint.json'),
+            JSON.stringify({ ...ENDPOINT, ...(options.version && { version: options.version }) }),
+        ],
+        [path.resolve('/data/local-credentials.json'), CREDENTIALS],
     ]);
 
-    if (options.lockPid) files.set('/data/daemon.lock', String(options.lockPid));
+    if (options.lockPid) files.set(path.resolve('/data/daemon.lock'), String(options.lockPid));
 
     const calls: string[] = [];
     const alivePids = new Set([ENDPOINT.pid, ...(options.lockPid ? [options.lockPid] : [])]);
@@ -293,12 +310,12 @@ function staleHost(
             time += ms;
 
             if (replaced && options.launches === 'starts') {
-                files.set('/data/endpoint.json', JSON.stringify({ ...ENDPOINT, pid: 100, version: '8' }));
+                files.set(path.resolve('/data/endpoint.json'), JSON.stringify({ ...ENDPOINT, pid: 100, version: '8' }));
                 alivePids.add(100);
             }
         },
         now: () => time,
-        exists: file => file === '/repo/apps/daemon/src/backend/main.ts',
+        exists: file => file === path.resolve('/repo/apps/daemon/src/backend/main.ts'),
         probe: async (endpoint, token) =>
             alivePids.has(endpoint.pid) && token === TOKEN
                 ? {
@@ -327,7 +344,7 @@ describe('replacing a backend an older bundle left running', () => {
     const context = (host: BackendHost, version?: string) => ({
         host,
         env: {},
-        dataDir: '/data',
+        dataDir: path.resolve('/data'),
         runtime,
         ...(version && { version }),
     });

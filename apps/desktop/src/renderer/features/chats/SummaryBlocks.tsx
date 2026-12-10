@@ -9,6 +9,7 @@ import { Collapse, MergeInto } from '@clowdy/icons/14';
 import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useAgents, useRootStore } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
+import { forgeWords } from '../changes/forgeWords';
 import { placeRef } from '../changes/gitFacts';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
 import { ChangesNote } from './ChangesItem';
@@ -109,7 +110,9 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const { facts, pullRequests } = git;
     const root = useRootStore();
     const closeSummary = useCloseSummary();
-    const words = { reading: 'Reading pull requests', unreadable: "Couldn't read pull requests" };
+    const provider = facts?.provider;
+    const forge = forgeWords(provider);
+    const words = { reading: `Reading ${forge.request}s`, unreadable: `Couldn't read ${forge.request}s` };
     let content: ReactNode;
 
     if (git.lookupBlock) {
@@ -121,17 +124,17 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
             </ChangesNote>
         );
     } else if (pullRequests.length > 0) {
-        content = <BranchPullRequestList rows={pullRequests} onOpen={closeSummary} />;
+        content = <BranchPullRequestList rows={pullRequests} provider={provider} onOpen={closeSummary} />;
     } else if (!hasOwnCommits(git) || !facts) {
         return null;
     } else {
-        const hint = accessHint(facts.access, facts.repo);
+        const hint = accessHint(facts.access, facts.repo, provider);
         const { pullRequest } = facts;
 
         content = hint ? (
             <ChangesNote
                 icon={<MergeInto />}
-                title={accessHintTitle(facts.access, facts.repo)}
+                title={accessHintTitle(facts.access, facts.repo, provider)}
                 onPress={() => {
                     closeSummary();
                     // GitHub CLI is set up in Settings; a repository switched to the GitHub App is granted in context.
@@ -166,11 +169,11 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     if (!content) return null;
 
     return (
-        <SummaryGroup title="Pull requests">
+        <SummaryGroup title={`${forge.Request}s`}>
             {pullRequests.length > 0 ? (
                 <div className={styles.pullRequests}>{content}</div>
             ) : (
-                <GridList size="sm" aria-label="Pull request status">
+                <GridList size="sm" aria-label={`${forge.Request} status`}>
                     {content}
                 </GridList>
             )}

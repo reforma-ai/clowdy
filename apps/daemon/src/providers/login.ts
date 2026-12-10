@@ -39,7 +39,10 @@ export function parseSignInOutput(output: string): { url?: string; code?: string
         .map(match => match[0].replace(/[.,;:)\]]+$/, ''))
         .filter(link => !LOOPBACK.test(link));
     // Not inside a link: its ids and states have the shape of a code too.
-    const code = /\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b/.exec(plain.replace(URL_IN_TEXT, ' '))?.[0];
+    // A code without a dash (`glab`'s `one-time code: QKBIQDWP`) is taken only where the program names it as the code.
+    const text = plain.replace(URL_IN_TEXT, ' ');
+    const code =
+        /\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b/.exec(text)?.[0] ?? /one-time code:\s*([A-Z0-9]{6,12})\b/i.exec(text)?.[1];
     // A program that names its portal first and the page for the code after (`Portal: https://portal.example.com`, `Open: https://portal.example.com/approve?user_code=ABCD-1234`) means the page with the code.
     const printed = (code && links.find(link => link.includes(code))) || links[0];
     const url = hyperlinks.at(-1) ?? printed;

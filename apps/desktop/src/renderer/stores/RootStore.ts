@@ -13,6 +13,7 @@ import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
 import { BrowserSettingsStore } from './BrowserSettingsStore';
 import { GitHubStore } from './GitHubStore';
+import { GitLabStore } from './GitLabStore';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { ProjectIconsStore } from './ProjectIconsStore';
@@ -173,6 +174,8 @@ export class RootStore {
     readonly projectIcons: ProjectIconsStore;
     /** `git` and `gh` on the machine the daemon runs on, and the sign-in to GitHub, for Settings > Source control. Read when the page first asks. */
     readonly github: GitHubStore;
+    /** What Settings > Source control > GitLab shows: `glab`, the GitLab hosts and the sign-ins (`GET /v1/gitlab`). */
+    readonly gitlab: GitLabStore;
     /** The daemon's browser settings, with the switch that turns the built-in browser off. The one reader of them: a second one would fence the first one's writes. */
     readonly browserSettings: BrowserSettingsStore;
     /** Back and forward through what the window showed. */
@@ -275,6 +278,7 @@ export class RootStore {
         this.models = new ModelsStore(transport);
         this.projectIcons = new ProjectIconsStore(transport);
         this.github = new GitHubStore(transport);
+        this.gitlab = new GitLabStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
             ui: false,
@@ -811,6 +815,8 @@ export class RootStore {
         } else if (data.type === 'github.changed') {
             // Once per project too: the store reads once for all of them.
             this.github.changed();
+        } else if (data.type === 'gitlab.changed') {
+            this.gitlab.changed();
         }
 
         this.#states.get(event.projectId)?.applyEvent(event);
@@ -931,8 +937,9 @@ export class RootStore {
             void this.refreshAgents();
             // An `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
             void this.models.reloadOpened();
-            // So may a `github.changed`.
+            // So may a `github.changed` and a `gitlab.changed`.
             this.github.changed();
+            this.gitlab.changed();
         } catch {
             this.#resyncTimer = setTimeout(() => void this.#resync(), RESYNC_RETRY_MS);
         }
