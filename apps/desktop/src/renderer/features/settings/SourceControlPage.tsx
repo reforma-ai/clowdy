@@ -17,6 +17,7 @@ import {
 } from '../changes/sourceControlPreferences';
 import { BranchPrefixRow } from './BranchPrefixRow';
 import { GitHubSection } from './github/GitHubSection';
+import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
@@ -100,6 +101,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
     return (
         <SettingsLayout.Page>
             <GitHubSection />
+            <GitLabSection />
             <SettingsLayout.Section title="Commit messages and pull requests">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row

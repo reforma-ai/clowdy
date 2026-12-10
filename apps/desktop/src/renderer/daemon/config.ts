@@ -65,6 +65,13 @@ const unconfigured: Transport = {
     installGitHubTool: noDaemon,
     startGitHubSignIn: noDaemon,
     cancelGitHubSignIn: noDaemon,
+    getGitLabSetup: noDaemon,
+    installGitLab: noDaemon,
+    startGitLabSignIn: noDaemon,
+    cancelGitLabSignIn: noDaemon,
+    addGitLabHost: noDaemon,
+    removeGitLabHost: noDaemon,
+    getGitLabAccount: noDaemon,
 
     publishGit: noDaemon,
     generateGitMessage: noDaemon,

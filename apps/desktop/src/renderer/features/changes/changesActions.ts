@@ -423,12 +423,26 @@ export function pullRequestPushState(status: GitStatus | undefined): 'push' | 'r
     return tracking.upstream.ahead > 0 ? 'push' : 'ready';
 }
 
-/** Open GitLab's form with the comparison base as its target when known. */
+/** A host a web address can be built on: a hostname, with a port when the remote names one. */
+const WEB_HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/i;
+
+/**
+ * Open GitLab's form with the comparison base as its target when known: on GitLab.com, or on the repository's own host when the daemon reads it as a GitLab host (`provider`), which a
+ * self-managed instance is once the user added it.
+ */
 export function gitLabMergeRequestLink(
     status: GitStatus | undefined,
-    repo: GitHubRepo | undefined
+    repo: GitHubRepo | undefined,
+    provider?: 'gitlab'
 ): string | undefined {
-    if (repo?.host !== 'gitlab.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
+    if (
+        !repo ||
+        (repo.host !== 'gitlab.com' && provider !== 'gitlab') ||
+        !WEB_HOST.test(repo.host) ||
+        status?.isRepository !== true ||
+        !status.origin ||
+        status.head.kind !== 'branch'
+    )
         return undefined;
 
     if (!canCreatePullRequest(status)) return undefined;
@@ -438,7 +452,7 @@ export function gitLabMergeRequestLink(
     const base = githubBaseName(status.base);
     if ('name' in status.base && status.base.name && !base) return undefined;
     if (base) query.set('merge_request[target_branch]', base);
-    return `https://gitlab.com/${project}/-/merge_requests/new?${query}`;
+    return `https://${repo.host.toLowerCase()}/${project}/-/merge_requests/new?${query}`;
 }
 
 /** Open GitHub's form with the comparison base when known. */

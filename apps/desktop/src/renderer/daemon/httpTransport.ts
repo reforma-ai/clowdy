@@ -62,6 +62,10 @@ import type {
     GitHubToolId,
     GitInitRequest,
     GitInitResult,
+    GitLabAccountResult,
+    GitLabHostRequest,
+    GitLabSetup,
+    GitLabSignInRequest,
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
@@ -611,6 +615,39 @@ export class HttpTransport implements Transport {
 
     async cancelGitHubSignIn(): Promise<void> {
         await this.#write(ROUTES.githubSignInCancel, {});
+    }
+
+    getGitLabSetup(): Promise<GitLabSetup> {
+        return this.#read(ROUTES.gitlab);
+    }
+
+    async installGitLab(): Promise<void> {
+        await this.#write(ROUTES.gitlabInstall, {});
+    }
+
+    async startGitLabSignIn(host: string): Promise<void> {
+        await this.#write(ROUTES.gitlabSignIn, { host } satisfies GitLabSignInRequest);
+    }
+
+    async cancelGitLabSignIn(): Promise<void> {
+        await this.#write(ROUTES.gitlabSignInCancel, {});
+    }
+
+    addGitLabHost(host: string): Promise<GitLabSetup> {
+        return this.#write(ROUTES.gitlabHosts, { host } satisfies GitLabHostRequest);
+    }
+
+    async removeGitLabHost(host: string): Promise<GitLabSetup> {
+        const route = `${ROUTES.gitlabHosts}?${new URLSearchParams({ host })}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+
+        if (!response.ok) throw await refusal(this.#body(response), route);
+
+        return (await this.#body(response).json()) as GitLabSetup;
+    }
+
+    getGitLabAccount(host: string): Promise<GitLabAccountResult> {
+        return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
     }
 
     publishGit(

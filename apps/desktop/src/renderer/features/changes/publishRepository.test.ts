@@ -6,10 +6,15 @@ import { TransportError } from '../../daemon/transport';
 import { gitFactsOf } from './gitFacts';
 import {
     accountWords,
+    destinationAccountWords,
+    destinationKey,
+    destinationLabel,
+    gitLabDestinations,
     isAfterCreation,
     leavesOrigin,
     MAX_REPOSITORY_NAME,
     publishRepository,
+    publishRequestOf,
     repositoryNameOf,
     repositoryNameProblem,
 } from './publishRepository';
@@ -76,6 +81,67 @@ describe('accountWords and isAfterCreation', () => {
             )
         ).toBe(false);
         expect(leavesOrigin('A repository named app already exists')).toBe(false);
+    });
+});
+
+describe('publish destinations', () => {
+    const host = (name: string, signIn?: { status: 'signed-in' | 'signed-out' | 'unknown'; login?: string }) => ({
+        host: name,
+        signInMethod: 'terminal' as const,
+        ...(signIn && { signIn: { checkedAt: 0, ...signIn } }),
+    });
+
+    it('lists the signed-in GitLab hosts in the setup’s order', () => {
+        const setup = {
+            glab: { id: 'glab' as const, name: 'GitLab CLI', installed: true, installGuide: '' },
+            hosts: [
+                host('gitlab.com', { status: 'signed-in', login: 'dev' }),
+                host('a.example.com', { status: 'signed-out' }),
+                host('b.example.com'),
+                host('c.example.com', { status: 'unknown' }),
+                host('gitlab.acme.dev', { status: 'signed-in', login: 'dana' }),
+            ],
+        };
+
+        expect(gitLabDestinations(setup)).toEqual([
+            { kind: 'gitlab', host: 'gitlab.com' },
+            { kind: 'gitlab', host: 'gitlab.acme.dev' },
+        ]);
+    });
+
+    it('names a destination by its host, and shows the account as GitHub Desktop does', () => {
+        const self = { kind: 'gitlab', host: 'gitlab.acme.dev' } as const;
+
+        expect(destinationLabel({ kind: 'gitlab', host: 'gitlab.com' })).toBe('GitLab.com');
+        expect(destinationLabel({ kind: 'github' })).toBe('GitHub');
+        expect(destinationLabel(self)).toBe('gitlab.acme.dev');
+        expect(destinationKey({ kind: 'github' })).toBe('github');
+        expect(destinationKey(self)).toBe('gitlab:gitlab.acme.dev');
+        expect(destinationAccountWords({ kind: 'github' }, 'dev')).toBe('@dev - GitHub.com');
+        expect(destinationAccountWords({ kind: 'gitlab', host: 'gitlab.com' }, 'dev')).toBe('@dev - GitLab.com');
+        expect(destinationAccountWords(self, 'dana')).toBe('@dana - gitlab.acme.dev');
+    });
+
+    it('builds the GitHub request as it always was and the GitLab one with host and namespace', () => {
+        const fields = { name: 'app', description: 'An app', private: false };
+
+        expect(publishRequestOf({ kind: 'github' }, fields)).toEqual(fields);
+        expect(publishRequestOf({ kind: 'github' }, { ...fields, group: 'acme' })).toEqual({
+            ...fields,
+            organization: 'acme',
+        });
+        expect(publishRequestOf({ kind: 'gitlab', host: 'gitlab.com' }, { name: 'app', private: true })).toEqual({
+            name: 'app',
+            private: true,
+            provider: 'gitlab',
+            host: 'gitlab.com',
+        });
+        expect(publishRequestOf({ kind: 'gitlab', host: 'gitlab.com' }, { ...fields, group: 'acme/x' })).toEqual({
+            ...fields,
+            provider: 'gitlab',
+            host: 'gitlab.com',
+            namespace: 'acme/x',
+        });
     });
 });
 

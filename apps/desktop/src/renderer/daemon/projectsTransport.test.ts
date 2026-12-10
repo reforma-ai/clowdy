@@ -1839,6 +1839,50 @@ describe('HttpTransport git writes', () => {
         });
     });
 
+    it('reads the setup of GitLab and the account of a host on their routes, and sends the commands to theirs', async () => {
+        const setup = {
+            glab: {
+                id: 'glab',
+                name: 'GitLab CLI',
+                installed: true,
+                installGuide: 'https://gitlab.com/gitlab-org/cli',
+            },
+            hosts: [{ host: 'gitlab.com', builtIn: true, signInMethod: 'device' }],
+        };
+        const read = transportFor(setup);
+
+        expect(await read.transport.getGitLabSetup()).toEqual(setup);
+        await read.transport.getGitLabAccount('gitlab.example.com');
+        await read.transport.addGitLabHost('gitlab.example.com');
+        await read.transport.removeGitLabHost('gitlab.example.com');
+        await read.transport.installGitLab();
+        await read.transport.startGitLabSignIn('gitlab.com');
+        await read.transport.cancelGitLabSignIn();
+
+        expect(read.sent.map(request => [request.url, request.method ?? 'GET', request.body])).toEqual([
+            ['http://127.0.0.1:4310/v1/gitlab', 'GET', undefined],
+            ['http://127.0.0.1:4310/v1/git/gitlab/account?host=gitlab.example.com', 'GET', undefined],
+            ['http://127.0.0.1:4310/v1/gitlab/hosts', 'POST', { host: 'gitlab.example.com' }],
+            ['http://127.0.0.1:4310/v1/gitlab/hosts?host=gitlab.example.com', 'DELETE', undefined],
+            ['http://127.0.0.1:4310/v1/gitlab/install', 'POST', {}],
+            ['http://127.0.0.1:4310/v1/gitlab/sign-in', 'POST', { host: 'gitlab.com' }],
+            ['http://127.0.0.1:4310/v1/gitlab/sign-in/cancel', 'POST', {}],
+        ]);
+    });
+
+    it('says why the daemon refused a GitLab host, with its status', async () => {
+        const refused = transportFor(
+            { ok: false, error: { code: 'invalid', message: 'GitLab.com cannot be removed' } },
+            400
+        );
+
+        await expect(refused.transport.removeGitLabHost('gitlab.com')).rejects.toMatchObject({
+            message: 'GitLab.com cannot be removed',
+            status: 400,
+        });
+        await expect(refused.transport.addGitLabHost('github.com')).rejects.toMatchObject({ status: 400 });
+    });
+
     it('publishes the repository of a place once, with the place and what the person chose', async () => {
         const made = { url: 'https://github.com/acme/app', remote: 'https://github.com/acme/app.git', branch: 'main' };
         const { sent, transport } = transportFor(made);
