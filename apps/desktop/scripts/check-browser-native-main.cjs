@@ -525,8 +525,8 @@ async function checkViewport(base, otherBase, BrowserViews) {
     const viewHeight = 500;
     const left = Math.floor((700 - viewWidth) / 2);
     assert.deepEqual(page.container.getBounds(), { x: area.x + left, y: area.y, width: viewWidth, height: viewHeight });
-    assert.deepEqual(page.view.getBounds(), { x: 0, y: 12, width: viewWidth, height: viewHeight });
-    assert.deepEqual(page.mask.getBounds(), { x: 0, y: -12, width: viewWidth, height: viewHeight + 12 });
+    assert.deepEqual(page.view.getBounds(), { x: 0, y: 0, width: viewWidth, height: viewHeight });
+    assert.deepEqual(page.mask.getBounds(), { x: 0, y: 0, width: viewWidth, height: viewHeight });
     assert.equal(page.contents.debugger.isAttached(), true, 'the tab holds no session for the size it was given');
     // The size is the tab’s: the one that was not given one is still Auto.
     const second = await open(`${base}/viewport?second`);

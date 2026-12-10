@@ -446,8 +446,10 @@ export class BrowserViews {
                 const viewport = this.#drawnAt(tab);
                 const fit = viewport ? fitViewport(viewport, { width, height }) : undefined;
                 const rect = fit ?? { x: 0, y: 0, width, height, scale: 1 };
-                // The page's top corners are square where it meets the toolbar, so the mask reaches above it; a page that floats in the area, and the preview, have all four rounded.
-                const above = rect.y === 0 && !this.#preview ? BROWSER_RADIUS : 0;
+                // Emulated pages have square corners; the compact preview stays rounded, and the normal page meets the toolbar with square top corners.
+                const radius = tab.emulation.viewport && !this.#preview ? 0 : BROWSER_RADIUS;
+                const above = rect.y === 0 && !this.#preview ? radius : 0;
+                tab.mask.setBorderRadius(radius);
                 tab.container.setBounds({ x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height });
                 tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
                 tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.height });

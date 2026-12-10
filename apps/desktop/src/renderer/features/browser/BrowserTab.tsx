@@ -452,7 +452,6 @@ export default function BrowserTab() {
                     <div
                         className={styles.viewportFrame}
                         aria-hidden="true"
-                        data-square-top={viewportFit.y === 0 || undefined}
                         style={{
                             left: viewportFit.x,
                             top: viewportFit.y,
