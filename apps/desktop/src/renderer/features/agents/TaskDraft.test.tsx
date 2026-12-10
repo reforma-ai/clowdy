@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { TaskChip } from '../../shared/TaskChip';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
@@ -115,7 +116,23 @@ describe('Start in new chat', () => {
     it('makes the chat for the task when the first message is sent, in a new worktree', async () => {
         const command = vi.spyOn(store, 'command');
 
-        await act(async () => void startTask(store.selectedProject!, ui(), 't-27'));
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <TaskChip task={store.selectedProject!.tasks.get('t-27')!} />
+                </RootStoreProvider>
+            )
+        );
+        const chip = container.querySelector('button')!;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            await act(async () => {
+                chip.blur();
+                chip.focus();
+            });
+            await act(async () => document.querySelector<HTMLButtonElement>('[data-start]')!.click());
+        }
+        expect(ui().newChatDrafts.drafts.filter(draft => draft.taskId === 't-27')).toHaveLength(1);
+        expect(command).not.toHaveBeenCalled();
         await draw();
         await vi.waitFor(() => expect(container.textContent).not.toContain("Wait until the folder's worktrees"));
         await act(async () => {

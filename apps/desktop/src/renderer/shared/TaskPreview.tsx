@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useOverlayPosition } from 'react-aria';
@@ -12,12 +13,14 @@ export function TaskPreview({
     title,
     description,
     children,
+    start,
     row = false,
     placement = 'top',
 }: {
     title: string;
     description?: string;
     children: (id: string | undefined) => ReactNode;
+    start?: { onPress: () => boolean; blocked?: string | null };
     row?: boolean;
     placement?: 'top' | 'left';
 }) {
@@ -35,6 +38,11 @@ export function TaskPreview({
         offset: 6,
         isOpen: open,
     });
+    const trigger = () => (row ? target.current : anchor.current?.querySelector<HTMLElement>('button, [tabindex]'));
+    const stops = () =>
+        Array.from(
+            card.current?.querySelectorAll<HTMLElement>('[data-description], [data-start]:not([disabled])') ?? []
+        );
     const cancel = () => clearTimeout(timer.current);
     const show = () => {
         cancel();
@@ -70,7 +78,7 @@ export function TaskPreview({
         };
         const keydown = (event: KeyboardEvent) => {
             if (event.key === 'Tab' && !event.shiftKey && event.target === element) {
-                const description = card.current?.querySelector<HTMLElement>('[data-description]');
+                const description = stops()[0];
                 if (description) {
                     event.preventDefault();
                     description.focus();
@@ -122,12 +130,8 @@ export function TaskPreview({
             onFocus={row ? undefined : show}
             onBlur={row ? undefined : hide}
             onKeyDown={event => {
-                if (
-                    event.key === 'Tab' &&
-                    !event.shiftKey &&
-                    event.target === anchor.current?.querySelector('button')
-                ) {
-                    const description = card.current?.querySelector<HTMLElement>('[data-description]');
+                if (event.key === 'Tab' && !event.shiftKey && event.target === trigger()) {
+                    const description = stops()[0];
                     if (description) {
                         event.preventDefault();
                         description.focus();
@@ -159,15 +163,24 @@ export function TaskPreview({
                         onBlur={hide}
                         onKeyDown={event => {
                             if (event.key === 'Tab') {
-                                // Resume normal tab order from the chip, not from the portal at the end of the document.
-                                if (event.shiftKey) event.preventDefault();
-                                (row ? target.current : anchor.current?.querySelector<HTMLElement>('button'))?.focus();
-                                setOpen(false);
+                                event.stopPropagation();
+                                const items = stops();
+                                const index = items.indexOf(event.target as HTMLElement);
+                                const next = items[index + (event.shiftKey ? -1 : 1)];
+                                if (next) {
+                                    event.preventDefault();
+                                    next.focus();
+                                } else {
+                                    // Resume normal tab order from the chip, not the portal.
+                                    if (event.shiftKey) event.preventDefault();
+                                    trigger()?.focus();
+                                    setOpen(false);
+                                }
                             }
                             if (event.key === 'Escape') {
                                 event.stopPropagation();
                                 cancel();
-                                (row ? target.current : anchor.current?.querySelector<HTMLElement>('button'))?.focus();
+                                trigger()?.focus();
                                 setOpen(false);
                             }
                         }}
@@ -185,6 +198,23 @@ export function TaskPreview({
                                     {description}
                                 </div>
                             </Scrollable>
+                        )}
+                        {start && (
+                            <Button
+                                data-start=""
+                                size="xs"
+                                color="primary"
+                                isDisabled={!!start.blocked}
+                                disabledReason={start.blocked ?? undefined}
+                                onPress={() => {
+                                    if (start.onPress()) {
+                                        cancel();
+                                        setOpen(false);
+                                    }
+                                }}
+                            >
+                                Start in new chat
+                            </Button>
                         )}
                     </div>,
                     document.body
