@@ -245,52 +245,47 @@ describe('the compact browser preview', () => {
         expect(card()).toBeNull();
     });
 
-    it('pauses and resumes the agent', async () => {
-        await act(async () => button('Pause')!.click());
+    it('minimizes without pause IPC and stays hidden through agent state updates', async () => {
+        expect(button('Pause')).toBeNull();
+        expect(button('Resume')).toBeNull();
+        command.mockClear();
+        await act(async () => button('Minimize preview')!.click());
         await settle();
-        expect(sent()).toContainEqual({ type: 'agentPause' });
-        await update(state);
-        expect(card()!.querySelector('[role="status"]')?.textContent).toBe('Paused');
-        await act(async () => button('Resume')!.click());
+        expect(card()).toBeNull();
+        // Clearing native bounds keeps the existing visibility guard in force.
+        expect(sent()).toEqual([{ type: 'bounds', bounds: null }]);
+        await update({ ...state, tabs: [page({ phase: 'paused' })] });
+        await update({ ...state, tabs: [page({ phase: 'active' })] });
+        expect(card()).toBeNull();
+        act(() => ui().openSidePanelTab('browser'));
         await settle();
-        expect(sent()).toContainEqual({ type: 'agentResume' });
+        expect(state.selectedId).toBe('agent-tab');
+        act(() => ui().closeSidePanel());
+        await settle();
+        expect(card()).not.toBeNull();
+        expect(sent().every(value => value.type === 'bounds' || value.type === 'state')).toBe(true);
     });
 
-    it('pauses the agent before it hides, and stays when the pause does not take', async () => {
-        // The pause fails: the preview stays on screen.
-        command.mockImplementationOnce(async () => {
-            throw new Error('Browser is unavailable');
-        });
-        await act(async () => button('Pause and hide')!.click());
+    it('moves the single preview into Info and returns to floating when its dock leaves', async () => {
+        const dock = document.createElement('div');
+        dock.setAttribute('data-browser-preview-dock', '');
+        await act(async () => document.body.append(dock));
         await settle();
-        expect(card()).not.toBeNull();
-
-        // The pause is answered, but the agent still works: the preview stays.
-        command.mockImplementationOnce(async () => state);
-        await act(async () => button('Pause and hide')!.click());
-        await settle();
-        expect(card()).not.toBeNull();
-
-        // The pause takes: then the preview goes, and lets the page go.
+        expect(document.querySelectorAll('[data-browser-preview]')).toHaveLength(1);
+        expect(dock.querySelector('[data-browser-preview]')?.hasAttribute('data-docked')).toBe(true);
         command.mockClear();
-        await act(async () => button('Pause and hide')!.click());
+        await act(async () => dock.remove());
         await settle();
-        expect(sent()[0]).toEqual({ type: 'agentPause' });
-        expect(card()).toBeNull();
-        expect(sent().at(-1)).toEqual({ type: 'bounds', bounds: null });
-
-        // Paused, it stays hidden; when the agent works again it is back on screen.
-        await update({ ...state, tabs: [page({ phase: 'paused' })] });
-        expect(card()).toBeNull();
-        await update({ ...state, tabs: [page({ phase: 'active' })] });
         expect(card()).not.toBeNull();
+        expect(document.querySelectorAll('[data-browser-preview]')).toHaveLength(1);
+        expect(sent()).toEqual([{ type: 'bounds', bounds: null }]);
     });
 
     it('hides a stopped tab without pausing anything', async () => {
         await update({ selectedId: 'agent-tab', tabs: [page({ phase: 'handed_off' })] });
         expect(button('Pause')).toBeNull();
         command.mockClear();
-        await act(async () => button('Hide')!.click());
+        await act(async () => button('Minimize preview')!.click());
         await settle();
         expect(card()).toBeNull();
         expect(sent().some(value => value.type === 'agentPause')).toBe(false);
@@ -303,7 +298,7 @@ describe('the compact browser preview', () => {
         const other = projects.find(project => project.id !== first)!;
         // Hidden in this project.
         await update({ selectedId: 'agent-tab', tabs: [page({ phase: 'paused' })] });
-        await act(async () => button('Hide')!.click());
+        await act(async () => button('Minimize preview')!.click());
         await settle();
         expect(card()).toBeNull();
 

@@ -27,7 +27,7 @@ export function watchBrowserBounds(
     host: HTMLElement,
     send: (bounds: BrowserBounds | null, covered: boolean) => void,
     /** More of what the window draws that hides the page where it overlaps it: the compact preview sits where the app's find bar opens. */
-    options: { overlays?: string } = {}
+    options: { overlays?: string; requireFullyVisible?: boolean } = {}
 ): () => void {
     const selector = options.overlays ? `${OVERLAYS}, ${options.overlays}` : OVERLAYS;
     let frame = 0;
@@ -82,9 +82,28 @@ export function watchBrowserBounds(
         const right = Math.min(window.innerWidth, Math.floor(rect.right));
         const pageBottom = Math.min(window.innerHeight, Math.floor(rect.bottom));
         const bottom = Math.min(pageBottom, Math.floor(toastTop));
+        const clipped =
+            options.requireFullyVisible &&
+            (rect.left < 0 ||
+                rect.top < 0 ||
+                rect.right > window.innerWidth ||
+                rect.bottom > window.innerHeight ||
+                ancestors.slice(1).some(node => {
+                    const style = getComputedStyle(node);
+                    const box = node.getBoundingClientRect();
+                    const clipX = /^(auto|scroll|hidden|clip)$/.test(style.overflowX || style.overflow);
+                    const clipY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY || style.overflow);
+                    const left = box.left + node.clientLeft;
+                    const top = box.top + node.clientTop;
+                    return (
+                        (clipX && (rect.left < left || rect.right > left + node.clientWidth)) ||
+                        (clipY && (rect.top < top || rect.bottom > top + node.clientHeight))
+                    );
+                }));
         // A toast that leaves too little of the page hides it, as a menu does.
         const room = bottom < pageBottom ? MIN_PAGE_HEIGHT : 1;
-        const showable = !panelAnimating && document.visibilityState === 'visible' && right > x && bottom - y >= room;
+        const showable =
+            !clipped && !panelAnimating && document.visibilityState === 'visible' && right > x && bottom - y >= room;
         const bounds = showable && !covered ? { x, y, width: right - x, height: bottom - y } : null;
         const picture = showable && covered && !replaced;
         const next = JSON.stringify([bounds, picture]);
@@ -98,6 +117,9 @@ export function watchBrowserBounds(
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
+    if (options.requireFullyVisible) {
+        for (let node = host.parentElement; node; node = node.parentElement) resize.observe(node);
+    }
     const mutations = new MutationObserver(records => {
         if (
             records.some(

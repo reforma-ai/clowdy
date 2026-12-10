@@ -1,10 +1,16 @@
 @reference '@clowdy/styles/rulesets';
 
-/* A small plate in the window's top corner, under the title band and left of the rail: clear of the mascot above the rail and of the toasts at the bottom. */
+/* Float beside the rail, clear of its mascot; rise above the current toast stack. */
+:global([data-toast-region]:has([data-toast])) {
+    anchor-name: --browser-preview-toasts;
+}
 .card {
     position: fixed;
     z-index: var(--z-popover);
-    top: calc(var(--title-band-height) + var(--spacing-sm));
+    bottom: max(
+        calc(var(--plate-inset) + var(--spacing-sm)),
+        calc(100% - anchor(--browser-preview-toasts top, 100%) + var(--spacing-sm))
+    );
     right: calc(var(--side-rail-width) + var(--spacing-sm));
     display: flex;
     flex-direction: column;
@@ -16,6 +22,14 @@
     background: var(--color-surface);
     box-shadow: var(--shadow-float);
     app-region: no-drag;
+}
+
+.card[data-docked] {
+    position: relative;
+    inset: auto;
+    align-self: flex-end;
+    width: max-content;
+    box-shadow: none;
 }
 
 /* The room for the page: 144 by 90 at most, the page centred in it at its own shape. */
@@ -38,9 +52,12 @@
 }
 
 .status {
+    --clowdy-button-padding-inline: 0;
+    --clowdy-button-justify: flex-start;
     flex: 1;
     min-width: 0;
     justify-content: flex-start;
+    gap: var(--spacing-4);
 }
 
 /* The state at a glance, beside its word: green while the agent works, amber while it waits on the person. */
@@ -48,7 +65,6 @@
     flex: none;
     width: 6px;
     height: 6px;
-    margin-right: var(--spacing-4);
     border-radius: 50%;
     background: var(--color-secondary);
 }

@@ -1,7 +1,8 @@
 import { Button } from '@clowdy/components/Button';
-import { toast } from '@clowdy/components/Toast';
-import { Close, Expand, Pause, Play } from '@clowdy/icons/12';
+import { Expand } from '@clowdy/icons/12';
+import { Minus } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { useRootStore } from '../../stores';
 import { useSidePanel } from '../sidePanel/useSidePanel';
@@ -31,7 +32,7 @@ const STATUS: Record<Control['phase'], { label: string; detail: string }> = {
 /**
  * The page an agent controls, kept on screen while the browser panel is not: a small live copy of the selected tab in the window's corner, for the project on show only. The
  * page is the tab's own native view, drawn scaled down at the size it had in the panel (`preview` bounds), so the agent's guards see a page that is on screen, and nothing runs
- * where the person cannot see it. Expand opens the panel on the same tab, without loading it again; closing the panel brings the preview back. Hiding it pauses the agent first.
+ * where the person cannot see it. Expand opens the panel on the same tab, without loading it again; closing the panel brings the preview back. Minimizing only hides the UI and clears native bounds: the existing visibility guard refuses agent actions while hidden.
 
  */
 export function BrowserPreview() {
@@ -54,8 +55,17 @@ export function BrowserPreview() {
 function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectId: string }) {
     const root = useRootStore();
     const [state, setState] = useState<BrowserState | null>(null);
-    // The tab the person hid the preview of. It stays hidden while the agent is stopped there, and comes back when it works again.
+    // Keep this tab hidden through phase updates; opening the browser panel restores access to the same tab.
     const [hidden, setHidden] = useState<string | null>(null);
+    const [dock, setDock] = useState<Element | null>(null);
+
+    useEffect(() => {
+        const findDock = () => setDock(document.querySelector('[data-browser-preview-dock]'));
+        findDock();
+        const observer = new MutationObserver(findDock);
+        observer.observe(document.body, { childList: true, subtree: true });
+        return () => observer.disconnect();
+    }, []);
 
     useEffect(() => {
         let active = true;
@@ -80,20 +90,19 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
     const control = selected?.control;
     const expand = () => root.ui.forProject(projectId).openSidePanelTab('browser');
     if (!selected || !control || selected.error) return null;
-    if (hidden === selected.id && control.phase !== 'active') return null;
+    if (hidden === selected.id) return null;
 
-    return (
+    const card = (
         <PreviewCard
             bridge={bridge}
             tab={selected}
             control={control}
             onExpand={expand}
-            onHide={next => {
-                if (next) setState(next);
-                setHidden(selected.id);
-            }}
+            docked={!!dock}
+            onHide={() => setHidden(selected.id)}
         />
     );
+    return dock ? createPortal(card, dock) : card;
 }
 
 function PreviewCard({
@@ -102,21 +111,16 @@ function PreviewCard({
     control,
     onExpand,
     onHide,
+    docked,
 }: {
     bridge: BrowserBridge;
     tab: BrowserTabState;
     control: Control;
     onExpand: () => void;
-    /** Hides the preview of this tab, with the state the pause answered with, if one was needed. */
-    onHide: (state: BrowserState | null) => void;
+    onHide: () => void;
+    docked: boolean;
 }) {
     const host = useRef<HTMLDivElement>(null);
-    const [hiding, setHiding] = useState(false);
-    const send = (command: Parameters<BrowserBridge['command']>[0]) =>
-        bridge.command(command).catch(() => {
-            toast.error({ message: 'Couldn’t update the browser' });
-            return null;
-        });
 
     useEffect(() => {
         const element = host.current;
@@ -128,7 +132,7 @@ function PreviewCard({
                 void bridge
                     .command(bounds ? { type: 'bounds', bounds, preview: true } : { type: 'bounds', bounds: null })
                     .catch(console.error),
-            { overlays: PREVIEW_OVERLAYS }
+            { overlays: PREVIEW_OVERLAYS, requireFullyVisible: true }
         );
         return () => {
             stop();
@@ -136,26 +140,17 @@ function PreviewCard({
         };
     }, [bridge]);
 
-    const hide = async () => {
-        if (control?.phase !== 'active') {
-            onHide(null);
-            return;
-        }
-        // The agent never goes on behind a preview that is gone: it is paused first, and the preview stays when the pause did not take.
-        setHiding(true);
-        const next = await send({ type: 'agentPause' });
-        setHiding(false);
-        const phase = next?.tabs.find(item => item.id === tab.id)?.control?.phase;
-        if (next && phase !== 'active') onHide(next);
-        else if (next) toast.error({ message: 'Couldn’t pause the agent' });
-    };
-
     const phase = control.phase;
     const status = STATUS[phase];
     // The page keeps its own shape: a tall panel gives a tall frame, never a page laid out again for the preview.
     const frame = previewFrame(tab.viewport);
     return (
-        <section className={styles.card} aria-label="Browser preview" data-browser-preview="">
+        <section
+            className={styles.card}
+            aria-label="Browser preview"
+            data-browser-preview=""
+            data-docked={docked || undefined}
+        >
             <div className={styles.stage} style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}>
                 <div ref={host} className={styles.page} style={{ width: frame.width, height: frame.height }} />
             </div>
@@ -176,20 +171,6 @@ function PreviewCard({
                         {status.label}
                     </span>
                 </Button>
-                {(control?.phase === 'active' || control?.phase === 'paused') && (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="xs"
-                        iconOnly
-                        aria-label={control.phase === 'active' ? 'Pause' : 'Resume'}
-                        tooltip={control.phase === 'active' ? 'Pause' : 'Resume'}
-                        tooltipPlacement="bottom"
-                        onPress={() => void send({ type: control.phase === 'active' ? 'agentPause' : 'agentResume' })}
-                    >
-                        {control.phase === 'active' ? <Pause /> : <Play />}
-                    </Button>
-                )}
                 <Button
                     variant="filling"
                     color="secondary"
@@ -207,13 +188,12 @@ function PreviewCard({
                     color="secondary"
                     size="xs"
                     iconOnly
-                    aria-label={control?.phase === 'active' ? 'Pause and hide' : 'Hide'}
-                    tooltip={control?.phase === 'active' ? 'Pause and hide' : 'Hide'}
+                    aria-label="Minimize preview"
+                    tooltip="Minimize preview"
                     tooltipPlacement="bottom"
-                    isDisabled={hiding}
-                    onPress={() => void hide()}
+                    onPress={onHide}
                 >
-                    <Close />
+                    <Minus />
                 </Button>
             </div>
         </section>
