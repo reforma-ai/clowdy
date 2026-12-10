@@ -462,8 +462,8 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('/work/cars');
         expect(prompt).toContain('CAR-<number>');
         expect(prompt).not.toContain('repository');
-        // The budget includes the one-line rtk hint every run carries.
-        expect(prompt.length).toBeLessThan(1000);
+        // The budget includes the CLI guidance, execution rule and rtk hint every run carries.
+        expect(prompt.length).toBeLessThan(1700);
         // Autopilot has no one to ask: it is told to report its assumptions instead.
         expect(systemPrompt('autopilot', project)).not.toContain('ask_user');
         expect(systemPrompt('autopilot', project)).toContain('assumption');
@@ -474,6 +474,8 @@ describe('the prompts of a run', () => {
         const handsOn = systemPrompt('default', project, undefined, undefined, undefined, noSkills);
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
+        expect(handsOn).toContain('Start clear work requests in the same turn');
+        expect(handsOff).toContain('Start clear work requests in the same turn');
         expect(handsOn).toContain('ask_user');
         expect(handsOff).not.toContain('ask_user');
         expect(handsOff).toContain('assumption');
@@ -588,7 +590,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`clowdy chat read <id>`');
         expect(chat).toContain('`chat:<id>`');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(2250);
+        expect(chat.length).toBeLessThan(2900);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');
@@ -597,7 +599,7 @@ describe('the prompts of a run', () => {
         expect(thread).toContain('clowdy:thread');
         expect(thread).toContain('`clowdy thread --help`');
         expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
-        expect(thread.length).toBeLessThan(2650);
+        expect(thread.length).toBeLessThan(3400);
     });
 
     test("a thread's run is pointed to the thread skill too", () => {
