@@ -26,7 +26,7 @@ export class TreeLayout {
         const open = readStored(storage, OPEN_KEY);
         const width = readStored(storage, WIDTH_KEY);
 
-        this.open = open !== false;
+        this.open = open === true;
         this.width = typeof width === 'number' && Number.isFinite(width) ? clampWidth(width) : TREE_DEFAULT_WIDTH;
         this.showHidden = readStored(storage, HIDDEN_KEY) === true;
         makeAutoObservable<TreeLayout, 'storage'>(this, { storage: false });

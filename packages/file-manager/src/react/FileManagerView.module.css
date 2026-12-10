@@ -1,6 +1,8 @@
 /* The editor area in what is left, and the sidebar at its width at the right. */
 .root {
     display: flex;
+    position: relative;
+    overflow: clip;
     height: 100%;
     min-width: 0;
     min-height: 0;
@@ -23,15 +25,8 @@
     min-width: 0;
 }
 
-/* The same distance from the right edge in both places (the sidebar header's last control sits 6px off the edge), so the button does not move when the sidebar opens. */
 .toggle {
     flex: none;
-    margin-inline-end: var(--spacing-6);
-}
-
-/* In the sidebar header it is the last of the actions, which already sit 6px off the edge. */
-.sidebar .toggle {
-    margin-inline-end: 0;
 }
 
 /* Match the spacing and edge inset of the panel header when the tree is hidden. */
@@ -40,10 +35,6 @@
     align-items: center;
     gap: var(--spacing-2);
     margin-inline-end: var(--spacing-6);
-}
-
-.closedActions .toggle {
-    margin-inline-end: 0;
 }
 
 /* The filter is the header's title: it takes the room the toggle leaves. Its icon is 13px from the edge, as in the filter field of Reforma's tree (the header's own side
@@ -55,4 +46,28 @@
     flex: 1;
     min-width: 0;
     width: auto;
+}
+
+/* The temporary tree covers the editor below its toolbar, leaving the folder button and close action reachable. */
+.preview {
+    position: absolute;
+    inset-block: var(--spacing-40) 0;
+    inset-inline-end: 0;
+    max-width: 100%;
+    z-index: 2;
+    display: flex;
+    box-shadow: var(--shadow-lg);
+    animation: tree-slide-in var(--transition-duration-fast) var(--ease-in-out);
+}
+
+@keyframes tree-slide-in {
+    from {
+        transform: translateX(100%);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .preview {
+        animation: none;
+    }
 }
