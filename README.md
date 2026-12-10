@@ -82,7 +82,9 @@ This is how Clowdy turns a collection of capable agents into a coordinated engin
 
 In guided mode, Clowdy encourages agents to work like experienced engineers: investigate the project, ask about important decisions, plan complex work, implement, review and verify. Instead of micromanaging every edit, you decide what matters. Answer an agent’s interactive questions right in chat, including custom answers and attachments.
 
-Turn **Autopilot** on to delegate an entire job, from planning through verification and delivery. The orchestrator manages tasks and coordinates agents, stopping when it needs something only you can provide. You can still steer a running agent or queue a follow-up.
+Turn **Autopilot** on to delegate an entire job, from planning through verification and delivery. The orchestrator manages tasks and coordinates agents, stopping when it needs something only you can provide. You can still step in whenever you need to.
+
+**Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
 Built-in system skills teach agents the engineering process and coordination tools. Manage global and project-specific skills in Settings to make your own practices part of the workflow.
 
@@ -174,6 +176,40 @@ The features above describe the development tree; some require a newer release. 
 ## Built with Clowdy
 
 Clowdy is developed using Clowdy itself. We use its agents, tasks, worktrees, Git tools and review workflows every day. The features you see here come from the problems we encounter while building and shipping real software.
+
+## FAQ
+
+**Do I need a Clowdy subscription or separate API keys?**
+
+No Clowdy subscription is required. Bring your existing agent accounts and subscriptions, or API keys when your chosen provider requires them. Clowdy does not proxy or sell model access.
+
+**Can I use Clowdy with just one agent?**
+
+Absolutely. Start an ordinary chat in any folder or worktree. Delegation, task boards and Autopilot are available when you need them, not mandatory.
+
+**Can I mix agents from different providers in one project?**
+
+Yes. Choose the provider and model for each chat or delegated role, and hand off conversations between providers without starting over.
+
+**Can I prepare follow-up instructions while an agent is busy?**
+
+Yes. Choose Queue to let the current turn finish first, or Steer to deliver your instructions as soon as the agent can receive them. Set your preferred default in Settings → Chat.
+
+**Will agents interfere with each other's code?**
+
+You can give each parallel job its own Git worktree. Clowdy shows the changes for that checkout, and you decide when to merge them. Agents sharing a checkout still need to coordinate their edits.
+
+**Does Clowdy upload my code or chat history?**
+
+Clowdy does not collect product analytics or route prompts through its own AI service. Your chosen agents communicate with their providers under their respective data policies. Connecting to a remote or shared backend also means data may be stored on that infrastructure.
+
+**Can I run agents on another machine?**
+
+Remote Linux execution and self-hosted collaboration are available in preview. See the [server guide](./apps/daemon/server/README.md) for setup.
+
+**Is Clowdy open source? Can I contribute?**
+
+Yes. The code is licensed under Apache 2.0. Explore the [development guide](./DEVELOPING.md), report issues or submit contributions on GitHub.
 
 ## Development and license
 
