@@ -3,6 +3,7 @@ import { compareStructural, reaction } from 'mobx';
 import { useEffect } from 'react';
 
 import { SYSTEM_LINK_DESTINATIONS } from '../../../shared/linkDestinations';
+import { newChatFromShell } from '../../shell/shellCommands';
 import { useRootStore } from '../../stores';
 import { browserPreference } from './browserPreference';
 
@@ -20,10 +21,20 @@ export function BrowserLinks() {
             destinations => void browser.setLinkDestinations(destinations),
             { fireImmediately: true, equals: compareStructural }
         );
+        let scopeChangedAt = 0;
+        let interactedAt = 0;
+        const interaction = () => {
+            interactedAt = Date.now();
+        };
+        document.addEventListener('pointerdown', interaction, true);
+        document.addEventListener('keydown', interaction, true);
         // The browser shows the tabs of the space the window shows, and a tab opened now belongs to it.
         const stopSpace = reaction(
             () => (root.selectedProject?.backendOnly ? null : (root.selectedProjectId ?? null)),
-            space => void browser.command({ type: 'space', space }).catch(() => undefined),
+            space => {
+                scopeChangedAt = Date.now();
+                void browser.command({ type: 'space', space }).catch(() => undefined);
+            },
             { fireImmediately: true }
         );
         const stopChat = reaction(
@@ -45,6 +56,36 @@ export function BrowserLinks() {
             root.ui.forProject(projectId).openSidePanelTab('browser');
             void browser.command({ type: 'new', url }).catch(() => toast.error({ message: 'Couldn’t open the link' }));
         });
+        const offPageShortcut = browser.onPageShortcut?.(request => {
+            const available = () =>
+                request.space === root.selectedProjectId &&
+                root.browserSettings.enabled &&
+                root.showsProjectScreen &&
+                !root.selectedProject?.backendOnly &&
+                (request.action === 'newChat' ||
+                    (root.selectedProjectUi?.sidePanelOpen === true &&
+                        root.selectedProjectUi.sidePanelTab === 'browser')) &&
+                request.time >= scopeChangedAt &&
+                request.time >= interactedAt &&
+                Date.now() - request.time >= 0 &&
+                Date.now() - request.time < 500;
+            if (!available()) return;
+            const focused = document.activeElement;
+            void browser
+                .command({ type: 'state' })
+                .then(state => {
+                    if (!available() || document.activeElement !== focused || state.selectedId !== request.tabId)
+                        return;
+                    if (request.action === 'reopen') {
+                        // Keep subsequent reopen keys inside browser chrome after leaving the native page.
+                        document
+                            .querySelector<HTMLElement>('[data-browser-toast-anchor] input')
+                            ?.focus({ preventScroll: true });
+                        void browser.command({ type: 'reopen', space: request.space }).catch(() => undefined);
+                    } else newChatFromShell(root);
+                })
+                .catch(() => undefined);
+        });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
             if (
@@ -58,9 +99,12 @@ export function BrowserLinks() {
         return () => {
             stop();
             stopSpace();
+            document.removeEventListener('pointerdown', interaction, true);
+            document.removeEventListener('keydown', interaction, true);
             stopChat();
             off();
             offControl?.();
+            offPageShortcut?.();
             void browser.setLinkDestinations(SYSTEM_LINK_DESTINATIONS);
         };
     }, [root]);

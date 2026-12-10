@@ -23,7 +23,7 @@ it('tells the browser which space the window shows, when it starts and each time
         browserSettings: { enabled: true },
         ui: { forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
     });
-    const command = vi.fn(async () => ({ tabs: [], selectedId: null }));
+    const command = vi.fn(async () => ({ tabs: [], selectedId: null as string | null }));
     store.current = root;
     (window as { desktop?: unknown }).desktop = {
         browser: {
@@ -59,11 +59,18 @@ async function mount({ enabled, compactPreview }: { enabled: boolean; compactPre
     const root = observable({
         selectedProjectId: 'prj_a' as string | undefined,
         showsProjectScreen: true,
+        get selectedProjectUi() {
+            return panel;
+        },
         browserSettings: { enabled },
         ui: { forProject: () => ({ chatId: 'cht_1', openSidePanelTab, ...panel }) },
     });
-    const handlers: { link?: (url: string) => void; control?: (chatId: string) => void } = {};
-    const command = vi.fn(async () => ({ tabs: [], selectedId: null }));
+    const handlers: {
+        link?: (url: string) => void;
+        control?: (chatId: string) => void;
+        shortcut?: (request: { space: string; tabId: string; action: 'reopen'; time: number }) => void;
+    } = {};
+    const command = vi.fn(async () => ({ tabs: [], selectedId: null as string | null }));
     const setLinkDestinations = vi.fn(async () => undefined);
     store.current = root;
     (window as { desktop?: unknown }).desktop = {
@@ -74,6 +81,10 @@ async function mount({ enabled, compactPreview }: { enabled: boolean; compactPre
             setActiveChat: vi.fn(async () => undefined),
             onOpenLink: (handler: (url: string) => void) => {
                 handlers.link = handler;
+                return () => undefined;
+            },
+            onPageShortcut: (handler: NonNullable<typeof handlers.shortcut>) => {
+                handlers.shortcut = handler;
                 return () => undefined;
             },
             onControlRequested: (handler: (chatId: string) => void) => {
@@ -172,5 +183,35 @@ it('opens the panel for repeat requests and ignores requests from another chat',
     view.handlers.control!('cht_1');
     expect(view.openSidePanelTab).toHaveBeenCalledTimes(2);
     expect(view.openSidePanelTab).toHaveBeenLastCalledWith('browser');
+    await view.unmount();
+});
+
+it('discards native shortcuts after their project changes or their request expires', async () => {
+    const view = await mount({ enabled: true });
+    view.panel.sidePanelOpen = true;
+    view.panel.sidePanelTab = 'browser';
+    view.command.mockClear();
+    view.handlers.shortcut!({ space: 'other', tabId: 't', action: 'reopen', time: Date.now() });
+    view.handlers.shortcut!({ space: 'prj_a', tabId: 't', action: 'reopen', time: Date.now() - 1000 });
+    expect(view.command).not.toHaveBeenCalled();
+    await view.unmount();
+});
+
+it('keeps focus in browser chrome after reopening from a native page', async () => {
+    const view = await mount({ enabled: true });
+    view.panel.sidePanelOpen = true;
+    view.panel.sidePanelTab = 'browser';
+    view.command.mockResolvedValue({ tabs: [], selectedId: 't' });
+    const chrome = document.createElement('div');
+    chrome.dataset.browserToastAnchor = '';
+    const address = document.createElement('input');
+    chrome.append(address);
+    document.body.append(chrome);
+    await act(async () => {
+        view.handlers.shortcut!({ space: 'prj_a', tabId: 't', action: 'reopen', time: Date.now() });
+    });
+    expect(view.command).toHaveBeenLastCalledWith({ type: 'reopen', space: 'prj_a' });
+    expect(document.activeElement).toBe(address);
+    chrome.remove();
     await view.unmount();
 });

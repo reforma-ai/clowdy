@@ -98,6 +98,10 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                     findNext: input.findNext === true,
                 };
             break;
+        case 'reopen':
+            if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)
+                return { type: 'reopen', space: input.space };
+            break;
         case 'space':
             if (input.space === null) return { type: 'space', space: null };
             if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)

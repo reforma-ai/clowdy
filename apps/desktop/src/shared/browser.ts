@@ -40,6 +40,8 @@ export interface BrowserState {
     tabs: BrowserTabState[];
     selectedId: string | null;
     sessionRestoreAvailable?: boolean;
+    /** The space on show has a tab the person closed a moment ago that Reopen can bring back. */
+    reopenable?: boolean;
 }
 
 export interface BrowserBounds {
@@ -51,6 +53,7 @@ export interface BrowserBounds {
 
 export type BrowserCommand =
     | { type: 'state' }
+    | { type: 'reopen'; space: string }
     | { type: 'new'; url?: string }
     | { type: 'revealOrOpen'; space: string; url: string; id?: string }
     | { type: 'select' | 'close'; id: string }

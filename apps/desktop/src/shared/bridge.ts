@@ -27,6 +27,7 @@ export const IPC_CHANNELS = {
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
     browserNewTab: 'desktop:browser-new-tab',
+    browserPageShortcut: 'desktop:browser-page-shortcut',
     browserPagePointer: 'desktop:browser-page-pointer',
     browserOpenLink: 'desktop:browser-open-link',
     browserControlRequested: 'desktop:browser-control-requested',
@@ -317,6 +318,10 @@ export interface DesktopBridge {
         importData: (id: string) => Promise<BrowserImportResult>;
         onState: (listener: (state: BrowserState) => void) => () => void;
         onFocusAddress: (listener: () => void) => () => void;
+        /** A focused page got Cmd or Ctrl+N (new chat) or Shift+T (reopen a closed tab): the window's own handler decides. */
+        onPageShortcut?: (
+            listener: (request: { space: string; tabId: string; action: 'newChat' | 'reopen'; time: number }) => void
+        ) => () => void;
         /** A page asked for a new tab (Cmd or Ctrl+T): the panel shows its new tab page and focuses the address. */
         onNewTab?: (listener: () => void) => () => void;
         onPagePointer?: (listener: () => void) => () => void;

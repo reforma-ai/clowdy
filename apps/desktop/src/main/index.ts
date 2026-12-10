@@ -435,6 +435,7 @@ function start(): void {
             // A site-data import is writing into the same session: deleting under it would leave a half import.
             if (browserImportService?.busy || browserSessionGate?.busy) throw new Error('Browser is busy');
             await clearBrowsingData(browserSession, parsed);
+            for (const browser of browsers.values()) browser.forgetClosedTabs();
         });
         ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
             if (

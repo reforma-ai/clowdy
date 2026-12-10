@@ -19,6 +19,43 @@ async function waitFor(done, message, timeout = 5000) {
     }
 }
 
+async function checkReopen(base, BrowserViews) {
+    const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+    const browser = new BrowserViews(window, session.fromPartition('reopen-check'), () => undefined);
+    browser.execute({ type: 'space', space: 'p' });
+    const first = browser.execute({ type: 'new', url: `${base}/first` }).selectedId;
+    const second = browser.execute({ type: 'new', url: `${base}/second` }).selectedId;
+    browser.execute({ type: 'close', id: first });
+    await waitFor(() => browser.state().tabs.length === 1, 'first close');
+    browser.execute({ type: 'close', id: second });
+    await waitFor(() => browser.state().tabs.length === 0, 'last close');
+    browser.execute({ type: 'space', space: 'q' });
+    assert.equal(browser.state().reopenable, false);
+    assert.equal(browser.execute({ type: 'reopen', space: 'q' }).tabs.length, 0);
+    assert.equal(browser.execute({ type: 'reopen', space: 'p' }).tabs.length, 0);
+    browser.execute({ type: 'space', space: 'p' });
+    assert.equal(browser.state().reopenable, true);
+    let state = browser.execute({ type: 'reopen', space: 'p' });
+    assert.equal(state.tabs.length, 1);
+    assert(state.tabs[0].url.endsWith('/second'));
+    assert.notEqual(state.selectedId, second);
+    assert.equal(state.tabs[0].control, undefined);
+    state = browser.execute({ type: 'reopen', space: 'p' });
+    assert.equal(state.tabs.length, 2);
+    assert(state.tabs.find(tab => tab.id === state.selectedId).url.endsWith('/first'));
+    assert.equal(browser.execute({ type: 'reopen', space: 'p' }).tabs.length, 2);
+    browser.execute({ type: 'close', id: state.selectedId });
+    await waitFor(() => browser.state().reopenable === true, 'closed again');
+    browser.forgetClosedTabs();
+    assert.equal(browser.state().reopenable, false);
+    assert.equal(browser.execute({ type: 'reopen', space: 'p' }).tabs.length, 1);
+    assert.equal(await browser.closeAll(), true);
+    browser.resumeAfterClose();
+    assert.equal(browser.execute({ type: 'reopen', space: 'p' }).tabs.length, 0);
+    browser.dispose();
+    window.destroy();
+}
+
 /**
  * What the empty-tab card of the preview servers relies on. The card is drawn over an `about:blank` tab and marks itself `data-browser-page-overlay`, so the renderer
  * reports `bounds: null` and the native view hides under it (a native view sits above any DOM). A server then opens in that tab (`navigate`) or beside it (`new` with
@@ -1075,6 +1112,7 @@ app.whenReady()
         assert.equal(prompts, 1);
         assert.equal(contents.isDestroyed(), false);
         assert.equal(browser.state().tabs.length, 2);
+        assert.equal(browser.execute({ type: 'reopen', space: 'check-space' }).tabs.length, 2);
         dialog.showMessageBoxSync = () => {
             prompts++;
             return 1;
@@ -1127,6 +1165,7 @@ app.whenReady()
         assert.equal(await restored.closeAll(), true);
         restored.dispose();
         restoredWindow.destroy();
+        await checkReopen(`http://127.0.0.1:${address.port}`, BrowserViews);
         await checkEmptyTab(`http://127.0.0.1:${address.port}`, requests, BrowserViews);
         await checkPageMenu(`http://127.0.0.1:${address.port}`, BrowserViews);
         // `localhost` is another site than `127.0.0.1`, so a page that goes there changes renderer.

@@ -175,6 +175,11 @@ const desktop: DesktopBridge = {
             ipcRenderer.on(IPC_CHANNELS.browserFocusAddress, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserFocusAddress, handler);
         },
+        onPageShortcut: listener => {
+            const handler = (_event: unknown, request: Parameters<typeof listener>[0]) => listener(request);
+            ipcRenderer.on(IPC_CHANNELS.browserPageShortcut, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserPageShortcut, handler);
+        },
         onNewTab: listener => {
             const handler = () => listener();
             ipcRenderer.on(IPC_CHANNELS.browserNewTab, handler);

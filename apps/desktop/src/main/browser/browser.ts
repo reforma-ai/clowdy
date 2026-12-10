@@ -92,6 +92,8 @@ export class BrowserViews {
     readonly #popups = new Map<number, BaseWindow>();
     readonly #closeWaiters = new Map<number, () => void>();
     readonly #agentClosing = new Set<number>();
+    readonly #userClosing = new Map<number, { space: string; url: string }>();
+    readonly #closedTabs: { space: string; url: string }[] = [];
     #closingAll = false;
     #closeAllTask: Promise<boolean> | undefined;
     /** The space the window shows: its tabs are on show, the tabs of the other spaces are kept, hidden. */
@@ -174,6 +176,7 @@ export class BrowserViews {
         const tab = this.#tabs.find(item => item.space === space && item.id === id);
         if (!tab || this.#closingAll) throw new Error('Browser tab is unavailable');
         const contents = tab.view.webContents;
+        this.#userClosing.delete(contents.id);
         if (this.#agentClosing.has(contents.id)) throw new Error('Browser tab is already closing');
         // A close is refused while a debugger is attached; the tab's own session is not the agent's to wait for.
         const sized = tab.emulation.viewport;
@@ -340,6 +343,7 @@ export class BrowserViews {
                 };
             }),
             selectedId: this.#selected,
+            reopenable: this.#space !== null && this.#closedTabs.some(item => item.space === this.#space),
         };
     }
 
@@ -507,6 +511,12 @@ export class BrowserViews {
         } else if (activate || !this.#selection.has(space)) this.#selection.set(space, tab.id);
         this.#secure(contents);
         contents.once('destroyed', () => {
+            const closed = this.#userClosing.get(contents.id);
+            this.#userClosing.delete(contents.id);
+            if (closed && !this.#closingAll) {
+                this.#closedTabs.push(closed);
+                if (this.#closedTabs.length > 20) this.#closedTabs.shift();
+            }
             this.#annotations.resetDocument(contents);
             tab.faviconRequest?.abort();
             const index = this.#tabs.indexOf(tab);
@@ -693,6 +703,24 @@ export class BrowserViews {
                     this.#window.webContents.focus();
                     this.#window.webContents.send(IPC_CHANNELS.browserFocusAddress);
                 }
+            } else if (modifier && !input.alt && ((key === 'n' && !input.shift) || (key === 't' && input.shift))) {
+                const tab = this.#tabs.find(item => item.view.webContents === contents);
+                if (
+                    !tab ||
+                    tab.id !== this.#selected ||
+                    tab.space !== this.#space ||
+                    !tab.container.getVisible() ||
+                    !contents.isFocused()
+                )
+                    return;
+                event.preventDefault();
+                this.#window.webContents.focus();
+                this.#window.webContents.send(IPC_CHANNELS.browserPageShortcut, {
+                    space: tab.space,
+                    tabId: tab.id,
+                    action: key === 't' ? 'reopen' : 'newChat',
+                    time: Date.now(),
+                });
             } else if (modifier && !input.alt && !input.shift && key === 't') {
                 event.preventDefault();
                 // The panel shows its new tab page; a tab opens when an address is entered there.
@@ -729,9 +757,13 @@ export class BrowserViews {
             }
         });
         contents.on('will-prevent-unload', event => {
-            if (refuseAgentBeforeUnload(contents, this.#agentClosing, this.#closeWaiters)) return;
+            if (refuseAgentBeforeUnload(contents, this.#agentClosing, this.#closeWaiters)) {
+                this.#userClosing.delete(contents.id);
+                return;
+            }
             const controlled = controlledPages.get(contents);
             if (controlled) {
+                this.#userClosing.delete(contents.id);
                 try {
                     if (controlled.beforeUnload()) event.preventDefault();
                 } catch {
@@ -740,7 +772,10 @@ export class BrowserViews {
                 return;
             }
             const window = this.windowFor(contents.id);
-            if (!window || window.isDestroyed()) return;
+            if (!window || window.isDestroyed()) {
+                this.#userClosing.delete(contents.id);
+                return;
+            }
             const response = dialog.showMessageBoxSync(window, {
                 type: 'warning',
                 buttons: ['Stay', 'Leave'],
@@ -749,8 +784,12 @@ export class BrowserViews {
                 message: 'Leave this page?',
                 detail: 'Changes you made may not be saved',
             });
-            if (response === 1) event.preventDefault();
-            else {
+            if (response === 1) {
+                // Staying keeps the tab: a later close by the page itself is not the person's.
+                this.#userClosing.delete(contents.id);
+                event.preventDefault();
+            } else {
+                this.#userClosing.delete(contents.id);
                 const id = contents.id;
                 // Wait for the renderer to finish canceling before permitting another close attempt.
                 if (this.#closeWaiters.has(id))
@@ -1017,10 +1056,23 @@ export class BrowserViews {
                     this.#activateSelected();
                 }
                 break;
+            case 'reopen': {
+                if (command.space !== this.#space) break;
+                const index = this.#closedTabs.findLastIndex(item => item.space === command.space);
+                if (index >= 0) {
+                    const [closed] = this.#closedTabs.splice(index, 1);
+                    this.#new(closed.url);
+                }
+                break;
+            }
             case 'close': {
                 const closing = this.#tabsOf(this.#space).find(item => item.id === command.id);
-                if (closing && !closing.view.webContents.isDestroyed())
-                    closing.view.webContents.close({ waitForBeforeUnload: true });
+                if (closing && !closing.view.webContents.isDestroyed()) {
+                    const contents = closing.view.webContents;
+                    const url = browserUserUrl(contents.getURL() || closing.savedUrl || 'about:blank');
+                    if (closing.space && url) this.#userClosing.set(contents.id, { space: closing.space, url });
+                    contents.close({ waitForBeforeUnload: true });
+                }
                 break;
             }
             case 'agentPause':
@@ -1135,6 +1187,8 @@ export class BrowserViews {
     closeAll(): Promise<boolean> {
         if (this.#closeAllTask) return this.#closeAllTask;
         this.#closingAll = true;
+        this.#closedTabs.length = 0;
+        this.#userClosing.clear();
         const run = async () => {
             const pages = [
                 ...[...this.#popups.keys()]
@@ -1187,6 +1241,13 @@ export class BrowserViews {
         return task;
     }
 
+    /** Forgets the tabs that can be reopened: what the person cleared from the browser is not kept in a list. */
+    forgetClosedTabs(): void {
+        this.#closedTabs.length = 0;
+        this.#userClosing.clear();
+        this.#emit();
+    }
+
     resumeAfterClose(): void {
         this.#closingAll = false;
     }
@@ -1205,6 +1266,8 @@ export class BrowserViews {
     }
 
     dispose(): void {
+        this.#closedTabs.length = 0;
+        this.#userClosing.clear();
         this.#annotations.stop();
         this.#closingAll = true;
         for (const tab of this.#tabs.splice(0)) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
