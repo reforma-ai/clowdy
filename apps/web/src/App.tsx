@@ -203,11 +203,31 @@ export function App() {
     );
     if (socialSignup)
         return (
-            <AuthCard title="Create your account">
+            <AuthCard
+                title="Create your account"
+                caption={
+                    <>
+                        Already have an account?{' '}
+                        <button
+                            type="button"
+                            className={authStyles.link}
+                            disabled={pending}
+                            onClick={() => setSocialSignup(false)}
+                        >
+                            Back to sign in
+                        </button>
+                    </>
+                }
+            >
                 {feedback}
                 {capabilities?.socialRegistration && socialButtons('register')}
+                {capabilities?.socialRegistration && capabilities?.registration && providers.length > 0 && (
+                    <div className={authStyles.divider}>or</div>
+                )}
                 {capabilities?.registration && (
                     <Button
+                        size="lg"
+                        variant="bordered"
                         fullWidth
                         onPress={() => {
                             setSocialSignup(false);
@@ -217,9 +237,6 @@ export function App() {
                         Continue with email
                     </Button>
                 )}
-                <Button fullWidth isDisabled={pending} onPress={() => setSocialSignup(false)}>
-                    Back to sign in
-                </Button>
             </AuthCard>
         );
     if (emailFlow && (emailFlow.kind !== 'email' || session)) {
@@ -257,7 +274,7 @@ export function App() {
                 <Text>{finished.message}</Text>
                 {feedback}
                 <div className={authStyles.actions}>
-                    <Button fullWidth onPress={() => setFinished(null)}>
+                    <Button size="lg" variant="bordered" fullWidth onPress={() => setFinished(null)}>
                         Continue
                     </Button>
                 </div>
@@ -287,7 +304,28 @@ export function App() {
     if (token || !session) {
         const setup = !!token;
         return (
-            <AuthCard title={setup ? 'Set up your account' : desktop ? 'Sign in to authorize Clowdy' : 'Sign in'}>
+            <AuthCard
+                title={setup ? 'Set up your account' : desktop ? 'Sign in to authorize Clowdy' : 'Sign in'}
+                caption={
+                    !setup && (capabilities?.registration || capabilities?.socialRegistration) ? (
+                        <>
+                            Don't have an account?{' '}
+                            <button
+                                type="button"
+                                className={authStyles.link}
+                                disabled={pending}
+                                onClick={() =>
+                                    capabilities?.socialRegistration
+                                        ? setSocialSignup(true)
+                                        : setEmailFlow({ kind: 'signup' })
+                                }
+                            >
+                                Create account
+                            </button>
+                        </>
+                    ) : undefined
+                }
+            >
                 {setup && (
                     <Text>
                         Choose a login and password. If the account already had one, its sessions and desktop sign-ins
@@ -297,6 +335,12 @@ export function App() {
                 {feedback}
                 {emailFlow?.kind === 'email' && !session && (
                     <Text>Sign in to the account that requested this email change</Text>
+                )}
+                {!setup && providers.length > 0 && (
+                    <>
+                        {socialButtons('sign-in')}
+                        <div className={authStyles.divider}>or</div>
+                    </>
                 )}
                 <form
                     className={authStyles.form}
@@ -344,12 +388,24 @@ export function App() {
                         autoComplete={setup ? 'new-password' : 'current-password'}
                         isDisabled={pending}
                     />
+                    {!setup && capabilities?.passwordRecovery && (
+                        <button
+                            type="button"
+                            className={authStyles.forgot}
+                            disabled={pending}
+                            onClick={() => setEmailFlow({ kind: 'recover' })}
+                        >
+                            Forgot password?
+                        </button>
+                    )}
                     <div className={authStyles.actions}>
-                        <Button type="submit" color="primary" fullWidth isPending={pending}>
+                        <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
                             {setup ? 'Save password' : 'Sign in'}
                         </Button>
                         {setup && (
                             <Button
+                                size="lg"
+                                variant="bordered"
                                 fullWidth
                                 isDisabled={pending}
                                 onPress={() => {
@@ -362,29 +418,12 @@ export function App() {
                             </Button>
                         )}
                         {desktop && !setup && (
-                            <Button fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                            <Button size="lg" variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
                                 Cancel desktop request
                             </Button>
                         )}
                     </div>
                 </form>
-                {!setup && socialButtons('sign-in')}
-                {!setup && (capabilities?.registration || capabilities?.socialRegistration) && (
-                    <Button
-                        fullWidth
-                        isDisabled={pending}
-                        onPress={() =>
-                            capabilities?.socialRegistration ? setSocialSignup(true) : setEmailFlow({ kind: 'signup' })
-                        }
-                    >
-                        Create account
-                    </Button>
-                )}
-                {!setup && capabilities?.passwordRecovery && (
-                    <Button fullWidth isDisabled={pending} onPress={() => setEmailFlow({ kind: 'recover' })}>
-                        Forgot password?
-                    </Button>
-                )}
                 {!setup && (
                     <Text variant="sm" color="secondary">
                         Ask your administrator for a setup or recovery link

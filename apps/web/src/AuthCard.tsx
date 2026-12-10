@@ -1,15 +1,15 @@
-import { FormField } from '@clowdy/components/FormField';
 import { Input, type InputProps } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
 
 import styles from './AuthCard.module.css';
+import { AuthPresentation } from './AuthPresentation';
 
 import type { ReactNode } from 'react';
 
 export { styles as authStyles };
 
 /** The shared authentication shell for sign-in, account setup, invitations and desktop consent. */
-export function AuthCard({ title, children }: { title: string; children: ReactNode }) {
+export function AuthCard({ title, caption, children }: { title: string; caption?: ReactNode; children: ReactNode }) {
     return (
         <main className={styles.page}>
             <div className={styles.card}>
@@ -17,38 +17,32 @@ export function AuthCard({ title, children }: { title: string; children: ReactNo
                     <span className={styles.brandIcon} aria-hidden="true" />
                     <Text variant="heading-3">Clowdy</Text>
                 </div>
-                <div className={styles.body}>
+                <div className={styles.body} key={title}>
                     <header className={styles.header}>
-                        <Text as="h1" variant="heading-1">
-                            {title}
-                        </Text>
-                        <Text variant="sm" color="secondary">
-                            {window.location.host}
-                        </Text>
+                        <h1 className={styles.heading}>{title}</h1>
+                        {caption && <div className={styles.caption}>{caption}</div>}
                     </header>
                     {children}
                 </div>
+                <footer className={styles.footer}>{window.location.host}</footer>
             </div>
             <div className={styles.presentation} aria-hidden="true">
-                <div className={styles.presentationContent}>
-                    <span className={styles.presentationIcon} />
-                    <Text variant="heading-1">A workspace for you and your agents</Text>
-                    <Text variant="lg" color="secondary">
-                        Work on projects, delegate tasks and collaborate with your team
-                    </Text>
-                </div>
+                <AuthPresentation />
             </div>
         </main>
     );
 }
 
-/** A text field with its label above it and an optional line of help. The label also names the field for tests and assistive technology. */
+/** A large authentication field with an accessible name and optional help. */
 export function AuthField({ label, description, ...input }: { label: string; description?: string } & InputProps) {
     return (
-        <FormField layout="vertical">
-            <FormField.Label>{label}</FormField.Label>
-            {description && <FormField.Description>{description}</FormField.Description>}
-            <Input {...input} aria-label={label} />
-        </FormField>
+        <div className={styles.field}>
+            <Input {...input} size="lg" variant="bordered" placeholder={label} aria-label={label} />
+            {description && (
+                <Text variant="sm" color="secondary">
+                    {description}
+                </Text>
+            )}
+        </div>
     );
 }

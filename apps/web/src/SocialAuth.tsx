@@ -5,6 +5,9 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
 
+import github from '../../../packages/icons/src/logo/github.svg';
+import google from '../../../packages/icons/src/logo/google..svg';
+import { authStyles } from './AuthCard';
 import { AuthError, auth, type Session } from './auth';
 
 import type { BackendAccountSignIn, BackendSocialProviderId } from '@clowdy/protocol';
@@ -41,10 +44,13 @@ export function SocialButtons({
     start: (action: () => Promise<void>) => void;
 }) {
     return (
-        <>
+        <div className={authStyles.social}>
             {providers.map(provider => (
                 <Button
                     key={provider}
+                    size="lg"
+                    variant="bordered"
+                    color="secondary"
                     fullWidth
                     isDisabled={pending}
                     onPress={() =>
@@ -58,10 +64,16 @@ export function SocialButtons({
                         })
                     }
                 >
+                    <img
+                        data-provider={provider}
+                        className={authStyles.providerIcon}
+                        src={provider === 'google' ? google : github}
+                        alt=""
+                    />
                     Continue with {names[provider]}
                 </Button>
             ))}
-        </>
+        </div>
     );
 }
 export function AccountSocial({ session, providers }: { session: Session; providers: BackendSocialProviderId[] }) {

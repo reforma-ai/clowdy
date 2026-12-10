@@ -1,106 +1,168 @@
+@reference '@clowdy/styles/rulesets';
+
 .page {
+    --form-column: max(420px, 0.4 * (100vw - 3 * var(--spacing-40)));
+
     display: grid;
+    grid-template-columns: var(--form-column) minmax(0, 1fr);
+    gap: var(--spacing-40);
     min-height: 100dvh;
-    background: var(--color-background);
+    padding: var(--spacing-40);
+    background: var(--color-surface);
 }
 
 .card {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: var(--spacing-40);
     min-width: 0;
-    padding: var(--spacing-24) var(--spacing-xl);
-    background: var(--color-surface);
 }
 
 .brand {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-}
-
-.brandIcon,
-.presentationIcon {
-    flex-shrink: 0;
-    background: center / contain no-repeat url('../../../assets/icon-light.svg');
-}
-
-:global([data-theme='dark']) .brandIcon,
-:global([data-theme='dark']) .presentationIcon {
-    background-image: url('../../../assets/icon-dark.svg');
+    padding-bottom: var(--spacing-40);
 }
 
 .brandIcon {
+    flex-shrink: 0;
     width: var(--spacing-32);
     height: var(--spacing-32);
+    background: center / contain no-repeat url('../../../assets/icon-light.svg');
+}
+
+:global([data-theme='dark']) .brandIcon {
+    background-image: url('../../../assets/icon-dark.svg');
 }
 
 .body {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-24);
-    width: min(100%, 26rem);
-    margin: auto;
-    padding-block: var(--spacing-40);
+    justify-content: center;
+    gap: var(--spacing-30);
+    width: min(100%, 420px);
+    min-width: min(100%, 420px);
+    margin: 0 auto;
     overflow-wrap: anywhere;
+    animation: enter 180ms ease-out both;
 }
 
-.header {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
+@keyframes enter {
+    from {
+        opacity: 0;
+        transform: translateX(12px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .body {
+        animation: none;
+    }
+}
+
+.heading {
+    @ruleset typography-heading-1;
+}
+
+.caption {
+    @ruleset typography-text-xl;
+    margin-top: var(--spacing-xl);
+    color: var(--color-secondary-muted-text);
+}
+
+.link {
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+}
+
+.forgot {
+    @ruleset typography-text-md;
+    justify-self: end;
+    color: var(--color-secondary-muted-text);
+}
+
+.link:hover,
+.forgot:hover {
+    color: var(--color-text);
+}
+
+.footer {
+    @ruleset typography-text-sm;
+    color: var(--color-secondary-muted-text);
 }
 
 .presentation {
-    display: none;
-    min-width: 0;
-    padding: var(--spacing-48);
-    border-left: 1px solid var(--color-surface-border);
+    --dot-field-figure: var(--color-primary-300);
+    position: fixed;
+    inset: 0 0 0 calc(var(--form-column) + 2 * var(--spacing-40));
+    pointer-events: none;
+    overflow: hidden;
+    background: var(--color-surface);
 }
 
-.presentationContent {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--spacing-lg);
-    max-width: 28rem;
-    margin: auto;
-    text-align: center;
+:global([data-theme='dark']) .presentation {
+    --dot-field-figure: var(--color-secondary-800);
 }
 
-.presentationIcon {
-    width: var(--spacing-96);
-    height: var(--spacing-96);
-    margin-bottom: var(--spacing-lg);
-}
-
-/* Keep the form usable on narrow windows and at high browser zoom. */
-@media (min-width: 58rem) {
-    .page {
-        grid-template-columns: minmax(26rem, 40%) minmax(0, 1fr);
-    }
-
-    .card {
-        padding: var(--spacing-32);
-    }
-
-    .presentation {
-        display: flex;
-    }
+.pattern {
+    display: block;
+    width: 100%;
+    height: 100%;
 }
 
 .form {
+    display: grid;
+    gap: var(--spacing-20);
+}
+
+.field {
+    display: grid;
+    gap: var(--spacing-sm);
+}
+
+.social {
+    display: grid;
+    gap: var(--spacing-12);
+}
+
+.divider {
+    @ruleset typography-text-xl;
     display: flex;
-    flex-direction: column;
-    gap: var(--spacing-lg);
+    align-items: center;
+    gap: var(--spacing-12);
+    color: var(--color-secondary-muted-text);
+}
+
+.divider::before,
+.divider::after {
+    content: '';
+    height: 1px;
+    flex: 1;
+    background: var(--color-surface-border);
+}
+
+.providerIcon {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+}
+
+:global([data-theme='dark']) .providerIcon[data-provider='github'] {
+    filter: invert(1);
 }
 
 .actions {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-12);
 }
 
-/* What an invitation grants: names on the left, values on the right. */
 .facts {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
@@ -111,4 +173,27 @@
 .facts dd {
     margin: 0;
     overflow-wrap: anywhere;
+}
+
+@media (max-width: 959px) {
+    .page {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .presentation {
+        display: none;
+    }
+    .brand,
+    .footer {
+        justify-self: center;
+        text-align: center;
+    }
+}
+
+@media (max-width: 480px) {
+    .page {
+        padding: var(--spacing-24);
+    }
+    .brand {
+        padding-bottom: 0;
+    }
 }

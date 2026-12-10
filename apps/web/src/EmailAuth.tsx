@@ -70,7 +70,21 @@ export function EmailAuth({
                   ? 'Choose a new password'
                   : 'Confirm your email';
     return (
-        <AuthCard title={title}>
+        <AuthCard
+            title={title}
+            caption={
+                <>
+                    {flow.kind === 'signup'
+                        ? 'Already have an account?'
+                        : flow.kind === 'recover'
+                          ? 'Remember your password?'
+                          : ''}{' '}
+                    <button type="button" className={authStyles.link} disabled={pending} onClick={close}>
+                        Back to sign in
+                    </button>
+                </>
+            }
+        >
             {error && (
                 <Text role="alert" color="danger">
                     {error}
@@ -180,7 +194,7 @@ export function EmailAuth({
                             isDisabled={pending || !ready}
                         />
                     )}
-                    <Button type="submit" color="primary" fullWidth isPending={pending} isDisabled={!ready}>
+                    <Button size="lg" type="submit" color="primary" fullWidth isPending={pending} isDisabled={!ready}>
                         {sent
                             ? 'Resend email'
                             : request
@@ -193,9 +207,6 @@ export function EmailAuth({
                     </Button>
                 </form>
             )}
-            <Button fullWidth isDisabled={pending} onPress={close}>
-                Back to sign in
-            </Button>
         </AuthCard>
     );
 }
