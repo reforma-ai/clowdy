@@ -9,6 +9,11 @@
   <p>Clowdy is an open-source Agentic Development Environment (ADE) that puts you in control of your agents, engineering process, Git worktrees and workspace — with the models and subscriptions you already use.</p>
   <p>This version works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
+  <p>
+    <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg"><strong>Download for Mac (Apple silicon)</strong></a> |
+    <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-x64.dmg"><strong>Mac (Intel)</strong></a> |
+    <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-Setup.exe"><strong>Windows</strong></a>
+  </p>
 </div>
 
 ![Clowdy workspace showing a chat, Git changes, tasks and agents](./assets/readme-workspace.png)
@@ -230,6 +235,10 @@ Clowdy connects to locally installed agents through the Agent Client Protocol (A
 Clowdy can help install and update supported agent CLIs, guide sign-in and show available account usage limits. Configure delegation roles and model pools for different kinds of work.
 
 Agents can run locally or on a connected execution host and keep working after you close the desktop window. Your prompts and code still go to the provider of the agent you choose.
+
+## Built with Clowdy
+
+Clowdy is developed using Clowdy itself. We use its agents, tasks, worktrees, Git tools and review workflows to build the app every day. The features you see here come from the problems we run into while using it to ship real software.
 
 ## Development and license
 
