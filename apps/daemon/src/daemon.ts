@@ -295,7 +295,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const pullRequests =
             options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
         const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
-        const gitPublish = new NativeGitPublish({ store, pullRequests: nativePullRequests, remote: gitRemote });
+        const gitPublish = new NativeGitPublish({
+            store,
+            pullRequests: nativePullRequests,
+            remote: gitRemote,
+            gitlab: { hosts: gitLabHosts, glab },
+        });
         // Settings uses the same native gh discovery and account reader as source control.
         const github =
             options.github ??
@@ -310,6 +315,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             hosts: gitLabHosts,
             operationRunner,
             announce: () => announceGitLabChanged(store),
+            forgetAccount: () => gitPublish.forgetAccount(),
         });
         const archiveRetention = new ArchiveRetentionService(
             store,
@@ -362,7 +368,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         new PullRequestDescriptions({
                             target: id => agents.probeTarget(id),
                             providers: agents.providerDeclarations(),
-                        })
+                        }),
+                        { hosts: gitLabHosts, glab }
                     ),
                 }
             ),

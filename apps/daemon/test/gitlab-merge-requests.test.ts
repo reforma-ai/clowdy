@@ -1,14 +1,13 @@
-import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { openDatabase } from '../src/db/connection';
 import { PullRequests } from '../src/git/nativePullRequest';
 import { Glab } from '../src/gitlab/glab';
-import { GitLabHosts } from '../src/gitlab/hosts';
 import { GitLabMergeRequests } from '../src/gitlab/mergeRequests';
 import { Store } from '../src/store';
+import { GlabStandIn } from './glabFake';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
 
 import type { Place } from '../src/domain/places';
@@ -23,77 +22,21 @@ afterEach(() => {
     for (const stop of stops.splice(0)) stop();
 });
 
-/** A `glab` that answers `glab api --hostname <host> <endpoint>` from `state/routes.json` (`{ "<host> <endpoint>": { status, body } }`) and logs each call. */
-const GLAB = `#!${process.execPath}
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-const state = join(dirname(process.argv[1]), '..', 'state');
-const args = process.argv.slice(2);
-appendFileSync(join(state, 'calls.log'), args.join(' ') + '\\n');
-if (args[0] === '--version') { console.log('glab 1.117.0 (test)'); process.exit(0); }
-if (args[0] !== 'api') process.exit(2);
-const host = args[args.indexOf('--hostname') + 1];
-const endpoint = args[args.indexOf('--hostname') + 2];
-const routes = existsSync(join(state, 'routes.json')) ? JSON.parse(readFileSync(join(state, 'routes.json'), 'utf8')) : {};
-const route = routes[host + ' ' + endpoint] ?? { status: 404, body: { message: '404 Not Found' } };
-process.stdout.write(JSON.stringify(route.body));
-if ((route.status ?? 200) >= 300) { process.stderr.write('glab: ' + (route.body?.message ?? 'error') + ' (HTTP ' + route.status + ')\\n'); process.exit(1); }
-`;
-
-type Route = { status?: number; body: unknown };
-
-class GitLabStandIn {
-    readonly root = tempDir('gitlab-mr');
-    readonly bin = join(this.root, 'bin');
-    readonly state = join(this.root, 'state');
-    readonly routes: Record<string, Route> = {};
-    readonly db = new Database(':memory:');
-    readonly hosts: GitLabHosts;
+/** The stand-in `glab` with a pull request reader that finds it; `gh` is never on this machine, so a repository sent to it answers `no_gh`. */
+class GitLabStandIn extends GlabStandIn {
     readonly pullRequests: PullRequests;
 
-    constructor({ installed = true }: { installed?: boolean } = {}) {
-        mkdirSync(this.bin);
-        mkdirSync(this.state);
-        if (installed) {
-            writeFileSync(join(this.bin, 'glab'), GLAB);
-            chmodSync(join(this.bin, 'glab'), 0o755);
-        }
-        this.db.run('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-        this.hosts = new GitLabHosts(this.db);
-
-        const env = () => ({ PATH: this.bin, HOME: this.root });
-        const glab = new Glab({ env, fallbackPaths: [] });
-
-        // `gh` is never on this machine: a repository sent to it answers `no_gh`.
+    constructor(options: { installed?: boolean } = {}) {
+        super(options);
         this.pullRequests = new PullRequests({
-            env,
+            env: this.env,
             fallbackPaths: [],
-            gitlab: new GitLabMergeRequests(glab, this.hosts),
+            gitlab: new GitLabMergeRequests(this.glab, this.hosts),
         });
         stops.push(() => {
-            glab.stop();
+            this.glab.stop();
             this.pullRequests.stop();
         });
-    }
-
-    reply(host: string, endpoint: string, body: unknown, status = 200): void {
-        this.routes[`${host} ${endpoint}`] = { status, body };
-        writeFileSync(join(this.state, 'routes.json'), JSON.stringify(this.routes));
-    }
-
-    signIn(host: string, username = 'maria'): void {
-        this.reply(host, 'user', { username });
-    }
-
-    calls(): string[] {
-        const path = join(this.state, 'calls.log');
-
-        return existsSync(path)
-            ? readFileSync(path, 'utf8')
-                  .trim()
-                  .split('\n')
-                  .filter(line => line !== '--version')
-            : [];
     }
 }
 

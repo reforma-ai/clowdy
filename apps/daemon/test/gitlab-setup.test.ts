@@ -284,7 +284,13 @@ withStandIns('GitLabSetupService', () => {
             ['gitlab.com', 'signed-in', 'octo'],
             ['gitlab.example.com', 'signed-out', undefined],
         ]);
-        expect(machine.calls().filter(call => call.includes(' api '))).toEqual([
+        // The hosts are read at the same time: the order of the calls is not the point.
+        expect(
+            machine
+                .calls()
+                .filter(call => call.includes(' api '))
+                .sort()
+        ).toEqual([
             ' api --hostname gitlab.com user | token=unset host=unset oauth=unset prompt=true',
             ' api --hostname gitlab.example.com user | token=unset host=unset oauth=unset prompt=true',
         ]);

@@ -177,6 +177,9 @@ const gitPublishBody = gitRemoteBody.extend({
     description: z.string().max(10_000).optional(),
     private: z.boolean(),
     organization: z.string().max(1000).optional(),
+    provider: z.literal('gitlab').optional(),
+    host: z.string().max(300).optional(),
+    namespace: z.string().max(1000).optional(),
 });
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
@@ -923,6 +926,12 @@ export function createRoutes(context: RouteContext): Route[] {
                     }
                 });
             },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/gitlab\/account$/,
+            handle: async (_request, url) =>
+                json(await services.gitPublish.gitLabAccount(url.searchParams.get('host') ?? '')),
         },
         {
             method: 'GET',
