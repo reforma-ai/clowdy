@@ -10,6 +10,7 @@ import { BranchList } from './BranchList';
 import styles from './BranchPicker.module.css';
 import { newBranchStarts } from './branchChoices';
 import { openDeleteBranch } from './DeleteBranchDialog';
+import { DirtyChoiceForm } from './DirtyChoiceForm';
 import { NewBranchForm } from './NewBranchForm';
 import { useBranchSwitch } from './useBranchSwitch';
 
@@ -25,8 +26,9 @@ export interface BranchPickerProps {
 
 /**
  * The branch of the place as the title of the Changes sidebar and a button that changes it. The popover starts with search and lists unavailable branches at the end.
- * `New branch…` opens the form in the same popover. A press on a branch switches to it (`BranchSwitch`: the daemon refuses a tree with changes, a merge or rebase under way, a run working there and a branch held elsewhere, and
- * says why, and the reason is shown inside the popover, selectable); the popover shuts when the switch was made, never on a refusal. While a switch runs the button shows a spinner.
+ * `New branch…` opens the form in the same popover. A press on a branch switches to it (`BranchSwitch`: the daemon refuses a merge or rebase under way, a run working there and a branch held elsewhere, and
+ * says why, and the reason is shown inside the popover, selectable); the popover shuts when the switch was made, never on a refusal. While a switch runs the button and the branch's row show a spinner.
+ * A tree with changes is asked about first, in the same popover (`DirtyChoiceForm`): leave them on the current branch as its stash, or bring them along.
  * A chat worktree must also be merged into its base. The branches are read each time the popover opens.
  */
 export function BranchPicker({ facts, label, embeddedClose, beginPreview }: BranchPickerProps) {
@@ -97,24 +99,36 @@ export function BranchPicker({ facts, label, embeddedClose, beginPreview }: Bran
         </Button>
     );
 
+    const { choice } = model;
     const content = (
         <>
-            {creating ? (
-                <NewBranchForm
+            {choice && (
+                <DirtyChoiceForm
                     model={model}
-                    starts={newBranchStarts(model.listing, head)}
-                    onBack={() => showCreate(false)}
+                    choice={choice}
+                    source={head?.kind === 'branch' ? head.name : undefined}
                     onSwitched={close}
-                />
-            ) : (
-                <BranchList
-                    model={model}
-                    current={head?.kind === 'branch' ? head.name : undefined}
-                    onSwitched={close}
-                    onCreate={() => showCreate(true)}
-                    onDelete={(name, remote) => void deleteBranch(name, remote)}
                 />
             )}
+            {/* Kept while the choice is asked, so the name typed in the form is still there when the person goes back. */}
+            <div hidden={choice !== undefined}>
+                {creating ? (
+                    <NewBranchForm
+                        model={model}
+                        starts={newBranchStarts(model.listing, head)}
+                        onBack={() => showCreate(false)}
+                        onSwitched={close}
+                    />
+                ) : (
+                    <BranchList
+                        model={model}
+                        current={head?.kind === 'branch' ? head.name : undefined}
+                        onSwitched={close}
+                        onCreate={() => showCreate(true)}
+                        onDelete={(name, remote) => void deleteBranch(name, remote)}
+                    />
+                )}
+            </div>
         </>
     );
 

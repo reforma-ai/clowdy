@@ -12,6 +12,7 @@ import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
+import { BranchStashEntry } from './BranchStash';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
@@ -46,7 +47,7 @@ export function headName(status: GitStatus | undefined): string | undefined {
 }
 
 /**
- * The sidebar of the tab, at the right of the diffs: the checked-out branch, sync and comparison actions, the pull request, and the commit box. The facts at the top open the menu
+ * The sidebar of the tab, at the right of the diffs: the checked-out branch, sync and comparison actions, the pull request, the stash of the current branch when it has one, and the commit box. The facts at the top open the menu
  * of Fetch, Pull and Push or Publish (`RemoteMenu`), and the pull request as the shared chip, or, while there is none, Create PR (`CreatePullRequest`), which creates a described pull request
  * once the branch is on origin. `toggle` is the button that hides the sidebar, at the end of its header.
  */
@@ -218,6 +219,8 @@ export function ChangesSidebar({
                         )}
                     </div>
                 )}
+
+                {!git?.gone && currentBranch !== undefined && <BranchStashEntry facts={facts} branch={currentBranch} />}
 
                 {!git?.gone && <CommitBox model={model} place={place} />}
             </Scrollable>

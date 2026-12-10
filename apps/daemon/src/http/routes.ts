@@ -225,7 +225,24 @@ const gitMergeBody = z.discriminatedUnion('action', [
 ]);
 
 /** The body of `POST .../git/switch` (`GitSwitchRequest`): the place, the branch and, for a new one, where it starts; what is wrong with the name or the start is the switch's to say. */
+const gitStashBody = z.object({ folderId: z.string(), workspaceId: z.string().optional() }).and(
+    z.discriminatedUnion('action', [
+        z.object({ action: z.literal('list') }),
+        z.object({
+            action: z.literal('file'),
+            branch: z.string(),
+            oid: z.string().regex(/^[0-9a-f]{40}$/),
+            path: z.string().min(1),
+        }),
+        z.object({
+            action: z.enum(['diff', 'files', 'restore', 'delete']),
+            branch: z.string(),
+            oid: z.string().regex(/^[0-9a-f]{40}$/),
+        }),
+    ])
+);
 const gitSwitchBody = z.object({
+    dirtyPolicy: z.enum(['leave', 'carry']).optional(),
     folderId: z.string(),
     workspaceId: z.string().optional(),
     branch: z.string(),
@@ -1164,6 +1181,17 @@ export function createRoutes(context: RouteContext): Route[] {
                         if (body.action !== 'preview') await services.pullRequests.forget(place).catch(() => undefined);
                     }
                 });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/stash$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitStashBody);
+                const project = requireProject(store, id);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                context.keepOpen(request);
+                return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)));
             },
         },
         {

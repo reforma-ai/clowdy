@@ -1,7 +1,9 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { resolvePlace } from '../src/domain/places';
 import { GitSwitch } from '../src/git/switch';
 import { bare, commitFile, hook, isolated, left, neighbour, refsOf, repository } from './gitRepos';
 import { cleanTempDirs, GateEngine, gateEngines, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
@@ -1131,5 +1133,282 @@ withScripts('POST /v1/projects/:id/git/switch: the origin the new branch is cut 
             head: { kind: 'branch', name: 'fresh', commit: tip },
             created: true,
         });
+    });
+});
+
+describe('managed branch stashes', () => {
+    test.each(['leave', 'carry'] as const)(
+        '%s preserves staged, unstaged, untracked work and ordinary stashes',
+        async policy => {
+            const h = await start();
+            const { path } = withOther();
+            commitFile(path, 'saved.txt', 'base\n');
+            git(path, 'branch', '-f', 'other', 'main');
+            writeFileSync(join(path, 'ordinary.txt'), 'ordinary');
+            git(path, 'stash', 'push', '-u', '-m', 'ordinary');
+            const ordinary = git(path, 'rev-parse', 'refs/stash');
+            writeFileSync(join(path, 'saved.txt'), 'staged\n');
+            git(path, 'add', 'saved.txt');
+            writeFileSync(join(path, 'saved.txt'), 'unstaged\n');
+            writeFileSync(join(path, 'new.txt'), 'untracked\n');
+            const api = await open(path, h);
+            const stash = async (body: object) => {
+                const response = await h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+                    method: 'POST',
+                    body: JSON.stringify({ folderId: api.folderId, ...body }),
+                });
+                expect(response.status).toBe(200);
+                return response.json();
+            };
+            await api.result('other', { dirtyPolicy: policy });
+            expect(git(path, 'rev-parse', 'refs/stash')).toBe(ordinary);
+            if (policy === 'leave') {
+                expect(existsSync(join(path, 'new.txt'))).toBe(false);
+                const { stashes } = await stash({ action: 'list' });
+                expect(stashes[0].branch).toBe('main');
+                expect((await stash({ action: 'diff', ...stashes[0] })).diff).toContain('+untracked');
+                await api.result('main');
+                await stash({ action: 'restore', ...stashes[0] });
+            }
+            expect(readFileSync(join(path, 'new.txt'), 'utf8')).toBe('untracked\n');
+            expect(git(path, 'show', ':saved.txt')).toBe('staged');
+            expect(readFileSync(join(path, 'saved.txt'), 'utf8')).toBe('unstaged\n');
+            expect(await stash({ action: 'list' })).toEqual({ stashes: [] });
+        }
+    );
+});
+
+test('managed stashes refuse occupied branches, survive service recreation, and use stale-safe deletion', async () => {
+    const h = await start();
+    const { path } = withOther();
+    const api = await open(path, h);
+    const call = (body: object) =>
+        h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId: api.folderId, ...body }),
+        });
+    writeFileSync(join(path, 'new.txt'), 'saved\n');
+    await api.result('other', { dirtyPolicy: 'leave' });
+    const { stashes } = await (await call({ action: 'list' })).json();
+    const saved = stashes[0];
+    // Reproduce a daemon interruption after native capture but before public-ref promotion.
+    const pending = join(
+        git(path, 'rev-parse', '--git-common-dir'),
+        'clowdy-stashes',
+        createHash('sha256').update('main').digest('hex')
+    );
+    const absolutePending = join(path, pending);
+    mkdirSync(join(absolutePending, 'refs'), { recursive: true });
+    writeFileSync(join(absolutePending, 'branch'), 'main');
+    writeFileSync(join(absolutePending, 'refs', 'stash'), `${saved.oid}\n`);
+    git(path, 'update-ref', '-d', `refs/clowdy/stashes/${Buffer.from('main').toString('hex')}/snapshot`, saved.oid);
+    const restarted = new GitSwitch({ store: h.store, environment: isolated() });
+    expect(
+        await restarted.stash(api.project, resolvePlace(h.store, api.project, api.folderId), {
+            folderId: api.folderId,
+            action: 'list',
+        })
+    ).toEqual({ stashes });
+    const linked = join(tempDir('linked-stash'), 'checkout');
+    git(path, 'worktree', 'add', '-b', 'linked', linked);
+    const linkedApi = await open(linked, h);
+    const list = await h.fetch(`/v1/projects/${linkedApi.project.id}/git/stash`, {
+        method: 'POST',
+        body: JSON.stringify({ folderId: linkedApi.folderId, action: 'list' }),
+    });
+    expect(await list.json()).toEqual({ stashes });
+    await api.result('main');
+    writeFileSync(join(path, 'newer.txt'), 'keep\n');
+    const refusal = await api.failure(409, 'other', { dirtyPolicy: 'leave' });
+    expect(refusal.details).toMatchObject({ reason: 'stash_occupied' });
+    expect(readFileSync(join(path, 'newer.txt'), 'utf8')).toBe('keep\n');
+    const stale = await call({ action: 'delete', ...saved, oid: '1'.repeat(40) });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error.details.reason).toBe('stash_changed');
+    expect((await call({ action: 'delete', ...saved })).status).toBe(200);
+    expect(await (await call({ action: 'list' })).json()).toEqual({ stashes: [] });
+});
+
+test('carry conflict preserves the source snapshot and leaves the target selected for recovery', async () => {
+    const h = await start();
+    const { path } = withOther();
+    commitFile(path, 'conflict.txt', 'base\n');
+    git(path, 'switch', 'other');
+    commitFile(path, 'conflict.txt', 'target\n');
+    git(path, 'switch', 'main');
+    writeFileSync(join(path, 'conflict.txt'), 'local\n');
+    const api = await open(path, h);
+    const error = await api.failure(409, 'other', { dirtyPolicy: 'carry' });
+    expect(error.details).toMatchObject({ reason: 'stash_switch_failed', branch: 'main' });
+    expect(branchOf(path)).toBe('other');
+    const listed = await h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+        method: 'POST',
+        body: JSON.stringify({ folderId: api.folderId, action: 'list' }),
+    });
+    const { stashes } = await listed.json();
+    expect(stashes).toHaveLength(1);
+    expect(git(path, 'show', `${stashes[0].oid}:conflict.txt`)).toBe('local');
+});
+
+test('managed stash keys support long branch names with a shared encoded prefix', async () => {
+    const h = await start();
+    const { path } = withOther();
+    const api = await open(path, h);
+    const short = 'a'.repeat(60);
+    const long = 'a'.repeat(180);
+    await api.result(short, { create: { start: 'current' } });
+    writeFileSync(join(path, 'short.txt'), 'short');
+    await api.result(long, { create: { start: 'current' }, dirtyPolicy: 'leave' });
+    writeFileSync(join(path, 'long.txt'), 'long');
+    await api.result('main', { dirtyPolicy: 'leave' });
+    const response = await h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+        method: 'POST',
+        body: JSON.stringify({ folderId: api.folderId, action: 'list' }),
+    });
+    expect(response.status).toBe(200);
+    const { stashes } = await response.json();
+    expect(stashes.map((stash: { branch: string }) => stash.branch).sort()).toEqual([short, long]);
+});
+
+test.each([undefined, 'leave', 'carry'] as const)(
+    'dirty detached HEAD refuses policy %s without saving or switching',
+    async dirtyPolicy => {
+        const h = await start();
+        const { path } = withOther();
+        git(path, 'switch', '--detach');
+        writeFileSync(join(path, 'detached.txt'), 'keep\n');
+        const api = await open(path, h);
+        const before = snapshot(path);
+        expect((await api.failure(409, 'other', { dirtyPolicy })).details).toMatchObject({
+            reason: 'dirty_detached_head',
+        });
+        expect(snapshot(path)).toEqual(before);
+    }
+);
+
+test('dirty named branch requires a policy and preserves every file and ref', async () => {
+    const h = await start();
+    const { path } = withOther();
+    writeFileSync(join(path, 'dirty.txt'), 'keep\n');
+    const api = await open(path, h);
+    const before = snapshot(path);
+    expect((await api.failure(409, 'other')).details).toMatchObject({ reason: 'dirty_choice_required' });
+    expect(snapshot(path)).toEqual(before);
+});
+
+withScripts('managed stash final run guards', () => {
+    test('refuses a save when a run starts during its final filesystem check', async () => {
+        const gate = new GateEngine();
+        const h = await start({ engines: gateEngines(gate) });
+        const { path } = withOther();
+        const api = await open(path, h);
+        writeFileSync(join(path, 'keep.txt'), 'local\n');
+        const barrier = tempDir('save-guard');
+        const ready = join(barrier, 'ready');
+        const first = join(barrier, 'first');
+        const stall = join(barrier, 'stall.sh');
+        writeFileSync(
+            stall,
+            `#!/bin/sh\nif test -e '${first}'; then touch '${ready}'; sleep 1; else touch '${first}'; fi\nexit 1\n`
+        );
+        chmodSync(stall, 0o755);
+        git(path, 'config', 'core.fsmonitor', stall);
+        const response = api.call('other', { dirtyPolicy: 'leave' });
+        await waitFor(() => existsSync(ready) || undefined, 'final save check');
+        const chat = h.ok('chat.create', { projectId: api.project.id }).chat.id as string;
+        h.ok('chat.send', { chatId: chat, text: 'during save' });
+        await waitFor(() => gate.isStarted('during save'), 'active run');
+        expect((await response).status).toBe(409);
+        expect(branchOf(path)).toBe('main');
+        expect(readFileSync(join(path, 'keep.txt'), 'utf8')).toBe('local\n');
+        gate.release('during save');
+    });
+
+    test('carry retains the snapshot when a run starts in the checkout hook', async () => {
+        const gate = new GateEngine();
+        const h = await start({ engines: gateEngines(gate) });
+        const { path } = withOther();
+        const api = await open(path, h);
+        writeFileSync(join(path, 'keep.txt'), 'local\n');
+        const ready = join(tempDir('carry-guard'), 'ready');
+        hook(path, 'post-checkout', `touch '${ready}'\nsleep 1\n`);
+        const response = api.call('other', { dirtyPolicy: 'carry' });
+        await waitFor(() => existsSync(ready) || undefined, 'checkout hook');
+        const chat = h.ok('chat.create', { projectId: api.project.id }).chat.id as string;
+        h.ok('chat.send', { chatId: chat, text: 'during carry' });
+        await waitFor(() => gate.isStarted('during carry'), 'active run');
+        const refused = await response;
+        expect(refused.status).toBe(409);
+        expect((await refused.json()).error.details).toMatchObject({ reason: 'stash_switch_failed', branch: 'main' });
+        expect(branchOf(path)).toBe('other');
+        expect(existsSync(join(path, 'keep.txt'))).toBe(false);
+        const list = await h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId: api.folderId, action: 'list' }),
+        });
+        const { stashes } = await list.json();
+        expect(git(path, 'show', `${stashes[0].oid}^3:keep.txt`)).toBe('local');
+        gate.release('during carry');
+    });
+});
+
+test('stash file sides preserve immutable text, missing sides, unusual paths and safe limits', async () => {
+    const h = await start();
+    const { path } = withOther();
+    git(path, 'config', 'core.autocrlf', 'false');
+    commitFile(path, 'saved.ts', 'export const value = 1;\r\n');
+    commitFile(path, 'deleted.txt', 'gone\n');
+    commitFile(path, 'before.ts', 'export const renamed = true;\n');
+    git(path, 'mv', 'before.ts', 'after.ts');
+    writeFileSync(join(path, 'saved.ts'), '  export const value = 2;\r\n\n');
+    git(path, 'rm', 'deleted.txt');
+    writeFileSync(join(path, 'empty.txt'), '');
+    writeFileSync(join(path, 'odd\n[é].txt'), '  preserved\n\n');
+    writeFileSync(join(path, 'binary.bin'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(path, 'large.txt'), 'x'.repeat(512 * 1024 + 1));
+    const api = await open(path, h);
+    const call = async (body: object) => {
+        const response = await h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId: api.folderId, ...body }),
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+    };
+    await api.result('other', { dirtyPolicy: 'leave' });
+    const {
+        stashes: [saved],
+    } = await call({ action: 'list' });
+    writeFileSync(join(path, 'saved.ts'), 'checkout changed');
+    expect(await call({ action: 'file', ...saved, path: 'after.ts' })).toEqual({
+        sides: {
+            state: 'text',
+            original: 'export const renamed = true;\n',
+            modified: 'export const renamed = true;\n',
+            revision: saved.oid,
+        },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'saved.ts' })).toEqual({
+        sides: {
+            state: 'text',
+            original: 'export const value = 1;\r\n',
+            modified: '  export const value = 2;\r\n\n',
+            revision: saved.oid,
+        },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'deleted.txt' })).toEqual({
+        sides: { state: 'text', original: 'gone\n', modified: null, revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'empty.txt' })).toEqual({
+        sides: { state: 'text', original: null, modified: '', revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'odd\n[é].txt' })).toEqual({
+        sides: { state: 'text', original: null, modified: '  preserved\n\n', revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'binary.bin' })).toEqual({
+        sides: { state: 'binary', revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'large.txt' })).toEqual({
+        sides: { state: 'too_large', revision: saved.oid },
     });
 });

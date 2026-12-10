@@ -2,6 +2,8 @@
 
 Follow @BRIEFBACK.md for delivery and @GITFLOW.md for Git.
 
+Maintain `CHANGELOG.md` when a major user-facing feature is implemented, grouped by calendar date rather than shell version. Mark features awaiting integration accordingly and update their status when they land. Omit routine fixes, styling tweaks, refactors and individual commit entries. Keep the README feature overview current and distinguish previews from available features.
+
 English is required for all work in this repository and all associated communication, regardless of the language of the user’s request. This includes documents, plans, research, tasks, comments, code identifiers, test titles, UI copy, commit messages, pull requests, chat titles, agent messages, questions, progress updates, and final replies to the user. Apply this rule to all agents and threads and to every generated artifact.
 
 Product spec: `spec.md`. Visual language: `DESIGN.md`. License: Apache-2.0 (`LICENSE`, `NOTICE`); the name and the logo are not licensed (`TRADEMARKS.md`), and the code adapted from Reforma is the project's own under the same license, as `NOTICE` says. A new package gets `"license": "Apache-2.0"`.

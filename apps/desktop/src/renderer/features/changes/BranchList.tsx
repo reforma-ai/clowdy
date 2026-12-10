@@ -3,6 +3,7 @@ import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronDown } from '@clowdy/icons/8';
@@ -17,7 +18,10 @@ import { SwitchReasons } from './SwitchReasons';
 
 import type { BranchSwitch } from './BranchSwitch';
 
-/** The list of the popover: the branches in their groups with a filter, and the row that opens the form of a new one. A press on a branch switches to it, and the popover shuts when that was made. */
+/**
+ * The list of the popover: the branches in their groups with a filter, and the row that opens the form of a new one. A press on a branch switches to it, with a spinner on its row, and the
+ * popover shuts when that was made. A tree with changes holds the switch back until the person chooses what happens to them (`DirtyChoiceForm`).
+ */
 export function BranchList({
     model,
     current,
@@ -42,6 +46,27 @@ export function BranchList({
                 ? options
                 : options.filter(option => option.group !== UNAVAILABLE_BRANCH_GROUP),
         [options, query, showUnavailable]
+    );
+    // The branch being switched to spins at its row's end; the current branch keeps its check until the switch is made.
+    const { running } = model;
+    const rowsShown = useMemo(
+        () =>
+            running === undefined
+                ? visibleOptions
+                : visibleOptions.map(option =>
+                      option.id === running
+                          ? {
+                                ...option,
+                                trailing: (
+                                    <>
+                                        {option.trailing}
+                                        <Spinner size="xs" aria-label={`Switching to ${option.label}`} />
+                                    </>
+                                ),
+                            }
+                          : option
+                  ),
+        [visibleOptions, running]
     );
     const contextMenu = useContextMenu();
     const [menuBranch, setMenuBranch] = useState<string>();
@@ -106,7 +131,7 @@ export function BranchList({
         <div className={styles.body} onContextMenu={openMenu} onKeyDown={openMenuFromKey}>
             {listing || model.loading ? (
                 <PickerList
-                    options={visibleOptions}
+                    options={rowsShown}
                     selectedIds={current === undefined ? [] : [current]}
                     highlightSelected
                     aria-label="Branches"
@@ -135,7 +160,7 @@ export function BranchList({
                     Show unavailable branches
                 </Button>
             )}
-            <SwitchReasons model={model} />
+            <SwitchReasons model={model} showRunning={false} />
             <Separator spacing={0} />
             <div className={styles.footer}>
                 <Button
