@@ -36,13 +36,17 @@ import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
-import { announceGitHubChanged } from './github/announce';
+import { announceGitHubChanged, announceGitLabChanged } from './github/announce';
 import { GitHubAppAuth } from './github/appAuth';
 import { createAppTokenStore } from './github/appWindowsStore';
 import { GitHubConnection } from './github/connection';
 import { GitHubGitTransport } from './github/gitTransport';
 import { GitHubRepositoryModes } from './github/repositoryModes';
 import { GitHubSetupService } from './github/setup';
+import { Glab } from './gitlab/glab';
+import { GitLabHosts } from './gitlab/hosts';
+import { GitLabMergeRequests } from './gitlab/mergeRequests';
+import { GitLabSetupService } from './gitlab/setup';
 import { BodyTooLarge, JSON_BODY_LIMIT, readText } from './http/body';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
@@ -114,6 +118,8 @@ export interface DaemonOptions {
         Partial<Pick<PullRequests, 'clearModeCache'>>;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
+    /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */
+    glab?: Glab;
     /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
     githubApp?: GitHubAppAuth;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
@@ -273,9 +279,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         // API operations follow the repository mode; new repositories publish through the existing gh login.
+        // GitLab goes through the user's own `glab`, and only to GitLab.com and the hosts the user added.
+        const glab = options.glab ?? new Glab();
+        const gitLabHosts = new GitLabHosts(store.db, glab, () => {
+            nativePullRequests.clearModeCache();
+            gitPublish.forgetAccount();
+        });
+        const gitLabMergeRequests = new GitLabMergeRequests(glab, gitLabHosts);
         const nativePullRequests =
             options.nativePullRequests ??
-            (options.pullRequests instanceof NativePullRequests ? options.pullRequests : new NativePullRequests());
+            (options.pullRequests instanceof NativePullRequests
+                ? options.pullRequests
+                : new NativePullRequests({ gitlab: gitLabMergeRequests }));
         const useApp = async (place: import('./domain/places').Place) => {
             const route = await gitNetwork.route({ cwd: place.path, remote: 'origin' }, inheritedEnv());
             return route !== undefined && githubModes.read(route.owner, route.name) === 'app';
@@ -283,7 +298,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const pullRequests =
             options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
         const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
-        const gitPublish = new NativeGitPublish({ store, pullRequests: nativePullRequests, remote: gitRemote });
+        const gitPublish = new NativeGitPublish({
+            store,
+            pullRequests: nativePullRequests,
+            remote: gitRemote,
+            gitlab: { hosts: gitLabHosts, glab },
+        });
         // Settings uses the same native gh discovery and account reader as source control.
         const github =
             options.github ??
@@ -293,6 +313,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 operationRunner,
                 announce: () => announceGitHubChanged(store),
             });
+        const gitlab = new GitLabSetupService({
+            glab,
+            hosts: gitLabHosts,
+            operationRunner,
+            announce: () => announceGitLabChanged(store),
+            forgetAccount: () => gitPublish.forgetAccount(),
+            forgetPullRequests: () => pullRequests.clearModeCache?.(),
+        });
         const archiveRetention = new ArchiveRetentionService(
             store,
             () => services,
@@ -344,7 +372,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         new PullRequestDescriptions({
                             target: id => agents.probeTarget(id),
                             providers: agents.providerDeclarations(),
-                        })
+                        }),
+                        { hosts: gitLabHosts, glab }
                     ),
                 }
             ),
@@ -366,6 +395,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitInit: new GitInit({ store }),
             gitPublish,
             github,
+            gitlab,
+            glab,
+            gitLabHosts,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
         };
 
@@ -416,6 +448,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitInit.stop();
                 services.gitPublish.stop();
                 services.github.stop();
+                services.gitlab.stop();
+                services.glab.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();
                 await pruning;

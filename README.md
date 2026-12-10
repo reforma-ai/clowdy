@@ -6,7 +6,7 @@
   <h1>Clowdy</h1>
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
-  <p>Clowdy is an open-source Agentic Development Environment (ADE) for building software with AI agent teams. Orchestrate agents across providers, manage parallel development, and stay in control of your entire engineering process — using the models and subscriptions you already have.</p>
+  <p>Clowdy is an open-source Agentic Development Environment (ADE). Orchestrate agents across providers, manage parallel development, and stay in control of your entire engineering process — using the models and subscriptions you already have.</p>
   <p>Works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
   <p>
@@ -59,6 +59,8 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
 
+![Demo workspace showing cross-provider agent threads, reports and activity](./assets/readme-orchestration.png)
+
 ### Task-driven agent orchestration
 
 Clowdy's orchestrator does more than launch agents. For substantial work, it organizes them around tasks: durable units of engineering work with a defined outcome, ownership, dependencies and completion criteria.
@@ -82,7 +84,7 @@ Turn **Autopilot** on to delegate an entire job, from planning through verificat
 
 Built-in system skills teach agents the engineering process and coordination tools. Manage global and project-specific skills in Settings to make your own practices part of the workflow.
 
-### Spaces, folders and worktrees — a whole new level of workspace management
+### A workspace built for parallel development
 
 A monorepo, frontend and backend in separate repositories, or a dozen unrelated projects: organize them the way you actually work.
 
@@ -96,7 +98,9 @@ The main Git action adapts to your branch. Start a sync, fetch and integrate ups
 
 Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Managed branch stashes preserve unfinished changes while you switch branches.
 
-Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. GitLab merge requests can be opened in the browser; native GitLab integration is implemented and awaiting integration.
+Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Awaiting integration: existing authenticated `glab` hosts are discovered automatically before Changes opens; manual host registration remains available.
+
+![Demo workspace showing a separate worktree, code diff, pull request and Git controls](./assets/readme-git.png)
 
 ### Multi-agent workflows
 

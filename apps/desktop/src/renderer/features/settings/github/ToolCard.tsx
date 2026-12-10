@@ -13,18 +13,34 @@ import { useOperation } from '../providers/useOperation';
 import styles from './ToolCard.module.css';
 import { ToolIcon } from './ToolIcon';
 
-import type { GitHubTool } from '@clowdy/protocol';
+import type { GitHubTool, GitLabTool } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
+import type { WatchSource } from '../providers/operationWatch';
 import type { ToolLine } from './gitHubView';
-import type { GitHubCommands } from './useGitHubCommands';
 
 const TONE_COLOR = { default: undefined, muted: 'secondary', warning: 'warning' } as const;
 
+/** The commands a tool card sends: the install of its program and a fresh read. `pending` holds the keys of the commands under way (`install:<id>`, `check`). */
+export interface ToolCommands {
+    pending: ReadonlySet<string>;
+    // A method, so the GitHub block's commands, which take only `git` and `gh`, are ones too.
+    install(tool: CardTool['id']): Promise<boolean>;
+    check(): Promise<boolean>;
+}
+
+/** A program a tool card shows: `git` and `gh` of the GitHub block, `glab` of the GitLab one. */
+export type CardTool = GitHubTool | GitLabTool;
+
 export interface ToolCardProps {
-    tool: GitHubTool;
+    tool: CardTool;
     /** What the card says of the program on its line. */
     line: ToolLine;
-    commands: GitHubCommands;
+    commands: ToolCommands;
+    /**
+     * Where the watch of an install reads the program while the card is away, and the key of the watch: the GitHub block's setup by default. The GitLab block passes its own, so an install of
+     * `glab` left running ends with its toast too.
+     */
+    watch?: { id: string; source: WatchSource };
     /** The card waits for another program (Git): its install is off. */
     isWaiting?: boolean;
     /** Buttons at the end of the first row, after the install's (Sign in). */
@@ -41,7 +57,7 @@ function ToolIdentity({
     versionLabel,
     line,
 }: {
-    tool: Pick<GitHubTool, 'id' | 'name'>;
+    tool: Pick<CardTool, 'id' | 'name'>;
     versionLabel?: string;
     line: ToolLine;
 }) {
@@ -71,12 +87,16 @@ function ToolIdentity({
     );
 }
 
-export function GitHubToolLoadingCard() {
+export function GitHubToolLoadingCard({
+    tool = { id: 'gh', name: 'GitHub CLI' },
+}: {
+    tool?: Pick<CardTool, 'id' | 'name'>;
+}) {
     return (
-        <SettingsLayout.Card as="section" aria-label="GitHub CLI" className={providerStyles.card}>
+        <SettingsLayout.Card as="section" aria-label={tool.name} className={providerStyles.card}>
             <SettingsLayout.Block className={providerStyles.identity} role="status">
                 <ToolIdentity
-                    tool={{ id: 'gh', name: 'GitHub CLI' }}
+                    tool={tool}
                     versionLabel="Checking version"
                     line={{ text: 'Checking sign-in status', tone: 'muted' }}
                 />
@@ -94,14 +114,19 @@ export const ToolCard = observer(function ToolCard({
     line,
     commands,
     isWaiting,
+    watch,
     actions,
     children,
 }: ToolCardProps) {
     const { github } = useRootStore();
-    const operation = useOperation({ id: `github:${tool.id}`, name: tool.name, maintenance: tool.maintenance }, () => ({
-        subject: github.setup?.[tool.id],
-        ready: github.status === 'ready' && !!github.setup,
-    }));
+    const operation = useOperation(
+        { id: watch?.id ?? `github:${tool.id}`, name: tool.name, maintenance: tool.maintenance },
+        watch?.source ??
+            (() => ({
+                subject: tool.id === 'glab' ? undefined : github.setup?.[tool.id],
+                ready: github.status === 'ready' && !!github.setup,
+            }))
+    );
     const { showUpdate, maintenance, fresh, watched } = operation;
     const installing =
         (tool.maintenance?.state === 'running' && tool.maintenance.action === 'install') ||
@@ -164,7 +189,7 @@ export const ToolCard = observer(function ToolCard({
                 {children}
             </SettingsLayout.Block>
             <OperationDialog
-                name={`github-install-${tool.id}`}
+                name={`${tool.id === 'glab' ? 'gitlab' : 'github'}-install-${tool.id}`}
                 title={`Install ${tool.name}`}
                 running={!fresh || maintenance?.state === 'running'}
                 isOpen={showUpdate}

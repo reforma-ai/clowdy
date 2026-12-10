@@ -41,3 +41,19 @@ describe('a repository on an unidentified host', () => {
         }
     );
 });
+
+describe('a repository on a GitLab host', () => {
+    const repo = { host: 'git.example.com', owner: 'group/sub', name: 'project' };
+
+    it('says how to set up glab when the daemon reads the host as GitLab, whatever its name', () => {
+        expect(accessHint('no_gh', repo, 'gitlab')).toBe('Install glab to see merge requests');
+        expect(accessHint('not_signed_in', repo, 'gitlab')).toBe('Sign in with glab');
+        expect(accessHintTitle('no_gh', repo, 'gitlab')).toBe('Opens Settings to install GitLab CLI');
+        expect(accessHintTitle('not_signed_in', repo, 'gitlab')).toBe('Opens Settings to sign in to git.example.com');
+    });
+
+    it('shows no hint once glab can read it', () => {
+        expect(accessHint('ready', repo, 'gitlab')).toBeUndefined();
+        expect(accessHintTitle('ready', repo, 'gitlab')).toBeUndefined();
+    });
+});

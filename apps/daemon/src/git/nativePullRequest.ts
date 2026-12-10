@@ -30,6 +30,7 @@ import type {
     GitPullRequestSummary,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { GitLabMergeRequests } from '../gitlab/mergeRequests';
 import type { RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { Json } from './pullRequestRollup';
@@ -168,6 +169,8 @@ export interface PullRequestsOptions {
     now?: () => number;
     /** How many answers (and as many places and hosts) are kept, the oldest going first: `MAX_KEPT`. */
     keep?: number;
+    /** The merge requests of a repository on a GitLab host, read through `glab`: such a repository is never asked of `gh`. */
+    gitlab?: GitLabMergeRequests;
 }
 
 /** The places the person's `gh` is usually installed, which a `PATH` of an app started from the dock may not have. */
@@ -322,9 +325,17 @@ export class PullRequests {
     /** What a host's server does not have of `OPTIONAL_FIELDS`. */
     readonly #omitted = new Map<string, Set<string>>();
     readonly #stopper = new AbortController();
+    readonly #gitlab: GitLabMergeRequests | undefined;
 
-    constructor({ env = () => process.env, fallbackPaths, now = Date.now, keep = MAX_KEPT }: PullRequestsOptions = {}) {
+    constructor({
+        env = () => process.env,
+        fallbackPaths,
+        now = Date.now,
+        keep = MAX_KEPT,
+        gitlab,
+    }: PullRequestsOptions = {}) {
         this.#env = env;
+        this.#gitlab = gitlab;
         this.#fallbackPaths = fallbackPaths;
         this.#presence = new TtlCache({ limit: keep, now });
         this.#logins = new TtlCache({ limit: keep, now });
@@ -379,6 +390,7 @@ export class PullRequests {
 
     /** The repository of a folder, regardless of which branch it has checked out. Never takes a remote address from the client. */
     async #historyRepository(place: Place, branch: string): Promise<GitHubRepo | undefined> {
+        await this.#gitlab?.refresh();
         await checkHistoryBranch(branch);
         if (!(await workingTreeRoot(place.path))) return undefined;
 
@@ -392,7 +404,9 @@ export class PullRequests {
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) return { branch, access: 'no_remote', pullRequests: [] };
-        const remoteState = remoteAccess(repo);
+        const gitlab = this.#gitlabOf(repo);
+        const provider = gitlab ? { provider: 'gitlab' as const } : {};
+        const remoteState = gitlab ? undefined : remoteAccess(repo);
         const repository = repositoryKey(repo);
         if (remoteState) {
             const saved = readPullRequestHistory(store.db, repository, branch);
@@ -414,6 +428,7 @@ export class PullRequests {
                         value: {
                             branch,
                             repo,
+                            ...provider,
                             access,
                             pullRequests: readPullRequestHistory(store.db, repository, branch) ?? [],
                             stale: true as const,
@@ -422,6 +437,29 @@ export class PullRequests {
                     };
                 };
                 try {
+                    if (gitlab) {
+                        const access = await gitlab.access(repo);
+                        if (access !== 'ready') return stale(access);
+
+                        const nodes = await gitlab.history(repo, branch);
+                        if (nodes === undefined) return stale('not_signed_in');
+
+                        const entries = new Map<number, GitPullRequestSummary>();
+                        for (const node of nodes) {
+                            const summary = summaryOf(node, repo, branch);
+                            if (summary) entries.set(summary.number, summary);
+                        }
+                        const pullRequests = [...entries.values()].sort((a, b) => b.number - a.number);
+
+                        if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+                        store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
+
+                        return {
+                            value: { branch, repo, ...provider, access: 'ready' as const, pullRequests },
+                            keepMs: HISTORY_TTL_MS,
+                        };
+                    }
+
                     const access = await this.#accessTo(repo.host);
                     if (access.kind !== 'ready') return stale(access.kind);
 
@@ -499,10 +537,13 @@ export class PullRequests {
 
             setPullRequestArchive(store.db, repository, number, archived);
 
+            const gitlab = this.#gitlabOf(repo);
+
             return {
                 branch,
                 repo,
-                access: remoteAccess(repo) ?? cached?.access ?? 'ready',
+                ...(gitlab && { provider: 'gitlab' as const }),
+                access: (gitlab ? undefined : remoteAccess(repo)) ?? cached?.access ?? 'ready',
                 pullRequests: withPullRequestArchives(store.db, repository, pullRequests),
                 ...((cached === undefined || cached.stale) && { stale: true as const }),
             };
@@ -527,6 +568,7 @@ export class PullRequests {
         githubCom: boolean;
         address?: string;
     }> {
+        await this.#gitlab?.refresh();
         const [branch, commit, address] = await Promise.all([
             gitAnswer(cwd, ['branch', '--show-current']),
             gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
@@ -555,7 +597,8 @@ export class PullRequests {
         const { branch, commit, repo, githubCom, address } = await this.#target(cwd);
 
         if (!repo) return answer(cwd, { isRepository: true, access: 'no_remote' });
-        const remoteState = remoteAccess(repo);
+        const gitlab = this.#gitlabOf(repo);
+        const remoteState = gitlab ? undefined : remoteAccess(repo);
         // The app pushes to origin explicitly. `get-url` applies insteadOf and pushInsteadOf, so compare those
         // effective addresses before a browser link or an enterprise push.
         const push = await gitRead(cwd, ['remote', 'get-url', '--push', '--all', 'origin']);
@@ -567,6 +610,7 @@ export class PullRequests {
                 return target?.host === repo.host && target.owner === repo.owner && target.name === repo.name;
             });
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
+        if (gitlab) return answer(cwd, await this.#readGitLab(gitlab, cwd, repo, branch, commit, same), branch);
         if (remoteState) {
             return answer(cwd, {
                 isRepository: true,
@@ -615,6 +659,55 @@ export class PullRequests {
                 ? { gitHubCreate: true as const }
                 : {};
         return answer(cwd, { ...info, ...browser, ...enterprise }, branch);
+    }
+
+    /** The GitLab reader when the repository is on a GitLab host. */
+    #gitlabOf(repo: GitHubRepo): GitLabMergeRequests | undefined {
+        return this.#gitlab?.holds(repo) ? this.#gitlab : undefined;
+    }
+
+    /** What GitLab says of the branch: the merge request, read through `glab` with the same kept answers as a pull request. `gh` is never asked. */
+    async #readGitLab(
+        gitlab: GitLabMergeRequests,
+        cwd: string,
+        repo: GitHubRepo,
+        branch: string | undefined,
+        commit: string | undefined,
+        same: boolean
+    ): Promise<GitPullRequestInfo> {
+        const base = {
+            isRepository: true as const,
+            repo,
+            provider: 'gitlab' as const,
+            ...(same && { gitLabCreate: true as const }),
+        };
+
+        // A detached HEAD and a branch with no commit have no branch to look up: `glab` is not asked.
+        if (branch === undefined || commit === undefined) return { ...base, access: 'ready' };
+
+        const access = await gitlab.access(repo);
+
+        if (access !== 'ready') return { ...base, access };
+
+        const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
+            const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
+
+            if (!found.signedIn) return { value: { ...base, access: 'not_signed_in' as const }, keepMs: 0 };
+
+            const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+            return {
+                value: { ...base, access: 'ready' as const, ...(pullRequest && { pullRequest }) },
+                keepMs: ANSWER_TTL_MS,
+            };
+        });
+
+        // The push flag follows the addresses as they are now, not as they were when the answer was kept.
+        if (!info.isRepository) return info;
+
+        const { gitLabCreate: _kept, ...rest } = info;
+
+        return { ...rest, ...(same && { gitLabCreate: true as const }) };
     }
 
     /** Remembers the base of the pull request in the answer for the place and its branch (and forgets it when there is none), and gives the answer back. */

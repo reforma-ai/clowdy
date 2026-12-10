@@ -596,6 +596,18 @@ describe('GitLab merge request link', () => {
     it('does not guess whether another host runs GitLab', () => {
         expect(gitLabMergeRequestLink(status(), { ...repo, host: 'git.example.com' })).toBeUndefined();
     });
+
+    it('opens the form on a self-managed host the daemon reads as GitLab, port included', () => {
+        const link = gitLabMergeRequestLink(status(), { ...repo, host: 'git.example.com:8443' }, 'gitlab')!;
+
+        expect(new URL(link).origin).toBe('https://git.example.com:8443');
+        expect(new URL(link).pathname).toBe('/group/subgroup/project/-/merge_requests/new');
+    });
+
+    it('builds no address on a host that is not one', () => {
+        expect(gitLabMergeRequestLink(status(), { ...repo, host: 'evil.com/x?' }, 'gitlab')).toBeUndefined();
+        expect(gitLabMergeRequestLink(status(), { ...repo, host: 'user@git.example.com' }, 'gitlab')).toBeUndefined();
+    });
 });
 
 describe('GitHub pull request link', () => {

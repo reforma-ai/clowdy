@@ -409,7 +409,8 @@ export interface GitViewedSet {
 }
 
 /**
- * Pull request availability through the Clowdy GitHub App: `ready`; `not_signed_in` when no GitHub account is connected to the app; `grant_required` when the github.com
+ * Pull request availability. On GitLab (`provider: 'gitlab'`) `no_gh` means the GitLab CLI is not installed and `not_signed_in` that it is not signed in for the repository's host.
+ * Through the Clowdy GitHub App: `ready`; `not_signed_in` when no GitHub account is connected to the app; `grant_required` when the github.com
  * repository is not granted to the app (the UI offers Grant GitHub access); `no_remote`; `unsupported` for a known host that is not read (GitLab.com, and any host but
  * github.com, GitHub Enterprise included); `unknown_host` for a nested path on an unidentified host. `not_signed_in` is no longer produced and stays only until the desktop drops it.
  */
@@ -491,8 +492,10 @@ export type GitPullRequestInfo =
           access: GitHubAccess;
           repo?: GitHubRepo;
           pullRequest?: GitPullRequest;
-          /** All effective origin push URLs name the same GitLab.com project as its fetch URL. */
+          /** All effective origin push URLs name the same GitLab project as its fetch URL: the app may push before it opens GitLab's form or creates the merge request. */
           gitLabCreate?: true;
+          /** `origin` is on a GitLab host (GitLab.com or a self-managed host the user added): the pull request is a merge request, read through `glab`. Absent: GitHub. */
+          provider?: 'gitlab';
           /**
            * Whether the app may push to origin before creating a pull request. On GitHub.com, every effective push URL names
            * that repository and is a documented github.com remote. On an enterprise host, a signed-in read succeeded and every
@@ -517,6 +520,8 @@ export type GitPullRequestSummary = Pick<
 /** All pull requests from a repository's branch, newest first. A stale answer is kept when GitHub cannot be reached. */
 export interface GitBranchPullRequests {
     branch: string;
+    /** `gitlab` for merge requests of a GitLab host. Absent: GitHub. */
+    provider?: 'gitlab';
     access: GitHubAccess;
     repo?: GitHubRepo;
     pullRequests: GitPullRequestSummary[];
@@ -884,6 +889,19 @@ export type GitHubAccountResult =
     /** No GitHub account is connected to the Clowdy GitHub App. */
     | { state: 'no_gh' | 'not_signed_in' };
 
+/** What `GET /v1/git/gitlab/account?host=` knows of the user's GitLab login on a GitLab host, for the dialog that publishes a repository. */
+export type GitLabAccountResult =
+    | {
+          state: 'ready';
+          host: string;
+          /** The GitLab username: the owner of a published project unless a group is chosen. */
+          login: string;
+          /** Full paths of the groups (subgroups included) where the user is at least a Developer, in the order GitLab lists them. */
+          groups: string[];
+      }
+    /** `glab` is not installed, or not signed in on the host. */
+    | { state: 'no_gh' | 'not_signed_in'; host: string };
+
 /** The body of `POST /v1/projects/:id/git/publish`: the place whose repository is published and what GitHub is told of the new repository. */
 export interface GitPublishRequest {
     folderId: string;
@@ -896,6 +914,10 @@ export interface GitPublishRequest {
     private: boolean;
     /** An organization of the account (`GitHubAccountResult.organizations`) that owns the repository; absent is the account itself. */
     organization?: string;
+    /** Publish to GitLab instead of GitHub: `host` is GitLab.com or a self-managed host the user added, and `namespace` a group's full path (absent: the user's own namespace). */
+    provider?: 'gitlab';
+    host?: string;
+    namespace?: string;
 }
 
 /**

@@ -16,6 +16,7 @@ export * from './events';
 export * from './fs';
 export * from './git';
 export * from './github';
+export * from './gitlab';
 export * from './paths';
 export * from './power';
 export * from './servers';

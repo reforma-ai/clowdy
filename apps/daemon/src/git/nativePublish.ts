@@ -1,16 +1,27 @@
+import { gitLabHostOf } from '@clowdy/protocol';
+
 import { gitAnswer } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { CommandError, conflict, errorMessage, invalid, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
 import { printedLines, shownLine, writeLine } from './commit';
+import { parseRemote } from './githubRemote';
 import { failureOf, RATE_LIMITED, unanswered } from './nativePullRequest';
 import { asObject, asString } from './pullRequestRollup';
 import { checkGitWrite, runGitWrite } from './remote';
 import { workingTreeRoot } from './state';
 import { operationUnderWay, switchRepositoryKey } from './switch';
 
-import type { GitErrorDetails, GitHubAccountResult, GitPublishRequest, GitPublishResult } from '@clowdy/protocol';
+import type {
+    GitErrorDetails,
+    GitHubAccountResult,
+    GitLabAccountResult,
+    GitPublishRequest,
+    GitPublishResult,
+} from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { Glab } from '../gitlab/glab';
+import type { GitLabHosts } from '../gitlab/hosts';
 import type { RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { PullRequests } from './nativePullRequest';
@@ -179,6 +190,25 @@ export interface GitPublishOptions {
     remote: Pick<GitRemote, 'environment' | 'pushOnLine'>;
     /** The clock, in milliseconds. */
     now?: () => number;
+    /** GitLab hosts and the user's `glab`, for publishing to GitLab. */
+    gitlab?: {
+        hosts: Pick<GitLabHosts, 'has'> & Partial<Pick<GitLabHosts, 'refresh'>>;
+        glab: Pick<Glab, 'api' | 'login' | 'find' | 'run' | 'forget'>;
+    };
+}
+
+/** A GitLab namespace's full path: groups and subgroups. */
+const NAMESPACE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/;
+/** At most this many pages of groups are read for the dialog. */
+const MAX_GROUP_PAGES = 10;
+
+/** What the request asks GitLab for, once it is judged. */
+interface WantedGitLab {
+    host: string;
+    name: string;
+    description?: string;
+    private: boolean;
+    namespace?: string;
 }
 
 /**
@@ -198,13 +228,17 @@ export class GitPublish {
     readonly #pullRequests: GitPublishOptions['pullRequests'];
     readonly #remote: GitPublishOptions['remote'];
     readonly #accounts: TtlCache<GitHubAccountResult>;
+    readonly #gitlab: GitPublishOptions['gitlab'];
+    readonly #gitLabAccounts: TtlCache<GitLabAccountResult>;
     readonly #stopper = new AbortController();
 
-    constructor({ store, pullRequests, remote, now = Date.now }: GitPublishOptions) {
+    constructor({ store, pullRequests, remote, now = Date.now, gitlab }: GitPublishOptions) {
         this.#store = store;
         this.#pullRequests = pullRequests;
         this.#remote = remote;
+        this.#gitlab = gitlab;
         this.#accounts = new TtlCache({ limit: 4, now });
+        this.#gitLabAccounts = new TtlCache({ limit: 16, now });
     }
 
     /** Refuses new requests and ends the `gh` and the git that are running. */
@@ -215,6 +249,57 @@ export class GitPublish {
     /** Forgets the account that was read: `gh` was installed or somebody signed in (again), so what the next read finds is what counts. */
     forgetAccount(): void {
         this.#accounts.delete(HOST);
+        this.#gitLabAccounts.clear();
+    }
+
+    /** `GET /v1/git/gitlab/account?host=`: who `glab` is signed in as on a GitLab host, and the groups where they may create a project. */
+    async gitLabAccount(text: string): Promise<GitLabAccountResult> {
+        await this.#gitlab?.hosts.refresh?.();
+        const host = this.#gitLabHost(text);
+
+        return this.#gitLabAccounts.get(host, async () => {
+            const login = await this.#gitlab!.glab.login(host);
+
+            if (!login) return { value: { state: 'no_gh', host }, keepMs: 0 };
+            if (!login.signedIn) return { value: { state: 'not_signed_in', host }, keepMs: 0 };
+
+            return {
+                value: { state: 'ready', host, login: login.login, groups: await this.#groups(host) },
+                keepMs: ACCOUNT_TTL_MS,
+            };
+        });
+    }
+
+    /** A GitLab host the user added, else `invalid`: no other host is asked anything. */
+    #gitLabHost(text: string | undefined): string {
+        const host = gitLabHostOf(text ?? '');
+
+        if (!this.#gitlab || !host || !this.#gitlab.hosts.has(host)) throw invalid('Add this GitLab host first');
+
+        return host;
+    }
+
+    /** The full paths of the groups where the user is at least a Developer, page by page. A read that fails is no groups. */
+    async #groups(host: string): Promise<string[]> {
+        const groups: string[] = [];
+
+        for (let page = 1; page <= MAX_GROUP_PAGES; page++) {
+            const answer = await this.#gitlab!.glab.api(host, [
+                `groups?min_access_level=30&order_by=path&sort=asc&per_page=100&page=${page}`,
+            ]);
+
+            if (!answer.ok || !Array.isArray(answer.body)) return groups;
+
+            for (const group of answer.body) {
+                const path = asString(asObject(group)?.full_path);
+
+                if (path !== undefined && NAMESPACE.test(path)) groups.push(path);
+            }
+
+            if (answer.body.length < 100) break;
+        }
+
+        return [...new Set(groups)];
     }
 
     /** `GET /v1/git/github/account`. */
@@ -282,6 +367,22 @@ export class GitPublish {
 
     /** `POST /v1/projects/:id/git/publish`. */
     async publish(place: Place, request: GitPublishRequest): Promise<GitPublishResult> {
+        if (request.provider === 'gitlab') {
+            await this.#gitlab?.hosts.refresh?.();
+            const gitlab = this.#wantedGitLab(request);
+
+            return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+                if (!(await workingTreeRoot(place.path)))
+                    throw invalid('The folder is not the root of a git repository');
+
+                const repository = await switchRepositoryKey(place.path);
+
+                return exclusive(this.#store, repository, this.#stopper.signal, () =>
+                    this.#publishGitLabLocked(place, gitlab)
+                );
+            });
+        }
+
         const wanted = wantedOf(request);
 
         // On the place's line, so it never overlaps a commit, a push or a second publish there; and on the repository's, so a worktree and its checkout never make two repositories.
@@ -317,6 +418,143 @@ export class GitPublish {
         }
 
         return { url: created.url, remote: created.remote, branch };
+    }
+
+    /** Judges a GitLab request before GitLab is asked anything. */
+    #wantedGitLab(request: GitPublishRequest): WantedGitLab {
+        const host = this.#gitLabHost(request.host);
+        const { name, namespace } = request;
+
+        if (!NAME.test(name) || /^[.-]/.test(name) || /\.(?:git|atom)$/i.test(name))
+            throw invalid('A name has 1 to 100 letters, digits, dots, dashes and underscores');
+
+        const description = request.description?.trim() ?? '';
+
+        if ([...description].length > MAX_DESCRIPTION)
+            throw invalid(`A description has at most ${MAX_DESCRIPTION} characters`);
+        if (CONTROL.test(description)) throw invalid('The description has a character GitLab does not take');
+        if (namespace && (namespace.length > 255 || !NAMESPACE.test(namespace)))
+            throw invalid('The group is not a GitLab group path');
+
+        return {
+            host,
+            name,
+            ...(description !== '' && { description }),
+            private: request.private === true,
+            ...(namespace && { namespace }),
+        };
+    }
+
+    async #publishGitLabLocked(place: Place, wanted: WantedGitLab): Promise<GitPublishResult> {
+        const branch = await this.#judge(place);
+        const login = await this.#gitlab!.glab.login(wanted.host);
+
+        if (!login?.signedIn) throw unavailable('Install GitLab CLI and sign in');
+
+        const created = await this.#createGitLab(wanted);
+        const made = `Created ${created.fullName} on GitLab`;
+
+        await this.#connect(place, created, made);
+
+        try {
+            if ((await gitAnswer(place.path, ['symbolic-ref', '--quiet', 'HEAD'])) !== `refs/heads/${branch}`)
+                throw conflict(`The checkout switched from ${branch}`);
+
+            await this.#remote.pushOnLine(place);
+        } catch (error) {
+            throw after(made, 'publishing the branch failed', error);
+        }
+
+        return { url: created.url, remote: created.remote, branch };
+    }
+
+    /** Makes an empty project on GitLab in the namespace (the user's own without one), and gives the address `origin` takes in `glab`'s protocol for the host. */
+    async #createGitLab(wanted: WantedGitLab): Promise<Created> {
+        const { glab } = this.#gitlab!;
+        const { host, namespace } = wanted;
+        let namespaceId: number | undefined;
+
+        if (namespace !== undefined) {
+            const found = await glab.api(host, [`namespaces/${encodeURIComponent(namespace)}`]);
+            const id = found.ok ? asObject(found.body)?.id : undefined;
+
+            if (!found.ok && found.status === 401) throw unavailable('Install GitLab CLI and sign in');
+            if (typeof id !== 'number') throw invalid(`${namespace} isn't a group you can create a project in`);
+            namespaceId = id;
+        }
+
+        const answer = await glab.api(
+            host,
+            [
+                'projects',
+                '--method',
+                'POST',
+                '-f',
+                `name=${wanted.name}`,
+                '-f',
+                `path=${wanted.name}`,
+                '-f',
+                `visibility=${wanted.private ? 'private' : 'public'}`,
+                ...(namespaceId === undefined ? [] : ['-f', `namespace_id=${namespaceId}`]),
+                ...(wanted.description === undefined ? [] : ['-f', `description=${wanted.description}`]),
+            ],
+            CREATE_TIMEOUT_MS
+        );
+
+        if (!answer.ok) {
+            const said = JSON.stringify(asObject(answer.body)?.message ?? '');
+
+            if (answer.status === 401) {
+                glab.forget(host);
+                this.#gitLabAccounts.delete(host);
+
+                throw unavailable('Install GitLab CLI and sign in');
+            }
+            if (answer.status === 400 && /has already been taken/i.test(said))
+                throw conflict(`A project named ${wanted.name} already exists`);
+            if (answer.status === 400) throw invalid("GitLab doesn't take this project");
+            if (answer.status === 403)
+                throw namespace === undefined
+                    ? unavailable("The login of GitLab CLI can't create projects")
+                    : invalid(`You can't create a project in ${namespace}`);
+            if (answer.status === 404 && namespace !== undefined)
+                throw invalid(`${namespace} isn't a group you can create a project in`);
+
+            throw unavailable("GitLab didn't create the project");
+        }
+
+        const body = asObject(answer.body);
+        const fullName = asString(body?.path_with_namespace);
+        const url = asString(body?.web_url);
+        const protocol = await this.#gitLabProtocol(host);
+        const remote = asString(body?.[protocol === 'https' ? 'http_url_to_repo' : 'ssh_url_to_repo']);
+        const named = remote === undefined ? undefined : parseRemote(remote);
+
+        // The address goes into the repository's configuration: only one that names the project GitLab made is taken.
+        if (
+            fullName === undefined ||
+            url === undefined ||
+            !/^https?:\/\//.test(url) ||
+            remote === undefined ||
+            named === undefined ||
+            `${named.owner}/${named.name}`.toLowerCase() !== fullName.toLowerCase() ||
+            (protocol === 'https' && named.host.replace(/:\d+$/, '') !== host)
+        )
+            throw unavailable("GitLab's answer couldn't be read, the project may have been created");
+
+        return { fullName, url, remote };
+    }
+
+    /** `glab`'s git protocol for the host: `https` when it says so, `ssh` otherwise, which is `glab`'s own default. */
+    async #gitLabProtocol(host: string): Promise<'ssh' | 'https'> {
+        const { glab } = this.#gitlab!;
+        const program = await glab.find();
+
+        if (program === undefined) return 'ssh';
+
+        const run = await glab.run(program, ['config', 'get', 'git_protocol', '--host', host], CONFIG_TIMEOUT_MS);
+
+        return run.code === 0 && run.stdout.trim() === 'https' ? 'https' : 'ssh';
     }
 
     /** That the place is a repository with no `origin`, on a branch that has a commit, with nothing under way, and the branch is one `origin` can have. Gives the branch. */

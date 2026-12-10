@@ -1,0 +1,39 @@
+@reference '@clowdy/styles/rulesets';
+
+/* What runs or failed for a host, under its row. */
+.notices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+/* A sign-in in a terminal: the line, then the way to its terminal and Cancel. */
+.terminal {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.terminalActions {
+    display: flex;
+    gap: var(--spacing-sm);
+}
+
+/* The hostname field takes the row's control width, and Add host keeps its own. */
+.addHost {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    width: 100%;
+
+    > :first-child {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    > button {
+        flex: none;
+    }
+}

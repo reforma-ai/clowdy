@@ -177,6 +177,9 @@ const gitPublishBody = gitRemoteBody.extend({
     description: z.string().max(10_000).optional(),
     private: z.boolean(),
     organization: z.string().max(1000).optional(),
+    provider: z.literal('gitlab').optional(),
+    host: z.string().max(300).optional(),
+    namespace: z.string().max(1000).optional(),
 });
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
@@ -943,8 +946,62 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/git\/gitlab\/account$/,
+            handle: async (_request, url) =>
+                json(await services.gitPublish.gitLabAccount(url.searchParams.get('host') ?? '')),
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/git\/github\/account$/,
             handle: async () => json(await services.gitPublish.account()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/gitlab$/,
+            handle: async () => json(await services.gitlab.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/install$/,
+            handle: async () => {
+                await services.gitlab.install();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/sign-in$/,
+            handle: async request => {
+                const { host } = await readJson(request, z.object({ host: z.string().max(300) }));
+
+                await services.gitlab.signIn(host);
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/sign-in\/cancel$/,
+            handle: () => {
+                services.gitlab.cancelSignIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/gitlab\/hosts$/,
+            handle: async request => {
+                const { host } = await readJson(request, z.object({ host: z.string().max(300) }));
+
+                return json(await services.gitlab.addHost(host));
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/gitlab\/hosts$/,
+            handle: async (_request, url) => json(await services.gitlab.removeHost(url.searchParams.get('host') ?? '')),
         },
         {
             method: 'GET',
