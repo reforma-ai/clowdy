@@ -101,6 +101,8 @@ Tasks live alongside the agents doing the work. You and your agents share the sa
 
 Follow progress on the Kanban board and open a task or conversation when you want the details. The context stays with the work.
 
+![Clowdy Tasks Kanban board with an open task and its completed sub-tasks](./assets/readme-tasks.png)
+
 ### Give good ideas a place to grow
 
 Keep specifications, research, plans and technical documents close to the work they guide. The Docs view gathers documents across your Space, and tasks link to the files behind them, so decisions stay accessible as the work moves forward.
