@@ -20,6 +20,8 @@ export const RELEASED_STREAMS_KEPT = 20;
 export class RunStream {
     status: StreamStatus = 'idle';
     error = '';
+    olderBefore: number | undefined;
+    loadingOlder = false;
     /** The item ids in `seq` order. */
     readonly #ids = observable.array<string>([], { deep: false });
     readonly #byId = observable.map<string, StreamItem>({}, { deep: false });
@@ -27,6 +29,9 @@ export class RunStream {
     #pending: Array<{ item: StreamItem } | { fromSeq: number }> = [];
     /** Counts the fetches: only the latest one's answer is taken, so an earlier fetch that answers late does not bring back what it saw. */
     #fetches = 0;
+    #read: AbortController | undefined;
+    #olderRead: AbortController | undefined;
+    #olderPending: Array<{ item: StreamItem } | { fromSeq: number }> | undefined;
     readonly #entrances = observable.set<string>([], { deep: false });
     #rewrittenSeq: number | undefined;
     #firstEntrance = false;
@@ -97,22 +102,31 @@ export class RunStream {
     async load(): Promise<void> {
         if (this.status === 'loading' || this.status === 'ready') return;
 
-        await this.reload();
+        await this.reload(true);
     }
 
     /** Fetches every item again, replacing what is shown, for a stream that may have missed events. */
-    async reload(): Promise<void> {
+    async reload(initial = false): Promise<void> {
+        this.#read?.abort();
+        this.#olderRead?.abort();
+        const read = new AbortController();
+        this.#read = read;
         const fetchId = ++this.#fetches;
 
         this.status = 'loading';
         this.#pending = [];
 
         try {
-            const fetched = await this.transport.getItems({ runId: this.runId });
+            const page =
+                initial && this.transport.getHistory
+                    ? await this.transport.getHistory(this.runId, undefined, read.signal)
+                    : { items: await this.transport.getItems({ runId: this.runId }, 0, read.signal) };
+            const fetched = page.items;
 
             if (fetchId !== this.#fetches) return;
 
             runInAction(() => {
+                this.olderBefore = page.before;
                 const sorted = [...fetched].sort((a, b) => a.seq - b.seq);
 
                 this.#byId.replace(sorted.map(item => [item.id, item]));
@@ -135,8 +149,48 @@ export class RunStream {
         }
     }
 
+    /** Older pages cannot override changes observed while the request was in flight. */
+    async loadOlder(): Promise<void> {
+        if (this.loadingOlder || this.olderBefore === undefined || !this.transport.getHistory) return;
+        const generation = this.#fetches;
+        const pending: Array<{ item: StreamItem } | { fromSeq: number }> = [];
+        this.#olderPending = pending;
+        const before = this.olderBefore;
+        const read = new AbortController();
+        this.#olderRead = read;
+        this.loadingOlder = true;
+        this.error = '';
+        try {
+            const page = await this.transport.getHistory(this.runId, before, read.signal);
+            if (generation !== this.#fetches || this.status !== 'ready') return;
+            runInAction(() => {
+                for (const item of page.items) if (!this.#byId.has(item.id)) this.#put(item);
+                pending.forEach(change => ('item' in change ? this.#put(change.item) : this.#cut(change.fromSeq)));
+                this.olderBefore = page.before;
+            });
+        } catch (error) {
+            if (generation !== this.#fetches || read.signal.aborted) return;
+            runInAction(() => {
+                this.error = error instanceof Error ? error.message : String(error);
+            });
+        } finally {
+            runInAction(() => {
+                this.#olderPending = undefined;
+                this.loadingOlder = false;
+            });
+        }
+    }
+
+    dispose(): void {
+        this.status = 'idle';
+        this.#fetches++;
+        this.#read?.abort();
+        this.#olderRead?.abort();
+    }
+
     /** A live item: inserted at its place, or replacing the earlier version of the same item. */
     upsert(item: StreamItem): void {
+        this.#olderPending?.push({ item });
         if (
             this.#entranceWatchers > 0 &&
             (this.status === 'loading' || this.status === 'ready') &&
@@ -151,6 +205,7 @@ export class RunStream {
 
     /** The daemon dropped every item from `fromSeq` on: they go, the rest stays. The next item may take `fromSeq` under a new id. */
     truncate(fromSeq: number): void {
+        this.#olderPending?.push({ fromSeq });
         this.#rewrittenSeq = fromSeq;
         for (const id of this.#entrances) {
             const item = this.#byId.get(id);
@@ -258,6 +313,7 @@ export class StreamStore {
     /** Drops the streams of runs that no longer exist. */
     forget(runIds: readonly RunId[]): void {
         for (const runId of runIds) {
+            this.#streams.get(runId)?.dispose();
             this.#streams.delete(runId);
             this.#released.delete(runId);
         }
@@ -269,6 +325,11 @@ export class StreamStore {
         await Promise.all(
             [...this.#streams.values()].filter(stream => stream.status !== 'idle').map(stream => stream.reload())
         );
+    }
+
+    dispose(): void {
+        this.forget([...this.#streams.keys()]);
+        this.#holds.clear();
     }
 
     #release(runId: RunId): void {

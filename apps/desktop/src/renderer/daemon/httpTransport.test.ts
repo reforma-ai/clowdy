@@ -1113,3 +1113,18 @@ describe('HttpTransport event feed', () => {
         expect(calls).toHaveLength(1);
     });
 });
+
+describe('history page compatibility', () => {
+    it('accepts a legacy complete array without hiding earlier history', async () => {
+        const { fetchImpl } = scriptedFetch([json([{ id: 'old', seq: 1 }])]);
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+        expect(await transport.getHistory('run')).toEqual({ items: [{ id: 'old', seq: 1 }] });
+    });
+
+    it('passes the exclusive older boundary and preserves the server page', async () => {
+        const { fetchImpl, calls } = scriptedFetch([json({ items: [], before: 20 })]);
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+        expect(await transport.getHistory('run', 40)).toEqual({ items: [], before: 20 });
+        expect(calls[0].url).toBe('http://daemon/v1/runs/run/items?history=page&before=40');
+    });
+});

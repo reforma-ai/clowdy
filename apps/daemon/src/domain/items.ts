@@ -5,6 +5,7 @@ import {
     insertItem,
     itemSeqOf,
     lastStorySeq,
+    listItemPage,
     listItems,
     nextSeq,
     setItemRef,
@@ -38,6 +39,12 @@ export function streamItems(store: Store, runId: string, after: number): StreamI
     const run = getStreamOwner(store.db, runId);
 
     return listItems(store.db, runId, after, run !== undefined && offersRewind(store, run));
+}
+
+/** Pages are snapshots, never change cursors: sequence numbers can be reused. */
+export function streamItemPage(store: Store, runId: string, before: number) {
+    const run = getStreamOwner(store.db, runId);
+    return listItemPage(store.db, runId, before, run !== undefined && offersRewind(store, run));
 }
 
 /** One item of a run's stream by its id, as a client reads it (with its flags); `undefined` when the run has no such item. */

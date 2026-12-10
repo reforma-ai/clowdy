@@ -6,7 +6,16 @@ import { useStickToBottom } from '@clowdy/components/hooks';
 import { Show } from '@clowdy/components/Show';
 import { ArrowDown } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import {
+    Fragment,
+    useCallback,
+    useEffect,
+    useImperativeHandle,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 
 import { useOptionalProjectState } from '../stores/hooks';
 import { COMPACT_TOOL } from './compaction';
@@ -77,6 +86,7 @@ export interface StreamViewHandle {
 export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
+    history?: { loading: boolean; error?: string; load: () => Promise<void> };
     /** Keep only the two latest completed compaction boundaries by default. */
     trimCompactedHistory?: boolean;
     /** Reveal a referenced message after the stream and any collapsed work have mounted. */
@@ -141,6 +151,7 @@ export interface StreamViewProps {
  */
 export const StreamView = observer(function StreamView({
     items: allItems,
+    history,
     trimCompactedHistory = false,
     entranceIds,
     onEntrancesShown,
@@ -223,6 +234,14 @@ export const StreamView = observer(function StreamView({
         },
         [initialPosition, scrollMemory, stickScrollRef]
     );
+    const olderPosition = useRef<ReturnType<typeof captureScrollPosition>>(undefined);
+    useLayoutEffect(() => {
+        if (!history?.loading && olderPosition.current && scroller.current) {
+            restoreScrollPosition(scroller.current, olderPosition.current);
+            olderPosition.current = undefined;
+        }
+    }, [allItems, history?.loading]);
+
     const project = useOptionalProjectState();
     const nextChildCalls = new Set<string>();
     for (const run of project?.runs.values() ?? []) {
@@ -349,6 +368,30 @@ export const StreamView = observer(function StreamView({
                 >
                     <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
                         <ContentColumn ref={contentRef} className={styles.content}>
+                            {history && (
+                                <>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        isPending={history.loading}
+                                        onPress={() => {
+                                            if (scroller.current)
+                                                olderPosition.current = captureScrollPosition(
+                                                    scroller.current,
+                                                    surfaceInset
+                                                );
+                                            void history.load();
+                                        }}
+                                    >
+                                        Load older messages
+                                    </Button>
+                                    {history.error && (
+                                        <Alert>
+                                            <AlertDescription>{history.error}</AlertDescription>
+                                        </Alert>
+                                    )}
+                                </>
+                            )}
                             {hidden && (
                                 <Button variant="ghost" size="sm" onPress={() => setExpandedBoundary(boundary)}>
                                     Show older messages

@@ -490,7 +490,12 @@ export interface Transport {
      */
     command: (command: CommandInput) => Promise<CommandResult>;
     getPromptSuggestion: (runId: string) => Promise<RunPromptSuggestion | null>;
-    getItems: (target: StreamTarget, afterSeq?: number) => Promise<StreamItem[]>;
+    getHistory?: (
+        runId: string,
+        before?: number,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HistoryPage>;
+    getItems: (target: StreamTarget, afterSeq?: number, signal?: AbortSignal) => Promise<StreamItem[]>;
     uploadTaskAttachment: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
     getTaskAttachment: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
     getTaskDetail: (taskId: TaskId) => Promise<TaskDetail>;

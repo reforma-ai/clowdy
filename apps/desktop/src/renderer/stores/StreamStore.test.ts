@@ -435,3 +435,79 @@ describe('StreamStore', () => {
         });
     });
 });
+
+it('opens a bounded window and recovers reused sequences with a full snapshot', async () => {
+    const store = new StreamStore({
+        getHistory: async () => ({ items: [item(3, 'latest')], before: 3 }),
+        getItems: async () => [item(1, 'edited')],
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+    expect(texts(stream.items)).toEqual(['latest']);
+    expect(stream.olderBefore).toBe(3);
+    await stream.reload();
+    expect(texts(stream.items)).toEqual(['edited']);
+    expect(stream.olderBefore).toBeUndefined();
+});
+
+it('replays truncation over an older page without resurrecting removed items', async () => {
+    let answer!: (page: { items: StreamItem[]; before?: number }) => void;
+    const store = new StreamStore({
+        getHistory: async (_runId: string, before?: number) =>
+            before === undefined
+                ? { items: [item(3, 'latest')], before: 3 }
+                : new Promise(resolve => {
+                      answer = resolve;
+                  }),
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+    const older = stream.loadOlder();
+    stream.truncate(2);
+    answer({ items: [item(2, 'removed')] });
+    await older;
+    expect(stream.items).toEqual([]);
+    expect(stream.olderBefore).toBeUndefined();
+    expect(stream.loadingOlder).toBe(false);
+});
+
+it('merges older pages in order without replacing a decision already updated live', async () => {
+    const store = new StreamStore({
+        getHistory: async (_runId: string, before?: number) =>
+            before === undefined
+                ? { items: [item(1, 'decision'), item(3, 'latest')], before: 3 }
+                : { items: [item(1, 'outdated'), item(2, 'older')] },
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+    stream.upsert(item(1, 'updated'));
+    await stream.loadOlder();
+    expect(texts(stream.items)).toEqual(['updated', 'older', 'latest']);
+    expect(stream.olderBefore).toBeUndefined();
+});
+
+it('reloads a loading stream revived by a hold after eviction', async () => {
+    let answer!: (items: StreamItem[]) => void;
+    let first = true;
+    const store = new StreamStore({
+        getItems: async () => {
+            if (first) {
+                first = false;
+                return new Promise(resolve => {
+                    answer = resolve;
+                });
+            }
+            return [item(2, 'current')];
+        },
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    const initial = stream.load();
+    store.forget(['r1']);
+    const release = store.hold(stream);
+    await stream.load();
+    answer([item(1, 'stale')]);
+    await initial;
+    expect(stream.status).toBe('ready');
+    expect(texts(stream.items)).toEqual(['current']);
+    release();
+});

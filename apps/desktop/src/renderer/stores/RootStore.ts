@@ -723,6 +723,7 @@ export class RootStore {
         this.activity.dispose();
         this.#states.forEach(state => state.source?.dispose());
         this.history.dispose();
+        this.streams.dispose();
         this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);

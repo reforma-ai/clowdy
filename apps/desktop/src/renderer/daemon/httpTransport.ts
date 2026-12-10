@@ -895,10 +895,24 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.runPromptSuggestion(runId));
     }
 
-    getItems(target: StreamTarget, afterSeq = 0): Promise<StreamItem[]> {
+    async getHistory(
+        runId: string,
+        before?: number,
+        signal?: AbortSignal
+    ): Promise<import('@clowdy/protocol').HistoryPage> {
+        const result = await this.#get<StreamItem[] | import('@clowdy/protocol').HistoryPage>(
+            `${ROUTES.runItems(runId)}?history=page${before === undefined ? '' : `&before=${before}`}`,
+            this.#headers,
+            signal
+        );
+        // Older daemons ignore the query and return the complete array.
+        return Array.isArray(result) ? { items: result } : result;
+    }
+
+    getItems(target: StreamTarget, afterSeq = 0, signal?: AbortSignal): Promise<StreamItem[]> {
         const route = 'runId' in target ? ROUTES.runItems(target.runId) : ROUTES.chatItems(target.chatId);
 
-        return this.#get(`${route}?after=${afterSeq}`);
+        return this.#get(`${route}?after=${afterSeq}`, this.#headers, signal);
     }
 
     getTaskDetail(taskId: TaskId): Promise<TaskDetail> {

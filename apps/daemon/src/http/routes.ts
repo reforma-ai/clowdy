@@ -31,7 +31,7 @@ import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { readDocsTree } from '../docs/tree';
 import { requireChat } from '../domain/chats';
-import { streamItems } from '../domain/items';
+import { streamItemPage, streamItems } from '../domain/items';
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
 import { projectsInfo, requireProject } from '../domain/projects';
@@ -589,7 +589,15 @@ export function createRoutes(context: RouteContext): Route[] {
                     throw notFound('Run', id);
                 }
 
-                return json(streamItems(store, id, integerParam(url.searchParams.get('after'), 'after', 0)));
+                return json(
+                    url.searchParams.get('history') === 'page'
+                        ? streamItemPage(
+                              store,
+                              id,
+                              integerParam(url.searchParams.get('before'), 'before', Number.MAX_SAFE_INTEGER)
+                          )
+                        : streamItems(store, id, integerParam(url.searchParams.get('after'), 'after', 0))
+                );
             },
         },
         {

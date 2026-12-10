@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { homedir } from 'node:os';
 import { SSE_EVENT } from '@clowdy/protocol';
 
+import { appendItem } from '../src/domain/items';
 import { isAllowedOrigin, isLoopbackHost, tokenMatches } from '../src/http/guard';
 import { cleanTempDirs, command, Harness, startHarness } from './helpers';
 
@@ -371,6 +372,38 @@ describe('commands endpoint', () => {
 });
 
 describe('items endpoints', () => {
+    test('latest history is bounded, retains old decisions and exposes every older row', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+        await Bun.sleep(150);
+        const question = appendItem(h.store, runId, {
+            kind: 'question',
+            questionId: 'old-question',
+            title: 'Choose',
+            options: [],
+        });
+        for (let index = 0; index < 450; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: String(index) + 'x'.repeat(4096) });
+        }
+        const all = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
+        const latest = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        expect(latest.items).toEqual([question, ...all.slice(-200)]);
+        expect(latest.before).toBe(all.at(-200).seq);
+        const fullBytes = Buffer.byteLength(JSON.stringify(all));
+        const latestBytes = Buffer.byteLength(JSON.stringify(latest));
+        expect(latestBytes).toBeLessThan(fullBytes / 2);
+        console.info('Isolated history bytes', { fullBytes, latestBytes });
+        const older = await (await h.fetch(`/v1/runs/${runId}/items?history=page&before=${latest.before}`)).json();
+        const oldest = await (await h.fetch(`/v1/runs/${runId}/items?history=page&before=${older.before}`)).json();
+        expect([
+            ...oldest.items,
+            ...older.items,
+            ...latest.items.filter((i: { id: string }) => i.id !== question.id),
+        ]).toEqual(all);
+        expect(oldest.before).toBeUndefined();
+    });
+
     test('run and chat items come in seq order and honour ?after', async () => {
         const { id } = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: id });

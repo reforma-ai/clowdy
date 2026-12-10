@@ -2,6 +2,7 @@ import type { ArchiveRetention } from './archiveRetention';
 import type {
     ChatId,
     FolderId,
+    StreamItem,
     Task,
     TaskComment,
     WorkflowCall,
@@ -15,6 +16,15 @@ import type { GitRemoteAction } from './git';
 export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
+
+/** A history snapshot page, not a change cursor. Missing before means the beginning was reached.
+ * Latest pages also carry older decision cards so unresolved interactions stay accessible.
+ * Older daemons may ignore history=page and return the complete StreamItem[] instead.
+ */
+export interface HistoryPage {
+    items: StreamItem[];
+    before?: number;
+}
 
 export type AnnotationDraftState = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
 
@@ -54,6 +64,7 @@ export interface RunPromptSuggestion {
  *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
+ * GET  /v1/runs/:id/items?history=page&before=SEQ -> HistoryPage (before optional, latest by default)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
  * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)

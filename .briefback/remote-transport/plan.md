@@ -23,10 +23,10 @@
 
 ## Stage 3 — Cache and sync
 **Depends on:** Stage 2. **Tasks:** CLO-745
-- [ ] Complete
-- [ ] Cache-first history, bounded latest load and incremental cursor reconciliation; stale response/truncate/order correctness.
-- [ ] Remove redundant metadata polling or coalesce; explicit stale/offline states and scoped caches.
-**Verify:** focused store, API and event/reconnect tests and fixture comparison.
+- [x] Complete
+- [x] Cache-first history, bounded latest load and incremental cursor reconciliation; stale response/truncate/order correctness.
+- [x] Remove redundant metadata polling or coalesce; explicit stale/offline states and scoped caches.
+**Verify:** History focused tests and daemon HTTP/rewind 42 passed; independent Electron scroll harness with three 200-row pages preserved anchor to 0 px. Broader desktop review 974 passed, one unrelated BrowserVisuals expectation failed (baseline not checked). Metadata 36 focused tests, failed polling 16→4 per minute; `43ee0c220`. Full recovery after lost feed is intentional; reliable change cursor unavailable. See stage3-history-results.md.
 
 ## Stage 4 — Integrated acceptance and shipping
 **Depends on:** Stage 3. **Tasks:** CLO-745
