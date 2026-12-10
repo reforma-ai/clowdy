@@ -1,6 +1,7 @@
 import { PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES, SSE_EVENT } from '@clowdy/protocol';
 
 import { HttpFileSystem } from './httpFileSystem';
+import { scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
 import {
@@ -338,6 +339,7 @@ export class HttpTransport implements Transport {
                 }
             })();
         };
+        this.#fetch = scheduleMetadataReads(this.#fetch, 30_000, response => this.#body(response));
         this.#sleep = sleep;
     }
 
@@ -1350,6 +1352,7 @@ export class HttpTransport implements Transport {
 
     /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */
     async #read<T>(route: string, signal?: AbortSignal): Promise<T> {
+        if (!signal) return this.#shared<T>(route, true);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
 
         if (!response.ok) throw await refusal(this.#body(response), route);
