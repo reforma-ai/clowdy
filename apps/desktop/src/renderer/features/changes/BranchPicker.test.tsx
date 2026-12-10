@@ -985,11 +985,11 @@ describe('the stash of the current branch in the Changes sidebar', () => {
         expect(files.map(file => file.textContent)).toEqual(['notes.md', 'src/booking/price.ts', 'src/limits.ts']);
         expect(files[0]?.getAttribute('aria-selected')).toBe('true');
         // The highlighter is a lazy chunk: its first draw comes in a moment.
-        await vi.waitFor(() => expect(dialog()?.textContent).toContain('+Ask about weekend prices'));
+        await vi.waitFor(() => expect(dialog()?.textContent).toContain('Ask about weekend prices'));
 
         await press(files[2]!);
-        await vi.waitFor(() => expect(dialog()?.textContent).toContain('+export const MAX_DAYS = 45;'));
-        expect(dialog()?.textContent).not.toContain('+Ask about weekend prices');
+        await vi.waitFor(() => expect(dialog()?.textContent).toContain('export const MAX_DAYS = 45;'));
+        expect(dialog()?.textContent).not.toContain('Ask about weekend prices');
     });
 
     it('restores the changes into a clean checkout: the stash goes and the files are back', async () => {

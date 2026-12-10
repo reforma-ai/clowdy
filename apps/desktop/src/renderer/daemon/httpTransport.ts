@@ -758,8 +758,24 @@ export class HttpTransport implements Transport {
         return result.stashes;
     }
 
+    async getGitStashFile(
+        projectId: ProjectId,
+        place: PlaceRef,
+        stash: GitManagedStash,
+        path: string
+    ): Promise<GitFileSides> {
+        const result = await this.#stash(projectId, { ...place, action: 'file', ...stash, path });
+        if (!('sides' in result)) throw new TransportError('The daemon answered no file', 502);
+        return result.sides;
+    }
+
     async getGitStashDiff(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<GitStashDiff> {
-        const result = await this.#stash(projectId, { ...place, action: 'diff', branch: stash.branch, oid: stash.oid });
+        const result = await this.#stash(projectId, {
+            ...place,
+            action: 'files',
+            branch: stash.branch,
+            oid: stash.oid,
+        });
 
         if (!('diff' in result)) throw new TransportError('The daemon answered no diff', 502);
 

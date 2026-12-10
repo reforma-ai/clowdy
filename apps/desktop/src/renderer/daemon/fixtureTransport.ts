@@ -1042,6 +1042,42 @@ export class FixtureTransport implements Transport {
         return this.#branches.listStashes(this.#stashPlace(projectId, place));
     }
 
+    async getGitStashFile(
+        projectId: ProjectId,
+        place: PlaceRef,
+        stash: GitManagedStash,
+        path: string
+    ): Promise<GitFileSides> {
+        this.#branches.stashDiff(this.#stashPlace(projectId, place), stash);
+        const sides =
+            path === 'notes.md'
+                ? {
+                      state: 'text' as const,
+                      original: null,
+                      modified: '# Notes\n\nAsk about weekend prices\n',
+                      revision: stash.oid,
+                  }
+                : path === 'src/limits.ts'
+                  ? {
+                        state: 'text' as const,
+                        original: 'export const MAX_DAYS = 30;\nexport const MIN_AGE = 21;\n',
+                        modified: 'export const MAX_DAYS = 45;\nexport const MIN_AGE = 21;\n',
+                        revision: stash.oid,
+                    }
+                  : path === 'src/booking/price.ts'
+                    ? {
+                          state: 'text' as const,
+                          original:
+                              'export function price(days: number, rate: number): number {\n    return days * rate;\n}\n',
+                          modified:
+                              'export function price(days: number, rate: number): number {\n    const weekly = days >= 7 ? 0.9 : 1;\n    return Math.round(days * rate * weekly);\n}\n',
+                          revision: stash.oid,
+                      }
+                    : undefined;
+        if (!sides) throw new TransportError('Saved file does not exist', 404);
+        return { ...sides, revision: stash.oid };
+    }
+
     async getGitStashDiff(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<GitStashDiff> {
         return this.#branches.stashDiff(this.#stashPlace(projectId, place), stash);
     }

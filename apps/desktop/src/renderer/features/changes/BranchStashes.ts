@@ -11,7 +11,7 @@ import type { GitStashDiff, Transport } from '../../daemon/transport';
 /** What the stash view asks of the transport. */
 export type StashTransport = Pick<
     Transport,
-    'listGitStashes' | 'getGitStashDiff' | 'restoreGitStash' | 'deleteGitStash'
+    'getGitStashFile' | 'listGitStashes' | 'getGitStashDiff' | 'restoreGitStash' | 'deleteGitStash'
 >;
 
 /** Why a stash action did not work: the daemon's reason, and the line that says what became of the saved changes. */
@@ -148,11 +148,16 @@ export class BranchStashes {
         }
     }
 
-    /** The files and the patch of a stash. Rejects as the transport does. */
+    /** The saved file list. Rejects as the transport does; text is requested per selected file. */
     diff(stash: GitManagedStash): Promise<GitStashDiff> {
         const { key } = this.facts;
 
         return this.transport.getGitStashDiff(key.projectId, placeRef(key), stash);
+    }
+
+    file(stash: GitManagedStash, path: string) {
+        const { key } = this.facts;
+        return this.transport.getGitStashFile(key.projectId, placeRef(key), stash, path);
     }
 
     /** Applies the stash to the place and removes it when that worked. */

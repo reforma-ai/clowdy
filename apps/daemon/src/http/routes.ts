@@ -229,7 +229,13 @@ const gitStashBody = z.object({ folderId: z.string(), workspaceId: z.string().op
     z.discriminatedUnion('action', [
         z.object({ action: z.literal('list') }),
         z.object({
-            action: z.enum(['diff', 'restore', 'delete']),
+            action: z.literal('file'),
+            branch: z.string(),
+            oid: z.string().regex(/^[0-9a-f]{40}$/),
+            path: z.string().min(1),
+        }),
+        z.object({
+            action: z.enum(['diff', 'files', 'restore', 'delete']),
             branch: z.string(),
             oid: z.string().regex(/^[0-9a-f]{40}$/),
         }),

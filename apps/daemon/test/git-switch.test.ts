@@ -1351,3 +1351,64 @@ withScripts('managed stash final run guards', () => {
         gate.release('during carry');
     });
 });
+
+test('stash file sides preserve immutable text, missing sides, unusual paths and safe limits', async () => {
+    const h = await start();
+    const { path } = withOther();
+    git(path, 'config', 'core.autocrlf', 'false');
+    commitFile(path, 'saved.ts', 'export const value = 1;\r\n');
+    commitFile(path, 'deleted.txt', 'gone\n');
+    commitFile(path, 'before.ts', 'export const renamed = true;\n');
+    git(path, 'mv', 'before.ts', 'after.ts');
+    writeFileSync(join(path, 'saved.ts'), '  export const value = 2;\r\n\n');
+    git(path, 'rm', 'deleted.txt');
+    writeFileSync(join(path, 'empty.txt'), '');
+    writeFileSync(join(path, 'odd\n[é].txt'), '  preserved\n\n');
+    writeFileSync(join(path, 'binary.bin'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(path, 'large.txt'), 'x'.repeat(512 * 1024 + 1));
+    const api = await open(path, h);
+    const call = async (body: object) => {
+        const response = await h.fetch(`/v1/projects/${api.project.id}/git/stash`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId: api.folderId, ...body }),
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+    };
+    await api.result('other', { dirtyPolicy: 'leave' });
+    const {
+        stashes: [saved],
+    } = await call({ action: 'list' });
+    writeFileSync(join(path, 'saved.ts'), 'checkout changed');
+    expect(await call({ action: 'file', ...saved, path: 'after.ts' })).toEqual({
+        sides: {
+            state: 'text',
+            original: 'export const renamed = true;\n',
+            modified: 'export const renamed = true;\n',
+            revision: saved.oid,
+        },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'saved.ts' })).toEqual({
+        sides: {
+            state: 'text',
+            original: 'export const value = 1;\r\n',
+            modified: '  export const value = 2;\r\n\n',
+            revision: saved.oid,
+        },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'deleted.txt' })).toEqual({
+        sides: { state: 'text', original: 'gone\n', modified: null, revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'empty.txt' })).toEqual({
+        sides: { state: 'text', original: null, modified: '', revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'odd\n[é].txt' })).toEqual({
+        sides: { state: 'text', original: null, modified: '  preserved\n\n', revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'binary.bin' })).toEqual({
+        sides: { state: 'binary', revision: saved.oid },
+    });
+    expect(await call({ action: 'file', ...saved, path: 'large.txt' })).toEqual({
+        sides: { state: 'too_large', revision: saved.oid },
+    });
+});

@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { MAX_GIT_SIDE_BYTES } from '@clowdy/protocol';
 
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { gitAnswer, gitRead } from '../domain/git';
@@ -148,6 +149,15 @@ export class GitSwitch {
 
     #stashes(cwd: string, env: Record<string, string>): ManagedStashes {
         return new ManagedStashes(async (args, extraEnv) => {
+            if (args[0] === 'cat-file') {
+                const read = await gitRead(cwd, args, {
+                    maxBytes: 2 * MAX_GIT_SIDE_BYTES + 1024,
+                    env,
+                    signal: this.#stopper.signal,
+                });
+                if (!read.ok) throw unavailable('Could not read the saved file');
+                return read.stdout;
+            }
             const run = await runProgram('git', args, {
                 cwd,
                 env: { ...env, ...extraEnv },
@@ -169,7 +179,8 @@ export class GitSwitch {
                 const stashes = this.#stashes(place.path, await this.environment.of(place.path));
                 if (request.action === 'list') return { stashes: await stashes.list() };
                 await stashes.require(request.branch, request.oid);
-                if (request.action === 'diff')
+                if (request.action === 'file') return { sides: await stashes.fileSides(request.oid, request.path) };
+                if (request.action === 'diff' || request.action === 'files')
                     return {
                         files: (
                             await stashes.git([
@@ -183,15 +194,18 @@ export class GitSwitch {
                         )
                             .split('\0')
                             .filter(Boolean),
-                        diff: await stashes.git([
-                            'stash',
-                            'show',
-                            '--include-untracked',
-                            '--patch',
-                            '--no-ext-diff',
-                            '--no-textconv',
-                            request.oid,
-                        ]),
+                        diff:
+                            request.action === 'files'
+                                ? ''
+                                : await stashes.git([
+                                      'stash',
+                                      'show',
+                                      '--include-untracked',
+                                      '--patch',
+                                      '--no-ext-diff',
+                                      '--no-textconv',
+                                      request.oid,
+                                  ]),
                     };
                 if (request.action === 'restore') {
                     if (!(await this.#isOn(place.path, request.branch)))

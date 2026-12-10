@@ -81,6 +81,7 @@ const unconfigured: Transport = {
     deleteGitBranch: noDaemon,
     switchGitBranch: noDaemon,
     listGitStashes: noDaemon,
+    getGitStashFile: noDaemon,
     getGitStashDiff: noDaemon,
     restoreGitStash: noDaemon,
     deleteGitStash: noDaemon,

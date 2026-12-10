@@ -993,5 +993,13 @@ export interface GitManagedStash {
 export type GitStashRequest = {
     folderId: string;
     workspaceId?: string;
-} & ({ action: 'list' } | { action: 'diff' | 'restore' | 'delete'; branch: string; oid: string });
-export type GitStashResult = { stashes: GitManagedStash[] } | { diff: string; files: string[] } | { done: true };
+} & (
+    | { action: 'list' }
+    | { action: 'diff' | 'files' | 'restore' | 'delete'; branch: string; oid: string }
+    | { action: 'file'; branch: string; oid: string; path: string }
+);
+export type GitStashResult =
+    | { stashes: GitManagedStash[] }
+    | { diff: string; files: string[] }
+    | { done: true }
+    | { sides: GitFileSides };

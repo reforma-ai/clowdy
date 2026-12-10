@@ -28,10 +28,6 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
-.patch {
-    min-height: 100%;
-}
-
 .note {
     display: block;
     padding: var(--spacing-md);

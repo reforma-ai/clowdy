@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { MAX_GIT_DIFF_LINES, MAX_GIT_SIDE_BYTES } from '@clowdy/protocol';
 
-import { conflict } from '../errors';
+import { conflict, invalid } from '../errors';
+import { parseDiff } from './changes';
 
-import type { GitManagedStash } from '@clowdy/protocol';
+import type { GitFileSides, GitManagedStash } from '@clowdy/protocol';
 
 export type StashGit = (args: string[], env?: Record<string, string>) => Promise<string>;
 const prefix = 'refs/clowdy/stashes/';
@@ -20,6 +22,49 @@ const directoryKey = (branch: string) => createHash('sha256').update(branch).dig
 /** Private refs are shared by linked worktrees and keep snapshots alive across daemon restarts. */
 export class ManagedStashes {
     constructor(readonly git: StashGit) {}
+
+    /** Read object IDs from the saved trees, including the old path of a rename, then return their full text. */
+    async fileSides(oid: string, path: string): Promise<GitFileSides> {
+        const revision = oid;
+        const options = ['--raw', '--numstat', '-z', '--no-abbrev', '--no-ext-diff', '--no-textconv'];
+        const tracked = parseDiff(await this.git(['diff', ...options, '-M', `${oid}^1`, oid]));
+        let entry = tracked.find(file => file.path === path);
+        if (!entry) {
+            const parents = (await this.git(['rev-list', '--parents', '-n', '1', oid])).trim().split(' ');
+            if (parents[3]) {
+                const untracked = await this.git([
+                    'diff-tree',
+                    '--root',
+                    '--no-commit-id',
+                    '-r',
+                    ...options,
+                    parents[3],
+                    '--',
+                    `:(literal)${path}`,
+                ]);
+                entry = parseDiff(untracked).find(file => file.path === path);
+            }
+        }
+        if (!entry) throw invalid('The saved file does not exist');
+        if (entry.binary || entry.oldMode === '160000' || entry.newMode === '160000')
+            return { state: 'binary', revision };
+        if ((entry.additions ?? 0) + (entry.deletions ?? 0) > MAX_GIT_DIFF_LINES)
+            return { state: 'too_large', revision };
+        const ids = [entry.oldBlob, entry.newBlob];
+        const texts: (string | null)[] = [];
+        for (const id of ids) {
+            if (/^0+$/.test(id)) {
+                texts.push(null);
+                continue;
+            }
+            if (Number(await this.git(['cat-file', '-s', id])) > MAX_GIT_SIDE_BYTES)
+                return { state: 'too_large', revision };
+            texts.push(await this.git(['cat-file', 'blob', id]));
+        }
+        const [original = null, modified = null] = texts;
+        if (original?.includes('\0') || modified?.includes('\0')) return { state: 'binary', revision };
+        return { state: 'text', original, modified, revision };
+    }
 
     async directory(): Promise<string> {
         return resolve(

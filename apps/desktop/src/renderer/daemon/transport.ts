@@ -394,7 +394,14 @@ export interface Transport {
      * Rejects as `getGitStatus` does.
      */
     listGitStashes: (projectId: ProjectId, place: PlaceRef) => Promise<GitManagedStash[]>;
-    /** The files and the patch of one managed stash, untracked files included. 409 `stash_changed` when the snapshot is no longer the one named. */
+    /** The file list of one managed stash, untracked files included. File text is read separately; the patch may be empty. 409 `stash_changed` when the snapshot is no longer the one named. */
+    /** Reads immutable saved file sides lazily, with the same text and limit states as Changes. */
+    getGitStashFile: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        stash: GitManagedStash,
+        path: string
+    ) => Promise<GitFileSides>;
     getGitStashDiff: (projectId: ProjectId, place: PlaceRef, stash: GitManagedStash) => Promise<GitStashDiff>;
     /**
      * Applies a managed stash to the place, staged state included, and removes it only when that worked. The place has to be on the stash's branch with nothing changed. 409 with
@@ -590,7 +597,7 @@ export interface Transport {
     stopServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
 }
 
-/** The files and the patch of one managed stash (`POST git/stash`, `action: 'diff'`). */
+/** The files of one managed stash (`POST git/stash`, `action: 'files'`); legacy `diff` also includes a patch. */
 export type GitStashDiff = Extract<GitStashResult, { diff: string }>;
 
 /** The daemon could not be reached, or answered something other than the contract. */

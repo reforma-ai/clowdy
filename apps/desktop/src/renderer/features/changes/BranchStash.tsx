@@ -1,6 +1,5 @@
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
-import { CodeHighlighter } from '@clowdy/components/CodeHighlighter';
 import { ListBox, ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
@@ -8,6 +7,7 @@ import { PathText } from '@clowdy/components/PathText';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { DiffView } from '@clowdy/file-manager/react';
 import { Archive, AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
@@ -15,9 +15,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import styles from './BranchStash.module.css';
 import { stashFiles } from './BranchStashes';
+import { CARD_TEXT } from './cardView';
 import { useBranchStashes } from './useBranchSwitch';
 
-import type { GitManagedStash } from '@clowdy/protocol';
+import type { GitFileSides, GitManagedStash } from '@clowdy/protocol';
 import type { BranchStashes, StashFailure, StashFile } from './BranchStashes';
 import type { PlaceFacts } from './gitFacts';
 
@@ -78,21 +79,53 @@ function FailureNote({ failure }: { failure: StashFailure }) {
     );
 }
 
-/** The patch of one file, or why there is none to draw. */
-function FilePatch({ file }: { file: StashFile | undefined }) {
+/** The selected file’s immutable sides, drawn by the regular Changes diff renderer. */
+function FilePatch({
+    file,
+    stashes,
+    stash,
+}: {
+    file: StashFile | undefined;
+    stashes: BranchStashes;
+    stash: GitManagedStash;
+}) {
+    const [result, setResult] = useState<GitFileSides>();
+    const [failure, setFailure] = useState<string>();
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+        let live = true;
+        setResult(undefined);
+        setFailure(undefined);
+        if (file)
+            stashes.file(stash, file.path).then(
+                answer => {
+                    if (live) setResult(answer);
+                },
+                error => {
+                    if (live) setFailure(errorMessage(error));
+                }
+            );
+        return () => {
+            live = false;
+        };
+    }, [stashes, stash.oid, file?.path, attempt]);
     if (!file) return null;
-
-    if (file.patch === undefined)
+    if (failure)
         return (
-            <Text variant="sm" color="secondary" className={styles.note}>
-                No diff to show for this file
-            </Text>
+            <div className={styles.note}>
+                {CARD_TEXT.error}
+                <Button size="sm" onPress={() => setAttempt(attempt + 1)}>
+                    Try again
+                </Button>
+            </div>
         );
-
-    return <CodeHighlighter language="diff" code={file.patch} className={styles.patch} />;
+    if (!result) return <Spinner size="xs" aria-label="Loading the file" />;
+    if (result.state !== 'text')
+        return <Text className={styles.note}>{result.state === 'binary' ? CARD_TEXT.binary : CARD_TEXT.tooLarge}</Text>;
+    return <DiffView path={file.path} original={result.original} modified={result.modified} />;
 }
 
-/** The read of a stash's files and patch, for the snapshot named; read again when the snapshot changes. */
+/** The read of a stash's file list, for the snapshot named; read again when the snapshot changes. */
 function useStashFiles(stashes: BranchStashes, stash: GitManagedStash | undefined) {
     const [state, setState] = useState<
         { oid: string; files: StashFile[] } | { oid: string; failure: string } | undefined
@@ -265,7 +298,7 @@ const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes
                         ))}
                     </ListBox>
                     <div className={styles.diff}>
-                        <FilePatch file={shown} />
+                        <FilePatch key={`${stash.oid}:${shown?.path}`} file={shown} stashes={stashes} stash={stash} />
                     </div>
                 </div>
             )}
