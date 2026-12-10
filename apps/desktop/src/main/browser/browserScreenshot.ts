@@ -7,7 +7,7 @@ import type { BrowserAgentLease } from './browserAgentLease';
 async function captureImages(
     lease: BrowserAgentLease,
     check: () => void,
-    capture: () => Promise<BrowserImage>
+    capture: (checkCapture: () => void) => Promise<BrowserImage>
 ): Promise<{ image: BrowserImage; uiImage?: BrowserImage }> {
     const generation = lease.contextGeneration;
     const checkCapture = () => {
@@ -15,7 +15,7 @@ async function captureImages(
         if (generation !== lease.contextGeneration) throw new Error('Page changed during capture');
     };
     if (!lease.cursor) {
-        const image = await capture();
+        const image = await capture(checkCapture);
         checkCapture();
         return { image };
     }
@@ -26,7 +26,7 @@ async function captureImages(
     try {
         await lease.cursor.setVisible(false);
         checkCapture();
-        image = await capture();
+        image = await capture(checkCapture);
         checkCapture();
     } finally {
         try {
@@ -38,14 +38,15 @@ async function captureImages(
         }
     }
     checkCapture();
-    const uiImage = await capture();
+    const uiImage = await capture(checkCapture);
     checkCapture();
     return { image, uiImage };
 }
 export async function captureBrowserScreenshot(
     lease: BrowserAgentLease,
     action: Extract<BrowserActionRequest['action'], { type: 'screenshot' }>,
-    check: () => void
+    check: () => void,
+    navigationThumbnail = false
 ): Promise<BrowserResult> {
     const contents = lease.contents;
     if (action.fullPage) {
@@ -121,9 +122,27 @@ export async function captureBrowserScreenshot(
                   height: Math.max(1, Math.round(action.clip.height * scale)),
               }
             : action.clip;
-    const images = await captureImages(lease, check, async () => {
-        const capture = await contents.capturePage(clip);
-        return { mimeType: 'image/png', data: capture.toPNG().toString('base64') };
+    const images = await captureImages(lease, check, async checkCapture => {
+        try {
+            const capture = await contents.capturePage(clip);
+            return { mimeType: 'image/png', data: capture.toPNG().toString('base64') };
+        } catch (error) {
+            // Only the daemon's automatic navigation card may recover this first-surface failure.
+            if (!navigationThumbnail || clip || !(error instanceof Error) || error.message !== 'UnknownVizError')
+                throw error;
+            checkCapture();
+        }
+        // A compositor frame can recover a native surface that is not ready yet.
+        // This does not establish readiness for asynchronous application content.
+        const capture = await contents.debugger.sendCommand('Page.captureScreenshot', {
+            format: 'png',
+            captureBeyondViewport: false,
+        });
+        if (typeof capture.data !== 'string' || !capture.data || capture.data.length > MAX_BROWSER_IMAGE_CHARS)
+            throw new Error('The page capture is too large or invalid');
+        const image = nativeImage.createFromBuffer(Buffer.from(capture.data, 'base64'));
+        if (image.isEmpty()) throw new Error('The page capture is too large or invalid');
+        return { mimeType: 'image/png', data: capture.data };
     });
     check();
     return {

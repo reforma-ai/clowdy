@@ -1564,7 +1564,12 @@ export class BrowserAgent {
                 }
                 case 'screenshot':
                     // Keep the lease busy until capture and cursor restoration finish.
-                    return await captureBrowserScreenshot(lease, action, () => this.#check(lease, epoch));
+                    return await captureBrowserScreenshot(
+                        lease,
+                        action,
+                        () => this.#check(lease, epoch),
+                        request.navigationThumbnail
+                    );
                 case 'handoff':
                     if (lease.cursor) await lease.cursor.setVisible(false);
                     lease.phase = 'handed_off';

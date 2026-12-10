@@ -1043,7 +1043,8 @@ ${MANUAL.replace(
                         request,
                         actionSignal,
                         undefined,
-                        callTitle
+                        callTitle,
+                        historyOnly && navigation !== undefined && request.type === 'screenshot' ? true : undefined
                     );
                 }
             } catch (error) {
