@@ -396,22 +396,21 @@ export default function BrowserTab() {
                     onClose={() => send({ type: 'stopFind' })}
                 />
             )}
-            {current?.control && current.control.phase !== 'active' && (
-                <div className={styles.toolbar}>
-                    <span role="status" aria-live="polite">
-                        {current.control.phase === 'paused'
-                            ? 'Paused'
-                            : current.control.phase === 'isolated'
-                              ? current.control.isolation === 'dialog'
-                                  ? 'A page dialog is keeping this tab isolated'
-                                  : current.control.isolation === 'cleanup'
-                                    ? 'Browser control could not finish safely'
-                                    : 'This tab is isolated while browser control is ending'
-                              : 'Handed off to you'}
-                    </span>
-                    {current.control.phase === 'isolated' ? (
-                        <>
-                            {current.control.isolation === 'dialog' && (
+            {current?.control &&
+                current.control.phase !== 'active' &&
+                !(current.control.phase === 'isolated' && current.control.isolation === 'cleanup') && (
+                    <div className={styles.toolbar}>
+                        <span role="status" aria-live="polite">
+                            {current.control.phase === 'paused'
+                                ? 'Paused'
+                                : current.control.phase === 'isolated'
+                                  ? current.control.isolation === 'dialog'
+                                      ? 'A page dialog is keeping this tab isolated'
+                                      : 'This tab is isolated while browser control is ending'
+                                  : 'Handed off to you'}
+                        </span>
+                        {current.control.phase === 'isolated' ? (
+                            current.control.isolation === 'dialog' && (
                                 <Button
                                     size="xs"
                                     variant="filling"
@@ -421,32 +420,23 @@ export default function BrowserTab() {
                                 >
                                     Retry dismissal
                                 </Button>
-                            )}
+                            )
+                        ) : (
                             <Button
                                 size="xs"
                                 variant="filling"
                                 color="secondary"
-                                onPress={() => send({ type: 'agentClose', id: current.id })}
+                                onPress={() =>
+                                    send({
+                                        type: current.control?.phase === 'paused' ? 'agentResume' : 'agentDone',
+                                    })
+                                }
                             >
-                                Close tab
+                                {current.control.phase === 'paused' ? 'Resume' : 'Done'}
                             </Button>
-                        </>
-                    ) : (
-                        <Button
-                            size="xs"
-                            variant="filling"
-                            color="secondary"
-                            onPress={() =>
-                                send({
-                                    type: current.control?.phase === 'paused' ? 'agentResume' : 'agentDone',
-                                })
-                            }
-                        >
-                            {current.control.phase === 'paused' ? 'Resume' : 'Done'}
-                        </Button>
-                    )}
-                </div>
-            )}
+                        )}
+                    </div>
+                )}
             <div className={styles.page} ref={host}>
                 {viewportFit && area.width > 0 && area.height > 0 && !welcomeOpen && !blankTab && !current?.error && (
                     <div

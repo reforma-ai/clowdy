@@ -214,7 +214,7 @@ it('lets a web page that is a file go to the system browser, and no other file',
     }
 });
 
-it('offers dismissal retry only for an isolated dialog and always permits closing the tab', async () => {
+it('hides cleanup isolation, keeps retry for dialogs without a duplicate close button, and closes via the tab button', async () => {
     const state: BrowserState = {
         selectedId: 'one',
         tabs: [
@@ -251,8 +251,25 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
     const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name);
     try {
         await act(async () => root.render(<BrowserTab />));
+        expect(container.textContent).not.toContain('Browser control could not finish safely');
         expect(button('Retry dismissal')).toBeUndefined();
-        expect(button('Close tab')).toBeDefined();
+        expect(button('Close tab')).toBeUndefined();
+        await act(async () =>
+            update({
+                ...state,
+                tabs: [
+                    {
+                        ...state.tabs[0],
+                        control: {
+                            phase: 'isolated',
+                            isolation: 'waiting',
+                        },
+                    },
+                ],
+            })
+        );
+        expect(container.textContent).toContain('This tab is isolated while browser control is ending');
+        expect(button('Close tab')).toBeUndefined();
         await act(async () =>
             update({
                 ...state,
@@ -269,6 +286,7 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
             })
         );
         expect(button('Retry dismissal')?.disabled).toBe(true);
+        expect(button('Close tab')).toBeUndefined();
         await act(async () =>
             update({
                 ...state,
@@ -287,8 +305,10 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
         expect(button('Retry dismissal')?.disabled).toBe(false);
         await act(async () => button('Retry dismissal')?.click());
         expect(command).toHaveBeenCalledWith({ type: 'agentRetry', id: 'one' });
-        await act(async () => button('Close tab')?.click());
-        expect(command).toHaveBeenCalledWith({ type: 'agentClose', id: 'one' });
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="Close Example"]')?.click()
+        );
+        expect(command).toHaveBeenCalledWith({ type: 'close', id: 'one' });
     } finally {
         await act(async () => root.unmount());
         container.remove();
