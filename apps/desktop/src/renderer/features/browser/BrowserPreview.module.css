@@ -27,9 +27,23 @@
 .card[data-docked] {
     position: relative;
     inset: auto;
-    align-self: flex-end;
-    width: max-content;
+    align-self: stretch;
+    width: 100%;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
     box-shadow: none;
+}
+
+.card[data-docked] .stage {
+    width: 100%;
+    max-height: clamp(72px, 22vh, 220px);
+}
+
+.card[data-docked] .bar {
+    width: 100%;
+    padding-inline: var(--spacing-4);
 }
 
 /* The room for the page: 144 by 90 at most, the page centred in it at its own shape. */

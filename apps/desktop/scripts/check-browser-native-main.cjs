@@ -977,13 +977,19 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.deepEqual(view.getBounds(), { x: 0, y: 12, width: 700, height: 500 });
     assert.equal(views.agentInputScale(tabId), 1);
     await settle(contents, { width: 700, height: 500 }, 'the page lost its size when the panel came back');
-    // 4. Collapse: the preview again.
+    // 4. Collapse: the preview again, including full-width docked bounds that crop excess vertical height.
     views.execute({ type: 'bounds', bounds: null });
     views.execute({ type: 'bounds', bounds: corner, preview: true });
     assert.equal(container.getBounds().width, width);
     assert.equal(views.state().selectedId, tabId);
     assert.equal(loads, 0, 'expanding or collapsing loaded the page again');
     assert.equal(views.agentTab('p', tabId).contents, contents);
+    const docked = { x: 600, y: 400, width: 350, height: 150 };
+    views.execute({ type: 'bounds', bounds: docked, preview: true, previewFillWidth: true });
+    assert.deepEqual(container.getBounds(), docked);
+    assert.deepEqual(view.getBounds(), { x: 0, y: 0, width: 350, height: 250 });
+    assert.equal(views.agentInputScale(tabId), 350 / 700);
+    await settle(contents, { width: 700, height: 500 }, 'the docked preview changed the page layout');
 
     // 5. A minimized window and a hidden preview stop the agent, and no action runs behind them.
     window.isMinimized = () => true;

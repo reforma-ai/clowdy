@@ -33,9 +33,9 @@
 
 .previewDock {
     display: flex;
-    justify-content: flex-end;
+    flex-direction: column;
 }
 
-.previewDock:has([data-browser-preview]) {
+.footer[data-has-context] .previewDock:has([data-browser-preview]) {
     margin-bottom: var(--spacing-md);
 }
