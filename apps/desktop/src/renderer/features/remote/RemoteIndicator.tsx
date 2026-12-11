@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { StatusDot } from '../../shared';
 import { useRootStore } from '../../stores';
 import { Elapsed } from './Elapsed';
+import { EnrolledSelection } from './EnrolledSelection';
 import styles from './RemoteIndicator.module.css';
 import { remoteEnvironments } from './remoteStore';
 import { addressOf, failureAdvice, statusView } from './remoteView';
@@ -37,6 +38,8 @@ export function RemoteIndicator() {
     const root = useRootStore();
     const environment = remoteEnvironments.active;
 
+    if (remoteEnvironments.enrolled)
+        return <EnrolledSelection compact onOpen={() => root.ui.openSettings('machines')} />;
     if (!environment) return null;
 
     const status = remoteEnvironments.status;

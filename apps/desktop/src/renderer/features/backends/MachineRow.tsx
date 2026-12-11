@@ -15,6 +15,7 @@ import { useState } from 'react';
 
 import { CardRow } from '../../shared/CardRow';
 import { reasonOf } from '../remote/remoteActions';
+import { remoteEnvironments } from '../remote/remoteStore';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
 import { MachineWorkspaceAccess } from './MachineWorkspaceAccess';
@@ -39,6 +40,12 @@ export interface MachineRowProps {
 /** One machine: its name, platform and presence, and for its owner the team it is shared with and Unpair. */
 export function MachineRow({ store, connection, machine, teams, isThisComputer, now }: MachineRowProps) {
     const isOwner = connection.user !== null && machine.ownerUserId === connection.user.id;
+    const enrolled = remoteEnvironments.enrolled;
+    const isSelected =
+        enrolled?.connectionId === connection.id &&
+        enrolled.backendId === connection.backendId &&
+        enrolled.userId === connection.user?.id &&
+        enrolled.machineId === machine.id;
     const PlatformIcon = PLATFORM_ICONS[machine.platform];
 
     return (
@@ -54,7 +61,12 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
                     <Chip size="xs" shape="pill" tone={machine.online ? 'success' : 'neutral'}>
                         {machine.online ? 'Online' : 'Offline'}
                     </Chip>
-                    {isThisComputer && (
+                    {isSelected && (
+                        <Chip size="xs" shape="pill" tone="accent">
+                            Selected workspace
+                        </Chip>
+                    )}
+                    {isThisComputer && !remoteEnvironments.remote && (
                         <Chip size="xs" shape="pill" tone="accent">
                             This computer
                         </Chip>

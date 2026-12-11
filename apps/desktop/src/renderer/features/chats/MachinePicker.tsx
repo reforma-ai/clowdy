@@ -39,7 +39,7 @@ export function MachinePicker({ store = backends, projectId }: { store?: Backend
         remoteEnvironments.bridge && !remoteEnvironments.state
             ? 'Current machine'
             : remoteEnvironments.remote
-              ? (remoteEnvironments.active?.name ?? 'Current server')
+              ? (remoteEnvironments.environmentName ?? 'Current server')
               : thisComputerName();
     const linked = projectId ? linkedSpaceChoice(projectId, '', store) : undefined;
 

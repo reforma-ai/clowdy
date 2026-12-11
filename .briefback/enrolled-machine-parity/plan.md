@@ -83,6 +83,7 @@
 **Verify:** focused desktop backends/remote/transport and UI suites, disposable visual check, typecheck and scoped lint.
 **Commits:** `88b0fbaf6` — explicit per-member grant/revoke UI and confirmation; independent review, 55 focused tests, desktop typecheck and scoped lint passed. Visual check and workspace activation remain outstanding.
 - `ccf0eedbd` — renderer enrolled HTTP/SSE transport, independent review fixed stale feed/watch deliveries; 179 focused tests, desktop typecheck and lint passed. Requires trusted mode and same-machine-only address wiring.
+- `d27404d4d` — main enrolled environment lifecycle/persistence, independent review fixed six lifecycle defects. 341 focused remote tests, desktop typecheck and lint passed. Canonical backend/IPC composition still in progress.
 
 ## Stage 4 — Workspace surface parity
 

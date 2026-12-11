@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { Backends } from '../backends/backendsStore';
+import { Backends, backends } from '../backends/backendsStore';
 import { linkedSharedChats } from '../backends/linkedSharedChats';
 import { LOCAL, machine, mockBackends, mockDaemon, ok, TEAM_BACKEND } from '../backends/testing';
 import { remoteEnvironments } from '../remote/remoteStore';
@@ -104,6 +104,40 @@ it('names the current SSH daemon instead of this computer', async () => {
     await store.refresh();
     await draw();
     expect(container.querySelector('button')?.getAttribute('aria-label')).toBe('Machine: SSH lab');
+});
+
+it('names the enrolled machine and falls back after an account change', async () => {
+    const bridge = mockBackends([TEAM_BACKEND], {
+        'GET /v1/machines': ok([machine({ id: 'remote', name: 'Dedicated VPS' })]),
+        'GET /v1/teams': ok([]),
+    });
+    const globalRun = backends.start(bridge);
+    const localRun = store.start(bridge);
+    stop = () => {
+        globalRun.stop();
+        localRun.stop();
+    };
+    await Promise.all([globalRun.loaded, localRun.loaded]);
+    await Promise.all([backends.refresh(), store.refresh()]);
+    remoteEnvironments.apply({
+        activeId: null,
+        environments: [],
+        status: { state: 'idle' },
+        enrolled: {
+            connectionId: TEAM_BACKEND.id,
+            backendId: TEAM_BACKEND.backendId!,
+            userId: TEAM_BACKEND.user!.id,
+            machineId: 'remote',
+        },
+    });
+    await draw();
+    expect(container.querySelector('button')?.getAttribute('aria-label')).toBe('Machine: Dedicated VPS');
+    remoteEnvironments.apply({
+        ...remoteEnvironments.state!,
+        enrolled: { ...remoteEnvironments.enrolled!, userId: 'other' },
+    });
+    await draw();
+    expect(container.querySelector('button')?.getAttribute('aria-label')).toBe('Machine: Enrolled machine');
 });
 
 it('does not offer cached machines after the directory fails', async () => {

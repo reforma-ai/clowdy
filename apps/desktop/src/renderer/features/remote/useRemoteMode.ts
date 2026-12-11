@@ -9,7 +9,7 @@ export interface RemoteMode {
 
 /** Where the daemon is, read from the window's remote environments, which a component and a modal outside the React tree read alike. */
 export function remoteMode(): RemoteMode {
-    return { remote: remoteEnvironments.remote, environmentName: remoteEnvironments.active?.name };
+    return { remote: remoteEnvironments.remote, environmentName: remoteEnvironments.environmentName };
 }
 
 /**

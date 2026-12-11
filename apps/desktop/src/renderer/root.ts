@@ -76,7 +76,7 @@ export const root = new RootStore(transport, {
     activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
     backends,
-    canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.active,
+    canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.remote,
 });
 const stopWatchingLinks = root.watchLinks();
 windowRoot = root;
