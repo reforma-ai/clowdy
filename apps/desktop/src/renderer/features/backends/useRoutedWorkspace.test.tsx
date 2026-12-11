@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { observable } from 'mobx';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -142,5 +143,30 @@ it('purges the selected machine when revocation arrives before open completes', 
         machineId: 'one',
     });
     expect(f.state().status).toBe('connecting');
+    await f.dispose();
+});
+
+it('sends a structured-cloneable snapshot of the observable chat selection', async () => {
+    const f = fixture();
+    const original = observable(selection('one'));
+    const open = f.bridge.open;
+    vi.mocked(open).mockImplementationOnce((requestId, selected) => {
+        expect(structuredClone(selected)).toEqual(selection('one'));
+        expect(selected).not.toBe(original);
+        return Promise.resolve(connected(requestId, 'one'));
+    });
+    await f.draw(original);
+    expect(f.state().status).toBe('connected');
+    await f.dispose();
+});
+
+it('keeps the renderer alive when IPC throws before returning a promise', async () => {
+    const f = fixture();
+    vi.mocked(f.bridge.open).mockImplementationOnce(() => {
+        throw new Error('An object could not be cloned');
+    });
+    await f.draw(observable(selection('one')));
+    expect(f.state()).toMatchObject({ status: 'offline' });
+    expect('target' in f.state()).toBe(false);
     await f.dispose();
 });

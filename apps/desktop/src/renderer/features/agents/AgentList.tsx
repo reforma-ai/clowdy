@@ -1215,15 +1215,26 @@ export function AgentList({
                         {linked &&
                             routed.map(chat => {
                                 const identity = routedIdentity(linked, chat);
-                                const machine = backends.directories
-                                    .get(linked.connection.id)
-                                    ?.machines.find(machine => machine.id === chat.machineId);
+                                const directory = backends.directories.get(linked.connection.id);
+                                const machine = directory?.machines.find(machine => machine.id === chat.machineId);
+                                const status =
+                                    !directory || directory.error
+                                        ? 'Status unavailable'
+                                        : !machine
+                                          ? 'Access unavailable'
+                                          : !machine.online
+                                            ? 'Offline'
+                                            : chat.state === 'ready'
+                                              ? 'Ready'
+                                              : chat.state === 'pending'
+                                                ? 'Preparing'
+                                                : 'Failed';
                                 return (
                                     <GridListItem
                                         key={routedChatKey(identity)}
                                         id={routedChatKey(identity)}
                                         text={chat.title}
-                                        description={`${machine?.name ?? 'Machine'}: ${machine?.online ? chat.state : 'Offline'}`}
+                                        description={`${machine?.name ?? 'Machine'}: ${status}`}
                                     />
                                 );
                             })}

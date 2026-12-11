@@ -37,6 +37,15 @@ export function useRoutedWorkspace(
     const [result, setResult] = useState<{ attempt: typeof attempt; state: RoutedWorkspaceState }>();
     useEffect(() => {
         if (!selection || !key || !bridge) return;
+        // MobX selection records are observable proxies and cannot cross Electron's structured-clone boundary.
+        const selected: RoutedWorkspaceSelection = {
+            connectionId: selection.connectionId,
+            backendId: selection.backendId,
+            accountId: selection.accountId,
+            spaceId: selection.spaceId,
+            chatId: selection.chatId,
+            machineId: selection.machineId,
+        };
         let active = true;
         let ended = false;
         let transport: HttpTransport | undefined;
@@ -46,7 +55,7 @@ export function useRoutedWorkspace(
             if (!active || ended) return;
             ended = true;
             if (status === 'revoked') {
-                const { connectionId, backendId, accountId, machineId } = selection;
+                const { connectionId, backendId, accountId, machineId } = selected;
                 purgeRemoteFileDrafts({ connectionId, backendId, accountId, machineId });
             }
             transport?.close();
@@ -60,7 +69,8 @@ export function useRoutedWorkspace(
         const unsubscribe = bridge.onStatus(event => {
             if (event.requestId === requestId && event.status !== 'connected') settle(event.status);
         });
-        void bridge.open(requestId, selection).then(
+        // Normalize synchronous IPC serialization errors into the same unavailable state as rejected requests.
+        void (async () => bridge.open(requestId, selected))().then(
             answer => {
                 if (!active || ended || answer.requestId !== requestId) return;
                 if (answer.status !== 'connected') {
@@ -80,7 +90,7 @@ export function useRoutedWorkspace(
                     state: {
                         status: 'connected',
                         target: {
-                            ...selection,
+                            ...selected,
                             authorization: 'full-workspace',
                             projectId: binding.projectId,
                             bindingChatId: binding.chatId,
