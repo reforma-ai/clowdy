@@ -1006,6 +1006,32 @@ describe('numbers', () => {
             { type: 'limit', status: 'rejected', kind: 'seven_day', utilization: 0.8, resetsAt: 200 },
         ]);
     });
+
+    test('turns inline quota banners into rejected limit events without emitting assistant text', () => {
+        const before = Date.now();
+        const { events } = run([
+            chunk('⚠'),
+            chunk(' Individual quota reached. Please upgrade your subscription to increase your limits.'),
+            chunk(' Resets in 68h28m47s.'),
+        ]);
+        const expectedMs = (68 * 3600 + 28 * 60 + 47) * 1000;
+
+        expect(events.filter(event => event.type === 'text')).toEqual([]);
+        const limits = events.filter(
+            (event): event is Extract<EngineEvent, { type: 'limit' }> => event.type === 'limit'
+        );
+        expect(limits).toHaveLength(1);
+        expect(limits[0]).toMatchObject({ type: 'limit', status: 'rejected' });
+        expect(limits[0]!.resetsAt).toBeGreaterThanOrEqual(before + expectedMs);
+
+        // A normal warning message that is not a quota banner streams as normal assistant text.
+        const normal = run([chunk('⚠'), chunk(' Be careful with that command.')]);
+        expect(normal.events.filter(event => event.type === 'limit')).toEqual([]);
+        expect(normal.events.filter(event => event.type === 'text')).toEqual([
+            { type: 'text', delta: '⚠ Be careful with that command.', done: false },
+            { type: 'text', delta: '', done: true },
+        ]);
+    });
 });
 
 describe('the context window', () => {

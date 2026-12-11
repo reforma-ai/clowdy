@@ -377,12 +377,14 @@ describe('subscription limits', () => {
     });
 
     test('a usage limit reported as an error waits instead of failing after retries', async () => {
+        const resetsAt = Date.now() + 120_000;
         const { h, start } = await setup(async function* () {
-            yield { type: 'error', code: 'usage_limit', message: 'usage limit reached', retryable: true };
+            yield { type: 'error', code: 'usage_limit', message: 'usage limit reached', retryable: true, resetsAt };
         });
         const id = start('A');
         await waitFor(() => h.run(id).usageLimitUntil !== undefined, 'the usage limit to hold the run');
         expect(h.run(id).status).toBe('blocked');
+        expect(h.run(id).usageLimitUntil).toBeGreaterThanOrEqual(resetsAt);
     });
 
     test('fresh available quota during interruption resumes the turn instead of settling its aborted result', async () => {

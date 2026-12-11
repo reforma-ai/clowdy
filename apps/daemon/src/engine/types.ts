@@ -297,7 +297,7 @@ export type EngineEvent =
     | { type: 'background'; items: BackgroundItem[]; calls?: string[] }
     | { type: 'done'; result?: string; promptSuggestion?: string; latePromptSuggestion?: LatePromptSuggestion }
     /** A failure that ends the turn. `code` is a stable identifier of the cause (`not_logged_in`, `usage_limit`, ...). */
-    | { type: 'error'; message: string; retryable?: boolean; code?: string };
+    | { type: 'error'; message: string; retryable?: boolean; code?: string; resetsAt?: number };
 
 export type SubagentState = 'running' | 'done' | 'error' | 'cancelled';
 

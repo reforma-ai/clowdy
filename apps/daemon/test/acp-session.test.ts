@@ -1299,6 +1299,23 @@ eachProtocol('failures', () => {
         });
     });
 
+    test('an inline quota banner emitted as assistant text becomes a limit rejection instead of text', async () => {
+        const before = Date.now();
+        const { session } = use().start(
+            'say ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 68h28m47s.'
+        );
+        const events = await collect(session);
+
+        await session.close();
+
+        expect(events.filter(event => event.type === 'text')).toEqual([]);
+        const limit = events.find(
+            (event): event is Extract<(typeof events)[number], { type: 'limit' }> => event.type === 'limit'
+        );
+        expect(limit).toMatchObject({ type: 'limit', status: 'rejected' });
+        expect(limit?.resetsAt).toBeGreaterThanOrEqual(before + (68 * 3600 + 28 * 60 + 47) * 1000);
+    });
+
     test('a crash quotes the end of what the agent wrote to stderr', async () => {
         expect(await errorOf('say before\ncrash')).toMatchObject({
             code: 'process_crashed',

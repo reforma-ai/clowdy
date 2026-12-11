@@ -28,6 +28,8 @@ export interface Failure {
     message: string;
     /** Whether trying the same work again later can succeed without anyone changing something. */
     retryable: boolean;
+    /** Epoch milliseconds when a usage limit resets, when a relative duration could be parsed. */
+    resetsAt?: number;
 }
 
 export interface FailureContext {
@@ -55,8 +57,14 @@ const RESOURCE_NOT_FOUND = -32002;
 const NOT_LOGGED_IN =
     /not logged in|not signed in|please (?:run )?\/?login|auth(?:entication)? required|log ?in required|sign ?in required|oauth token (?:has )?(?:expired|been revoked)|invalid (?:api key|x-api-key)|invalid authentication credentials|unauthorized|no credentials|missing api key/i;
 const USAGE_LIMIT =
-    /\b(?:hit|reached|exceeded) your (?:[\w-]+ )?limit|usage limit (?:reached|exceeded)|(?:5-hour|five-hour|weekly|session|monthly) limit|out of (?:extra )?usage/i;
+    /\b(?:hit|reached|exceeded) your (?:[\w-]+ )?limit|usage limit (?:reached|exceeded)|(?:individual|model|shared)?\s*quota\s+reached|(?:5-hour|five-hour|weekly|session|monthly) limit|out of (?:extra )?usage/i;
 const RESET = /\bresets?\s+(?:at\s+|on\s+)?([^.\n·∙|]+)/i;
+const RESET_DURATION =
+    /\bresets?\s+in\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])\s*)+)/i;
+const DURATION_PART = /(\d+)\s*(days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])/gi;
+const QUOTA_BANNER = /^\s*(?:⚠\uFE0F?\s*)?(?:individual|model|shared)?\s*quota\s+reached\b/i;
+const QUOTA_BANNER_HEADS = ['individual quota reached', 'model quota reached', 'shared quota reached', 'quota reached'];
+const MAX_QUOTA_BANNER_CHARS = 512;
 const BILLING =
     /credit balance (?:is )?too low|billing|payment required|insufficient (?:credits?|quota|funds)|spend limit/i;
 const RATE_LIMIT = /rate.?limit|too many requests/i;
@@ -80,13 +88,59 @@ function resetPhrase(text: string): string | undefined {
     );
 }
 
-function failure(code: FailureCode, message: string, retryable = false): Failure {
-    return { code, message, retryable };
+/** Parses relative reset durations like `Resets in 68h28m47s` or `Resets in 4h 57m` into milliseconds. */
+export function parseResetDurationMs(text: string): number | undefined {
+    const match = RESET_DURATION.exec(text)?.[1];
+
+    if (!match) return undefined;
+
+    let totalMs = 0;
+
+    for (const part of match.matchAll(DURATION_PART)) {
+        const value = Number(part[1]);
+        const unit = part[2]!.toLowerCase();
+
+        if (!Number.isFinite(value) || value < 0) continue;
+
+        if (unit.startsWith('d')) totalMs += value * 86_400_000;
+        else if (unit.startsWith('h')) totalMs += value * 3_600_000;
+        else if (unit.startsWith('m')) totalMs += value * 60_000;
+        else totalMs += value * 1_000;
+    }
+
+    return totalMs > 0 ? totalMs : undefined;
+}
+
+/** Recognizes Antigravity's inline quota banner (`⚠ Individual quota reached... Resets in 68h28m47s.`). */
+export function parseQuotaBanner(text: string, now = Date.now()): { resetsAt?: number } | undefined {
+    if (!QUOTA_BANNER.test(text)) return undefined;
+
+    const ms = parseResetDurationMs(text);
+
+    return ms !== undefined ? { resetsAt: now + ms } : {};
+}
+
+/** Whether a streaming message prefix may still complete into a standalone quota banner. */
+export function couldBeQuotaBannerPrefix(text: string): boolean {
+    if (text.length > MAX_QUOTA_BANNER_CHARS || text.includes('\n\n')) return false;
+    if (QUOTA_BANNER.test(text)) return true;
+    if (text.includes('\n')) return false;
+
+    const stripped = text
+        .trimStart()
+        .replace(/^⚠\uFE0F?\s*/, '')
+        .toLowerCase();
+
+    return stripped === '' || QUOTA_BANNER_HEADS.some(head => head.startsWith(stripped));
+}
+
+function failure(code: FailureCode, message: string, retryable = false, resetsAt?: number): Failure {
+    return { code, message, retryable, ...(resetsAt !== undefined && { resetsAt }) };
 }
 
 /** The event that ends a turn with a failure. */
-export function failureEvent({ message, retryable, code }: Failure): EngineEvent {
-    return { type: 'error', message, retryable, code };
+export function failureEvent({ message, retryable, code, resetsAt }: Failure): EngineEvent {
+    return { type: 'error', message, retryable, code, ...(resetsAt !== undefined && { resetsAt }) };
 }
 
 function signedOut({ agent, login }: FailureContext): Failure {
@@ -120,8 +174,14 @@ export function classifyFailure({ agent, login, kind, rpcCode, text = '' }: Fail
 
     if (USAGE_LIMIT.test(text)) {
         const resets = resetPhrase(text);
+        const resetMs = parseResetDurationMs(text);
 
-        return failure('usage_limit', `${agent} usage limit reached${resets ? `; it resets ${resets}` : ''}.`, true);
+        return failure(
+            'usage_limit',
+            `${agent} usage limit reached${resets ? `; it resets ${resets}` : ''}.`,
+            true,
+            resetMs !== undefined ? Date.now() + resetMs : undefined
+        );
     }
 
     if (kind === 'billing_error' || status === 402 || BILLING.test(text)) {

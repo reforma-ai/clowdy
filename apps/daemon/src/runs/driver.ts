@@ -1139,7 +1139,10 @@ export class RunDriver {
             }
 
             if (error instanceof EngineFailure && error.code === 'usage_limit' && !signal.aborted) {
-                this.onLimit(run, { status: 'rejected' });
+                this.onLimit(run, {
+                    status: 'rejected',
+                    ...(error.resetsAt !== undefined && { resetsAt: error.resetsAt }),
+                });
                 if (delegated) throw error;
                 return { kind: 'limit', until: runs.limits.pausedUntil(run.engine) as number };
             }
@@ -1585,7 +1588,7 @@ export class RunDriver {
                     }
 
                     case 'error':
-                        throw new EngineFailure(event.message, event.retryable, event.code);
+                        throw new EngineFailure(event.message, event.retryable, event.code, event.resetsAt);
                 }
             }
 

@@ -1,5 +1,14 @@
 import { boundImageContent } from './images';
-import { COMPACT_TOOL, Gauges, isRecord, Message, Thought, ToolLedger, usageEvent } from './mapper-core';
+import {
+    COMPACT_TOOL,
+    Gauges,
+    isRecord,
+    Message,
+    QuotaBannerFilter,
+    Thought,
+    ToolLedger,
+    usageEvent,
+} from './mapper-core';
 import { compactionFailureMessage, compactionMarkerOf } from './opencode-compaction';
 
 import type {
@@ -103,6 +112,7 @@ export class UpdateMapper {
     private gauges: Gauges;
     /** The compaction the person asked for failed: how the turn ends, since the prompt itself still answers `end_turn`. */
     private compactionFailed?: EngineEvent;
+    private quota = new QuotaBannerFilter();
 
     constructor(private options: MapperOptions) {
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
@@ -138,10 +148,7 @@ export class UpdateMapper {
         switch (update.sessionUpdate) {
             case 'agent_message_chunk':
                 return update.content.type === 'text'
-                    ? [
-                          ...this.thought.close(),
-                          ...this.message.append(update.content.text, update.messageId ?? undefined),
-                      ]
+                    ? this.quota.push(update.content.text, update.messageId ?? undefined, this.message, this.thought)
                     : [];
             case 'agent_thought_chunk':
                 return update.content.type === 'text'
@@ -195,14 +202,19 @@ export class UpdateMapper {
 
     /** The prompt ended: closes the open message and reports what the prompt used. */
     stop(response: PromptResponse): EngineEvent[] {
-        return [...this.close(), ...usageEvent(response.usage, this.gauges.cost, this.options.costBefore)];
+        return [
+            ...this.quota.flush(this.message, this.thought),
+            ...this.close(),
+            ...usageEvent(response.usage, this.gauges.cost, this.options.costBefore),
+        ];
     }
 
     /** Ends the open assistant message and the open thought of the session, or of the sub-agent `agentId`, if there is one. */
     close(agentId?: string): EngineEvent[] {
         const thought = agentId === undefined ? this.thought : this.children.get(agentId)?.thought;
+        const flushed = agentId === undefined ? this.quota.flush(this.message, this.thought) : [];
 
-        return [...(thought?.close(agentId) ?? []), ...this.messageOf(agentId).close(agentId)];
+        return [...flushed, ...(thought?.close(agentId) ?? []), ...this.messageOf(agentId).close(agentId)];
     }
 
     /**

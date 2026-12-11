@@ -40,7 +40,8 @@ export class EngineFailure extends Error {
     constructor(
         message: string,
         readonly retryable = false,
-        readonly code?: string
+        readonly code?: string,
+        readonly resetsAt?: number
     ) {
         super(message);
         this.name = 'EngineFailure';
