@@ -1,6 +1,6 @@
 import { classifyBackendWorkspaceRoute } from '@clowdy/protocol';
 
-import { resolveChatBinding } from './binding';
+import { chatWorkspaceContext } from './workspaceContext';
 
 import type { BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { Store } from '../../store';
@@ -17,15 +17,9 @@ export async function readChatGit(
     signal: AbortSignal,
     read: (target: string) => Promise<Response>
 ): Promise<Response> {
-    const resolve = () => {
-        const current = worker.membership(membership.backendId);
-        if (!current || current.machineId !== membership.machineId || current.token !== membership.token)
-            return { state: 'missing' } as const;
-        return resolveChatBinding(store, worker, membership, route.target, expected, managedRoot);
-    };
-    const initial = resolve();
-    if (initial.state !== 'ready') return Response.json(initial, { status: 409 });
-    signal.throwIfAborted();
+    const context = chatWorkspaceContext(store, worker, membership, route.target, expected, managedRoot, signal);
+    if (context.state !== 'ready') return Response.json(context, { status: 409 });
+    const initial = context.binding;
     const source = new URL(route.target, 'http://local');
     const name = route.operation.slice('chat-git-'.length);
     const query = new URLSearchParams(source.search);
@@ -37,7 +31,6 @@ export async function readChatGit(
     const response = await read(target);
     const bytes = await response.arrayBuffer();
     signal.throwIfAborted();
-    if (JSON.stringify(resolve()) !== JSON.stringify(initial))
-        return Response.json({ state: 'missing' }, { status: 409 });
+    if (!context.isCurrent()) return Response.json({ state: 'missing' }, { status: 409 });
     return new Response(bytes, { status: response.status, headers: response.headers });
 }

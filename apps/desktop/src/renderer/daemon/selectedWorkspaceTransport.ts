@@ -1,0 +1,163 @@
+import { TransportError } from './transport';
+
+import type { PlaceRef, Transport } from './transport';
+import type { ChatWorkspaceScope } from '../features/sidePanel/workspaceTarget';
+
+const facades = new WeakMap<ChatWorkspaceScope, Transport>();
+
+/** Native-shaped selected-place operations; unsupported methods never reach a window transport */
+export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport {
+    const cached = facades.get(scope);
+    if (cached) return cached;
+    const { target } = scope;
+    const source = target.transport;
+    const expectedPlace = {
+        projectId: target.projectId,
+        chatId: target.bindingChatId ?? '',
+        folderId: target.place.folder.id,
+        workspaceId: target.place.workspace?.id ?? null,
+    };
+    const place: PlaceRef = {
+        folderId: expectedPlace.folderId,
+        ...(expectedPlace.workspaceId && { workspaceId: expectedPlace.workspaceId }),
+    };
+    const available = () => {
+        if (!scope.isAvailable()) throw new Error('Workspace changed; reopen the workspace before continuing');
+        if (!target.bindingChatId) throw new Error('Workspace unavailable');
+    };
+    const allowed = (operation: string) => {
+        available();
+        if (!target.operations?.includes(operation)) throw new Error('Workspace operation unavailable');
+    };
+    const exact = (project: unknown, at: unknown) => {
+        const ref = at as PlaceRef | undefined;
+        if (project !== target.projectId || ref?.folderId !== place.folderId || ref?.workspaceId !== place.workspaceId)
+            throw new Error('Workspace selection changed');
+    };
+    const methods: Partial<Transport> = {};
+    let busy = false;
+    // biome-ignore lint/suspicious/noExplicitAny: The dispatcher erases heterogeneous Transport call tuples after each method is explicitly registered
+    const register = (name: keyof Transport, operation: string, action: (...args: any[]) => any, mutation = false) => {
+        (methods as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+            allowed(operation);
+            exact(args[0], args[1]);
+            // Server actions have their own per-entry pending state; they do not share the Git write latch.
+            const gitWrite = mutation && name !== 'startServer' && name !== 'stopServer';
+            if (gitWrite && busy) throw new Error('A Git operation is running');
+            if (gitWrite) busy = true;
+            try {
+                const result = await action(...args);
+                available();
+                return result;
+            } catch (error) {
+                if (
+                    mutation &&
+                    (!scope.isAvailable() ||
+                        !(error instanceof TransportError) ||
+                        [0, 502, 503, 504].includes(error.status ?? 0))
+                )
+                    throw new Error('Operation outcome is uncertain; refresh the worktree before trying again');
+                throw error;
+            } finally {
+                if (gitWrite) busy = false;
+            }
+        };
+    };
+    const reads = source.chatGitReads?.(target.spaceId, target.chatId);
+    if (reads)
+        for (const [name, suffix] of Object.entries({
+            getGitHead: 'head',
+            getGitStatus: 'status',
+            getGitChanges: 'changes',
+            getGitBranches: 'branches',
+            getGitFile: 'file',
+            getGitViewed: 'viewed',
+        }))
+            register(name as keyof Transport, `chat-git-${suffix}`, reads[name as keyof typeof reads]);
+    const viewed =
+        target.operations?.includes('chat-git-viewed-set') && target.operations.includes('chat-git-viewed-clear')
+            ? source.chatGitViewedWrites?.(target.spaceId, target.chatId, expectedPlace)
+            : undefined;
+    if (viewed) {
+        register('setGitViewed', 'chat-git-viewed-set', viewed.setGitViewed, true);
+        register('clearGitViewed', 'chat-git-viewed-clear', viewed.clearGitViewed, true);
+    }
+    const selected = source.chatGitSelectedWrites?.(target.spaceId, target.chatId, expectedPlace);
+    if (selected) {
+        register('commitGit', 'chat-git-commit', selected.commitGit, true);
+        register('discardGit', 'chat-git-discard', selected.discardGit, true);
+    }
+    const servers = source.chatServers?.(target.spaceId, target.chatId, expectedPlace);
+    if (servers) {
+        register('listServers', 'chat-server-list', servers.listServers);
+        register('startServer', 'chat-server-start', servers.startServer, true);
+        register('stopServer', 'chat-server-stop', servers.stopServer, true);
+    }
+    const branches = () => source.chatBranchWrites?.(target.spaceId, target.chatId, expectedPlace, '');
+    register(
+        'deleteGitBranch',
+        'chat-git-branch-delete-preview',
+        async (project, ref, request) => {
+            allowed(request.action === 'preview' ? 'chat-git-branch-delete-preview' : 'chat-git-branch-delete');
+            const port = branches();
+            if (!port) throw new Error('Branch operations unavailable');
+            return port.deleteGitBranch(project, ref, request);
+        },
+        true
+    );
+    const status = async () => {
+        allowed('chat-git-status');
+        const result = await reads?.getGitStatus(target.projectId, place);
+        available();
+        if (!result?.isRepository || result.head.kind === 'unborn') throw new Error('A committed HEAD is required');
+        return result;
+    };
+    register(
+        'createGitBranch',
+        'chat-git-branch-create',
+        async (project, ref, branch, create) => {
+            const current = await status();
+            if (current.head.kind === 'unborn') throw new Error('A committed HEAD is required');
+            const port = source.chatBranchWrites?.(target.spaceId, target.chatId, expectedPlace, current.head.commit);
+            available();
+            if (!port) throw new Error('Branch creation unavailable');
+            return port.createGitBranch(project, ref, branch, create);
+        },
+        true
+    );
+    register(
+        'switchGitBranch',
+        'chat-git-switch-local',
+        async (_project, _ref, branch, create, dirtyPolicy) => {
+            if (create || dirtyPolicy) throw new Error('Only clean local switching is available');
+            const current = await status();
+            if (current.entries.length || current.merging || current.rebasing || current.head.kind === 'unborn')
+                throw new Error('Commit or discard changes before switching');
+            allowed('chat-git-branches');
+            const listing = await reads?.getGitBranches(target.projectId, place);
+            if (!listing?.isRepository || !listing.local.some(local => local.name === branch))
+                throw new Error('Select an existing local branch');
+            allowed('chat-git-branch-delete-preview');
+            const preview = await branches()?.deleteGitBranch(target.projectId, place, { action: 'preview', branch });
+            if (preview?.state !== 'preview' || !preview.localCommit || !source.chatSwitchLocal)
+                throw new Error('Local branch tip unavailable');
+            allowed('chat-git-switch-local');
+            return source.chatSwitchLocal(target.spaceId, target.chatId, {
+                expectedPlace,
+                branch,
+                expectedHead: current.head.commit,
+                targetCommit: preview.localCommit,
+            });
+        },
+        true
+    );
+    const facade = new Proxy(methods, {
+        get: (object, key) =>
+            Reflect.get(object, key) ??
+            (() => {
+                throw new Error('Workspace operation unavailable');
+            }),
+    }) as Transport;
+    facades.set(scope, facade);
+    return facade;
+}

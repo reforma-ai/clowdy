@@ -71,6 +71,8 @@
 
 **Product correction (2026-12-11):** The user clarified that machine selection happens when creating a chat, and all side panels follow the selected chat and its remote worktree. No manual whole-machine selection is required. The earlier whole-window proof remains evidence for the transport; the stage is incomplete until the chat-scoped routing contract and implementation are verified. Research: `chat-scoped-routing-research.md` (complete).
 
+**Architecture correction (2026-12-11):** The user confirmed that Git, Files, Docs and Terminal should use the same workspace services regardless of machine. Stop expanding separate routed panels and per-feature adapters. Resolve an authorized canonical chat workspace once, give existing panels the selected native-shaped transport, and centralize machine/session and place authorization at the connection and daemon boundaries. Preserve the existing backend actor checks for shared chats, credentials and administration, and the finite destination policy for managed previews. The existing tested routes remain compatibility infrastructure while the shared transport replaces duplicated caller wiring. Final Electron verification is deferred at the user's request. Reuse existing checks and group subsequent reviews; run only affected checks after fixes.
+
 **Depends on:** Stage 1 for the machine sharing controls (the grant contract is complete); Stage 2 for connection selection and activation. The grant UI is independently implementable while the transport is being finished.
 **Tasks:** `CLO-760`
 

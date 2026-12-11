@@ -3,6 +3,7 @@ import { Text } from '@clowdy/components/Text';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
+import { selectedWorkspaceTransport } from '../../daemon/selectedWorkspaceTransport';
 import { ServerGridItem } from './ServerRow';
 import { ServersStore } from './serversStore';
 
@@ -22,30 +23,7 @@ export const RoutedServerCommands = observer(function RoutedServerCommands({
     const state = useMemo(() => {
         const { target } = workspace;
         if (!target.bindingChatId || !target.operations?.includes('chat-server-list')) return undefined;
-        const remote = target.transport.chatServers?.(target.spaceId, target.chatId, {
-            projectId: target.projectId,
-            chatId: target.bindingChatId,
-            folderId: target.place.folder.id,
-            workspaceId: target.place.workspace?.id ?? null,
-        });
-        if (!remote) return undefined;
-        const guard =
-            <A extends unknown[], R>(operation: string, action: (...args: A) => Promise<R>) =>
-            async (...args: A): Promise<R> => {
-                if (!workspace.isAvailable() || !target.operations?.includes(operation))
-                    throw new Error('Workspace operation unavailable');
-                const result = await action(...args);
-                if (!workspace.isAvailable()) throw new Error('Workspace changed; refresh before continuing');
-                return result;
-            };
-        const store = new ServersStore(
-            {
-                listServers: guard('chat-server-list', remote.listServers),
-                startServer: guard('chat-server-start', remote.startServer),
-                stopServer: guard('chat-server-stop', remote.stopServer),
-            },
-            () => false
-        );
+        const store = new ServersStore(selectedWorkspaceTransport(workspace), () => false);
         const key = {
             projectId: target.projectId,
             folderId: target.place.folder.id,

@@ -22,7 +22,7 @@ it.each([undefined, [], ['chat-git-viewed-set'], ['chat-git-viewed-set', 'chat-g
             target: {
                 projectId: 'remote-project',
                 bindingChatId: 'native-chat',
-                operations,
+                operations: ['chat-git-status', 'chat-git-changes', 'chat-git-viewed', ...(operations ?? [])],
                 spaceId: 'space',
                 chatId: 'backend-chat',
                 machineId: 'remote-machine',

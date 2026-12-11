@@ -1,12 +1,10 @@
 import { parseBackendWorkspaceBody, parseGitScope } from '@clowdy/protocol';
 
 import { clearViewed, setViewed } from '../../db/viewed';
-import { resolvePlace } from '../../domain/places';
-import { requireProject } from '../../domain/projects';
 import { CommandError, conflict, HTTP_STATUS, invalid } from '../../errors';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../../git/viewed';
 import { failure } from '../../http/responses';
-import { resolveChatBinding } from './binding';
+import { chatWorkspaceContext } from './workspaceContext';
 
 import type { BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { Services } from '../../commands';
@@ -28,39 +26,24 @@ export async function mutateChatViewed(
         const canonical = parseBackendWorkspaceBody(route.operation, raw);
         if (!canonical) throw invalid('Invalid viewed request');
         const body = JSON.parse(canonical);
-        const resolve = () => {
-            const current = worker.membership(membership.backendId);
-            if (!current || current.token !== membership.token || current.machineId !== membership.machineId)
-                throw conflict('Workspace membership changed');
-            const binding = resolveChatBinding(services.store, worker, membership, route.target, expected, managedRoot);
-            if (binding.state !== 'ready') throw conflict('Workspace is not ready');
-            const place = {
-                projectId: binding.projectId,
-                chatId: binding.chatId,
-                folderId: binding.folder.id,
-                workspaceId: binding.workspace?.id ?? null,
-            };
-            for (const key of Object.keys(place) as (keyof typeof place)[])
-                if (place[key] !== body.expectedPlace[key]) throw conflict('Workspace changed');
-            return binding;
-        };
-        signal.throwIfAborted();
-        const initial = resolve();
+        const context = chatWorkspaceContext(
+            services.store,
+            worker,
+            membership,
+            route.target,
+            expected,
+            managedRoot,
+            signal,
+            body.expectedPlace
+        );
+        if (context.state !== 'ready') throw conflict('Workspace is not ready');
+        const { binding: initial, place } = context;
         checkViewedPath(body.path);
         if (route.operation === 'chat-git-viewed-set') checkRevision(body.revision);
-        const place = resolvePlace(
-            services.store,
-            requireProject(services.store, initial.projectId),
-            initial.folder.id,
-            initial.workspace?.id
-        );
         const base = place.workspace?.comparisonBase ? undefined : await services.pullRequests.baseHint(place);
         const key = await viewedScopeKey(place, parseGitScope(body.scope)!, base === undefined ? {} : { base });
-        signal.throwIfAborted();
-        if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
-        await admit();
-        signal.throwIfAborted();
-        if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
+        const validate = await context.admission(admit)();
+        validate();
         const at = {
             projectId: initial.projectId,
             folderId: initial.folder.id,

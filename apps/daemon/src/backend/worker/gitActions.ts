@@ -1,10 +1,8 @@
 import { parseBackendWorkspaceBody } from '@clowdy/protocol';
 
-import { resolvePlace } from '../../domain/places';
-import { requireProject } from '../../domain/projects';
 import { CommandError, conflict, HTTP_STATUS, invalid } from '../../errors';
 import { failure } from '../../http/responses';
-import { resolveChatBinding } from './binding';
+import { chatWorkspaceContext } from './workspaceContext';
 
 import type { BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { Services } from '../../commands';
@@ -37,46 +35,23 @@ export async function mutateChatGit(
         const canonical = parseBackendWorkspaceBody(route.operation, raw);
         if (!canonical) throw invalid('Invalid Git request');
         const body = JSON.parse(canonical);
-        const resolve = () => {
-            const current = worker.membership(membership.backendId);
-            if (!current || current.token !== membership.token || current.machineId !== membership.machineId)
-                throw conflict('Workspace membership changed');
-            const binding = resolveChatBinding(services.store, worker, membership, route.target, expected, managedRoot);
-            if (binding.state !== 'ready') throw conflict('Workspace is not ready');
-            const place = {
-                projectId: binding.projectId,
-                chatId: binding.chatId,
-                folderId: binding.folder.id,
-                workspaceId: binding.workspace?.id ?? null,
-            };
-            for (const key of Object.keys(place) as (keyof typeof place)[])
-                if (place[key] !== body.expectedPlace[key]) throw conflict('Workspace changed');
-            return binding;
-        };
-        signal.throwIfAborted();
-        const initial = resolve();
-        const place = resolvePlace(
+        const context = chatWorkspaceContext(
             services.store,
-            requireProject(services.store, initial.projectId),
-            initial.folder.id,
-            initial.workspace?.id
+            worker,
+            membership,
+            route.target,
+            expected,
+            managedRoot,
+            signal,
+            body.expectedPlace
         );
-        const start = async () => {
-            signal.throwIfAborted();
-            if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
-            if (!admit) throw invalid('Mutation admission required');
-            await admit();
-            signal.throwIfAborted();
-            if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
-            return () => {
-                signal.throwIfAborted();
-                if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
-            };
-        };
+        if (context.state !== 'ready') throw conflict('Workspace is not ready');
+        const { project, place } = context;
+        const start = context.admission(admit);
         let result;
         if (route.operation === 'chat-git-switch-local')
             result = await services.gitSwitch.switchLocal(
-                requireProject(services.store, initial.projectId),
+                project,
                 place,
                 { branch: body.branch, expectedHead: body.expectedHead, targetCommit: body.targetCommit },
                 start
@@ -88,7 +63,7 @@ export async function mutateChatGit(
             });
         else if (route.operation === 'chat-git-branch-delete')
             result = await services.gitSwitch.deleteBranch(
-                requireProject(services.store, initial.projectId),
+                project,
                 place,
                 {
                     action: 'delete',
@@ -99,12 +74,11 @@ export async function mutateChatGit(
                 { admit: start }
             );
         else if (route.operation === 'chat-git-branch-delete-preview') {
-            result = await services.gitSwitch.deleteBranch(requireProject(services.store, initial.projectId), place, {
+            result = await services.gitSwitch.deleteBranch(project, place, {
                 action: 'preview',
                 branch: body.branch,
             });
-            signal.throwIfAborted();
-            if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
+            context.assertCurrent();
         } else if (route.operation === 'chat-git-commit')
             result = await services.gitWrites.commit(place, { paths: body.paths, message: body.message }, start);
         else result = await services.gitDiscard.discard(place, body.paths, start);

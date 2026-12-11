@@ -2,6 +2,7 @@ import { PanelEmptyState } from '@clowdy/components/Panel';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo } from 'react';
 
+import { selectedWorkspaceTransport } from '../../daemon/selectedWorkspaceTransport';
 import { ChangesList } from './ChangesList';
 import { ChangesToolbar } from './ChangesToolbar';
 import styles from './ChangesView.module.css';
@@ -18,48 +19,11 @@ import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 export const RoutedChangesView = observer(function RoutedChangesView({ workspace }: { workspace: ChatWorkspaceScope }) {
     const state = useMemo(() => {
         const { target } = workspace;
-        const reads = target.transport.chatGitReads?.(target.spaceId, target.chatId);
-        if (!reads) return undefined;
-        const refuse = async (): Promise<never> => {
-            throw new Error('Routed Git actions are unavailable');
-        };
-        const guarded = Object.fromEntries(
-            Object.entries(reads).map(([name, read]) => [
-                name,
-                async (...args: unknown[]) => {
-                    if (!workspace.isAvailable()) return refuse();
-                    const result = await (read as (...values: unknown[]) => Promise<unknown>)(...args);
-                    if (!workspace.isAvailable()) return refuse();
-                    return result;
-                },
-            ])
-        ) as typeof reads;
-        const canMark =
-            target.bindingChatId &&
-            target.operations?.includes('chat-git-viewed-set') &&
-            target.operations?.includes('chat-git-viewed-clear');
-        const writes = canMark
-            ? target.transport.chatGitViewedWrites?.(target.spaceId, target.chatId, {
-                  projectId: target.projectId,
-                  chatId: target.bindingChatId!,
-                  folderId: target.place.folder.id,
-                  workspaceId: target.place.workspace?.id ?? null,
-              })
-            : undefined;
-        const guardWrite =
-            <A extends unknown[], R>(write: (...args: A) => Promise<R>) =>
-            async (...args: A): Promise<R> => {
-                if (!workspace.isAvailable()) return refuse();
-                const result = await write(...args);
-                if (!workspace.isAvailable()) return refuse();
-                return result;
-            };
-        const transport = {
-            ...guarded,
-            getGitPullRequest: refuse,
-            setGitViewed: writes ? guardWrite(writes.setGitViewed) : refuse,
-            clearGitViewed: writes ? guardWrite(writes.clearGitViewed) : refuse,
-        };
+        if (!target.operations?.includes('chat-git-status') || !target.operations.includes('chat-git-changes'))
+            return undefined;
+        const transport = selectedWorkspaceTransport(workspace);
+        const writes =
+            target.operations?.includes('chat-git-viewed-set') && target.operations?.includes('chat-git-viewed-clear');
         const store = new GitFacts(transport);
         const key = {
             projectId: target.projectId,

@@ -54,9 +54,11 @@ export const BranchPickerView = observer(function BranchPickerView({
     model,
     deleteBranch: deleteSelectedBranch,
     createOnly = false,
+    canSwitch = !createOnly,
     canCreate = true,
     canDeleteLocal = true,
 }: BranchPickerProps & {
+    canSwitch?: boolean;
     createOnly?: boolean;
     canCreate?: boolean;
     canDeleteLocal?: boolean;
@@ -152,7 +154,7 @@ export const BranchPickerView = observer(function BranchPickerView({
                 ) : (
                     <BranchList
                         model={model}
-                        canSwitch={!createOnly}
+                        canSwitch={canSwitch}
                         canCreate={canCreate}
                         canDeleteLocal={canDeleteLocal}
                         localOnly={createOnly}
