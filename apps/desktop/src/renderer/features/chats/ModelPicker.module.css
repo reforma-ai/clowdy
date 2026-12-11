@@ -146,6 +146,7 @@
 
 .fastButton {
     flex: none;
+    margin-inline-start: auto;
 }
 
 .fastButton[aria-pressed='true'] {
