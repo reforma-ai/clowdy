@@ -43,12 +43,31 @@ async function open() {
 
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
 
-it('keeps the solo daemon available when no directory bridge exists', async () => {
+it('hides the picker when only the current machine is available', async () => {
     await draw();
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-    await open();
-    expect(rows().filter(row => row.getAttribute('aria-checked') === 'true')).toHaveLength(1);
-    expect(rows().filter(row => row.getAttribute('aria-disabled') !== 'true')).toHaveLength(1);
+    expect(container.querySelector('button')).toBeNull();
+
+    const local = machine({ id: 'current', name: 'This Mac' });
+    let machines = [local];
+    const bridge = mockBackends([LOCAL], {
+        'GET /v1/machines': () => ok(machines),
+        'GET /v1/teams': ok([]),
+    });
+    const daemon = mockDaemon({
+        memberships: [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: local.id, pinnedCa: false }],
+        links: [],
+    });
+    const started = store.start(bridge, daemon.transport);
+    stop = started.stop;
+    await started.loaded;
+    await store.refresh();
+    await draw();
+    expect(container.querySelector('button')).toBeNull();
+
+    machines = [local, machine({ id: 'other', name: 'Build server' })];
+    await store.refresh();
+    await draw();
+    expect(container.querySelector('button')).not.toBeNull();
 });
 
 it('keeps same-named remote machines separate and unavailable across backends', async () => {
@@ -75,6 +94,14 @@ it('names the current SSH daemon instead of this computer', async () => {
         activeId: 'ssh',
         environments: [{ id: 'ssh', name: 'SSH lab', host: 'lab.example', user: 'test' }],
     } as NonNullable<typeof remoteEnvironments.state>;
+    const bridge = mockBackends([TEAM_BACKEND], {
+        'GET /v1/machines': ok([machine({ id: 'other', name: 'Build server' })]),
+        'GET /v1/teams': ok([]),
+    });
+    const started = store.start(bridge);
+    stop = started.stop;
+    await started.loaded;
+    await store.refresh();
     await draw();
     expect(container.querySelector('button')?.getAttribute('aria-label')).toBe('Machine: SSH lab');
 });
@@ -97,6 +124,7 @@ it('does not offer cached machines after the directory fails', async () => {
     ).toBe('true');
     store.directories.get(TEAM_BACKEND.id)!.error = 'Unavailable';
     await draw();
+    expect(container.querySelector('button')).toBeNull();
     expect(rows().some(row => row.textContent?.includes('Online server'))).toBe(false);
 });
 
