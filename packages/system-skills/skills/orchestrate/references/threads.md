@@ -29,7 +29,7 @@ Read first: the project guide (AGENTS.md or similar), <relevant project document
 Decisions already made: <paths of the settled records, with the reason in a few words>.
 Owns: <paths>. Do not edit anything else; put changes needed elsewhere in your report.
 Contract with other agents: <endpoint, types, format>.
-Done when: <checkable result>. Run: <focused checks and any required stage gate>. Review: <self | assigned reviewer | grouped later>. Reuse: <valid existing evidence>. The parent owns the final integrated gate unless delegated.
+Done when: <checkable result>. Run: <needed focused checks or none until integration; any required stage gate>. Review: <self | assigned reviewer | grouped later>. Reuse: <valid existing evidence>. The parent owns the final integrated gate unless delegated.
 Where: work in <cwd>. Documents: <relevant paths>; coordinate shared files. Commit: <no | yes, your own paths>.
 Report: <the form this work calls for>, then what you ran and what it showed, then what is left.
 ```
@@ -64,7 +64,7 @@ Name the role for the work; leave agent and model unset unless the user asked fo
 
 ## 5. Check what a thread built
 
-Give workers focused tests and checks for their changes. The full integrated gate is yours or one designated checking thread's: run it once the pieces are integrated, not repeatedly on incomplete integration, and repeat checks that later changes affect. Meanwhile check finished pieces and dependencies as needed. Keep user-requested checks, project-required stage gates and checks a dependent needs before it starts.
+Give workers only the interim checks needed before integration, possibly none. The full integrated gate is yours or one designated checking thread's: run it once all work is integrated and repeat checks that later changes affect. Run it earlier only if required or if a consequential risk cannot wait and narrower checks are insufficient. Keep user-requested checks, project-required stage gates and checks a dependent needs before it starts.
 
 A thread's "done" is a claim. Check its evidence and diff; do not rerun checks or commission another review if valid evidence and the assigned review cover the requirement. For a risky change, a fresh checking thread may own [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and report evidence. Return failures with their repro to the owner, then recheck affected behavior.
 

@@ -17,9 +17,9 @@ Always:
 
 ## Choose the check scope
 
-- Before implementation, identify the required final checks and who will run them. Specify focused checks and early review only where a boundary needs them. A stage, task or commit is not automatically a full verification boundary.
-- During implementation, check the affected behavior, changed contracts and prerequisites for later work. Prefer a single focused test or suitable direct check over several overlapping suites. Critical changes may need earlier independent review or broader checks to prevent costly downstream rework.
-- At final integration, run the required broad checks on the complete candidate with one designated owner. Combine related reviews when permitted; a review may also supply verification evidence. Do not repeat the same suite or review at worker, stage and parent levels.
+- Before implementation, identify the required final checks and who will run them. Specify focused checks and early review only where a boundary needs them. A stage, task or commit is not automatically a verification boundary; no separate test run is needed when the result can safely be checked at final integration.
+- During implementation, check only what is needed before proceeding: for example, a prerequisite, a material risk or an explicit requirement. Prefer a single focused test or suitable direct check over overlapping suites. Defer other execution checks until final integration. Run broader checks early only if required or if a consequential risk cannot wait and narrower checks are insufficient.
+- Integrate all authorized work before running the required broad build and test gates on the final candidate, with one designated owner. Combine related reviews when permitted; a review may also supply verification evidence. Do not repeat the same suite or review at worker, stage and parent levels.
 - Reuse results only when their scope covers the current criterion and the checked inputs (including relevant code, tests, dependencies, generated files, configuration and environment) are unchanged or demonstrably unaffected. If uncertain, rerun the affected check. A passing broader suite can cover a previous focused check; an isolated component pass cannot replace an integration check. Save concise evidence once and refer to it rather than copying logs into each task.
 - Explicit user requests, project-required checks and workflow review boundaries still apply. Never defer a check needed for a dependent or safe delivery, and never mark required deferred work Done.
 

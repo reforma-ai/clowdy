@@ -20,11 +20,11 @@ Read first: the project guide (AGENTS.md or similar), <relevant project document
 Decisions already made: <paths of the settled records, with the reason in a few words>.
 Owns: <paths>. Do not edit anything else; report changes needed elsewhere.
 Contract with other agents: <endpoint, types, format>.
-Run: <the narrowest check; valid evidence to reuse>. Do not install dependencies, regenerate lockfiles, commit or touch git.
+Run: <needed checks or none until integration; valid evidence to reuse>. Do not install dependencies, regenerate lockfiles, commit or touch git.
 Where: work in <cwd>. Documents, read only: <relevant paths>.
 Answer: at most 15 lines: what changed or what you found, with file paths, the commands you ran and their results, open questions.
 ```
 
 ## 3. Results
 
-Read the diff and assess the worker's recorded evidence. Run focused checks only where evidence is missing, stale or does not cover the claim. The integrated gate is yours or one checking thread's, not one per sub-agent. A sub-agent that fails or answers off target gets one retry with the reason, then you do it yourself. Sub-agents do not commit: you commit each verified task's own paths.
+Read the diff and assess the worker's recorded evidence. Run focused checks only for criteria that need evidence at this boundary and lack a valid result; defer the rest to integration. The integrated gate is yours or one checking thread's, not one per sub-agent. A sub-agent that fails or answers off target gets one retry with the reason, then you do it yourself. Sub-agents do not commit: you commit each verified task's own paths.

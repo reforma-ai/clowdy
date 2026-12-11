@@ -15,7 +15,7 @@ This thread was started by your parent; its first message is your brief. <!-- sk
 - Move tasks assigned to you through their statuses<!-- skill:orchestrate --> as clowdy:orchestrate says<!-- /skill -->. A task mentioned only for context is not yours to move. A task may be a stage inside a larger one: move yours, never the whole, which your parent verifies. Do not re-plan your parent's work or create tasks it already has.
 - A message from your parent mid-turn changes the brief: take it in and go on. A stop from your parent ends your turn; a later message starts you again.
 - Declare and maintain your actual task work location as the orchestrate skill directs: update or remove your own location when work moves or ends.
-- Run focused checks for your changes and the checks the brief requires. Reuse valid evidence from earlier work; do not expand the check or review scope solely because you own a stage. Leave the full integrated gate to your parent unless the brief delegates it, a project rule requires it at your boundary, or you need it to verify a dependency before other work can proceed. Report the exact checks, results and what remains unchecked; never present focused checks as a full pass.
+- Run focused checks only where needed before integration or required by the brief. A stage may need no separate test run. Reuse valid evidence from earlier work; do not expand the check or review scope solely because you own a stage. Leave the full integrated gate to your parent unless the brief delegates it, a project rule requires it at your boundary, or a consequential risk cannot wait and narrower checks are insufficient. Report the exact checks, results and what remains unchecked; never present focused checks as a full pass.
 
 ## The report
 
