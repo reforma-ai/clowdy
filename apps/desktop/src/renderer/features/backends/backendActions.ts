@@ -1,3 +1,5 @@
+import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
+
 import { reasonOf } from '../remote/remoteActions';
 import { isConnected, membershipOn } from './backendsView';
 
@@ -57,8 +59,13 @@ export async function shareMachine(
     machine: Pick<BackendMachineView, 'id'>,
     teamId: string | null
 ): Promise<void> {
+    assertCurrentConnection(store, connection);
     await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machine.id)}`, { teamId });
     await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    const directory = store.directories.get(connection.id);
+    if (directory?.error || directory?.machines.find(item => item.id === machine.id)?.teamId !== teamId)
+        throw new Error("Couldn't confirm machine sharing; refresh machine settings");
 }
 
 /**
@@ -249,3 +256,49 @@ export async function readSpaceChoices(
 
 export const teamName = (teams: readonly BackendTeam[], id: string): string =>
     teams.find(team => team.id === id)?.name ?? 'Unknown team';
+
+/** Changes explicit trust only after re-reading the account's canonical machine state. */
+export async function setMachineWorkspaceGrant(
+    store: Backends,
+    connection: BackendConnection,
+    machine: BackendMachineView,
+    userId: string,
+    granted: boolean
+): Promise<void> {
+    const assertAccount = () => {
+        assertCurrentConnection(store, connection);
+        if (store.connectionOf(connection.id)?.url !== connection.url) throw new Error('Backend connection changed');
+    };
+    assertAccount();
+    const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
+    assertAccount();
+    const current = machines.find(item => item.id === machine.id);
+    if (!current || current.ownerUserId !== connection.user?.id || current.workspace?.access !== 'owner')
+        throw new Error('Machine access changed; reopen its settings');
+    if (
+        current.teamId !== machine.teamId ||
+        (granted && (!current.teamId || (current.restricted && !current.allowedUserIds?.includes(userId))))
+    )
+        throw new Error('Machine sharing changed; reopen its settings');
+    try {
+        await store.request(
+            connection.id,
+            granted ? 'PUT' : 'DELETE',
+            `/v1/machines/${encodeURIComponent(machine.id)}/workspace-grants/${encodeURIComponent(userId)}`,
+            granted ? { confirmation: BACKEND_WORKSPACE_CONFIRMATION } : undefined
+        );
+    } finally {
+        await store.refreshDirectory(connection);
+    }
+    assertAccount();
+    const directory = store.directories.get(connection.id);
+    const canonical = directory?.machines.find(item => item.id === machine.id);
+    if (
+        directory?.error ||
+        canonical?.ownerUserId !== connection.user?.id ||
+        canonical?.teamId !== current.teamId ||
+        canonical?.workspace?.access !== 'owner' ||
+        canonical.workspace.grants?.some(grant => grant.userId === userId) !== granted
+    )
+        throw new Error("Couldn't confirm workspace access; refresh machine settings");
+}

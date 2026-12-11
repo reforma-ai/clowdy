@@ -10,12 +10,14 @@ import { toast } from '@clowdy/components/Toast';
 import { Sliders } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { CardRow } from '../../shared/CardRow';
 import { reasonOf } from '../remote/remoteActions';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
+import { MachineWorkspaceAccess } from './MachineWorkspaceAccess';
 
 import type { BackendMachineView, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
@@ -101,10 +103,24 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
     );
 }
 
-function MachineSettings({ store, connection, machine, teams, isThisComputer }: MachineRowProps) {
+const MachineSettings = observer(function MachineSettings({
+    store,
+    connection,
+    machine,
+    teams,
+    isThisComputer,
+}: MachineRowProps) {
+    const current = store.directories.get(connection.id)?.machines.find(item => item.id === machine.id);
+    const account = store.connectionOf(connection.id);
+    const valid =
+        account?.user?.id === connection.user?.id &&
+        account?.backendId === connection.backendId &&
+        account?.url === connection.url &&
+        account?.status === 'connected' &&
+        current?.ownerUserId === account?.user?.id;
     const [busy, setBusy] = useState(false);
     const { modal } = useModalContext();
-    const [selected, setSelected] = useState(machine.teamId ?? PERSONAL);
+    const selected = current?.teamId ?? PERSONAL;
     const canUnpair = !(connection.kind === 'local' && isThisComputer);
     const personalOnly =
         connection.kind === 'local' && machine.teamId === null && teams.length === 1 && teams[0]?.name === 'Personal';
@@ -122,7 +138,6 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
 
         try {
             await shareMachine(store, connection, machine, key === PERSONAL ? null : key);
-            setSelected(key);
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {
@@ -160,10 +175,9 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
             }
         >
             <FormField layout="vertical">
-                <FormField.Label>Access</FormField.Label>
+                <FormField.Label>Scoped sharing</FormField.Label>
                 <Text variant="sm" color="secondary">
-                    Agents act under the machine’s OS account. Share only dedicated or disposable team environments,
-                    such as containers, without personal credentials or production access.
+                    Organization and Space sharing allows scoped work and does not grant full workspace access
                 </Text>
                 {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
                     <Text variant="sm" color="secondary">
@@ -175,7 +189,7 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
                         size="sm"
                         items={items}
                         selectedKey={selected}
-                        isDisabled={busy}
+                        isDisabled={busy || !valid}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string' && key !== selected) void share(key);
                         }}
@@ -184,11 +198,18 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
                     </Select>
                 )}
             </FormField>
+            {valid && current ? (
+                <MachineWorkspaceAccess store={store} connection={connection} machine={current} />
+            ) : (
+                <Text variant="sm" color="secondary">
+                    Machine access changed; reopen its settings
+                </Text>
+            )}
             {canUnpair && (
                 <Button
                     variant="filled"
                     color="danger"
-                    isDisabled={busy}
+                    isDisabled={busy || !valid}
                     aria-label={`Unpair ${machine.name}`}
                     onPress={unpair}
                 >
@@ -197,4 +218,4 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
             )}
         </DialogLayout>
     );
-}
+});

@@ -60,6 +60,7 @@
 - `18fae4378` — live event streams, versioned file reads/writes, listing and watch with bounded streaming. Independent review fixed six defects; final workspace suite 14 pass, broader focused backend 61 pass before the final test, protocol 50 pass; typecheck (protocol) and lint pass. Remaining: wider workspace operations, terminal streams, desktop integration.
 - `45763c2a2` — main-owned authenticated workspace adapter; independent review verified 80 desktop tests, desktop typecheck and lint. Not yet composed with the live BackendService or activated in the UI.
 - `1d07eb8b8` — BackendService composition and account/credential lifecycle; independent review fixed bounded cleanup and malformed selection handling, 80 focused desktop tests, typecheck and lint passed. Not yet integrated with the window/renderer.
+- `ab051d6a5` — remaining file operations, workspace/Git reads and compatible desktop JSON/deadline handling; 71 focused daemon, 139 protocol and 86 desktop tests passed, protocol/desktop typecheck and lint passed. Known baseline daemon failures remain. Terminal streams, typed workspace mutations and UI integration are outstanding.
 
 ## Stage 3 — Workspace UI and sharing
 

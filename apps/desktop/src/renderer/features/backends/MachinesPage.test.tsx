@@ -169,6 +169,44 @@ describe('Machines page', () => {
         expect(buttonNamed(document.body, 'Unpair Build box')).toBeDefined();
     });
 
+    it('requires explicit trust and keeps unavailable grants revocable', async () => {
+        const box = {
+            ...SHARED,
+            workspace: {
+                access: 'owner' as const,
+                grants: [
+                    {
+                        userId: 'missing',
+                        teamId: 't1',
+                        grantedByUserId: SHARED.ownerUserId,
+                        grantedAt: 1,
+                        confirmation: 'machine-workspace-os-account-v1' as const,
+                    },
+                ],
+            },
+        };
+        await draw([TEAM_BACKEND], [box]);
+        const request = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async input => {
+            if (input.path === '/v1/users?teamId=t1') return ok([{ id: 'ana', name: 'Ana' }]);
+            if (input.method === 'DELETE' && input.path.endsWith('/workspace-grants/missing')) {
+                box.workspace.grants = [];
+                return ok({ ok: true });
+            }
+            return request(input);
+        });
+        await press(buttonNamed(group('Build box'), 'Settings for Build box'));
+        await settle();
+        await press(buttonNamed(document.body, 'Grant workspace access for Ana'));
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+        expect(options.message).toMatch(/files.*terminals.*processes.*credentials/);
+        expect(options.message).toContain('no OS isolation');
+        expect(bridge.request.mock.calls.some(([input]) => input.method === 'PUT')).toBe(false);
+        await press(buttonNamed(document.body, 'Revoke workspace access for Unavailable member (missing)'));
+        await settle();
+        expect(buttonNamed(document.body, 'Revoke workspace access for Unavailable member (missing)')).toBeUndefined();
+    });
+
     it('does not offer unpair for this computer on its local backend', async () => {
         await draw([LOCAL], [MINE], {
             memberships: [{ backendId: LOCAL.backendId!, url: 'u', machineId: MINE.id, pinnedCa: false }],
