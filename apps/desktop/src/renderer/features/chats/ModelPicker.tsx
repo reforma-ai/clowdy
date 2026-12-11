@@ -9,7 +9,7 @@ import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Close } from '@clowdy/icons/12';
-import { BoltFilled, Check, Completed, Plus } from '@clowdy/icons/14';
+import { BoltBordered, BoltFilled, Check, Completed, Plus } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -293,7 +293,11 @@ function Face({ choice, held, buttonRef, onOpenList, onFast }: FaceProps) {
                     tooltip="Fast mode: faster responses, increased usage"
                     onPress={onFast}
                 >
-                    <BoltFilled aria-hidden="true" size={16} />
+                    {choice.fast ? (
+                        <BoltFilled aria-hidden="true" size={16} />
+                    ) : (
+                        <BoltBordered aria-hidden="true" size={16} />
+                    )}
                 </Button>
             )}
         </div>
