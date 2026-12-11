@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-11
+
+- Optional parent-provider preference for delegated threads and workflow workers, with quota-aware fallback (implemented, awaiting integration).
+
 ## 2026-12-10
 
 - Automatic cleanup of clean, merged Clowdy chat worktrees after 12 idle hours in the archive, keeping branches and chat history (implemented, awaiting integration).

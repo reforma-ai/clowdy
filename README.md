@@ -54,7 +54,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 Give one agent a goal and let it assemble a cross-provider team. Imagine Codex implementing a feature, Claude reviewing the architecture and a third agent independently checking the result.
 
 - **Specialized roles:** Configure researchers, developers, reviewers, designers or your own specialist roles, with model pools, instructions and tool access.
-- **Make the most of your subscriptions:** Balance delegation across providers based on available usage limits and reset windows. When supported agents hit a recognized quota limit, Clowdy can wait for it to reset and resume their work automatically.
+- **Make the most of your subscriptions:** Balance delegation across providers based on available usage limits and reset windows, with an optional preference for the parent chat’s provider (awaiting integration). When supported agents hit a recognized quota limit, Clowdy can wait for it to reset and resume their work automatically.
 - **Agents that actually talk to each other:** Agents can discover other chats, read relevant conversations and exchange messages when authorized. A temporary shared coordination board helps them share findings, track activity and avoid overlapping changes.
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.

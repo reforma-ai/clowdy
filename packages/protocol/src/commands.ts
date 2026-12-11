@@ -262,6 +262,7 @@ export const delegationSettingsSchema = z
                 'Role IDs must be unique'
             )
             .optional(),
+        preferParentProvider: z.boolean().optional(),
         reduceUsageAt: z.number().int().min(0).max(100).optional(),
         stopUsageAt: z.number().int().min(0).max(100).optional(),
     })
