@@ -346,15 +346,17 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const { project, shell, json, chat } = await setup();
         const nested = join(project.path, 'nested');
         mkdirSync(nested);
-        const posted = await json(`cd ${JSON.stringify(nested)} && clowdy board post "Editing shared config" --json`);
-        expect(posted.result).toMatchObject({
-            text: 'Editing shared config',
-            cwd: nested,
-            chatId: chat.id,
-            title: chat.title,
-            state: 'working',
-        });
-        expect((await json('clowdy board list --json')).result.notes).toEqual([posted.result]);
+        const posted = await shell(`cd ${JSON.stringify(nested)} && clowdy board post "Editing shared config"`);
+        expect(posted).toMatchObject({ code: 0, stdout: '', stderr: '' });
+        expect((await json('clowdy board list --json')).result.notes).toMatchObject([
+            {
+                text: 'Editing shared config',
+                cwd: nested,
+                chatId: chat.id,
+                title: chat.title,
+                state: 'working',
+            },
+        ]);
         const now = Date.now;
         try {
             Date.now = () => now() + 1_800_000;

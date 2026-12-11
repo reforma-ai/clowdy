@@ -403,6 +403,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return fail('refused', answer.text);
     }
 
+    if (tool.name === 'board_post' && !json) return EXIT.done;
+
     let imagePath: string | undefined;
     if (tool.name === 'computer_js') {
         const image = answer.content?.find(item => item.type === 'image');
