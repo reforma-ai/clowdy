@@ -976,8 +976,9 @@ test('reports offline and revoked enrolled access without local fallback', async
     enrolled.status('revoked');
     expect([f.service.state().status, f.service.source()]).toEqual([
         { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' },
-        'enrolled',
+        'none',
     ]);
+    expect(f.reloadWindows).toHaveBeenCalledTimes(2);
     await f.service.disconnect();
     enrolled.status('connected');
     expect([f.service.source(), f.service.state().status.state]).toEqual(['local', 'idle']);

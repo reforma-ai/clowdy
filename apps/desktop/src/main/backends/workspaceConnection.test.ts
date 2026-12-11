@@ -23,6 +23,7 @@ async function fixture(
     let closed = false;
     let sessionNumber = 0;
     let authorized = true;
+    let removed = false;
     let offline = false;
     let renewals = 0;
     let nativeForbidden = false;
@@ -35,6 +36,10 @@ async function fixture(
         }
         if (offline) {
             res.writeHead(502).end();
+            return;
+        }
+        if (removed) {
+            res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"not_found"}');
             return;
         }
         if (!authorized) {
@@ -144,6 +149,9 @@ async function fixture(
         forbidNative: () => {
             nativeForbidden = true;
         },
+        remove: () => {
+            removed = true;
+        },
         revoke: () => {
             authorized = false;
         },
@@ -203,10 +211,11 @@ describe('enrolled workspace connection', () => {
             headers: {
                 authorization: '',
                 'access-control-request-method': 'PUT',
-                'access-control-request-headers': 'authorization, if-match',
+                'access-control-request-headers': 'authorization, content-type, if-match, x-clowdy-protocol',
             },
         });
         expect([preflight.status, preflight.headers.get('access-control-allow-origin')]).toEqual([204, 'app://clowdy']);
+        expect(preflight.headers.get('access-control-allow-headers')).toContain('x-clowdy-protocol');
         expect(
             (
                 await f.request('/v1/shutdown', {
@@ -243,6 +252,13 @@ describe('enrolled workspace connection', () => {
             'connected',
             200,
         ]);
+    });
+    it('distinguishes a removed machine from an offline worker after session loss', async () => {
+        const f = await fixture({ leaseMs: 600 });
+        f.remove();
+        await vi.waitFor(() => expect(f.connection.status).toBe('offline'));
+        await f.connection.reconnect();
+        expect(f.connection.status).toBe('revoked');
     });
     it('fails closed after access removal', async () => {
         const f = await fixture();

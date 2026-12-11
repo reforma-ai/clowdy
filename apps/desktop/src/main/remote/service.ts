@@ -140,7 +140,11 @@ export class RemoteService implements RemoteActions {
 
     /** The tunnel's address while the app uses a remote daemon, also while it is being restored; none for this machine's own daemon. */
     address(): DaemonAddress | undefined {
-        return this.#deps.store.enrolled ? this.#enrolledConnection?.address : this.#connection?.address;
+        return this.#deps.store.enrolled
+            ? this.#status.state === 'failed'
+                ? undefined
+                : this.#enrolledConnection?.address
+            : this.#connection?.address;
     }
 
     /** The daemon a window loaded now is given: the tunnel's, this machine's own (no environment is active), or none (one is, and has no address). */
@@ -373,6 +377,7 @@ export class RemoteService implements RemoteActions {
         try {
             const opening = this.#deps.enrolled.open(selection, status => {
                 if (!current()) return;
+                const previous = this.#windows();
                 this.#status =
                     status === 'connected'
                         ? { state: 'connected', serverVersion: '', protocol: PROTOCOL_VERSION }
@@ -386,6 +391,8 @@ export class RemoteService implements RemoteActions {
                             ? { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' }
                             : { state: 'connecting' };
                 this.#emit();
+                if (this.#enrolledConnection && windowsMustReload(previous, this.#windows()))
+                    this.#deps.reloadWindows();
             });
             const connection = await Promise.race([
                 opening,

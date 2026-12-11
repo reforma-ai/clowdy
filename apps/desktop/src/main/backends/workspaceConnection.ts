@@ -14,6 +14,7 @@ import {
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     MAX_TERMINAL_INPUT_BYTES,
+    PROTOCOL_HEADER,
     TERMINAL_SUBPROTOCOL,
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
@@ -181,7 +182,7 @@ export class WorkspaceConnection {
                 }
             );
             if (!result.ok) {
-                this.#lose(result.status === 401 || result.status === 403 ? 'revoked' : 'offline');
+                this.#lose([401, 403, 404].includes(result.status) ? 'revoked' : 'offline');
                 return;
             }
             if (!this.#valid(result.body)) {
@@ -308,7 +309,14 @@ export class WorkspaceConnection {
                 origin !== 'app://clowdy' ||
                 !route ||
                 !requested.every(name =>
-                    ['authorization', 'content-type', 'if-match', 'if-none-match', 'last-event-id'].includes(name)
+                    [
+                        'authorization',
+                        'content-type',
+                        'if-match',
+                        'if-none-match',
+                        'last-event-id',
+                        PROTOCOL_HEADER,
+                    ].includes(name)
                 )
             ) {
                 res.writeHead(403).end();

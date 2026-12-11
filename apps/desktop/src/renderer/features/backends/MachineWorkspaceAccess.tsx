@@ -70,8 +70,7 @@ export function MachineWorkspaceAccess({
         <FormField layout="vertical">
             <FormField.Label>Full workspace access</FormField.Label>
             <Text variant="sm" color="secondary">
-                Only you have access by default. Grant access only to people you trust with this machine. Remote
-                workspace connections are not available yet.
+                Only you have access by default. Grant access only to people you trust with this machine.
             </Text>
             {!machine.workspace ? (
                 <Text variant="sm" color="secondary">
