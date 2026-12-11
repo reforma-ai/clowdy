@@ -6,19 +6,22 @@ import { getChat } from '../../db/chats';
 import { getProject } from '../../db/projects';
 import { getWorkspace } from '../../db/workspaces';
 
-import type { BackendChatBinding } from '@clowdy/protocol';
+import type { BackendChatBinding, BackendChatBindingStatus } from '@clowdy/protocol';
 import type { Store } from '../../store';
 import type { WorkerMembership, WorkerStore } from './store';
 
 /** Resolve only persisted links in the membership that received the request. Never provision or repair here. */
-export function resolveChatBinding(
+export function resolveChatBindingStatus(
     store: Store,
     worker: WorkerStore,
     membership: WorkerMembership,
     target: string,
     expected: { folderId: string; mode: 'root' | 'worktree' },
     managedRoot: string
-): BackendChatBinding {
+): BackendChatBindingStatus {
+    const current = worker.membership(membership.backendId);
+    if (!current || current.machineId !== membership.machineId || current.token !== membership.token)
+        return { state: 'missing' };
     const [, , , spaceId, , chatId] = target.split('/');
     const link = worker.chatLink(membership.backendId, chatId!);
     const projectLink = link && worker.linkOf(link.projectId);
@@ -48,10 +51,22 @@ export function resolveChatBinding(
             if (!workspace || workspace.projectId !== project!.id || workspace.folderId !== folder.id)
                 return { state: 'missing' };
             if (!workspace.ready) return { state: 'not_ready' };
-            if (!statSync(workspace.path).isDirectory()) return { state: 'missing' };
+            try {
+                if (!statSync(workspace.path).isDirectory()) return { state: 'unavailable' };
+            } catch (error) {
+                if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+                    return {
+                        state: 'missing-worktree',
+                        projectId: project!.id,
+                        chatId: chat.id,
+                        folder: { id: folder.id, path: folder.path },
+                        workspace: chat.workspace!,
+                    };
+                return { state: 'unavailable' };
+            }
         } else if (chat.workspace) return { state: 'missing' };
     } catch {
-        return { state: 'missing' };
+        return { state: 'unavailable' };
     }
     return {
         state: 'ready',
@@ -60,4 +75,10 @@ export function resolveChatBinding(
         folder: { id: folder.id, path: folder.path },
         ...(chat.workspace && { workspace: chat.workspace }),
     };
+}
+
+/** Preserve old peers and existing native-context refusal behavior exactly. */
+export function resolveChatBinding(...args: Parameters<typeof resolveChatBindingStatus>): BackendChatBinding {
+    const result = resolveChatBindingStatus(...args);
+    return result.state === 'missing-worktree' || result.state === 'unavailable' ? { state: 'missing' } : result;
 }

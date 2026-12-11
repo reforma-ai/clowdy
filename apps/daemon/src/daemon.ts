@@ -4,7 +4,7 @@ import { classifyBackendWorkspaceRoute, isTerminalRunStatus, PROTOCOL_VERSION } 
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
-import { resolveChatBinding } from './backend/worker/binding';
+import { resolveChatBinding, resolveChatBindingStatus } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
 import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
@@ -581,11 +581,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             nativeWorkspaceDispatch
                         );
                     }
-                    if (route.operation === 'chat-binding') {
+                    if (route.operation === 'chat-binding' || route.operation === 'chat-binding-status') {
                         if (!membership || !binding) throw new Error('Chat binding context required');
                         return Promise.resolve(
                             Response.json(
-                                resolveChatBinding(
+                                (route.operation === 'chat-binding-status'
+                                    ? resolveChatBindingStatus
+                                    : resolveChatBinding)(
                                     services.store,
                                     workerStore,
                                     membership,

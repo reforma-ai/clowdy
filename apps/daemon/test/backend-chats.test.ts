@@ -2015,3 +2015,66 @@ test('routed worktree comparison management stays on the bound workspace and nat
     f.gate.release('comparison-first');
     f.gate.release('comparison-second');
 });
+
+test('binding status distinguishes a validated missing worktree from mappings and permissions without disposition', async () => {
+    const f = await fixture();
+    const { chmodSync, renameSync, statSync } = await import('node:fs');
+    const { dirname } = await import('node:path');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'missing-status',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'missing status gate',
+    });
+    await until(async () => f.gate.isStarted('missing status gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}/binding`;
+    const call = (suffix = '/status') => f.api(f.alice.token, 'GET', prefix + suffix);
+    expect(session.operations).toContain('chat-binding-status');
+    const ready = (await call()).body;
+    expect(ready.state).toBe('ready');
+    if (process.getuid?.() !== 0) {
+        const parent = dirname(ready.workspace.path);
+        const mode = statSync(parent).mode & 0o777;
+        try {
+            chmodSync(parent, 0);
+            expect((await call()).body).toEqual({ state: 'unavailable' });
+            expect((await call('')).body).toEqual({ state: 'missing' });
+        } finally {
+            chmodSync(parent, mode);
+        }
+    }
+    const hidden = ready.workspace.path + '-external-move';
+    renameSync(ready.workspace.path, hidden);
+    try {
+        const broken = (await call()).body;
+        expect(broken).toEqual({ ...ready, state: 'missing-worktree' });
+        expect((await call('')).body).toEqual({ state: 'missing' });
+        const local = f.a.store.db
+            .query('SELECT workspace_id, archived_at FROM chats WHERE id=?')
+            .get(ready.chatId) as { workspace_id: string; archived_at: number | null };
+        expect(local.workspace_id).toBe(ready.workspace.id);
+        expect(local.archived_at).toBeNull();
+        expect((await f.chatOf(f.alice.token, created.body.chat.id)).chat.state).toBe('ready');
+        const worker = workerStoreFor(f.a.config.dataDir);
+        expect(worker.chatLink(f.store.backendId, created.body.chat.id)?.localChatId).toBe(ready.chatId);
+        worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
+            'stale',
+            f.store.backendId,
+            created.body.chat.id,
+        ]);
+        expect((await call()).body).toEqual({ state: 'missing' });
+        worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
+            f.folder.id,
+            f.store.backendId,
+            created.body.chat.id,
+        ]);
+    } finally {
+        renameSync(hidden, ready.workspace.path);
+    }
+    expect((await call()).body.state).toBe('ready');
+    f.gate.release('missing status gate');
+});

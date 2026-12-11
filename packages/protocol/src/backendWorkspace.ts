@@ -35,6 +35,7 @@ export type BackendWorkspaceOperation =
     | 'chat-git-branches'
     | 'chat-git-file'
     | 'chat-git-viewed'
+    | 'chat-binding-status'
     | 'chat-binding'
     | 'chat-workspace'
     | 'agent-inventory'
@@ -117,6 +118,7 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'workspace-command',
     'projects-info',
     'chat-workspace',
+    'chat-binding-status',
     'chat-binding',
     'chat-server-list',
     'chat-server-start',
@@ -452,6 +454,7 @@ const SHAPES: Shape[] = [
             name === 'file' ? ['path'] : []
         )
     ),
+    shape('chat-binding-status', 'GET', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/binding/status`),
     shape('chat-binding', 'GET', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/binding`),
     shape('workspace-command', 'POST', '/v1/commands'),
     shape('projects-info', 'GET', '/v1/projects/info', { project: id }),
@@ -902,3 +905,15 @@ export interface BackendChatComparisonBase {
     expectedBase: string | null;
     baseBranch: string;
 }
+
+/** Negotiated richer read; legacy binding keeps its original unavailable-state contract. */
+export type BackendChatBindingStatus =
+    | BackendChatBinding
+    | { state: 'unavailable' }
+    | {
+          state: 'missing-worktree';
+          projectId: Chat['projectId'];
+          chatId: Chat['id'];
+          folder: Pick<ProjectFolder, 'id' | 'path'>;
+          workspace: ChatWorkspace;
+      };

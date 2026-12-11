@@ -233,6 +233,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             active.set(id, next);
             if (
                 route.operation === 'chat-binding' ||
+                route.operation === 'chat-binding-status' ||
                 route.operation === 'chat-worktree-comparison-base' ||
                 route.operation === 'chat-preview-http' ||
                 route.operation.startsWith('chat-git-') ||
