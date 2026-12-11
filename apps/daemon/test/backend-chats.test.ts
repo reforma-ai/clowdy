@@ -1824,3 +1824,124 @@ test('routed managed stash inspection is stable and recovery restore delete requ
     expect((await call('delete', { expectedHead, branch, oid: secondOid })).status).toBe(200);
     expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
 });
+
+test('routed dirty switch reuses native leave carry and refuses revoked queued saves', async () => {
+    const f = await fixture();
+    const { git } = await import('./helpers');
+    const { BACKEND_WORKSPACE_CONFIRMATION, TERMINAL_RUN_STATUSES } = await import('@clowdy/protocol');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'dirty-switch',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'dirty switch gate',
+    });
+    await until(async () => f.gate.isStarted('dirty switch gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    const head = git(binding.workspace.path, 'rev-parse', 'HEAD');
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/branch-create', {
+                expectedPlace,
+                expectedHead: head,
+                branch: 'dirty-target',
+                create: { start: 'current' },
+            })
+        ).status
+    ).toBe(200);
+    const request = {
+        expectedPlace,
+        expectedHead: head,
+        targetCommit: head,
+        branch: 'dirty-target',
+        dirtyPolicy: 'leave',
+    };
+    const call = (body: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', prefix + '/git/switch-dirty', { ...request, ...body });
+    writeFileSync(join(binding.workspace.path, 'changes.txt'), 'keep my changes');
+    expect((await call()).status).toBe(409); // Native active-run guard before recovery/save
+    f.gate.release('dirty switch gate');
+    await until(async () => {
+        const rows = f.a.store.db.query('SELECT status FROM runs WHERE chat_id=?').all(binding.chatId) as {
+            status: string;
+        }[];
+        return rows.every(r => (TERMINAL_RUN_STATUSES as readonly string[]).includes(r.status));
+    }, 'idle');
+    expect((await call({ targetCommit: '0'.repeat(40) })).status).toBe(409);
+    const left = await call();
+    expect(left.status).toBe(200);
+    expect(left.body.head.name).toBe('dirty-target');
+    expect(existsSync(join(binding.workspace.path, 'changes.txt'))).toBe(false);
+    const inspect = () =>
+        f.api(f.alice.token, 'POST', prefix + '/git/stash-inspect', { expectedPlace, action: 'list' });
+    const saved = (await inspect()).body.stashes;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].branch).toBe(binding.workspace.branch);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/switch-local', {
+                expectedPlace,
+                expectedHead: head,
+                targetCommit: head,
+                branch: binding.workspace.branch,
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/stash-restore', {
+                expectedPlace,
+                expectedHead: head,
+                ...saved[0],
+            })
+        ).status
+    ).toBe(200);
+    const carried = await call({ dirtyPolicy: 'carry' });
+    expect(carried.status).toBe(200);
+    expect(await Bun.file(join(binding.workspace.path, 'changes.txt')).text()).toBe('keep my changes');
+    expect((await inspect()).body.stashes).toEqual([]);
+    expect((await f.api(f.alice.token, 'GET', prefix + '/binding')).body.workspace.branch).toBe(
+        binding.workspace.branch
+    );
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const place = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, binding.projectId),
+        binding.folder.id,
+        binding.workspace.id
+    );
+    const holding = exclusive(f.a.store, writeLine(place), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const pending = f.api(
+        f.bob.credential.token,
+        'POST',
+        prefix.replace(session.id, granted.id) + '/git/switch-dirty',
+        { ...request, branch: binding.workspace.branch }
+    );
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await pending).status).not.toBe(200);
+    expect(git(binding.workspace.path, 'symbolic-ref', '--short', 'HEAD')).toBe('dirty-target');
+    expect(await Bun.file(join(binding.workspace.path, 'changes.txt')).text()).toBe('keep my changes');
+    expect((await inspect()).body.stashes).toEqual([]);
+});

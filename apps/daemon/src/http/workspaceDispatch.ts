@@ -49,6 +49,7 @@ const POLICY: Partial<Record<BackendWorkspaceOperation, Entry>> = {
     'chat-git-branch-create': write('branch-create', 'git-branch-create'),
     'chat-git-branch-delete': write('branch-delete', 'git-branch-delete'),
     'chat-git-branch-delete-preview': { ...write('branch-delete', 'git-branch-delete'), kind: 'read' },
+    'chat-git-switch-dirty': write('switch', 'git-switch'),
     'chat-git-switch-local': write('switch', 'git-switch'),
 };
 export interface NativeWorkspaceRequest {

@@ -1378,6 +1378,7 @@ export function createRoutes(context: RouteContext): Route[] {
                                       branch: body.branch,
                                       expectedHead: native.constraints!.expectedHead!,
                                       targetCommit: native.constraints!.targetCommit!,
+                                      ...(body.dirtyPolicy && { dirtyPolicy: body.dirtyPolicy }),
                                   },
                                   native.admission!
                               )

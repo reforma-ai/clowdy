@@ -153,11 +153,11 @@ export class GitSwitch {
         });
     }
 
-    /** Exact-place routed switch: existing local ref, clean tree, no create/stash/network fallback. */
+    /** Exact-place routed switch: existing local ref, with explicitly admitted native leave/carry when requested. */
     async switchLocal(
         project: Project,
         place: Place,
-        request: { branch: string; expectedHead: string; targetCommit: string },
+        request: { branch: string; expectedHead: string; targetCommit: string; dirtyPolicy?: 'leave' | 'carry' },
         admit: () => Promise<void | (() => void)>
     ): Promise<GitSwitchResult> {
         const name = await this.#nameOf(place, request.branch);
@@ -165,6 +165,11 @@ export class GitSwitch {
             const cwd = place.path;
             if (!(await workingTreeRoot(cwd))) throw invalid('The folder is not the root of a git repository');
             return exclusive(this.#store, await switchRepositoryKey(cwd), this.#stopper.signal, async () => {
+                if (request.dirtyPolicy !== undefined)
+                    return this.#switchLocked(project, place, name, undefined, undefined, request.dirtyPolicy, {
+                        ...request,
+                        admit,
+                    });
                 const check = async () => {
                     if ((await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== request.expectedHead)
                         throw conflict('The checkout changed, refresh and try again');
@@ -591,22 +596,50 @@ export class GitSwitch {
         name: string,
         start: GitSwitchStart | undefined,
         leaving?: { branch: string; commit: string },
-        dirtyPolicy?: 'leave' | 'carry'
+        dirtyPolicy?: 'leave' | 'carry',
+        routed?: { expectedHead: string; targetCommit: string; admit: () => Promise<void | (() => void)> }
     ): Promise<GitSwitchResult> {
         const cwd = place.path;
         const head = await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
 
         if (head === undefined) throw invalid('The repository has no commits yet');
 
-        const plan = await this.#plan(place, name, start, head, leaving !== undefined);
+        let plan = await this.#plan(place, name, start, head, leaving !== undefined);
 
-        if (plan === undefined) return await this.#where(cwd);
+        if (plan === undefined && !routed) return await this.#where(cwd);
 
         // Prepare the environment first so the final safety checks happen just before git runs.
         const env = await this.environment.of(cwd);
 
         const source = await gitAnswer(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-        const changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+        let validate: (() => void) | undefined;
+        const guard = () => {
+            validate?.();
+            this.#refuseWorking(project, place);
+        };
+        const checkRouted = async () => {
+            if (!routed) return;
+            if (
+                (await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== routed.expectedHead ||
+                (await gitAnswer(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) !== source
+            )
+                throw conflict('The checkout changed, refresh and try again');
+            await requireBranchTip(cwd, `refs/heads/${name}`, routed.targetCommit);
+            plan = await this.#plan(place, name, undefined, routed.expectedHead);
+            if (plan?.created) throw conflict('The local branch changed, refresh and try again');
+        };
+        await checkRouted();
+        let changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+        const stashes = this.#stashes(cwd, env, routed ? { recoverOnRead: false, beforeMutation: guard } : undefined);
+        if (routed) {
+            if (plan && changes > 0 && source && (await stashes.find(source)))
+                throw conflict('This branch already has saved changes', { reason: 'stash_occupied', branch: source });
+            validate = (await routed.admit()) || undefined;
+            await checkRouted();
+            changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+            guard();
+        }
+        if (plan === undefined) return await this.#where(cwd);
         if (changes === 0) return await this.#run(cwd, plan, env);
         if (!source) throw conflict('Save changes on a branch before switching', { reason: 'dirty_detached_head' });
         if (dirtyPolicy === undefined)
@@ -614,16 +647,34 @@ export class GitSwitch {
                 reason: 'dirty_choice_required',
                 hint: `${changes} ${changes === 1 ? 'file' : 'files'} changed`,
             });
-        const stashes = this.#stashes(cwd, env);
+        if (routed) {
+            await stashes.recover();
+            await checkRouted();
+            await this.#refuseWhileUnsettled(project, place, leaving, true);
+            guard();
+        }
         const saved = await stashes.save(source, async () => {
+            await checkRouted();
             if (!(await this.#isOn(cwd, source))) throw conflict('The checkout changed before saving');
             return this.#refuseWhileUnsettled(project, place, leaving, true);
         });
         try {
+            await checkRouted();
             await this.#refuseWhileUnsettled(project, place, leaving);
-            const result = await this.#run(cwd, plan, env);
+            if (routed) guard();
+            const result = await this.#run(cwd, plan!, env);
             if (dirtyPolicy === 'carry')
-                await stashes.restore(source, saved.oid, () => this.#refuseWhileUnsettled(project, place));
+                await stashes.restore(source, saved.oid, async () => {
+                    if (routed) {
+                        await requireBranchTip(cwd, `refs/heads/${name}`, routed.targetCommit);
+                        if (
+                            !(await this.#isOn(cwd, name)) ||
+                            (await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== routed.targetCommit
+                        )
+                            throw conflict('The target checkout changed before restoring');
+                    }
+                    return this.#refuseWhileUnsettled(project, place);
+                });
             return result;
         } catch (error) {
             throw conflict(errorMessage(error), { reason: 'stash_switch_failed', branch: source, oid: saved.oid });
