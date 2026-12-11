@@ -63,6 +63,8 @@ interface Pending {
     events: boolean;
     started: boolean;
     authorize?: () => void;
+    mutation: boolean;
+    admitted?: boolean;
     output?: ReadableStreamDefaultController<Uint8Array>;
     hasBody?: boolean;
     resolve(response: Response): void;
@@ -137,10 +139,24 @@ export class WorkspaceSessions {
             const p = this.requests.get(m.id);
             if (!p) return;
             if (p.peer !== peer) throw new Error();
-            if (m.type === 'credit') {
+            if (m.type === 'admit') {
+                if (!p.mutation || !p.authorize || p.admitted || p.started) throw new Error();
+                try {
+                    this.valid(p.session);
+                    p.authorize?.();
+                } catch (error) {
+                    this.cancel(m.id, error);
+                    return;
+                }
+                // This is the serialized authorization point. Once admitted, a native write may finish;
+                // revocation can suppress its result but never replays or rolls it back.
+                p.admitted = true;
+                if (!this.send(peer, { type: 'admitted', id: m.id })) this.cancel(m.id);
+            } else if (m.type === 'credit') {
                 if (!p.upload.grant(m.bytes)) throw new Error();
             } else if (m.type === 'response') {
                 if (p.started || !Number.isInteger(m.status) || m.status < 200 || m.status > 599) throw new Error();
+                if (p.mutation && m.status >= 200 && m.status < 300 && !p.admitted) throw new Error();
                 this.respond(m.id, p, m.status, pickHeaders(m.headers, RESPONSE_HEADERS));
             } else if (m.type === 'end') {
                 if (!p.started) throw new Error();
@@ -282,6 +298,7 @@ export class WorkspaceSessions {
                 ),
                 events: route.transport !== 'http',
                 started: false,
+                mutation: route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear',
                 removeAbort: () => {
                     bodyAbort.abort();
                     request.signal.removeEventListener('abort', onAbort);
@@ -311,6 +328,8 @@ export class WorkspaceSessions {
                     this.owned(token, id);
                 }
                 if (!this.requests.has(requestId)) return;
+                this.owned(token, id);
+                authorize?.();
                 if (
                     !this.send(s.peer, {
                         type: 'request',

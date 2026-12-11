@@ -1084,6 +1084,41 @@ test('full machine sessions resolve readable chats through exact worker links', 
     const secondStatus = await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/git/status'));
     expect(JSON.stringify(secondStatus.body)).toContain('only-second.txt');
     expect(JSON.stringify(secondStatus.body)).not.toContain('only-first.txt');
+    const expectedPlace = {
+        projectId: resolved.body.projectId,
+        chatId: resolved.body.chatId,
+        folderId: resolved.body.folder.id,
+        workspaceId: resolved.body.workspace.id,
+    };
+    const markTarget = `workspace-sessions/${owner.id}/${target.replace('/binding', '/git/viewed')}`;
+    const markBody = { expectedPlace, scope: 'uncommitted', path: 'only-first.txt', revision: 'abc' };
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', markTarget, {
+                ...markBody,
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+            })
+        ).status
+    ).toBe(409);
+    expect((await f.api(f.alice.token, 'POST', markTarget, markBody)).status).toBe(200);
+    expect(
+        (await read(f.alice.token, owner.id, target.replace('/binding', '/git/viewed?scope=uncommitted'))).body
+    ).toEqual([{ path: 'only-first.txt', revision: 'abc' }]);
+    expect(
+        (await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/git/viewed?scope=uncommitted'))).body
+    ).toEqual([]);
+    expect(
+        (
+            await f.api(f.alice.token, 'DELETE', markTarget, {
+                expectedPlace,
+                scope: 'uncommitted',
+                path: 'only-first.txt',
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (await read(f.alice.token, owner.id, target.replace('/binding', '/git/viewed?scope=uncommitted'))).body
+    ).toEqual([]);
     const viewed = await f.api(
         f.alice.token,
         'POST',
@@ -1155,6 +1190,9 @@ test('full machine sessions resolve readable chats through exact worker links', 
     const granted = (await open(f.bob.credential.token)).body;
     expect((await read(f.bob.credential.token, granted.id)).body).toEqual(resolved.body);
     expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(200);
+    expect(
+        (await f.api(f.bob.credential.token, 'POST', markTarget.replace(owner.id, granted.id), markBody)).status
+    ).toBe(200);
     const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
         commandId: 'private-binding',
         machineId: f.machineA.id,
@@ -1187,5 +1225,14 @@ test('full machine sessions resolve readable chats through exact worker links', 
     await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
     expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
     expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(404);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'DELETE', markTarget.replace(owner.id, granted.id), {
+                expectedPlace,
+                scope: 'uncommitted',
+                path: 'only-first.txt',
+            })
+        ).status
+    ).toBe(404);
     f.gate.release('binding worktree');
 });

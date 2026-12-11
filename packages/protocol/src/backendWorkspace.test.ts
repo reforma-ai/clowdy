@@ -452,10 +452,33 @@ test('chat Git read shapes reject local claims, writes and legacy negotiation', 
     for (const op of ['head', 'status', 'changes', 'branches', 'viewed', 'file']) {
         const target = `/v1/spaces/s/chats/c/git/${op}` + (op === 'file' ? '?path=a.txt' : '');
         expect(classifyBackendWorkspaceRoute('GET', target, 'http')?.operation).toBe(`chat-git-${op}`);
-        expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toBeNull();
+        if (op !== 'viewed') expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toBeNull();
         expect(
             classifyBackendWorkspaceRoute('GET', target + (op === 'file' ? '&' : '?') + 'workspaceId=claimed', 'http')
         ).toBeNull();
         expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(`chat-git-${op}`);
     }
+});
+
+test('routed viewed mutations require strict exact-place preconditions and explicit negotiation', () => {
+    const value = {
+        expectedPlace: { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: 'w' },
+        scope: 'uncommitted',
+        path: 'a.txt',
+        revision: 'abc',
+    };
+    expect(parseBackendWorkspaceBody('chat-git-viewed-set', JSON.stringify(value))).not.toBeNull();
+    for (const extra of [
+        { projectId: 'caller' },
+        { remote: 'origin' },
+        { expectedPlace: undefined },
+        { path: '../a' },
+        { revision: 'BAD!' },
+    ])
+        expect(parseBackendWorkspaceBody('chat-git-viewed-set', JSON.stringify({ ...value, ...extra }))).toBeNull();
+    const { revision: _, ...clear } = value;
+    expect(parseBackendWorkspaceBody('chat-git-viewed-clear', JSON.stringify(clear))).not.toBeNull();
+    expect(parseBackendWorkspaceBody('chat-git-viewed-clear', JSON.stringify(value))).toBeNull();
+    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-git-viewed-set');
+    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-git-viewed-clear');
 });

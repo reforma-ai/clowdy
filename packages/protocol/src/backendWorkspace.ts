@@ -11,6 +11,8 @@ import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
 export type BackendWorkspaceOperation =
     | 'workspace-command'
     | 'projects-info'
+    | 'chat-git-viewed-set'
+    | 'chat-git-viewed-clear'
     | 'chat-git-head'
     | 'chat-git-status'
     | 'chat-git-changes'
@@ -99,6 +101,8 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'projects-info',
     'chat-workspace',
     'chat-binding',
+    'chat-git-viewed-set',
+    'chat-git-viewed-clear',
     'chat-git-head',
     'chat-git-status',
     'chat-git-changes',
@@ -174,6 +178,8 @@ export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 /** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
 export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
 const JSON_BODIES = [
+    'chat-git-viewed-set',
+    'chat-git-viewed-clear',
     'workspace-command',
     'fs-folder',
     'fs-move',
@@ -197,6 +203,8 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'chat-git-viewed-set',
+    'chat-git-viewed-clear',
     'chat-git-head',
     'chat-git-status',
     'chat-git-changes',
@@ -339,6 +347,8 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-git-viewed-set', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/viewed`),
+    shape('chat-git-viewed-clear', 'DELETE', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/viewed`),
     ...(['head', 'status', 'changes', 'branches', 'file', 'viewed'] as const).map(name =>
         shape(
             `chat-git-${name}`,
@@ -517,7 +527,23 @@ const workspaceCommand = commandSchema.refine(command => {
     );
 });
 
+const expectedPlace$ = z.strictObject({
+    projectId: z.string().refine(id),
+    chatId: z.string().refine(id),
+    folderId: z.string().refine(id),
+    workspaceId: z.string().refine(id).nullable(),
+});
+const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-git-viewed-set': z.strictObject({
+        ...viewedMutation$,
+        revision: z
+            .string()
+            .min(1)
+            .max(200)
+            .regex(/^[0-9a-z:-]+$/),
+    }),
+    'chat-git-viewed-clear': z.strictObject(viewedMutation$),
     'workspace-command': workspaceCommand,
     'terminal-create': z
         .strictObject({
@@ -621,3 +647,19 @@ export type BackendChatBinding =
           folder: Pick<ProjectFolder, 'id' | 'path'>;
           workspace?: ChatWorkspace;
       };
+
+/** Stale-selection precondition only; every field must match independently resolved worker records. */
+export interface BackendChatExpectedPlace {
+    projectId: string;
+    chatId: string;
+    folderId: string;
+    workspaceId: string | null;
+}
+export interface BackendChatViewedClear {
+    expectedPlace: BackendChatExpectedPlace;
+    scope: string;
+    path: string;
+}
+export interface BackendChatViewedSet extends BackendChatViewedClear {
+    revision: string;
+}

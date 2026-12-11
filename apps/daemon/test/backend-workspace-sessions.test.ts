@@ -453,3 +453,125 @@ test('revoking a session interrupts a finite response still queued after worker 
     sessions.remove(f.client.token, session.id);
     await expect(response.text()).rejects.toThrow();
 });
+
+test('routed viewed mutations require fresh one-shot admission on the same session', async () => {
+    const f = await fixture();
+    const paired = f.machines.pair({
+        code: f.machines.createPairing(f.client.principal).code,
+        machineKey: 'admission-fixture',
+        name: 'Admission fixture',
+        platform: 'darwin',
+        arch: 'arm64',
+    });
+    const space = f.store.createSpace(f.client.principal, f.team.id, 'Admission');
+    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
+        'admission-folder',
+        space.id,
+        'folder',
+        null,
+        Date.now(),
+    ]);
+    f.store.db.run(
+        `INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,folderId,workspace,state,seq,createdAt,updatedAt)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+            'admission-chat',
+            space.id,
+            paired.machine.id,
+            'team',
+            f.user.id,
+            'Admission',
+            'admission-folder',
+            '{"mode":"root"}',
+            'ready',
+            0,
+            Date.now(),
+            Date.now(),
+        ]
+    );
+    const sessions = new WorkspaceSessions(
+        f.store,
+        f.machines,
+        new BackendChats(f.store, f.machines, new BackendTasks(f.store))
+    );
+    cleanup.push(() => sessions.stop());
+    const sent: { type: string; id?: string }[] = [];
+    const closed: number[] = [];
+    const peer = {
+        data: { workspaceToken: paired.credential.token, machineId: paired.machine.id, ready: false },
+        send: (frame: string) => {
+            if (typeof frame === 'string') sent.push(JSON.parse(frame));
+            return 1;
+        },
+        close: (code: number) => {
+            closed.push(code);
+        },
+    } as unknown as Parameters<WorkspaceSessions['open']>[0];
+    sessions.open(peer);
+    sessions.message(
+        peer,
+        JSON.stringify({
+            type: 'ready',
+            backendId: f.store.backendId,
+            machineId: paired.machine.id,
+            operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
+        })
+    );
+    const start = async () => {
+        sent.length = 0;
+        const session = sessions.create(f.client.token, paired.machine.id);
+        const pending = sessions.request(
+            f.client.token,
+            session.id,
+            new Request('http://localhost', {
+                method: 'POST',
+                body: JSON.stringify({
+                    expectedPlace: { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: null },
+                    scope: 'all',
+                    path: 'a.txt',
+                    revision: 'abc',
+                }),
+            }),
+            `spaces/${space.id}/chats/admission-chat/git/viewed`,
+            '',
+            () => {}
+        );
+        const result = pending.catch(error => error);
+        for (let i = 0; i < 100 && !sent.some(m => m.type === 'request'); i++) await Bun.sleep(5);
+        const id = sent.find(m => m.type === 'request')?.id;
+        expect(id).toBeDefined();
+        return { id: id!, session, result };
+    };
+    // A worker cannot report a successful write without asking admission.
+    const unadmitted = await start();
+    sessions.message(peer, JSON.stringify({ type: 'response', id: unadmitted.id, status: 200, headers: {} }));
+    expect(closed).toEqual([4002]);
+    sessions.remove(f.client.token, unadmitted.session.id);
+    await unadmitted.result;
+    // Revocation before admission never returns a start grant.
+    const revoked = await start();
+    sessions.remove(f.client.token, revoked.session.id);
+    sessions.message(peer, JSON.stringify({ type: 'admit', id: revoked.id }));
+    expect(sent.filter(m => m.type === 'admitted')).toHaveLength(0);
+    await revoked.result;
+    // Chat visibility is rechecked at admission, even after dispatch.
+    const hidden = await start();
+    const other = f.store.createUser(f.admin.principal, 'Private creator');
+    f.store.db.run("UPDATE chats SET visibility='private', creatorUserId=? WHERE id=?", [
+        other.user.id,
+        'admission-chat',
+    ]);
+    sessions.message(peer, JSON.stringify({ type: 'admit', id: hidden.id }));
+    expect(sent.filter(m => m.type === 'admitted')).toHaveLength(0);
+    await hidden.result;
+    f.store.db.run("UPDATE chats SET visibility='team', creatorUserId=? WHERE id=?", [f.user.id, 'admission-chat']);
+    // Exactly one authorization response is issued; a second request is a protocol violation.
+    const once = await start();
+    sessions.message(peer, JSON.stringify({ type: 'admit', id: once.id }));
+    expect(sent.filter(m => m.type === 'admitted')).toEqual([expect.objectContaining({ id: once.id })]);
+    sessions.message(peer, JSON.stringify({ type: 'admit', id: once.id }));
+    expect(sent.filter(m => m.type === 'admitted')).toHaveLength(1);
+    expect(closed).toEqual([4002, 4002]);
+    sessions.remove(f.client.token, once.session.id);
+    await once.result;
+});

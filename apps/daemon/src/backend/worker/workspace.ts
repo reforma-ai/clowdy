@@ -39,6 +39,8 @@ export type WorkspaceLocalFetch = (
         signal: AbortSignal;
         membership?: WorkerMembership;
         binding?: { folderId: string; mode: 'root' | 'worktree' };
+        /** One-shot backend authorization at the mutation-start boundary, after asynchronous validation. */
+        admit?: () => Promise<void>;
     }
 ) => Promise<Response>;
 
@@ -46,6 +48,8 @@ interface Active {
     abort: AbortController;
     credit: Credit;
     upload?: CreditedStream;
+    admissionRequested?: boolean;
+    admit?: () => void;
 }
 
 export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch): () => void {
@@ -99,12 +103,36 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     if (!body || entry.abort.signal.aborted) throw new Error('Workspace body refused');
                     headers = { 'content-type': 'application/json' };
                 }
+                const mutation =
+                    route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear';
+                const admit = (): Promise<void> => {
+                    if (!mutation || entry.admissionRequested || active.get(id) !== entry)
+                        return Promise.reject(new Error('Mutation admission refused'));
+                    entry.admissionRequested = true;
+                    return new Promise<void>((resolve, reject) => {
+                        const onAbort = () => {
+                            entry.admit = undefined;
+                            reject(new Error('Mutation admission cancelled'));
+                        };
+                        entry.admit = () => {
+                            entry.admit = undefined;
+                            entry.abort.signal.removeEventListener('abort', onAbort);
+                            resolve();
+                        };
+                        entry.abort.signal.addEventListener('abort', onAbort, { once: true });
+                        if (entry.abort.signal.aborted || !send(JSON.stringify({ type: 'admit', id }))) {
+                            entry.abort.signal.removeEventListener('abort', onAbort);
+                            onAbort();
+                        }
+                    });
+                };
                 const response = await local(route, {
                     headers,
                     ...(body !== undefined && { body }),
                     signal: entry.abort.signal,
                     membership: m,
                     binding,
+                    ...(mutation && { admit }),
                 });
                 clearTimeout(deadline);
                 if (entry.abort.signal.aborted) return;
@@ -142,6 +170,13 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 entry.abort.abort();
                 entry.credit.close();
                 entry.upload?.fail(new Error('Cancelled'));
+                return;
+            }
+            if (msg.type === 'admitted') {
+                // A reply for a cancelled request is late, not authority for another request.
+                if (!entry) return;
+                if (!entry.admit || !entry.admissionRequested || entry.abort.signal.aborted) throw new Error();
+                entry.admit();
                 return;
             }
             if (msg.type === 'credit') {

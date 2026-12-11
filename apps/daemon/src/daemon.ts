@@ -8,6 +8,7 @@ import { resolveChatBinding } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
 import { workerGitResolver } from './backend/worker/github';
 import { readChatGit } from './backend/worker/gitReads';
+import { mutateChatViewed } from './backend/worker/gitViewed';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { nativeTerminal } from './backend/workspace/terminal';
@@ -519,9 +520,24 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
                 // The only door from the workspace channel into this daemon: its own loopback listener, the route checked again.
-                workspaceFetch: (route, { headers, body, signal, membership, binding }) => {
+                workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear') {
+                        if (!membership || !binding || !admit || typeof body !== 'string')
+                            throw new Error('Mutation context required');
+                        return mutateChatViewed(
+                            services,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            body,
+                            signal,
+                            admit
+                        );
+                    }
                     if (route.operation.startsWith('chat-git-')) {
                         if (!membership || !binding) throw new Error('Chat binding context required');
                         return readChatGit(
