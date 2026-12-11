@@ -1,0 +1,17 @@
+# Renderer transport review
+
+2026-12-11, HEAD 59decc72d2cddcfc302635bc44f75336b3e6cdcb with uncommitted renderer transport changes and concurrent main/backend/protocol changes present.
+
+A pending feed fetch could resolve after setAddress aborted it, reporting a stale 410 resync or connection from the old address. The feed now discards a response when its request was aborted and reconnects to the current address. A focused regression covers a late 410 and verifies the new address is used. The closest existing feed tests exercise unsubscribe and resync but do not change address while fetch is pending.
+
+Desktop: `clowdy with-lock tests -- bun run test src/renderer/daemon/enrolledTransport.test.ts src/renderer/daemon/httpTransport.test.ts src/renderer/daemon/httpFileSystem.test.ts src/renderer/daemon/config.test.ts src/renderer/daemon/interactiveSocket.test.ts src/renderer/daemon/requestScheduler.test.ts src/renderer/daemon/terminalStream.test.ts src/renderer/daemon/sse.test.ts` exit 0, 8 files and 178 tests passed. `bun run typecheck` exit 0. Root `bunx biome check` on config.ts, httpTransport.ts, httpFileSystem.ts, sse.ts, sseFeed.ts and enrolledTransport.test.ts exit 0. Tests use fixtures; no UI activation, live hosts, app restart or full suite.
+
+Review remains incomplete: a full trace of same-machine address semantics, watch lifecycle, scheduling, and cancellation across callers is still required. The tests do not establish an actual enrolled adapter round trip or machine activation. CLO-760 remains incomplete.
+
+## Continued review
+
+Traced the transport configuration, scheduler, feed and file watch and their callers. Interactive mode remains the default and retains socket routing and legacy watch fallback; enrolled mode routes finite requests through the existing per-origin scheduler (two background slots, one bulk, bounded queues and deadlines), uses native SSE and rejects redirects. File reads and writes retain their existing version handling. The feed resumes increasing cursors, handles 410/resync, and cancels on close; a reset is valid only for the same machine. The watch now also checks cancellation before each decoded frame, preventing delivery of additional frames already buffered when its listener unsubscribes. Added a separate regression because existing watch tests do not unsubscribe inside a multi-frame chunk.
+
+Integration requirement: `root.ts` currently forwards `onDaemonChange` to `setAddress` without a machine identity check. The enrolled transport is not activated there yet. The activation owner must route only same-machine address replacements to an enrolled instance, and create a fresh transport for a different machine or mode; otherwise it can send requests to the wrong target. Existing watches retain their current connection until it drops or their consumer stops them; address replacement does not proactively reconnect them. These integration constraints require verification in the activation slice.
+
+Final checks at HEAD 59decc72d2cddcfc302635bc44f75336b3e6cdcb with the six uncommitted renderer paths and concurrent unrelated edits: the eight focused suites above passed 179 tests (exit 0), scoped Biome passed (exit 0), and desktop typecheck passed (exit 0) after correcting a test-only type annotation. No live adapter, UI activation, SSH host, app restart, or full suite was exercised. Review of the scoped implementation is complete with the integration requirement above; CLO-760 remains incomplete.

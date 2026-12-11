@@ -71,8 +71,17 @@ class SseStalledError extends Error {}
  * the reader is cancelled, so no response is left open to the daemon. With `idleMs`, a stream that sends nothing for that long is cancelled
  * and the loop throws `SseStalledError`: the daemon's heartbeats count as traffic, so silence means the connection or the daemon hangs.
  */
-export async function* readSse(body: ReadableStream<Uint8Array>, idleMs?: number): AsyncGenerator<SseFrame> {
+export async function* readSse(
+    body: ReadableStream<Uint8Array>,
+    idleMs?: number,
+    signal?: AbortSignal
+): AsyncGenerator<SseFrame> {
     const reader = body.getReader();
+    const abort = () => {
+        void reader.cancel().catch(() => undefined);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     const decoder = new TextDecoder();
     const parser = new SseParser();
     let stalled = false;
@@ -97,6 +106,7 @@ export async function* readSse(body: ReadableStream<Uint8Array>, idleMs?: number
 
         if (stalled) throw new SseStalledError(`The stream sent nothing for ${idleMs} ms`);
     } finally {
+        signal?.removeEventListener('abort', abort);
         clearTimeout(timer);
         await reader.cancel().catch(() => undefined);
     }

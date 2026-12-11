@@ -1,10 +1,10 @@
 import { FileSystemError } from '@clowdy/file-manager/provider';
 
-import { HttpTransport } from './httpTransport';
+import { HttpTransport, type RendererTransportMode } from './httpTransport';
 import { type ProjectFileSystem, type Transport, TransportError } from './transport';
 
 export type DaemonConfig =
-    | { kind: 'daemon'; url: string; token: string }
+    | { kind: 'daemon'; url: string; token: string; mode?: RendererTransportMode }
     /** The page's address, whose switches `fixtureOptions` (`./fixtures`) reads. */
     | { kind: 'fixtures'; search: string }
     | { kind: 'none' };
@@ -16,7 +16,10 @@ export type DaemonConfig =
  * 3. in development only, `?fixtures`: scripted data in memory, with the switches `fixtureOptions` (`./fixtures`) reads;
  * 4. nothing: the UI shows that it cannot reach a daemon.
  */
-export function resolveDaemonConfig(search: string, bridge?: { url: string; token: string }): DaemonConfig {
+export function resolveDaemonConfig(
+    search: string,
+    bridge?: { url: string; token: string; mode?: RendererTransportMode }
+): DaemonConfig {
     if (bridge) return { kind: 'daemon', ...bridge };
 
     const params = new URLSearchParams(search);

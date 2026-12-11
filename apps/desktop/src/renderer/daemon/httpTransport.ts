@@ -11,6 +11,7 @@ import { interactiveLane } from './interactiveRoutes';
 import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
 import { scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
+import { SseFeed } from './sseFeed';
 import { TerminalSocket } from './terminalStream';
 import {
     type CommandInput,
@@ -132,7 +133,11 @@ import type {
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
+export type RendererTransportMode = 'interactive' | 'enrolled-http-sse';
+
 export interface HttpTransportOptions {
+    /** Selected only by trusted main configuration, never URL switches. */
+    mode?: RendererTransportMode;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
@@ -302,6 +307,8 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, Promise<string>>();
+    readonly #mode: RendererTransportMode;
+    readonly #feed: SseFeed;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
 
@@ -311,7 +318,9 @@ export class HttpTransport implements Transport {
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
+        mode = 'interactive',
     }: HttpTransportOptions) {
+        this.#mode = mode;
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
@@ -415,9 +424,12 @@ export class HttpTransport implements Transport {
             if (method !== 'GET') this.#underWay.clear();
             // Streams (clone and sync progress) are expected to stay open. Their connection status has its own indicator.
             if (accept === 'text/event-stream') return http(input, init);
-            return interactiveLane(method, url.pathname, accept) ? overSocket(input, init) : overHttp(input, init);
+            return this.#mode === 'interactive' && interactiveLane(method, url.pathname, accept)
+                ? overSocket(input, init)
+                : overHttp(input, init);
         };
         this.#sleep = sleep;
+        this.#feed = new SseFeed(() => ({ url: this.#base + ROUTES.events, headers: this.#headers }), http, sleep);
     }
 
     /**
@@ -583,12 +595,14 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        this.#feed.reset();
         this.#foreground.reset();
         this.#background.reset();
     }
 
     /** Closes both sockets for good: the window or the target goes away. */
     close(): void {
+        this.#feed.close();
         this.#foreground.close();
         this.#background.close();
     }
@@ -1113,6 +1127,7 @@ export class HttpTransport implements Transport {
             folderId,
             ...(workspaceId !== undefined && { workspaceId }),
             sleep: this.#sleep,
+            watchTransport: this.#mode === 'enrolled-http-sse' ? 'sse' : 'socket',
             watchStatus: (id, status) => this.#watchStatus(id, status),
             observeRead: run =>
                 this.#observeRequest({ kind: 'files', method: 'GET', operation: 'file-read', background: false }, run),
@@ -1501,7 +1516,9 @@ export class HttpTransport implements Transport {
         onEvent: (event: ClowdyEvent) => void,
         onStatus: (status: FeedStatus) => void
     ): () => void {
-        return this.#background.subscribe(cursor, onEvent, onStatus);
+        return this.#mode === 'enrolled-http-sse'
+            ? this.#feed.subscribe(cursor, onEvent, onStatus)
+            : this.#background.subscribe(cursor, onEvent, onStatus);
     }
 
     /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */
