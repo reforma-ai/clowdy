@@ -58,6 +58,7 @@
 **Commits:** `1efebb793` — read-only health/snapshot pilot with transactional session invalidation; independent review and parent integration: 53 focused daemon and migration tests, 25 protocol tests, protocol typecheck and lint passed. Existing unrelated daemon typecheck errors remain. Packaged acceptance remains outstanding.
 
 - `18fae4378` — live event streams, versioned file reads/writes, listing and watch with bounded streaming. Independent review fixed six defects; final workspace suite 14 pass, broader focused backend 61 pass before the final test, protocol 50 pass; typecheck (protocol) and lint pass. Remaining: wider workspace operations, terminal streams, desktop integration.
+- `45763c2a2` — main-owned authenticated workspace adapter; independent review verified 80 desktop tests, desktop typecheck and lint. Not yet composed with the live BackendService or activated in the UI.
 
 ## Stage 3 — Workspace UI and sharing
 
