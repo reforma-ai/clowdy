@@ -104,11 +104,17 @@ export interface ChatChoice {
     engine?: EngineId;
     model?: string;
     effort?: string;
+    fast?: boolean;
 }
 
 /** What a run runs on, as the chat that started it records it, so the chat shows what really ran (the project's defaults included). */
 export function choiceOf(run: Run): ChatChoice {
-    return { engine: run.engine, ...(run.model && { model: run.model }), ...(run.effort && { effort: run.effort }) };
+    return {
+        engine: run.engine,
+        ...(run.model && { model: run.model }),
+        ...(run.effort && { effort: run.effort }),
+        ...(run.fast && { fast: true }),
+    };
 }
 
 /** What a new chat may be given beyond its title, mode and agent. */
@@ -222,6 +228,7 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
             ...(input.engine && { engine: input.engine }),
             ...(input.model && { model: input.model }),
             ...(input.effort && { effort: input.effort }),
+            ...(input.fast && { fast: true }),
             ...(input.parentChatId && { parentChatId: input.parentChatId }),
             ...(input.delegationRole && { delegationRole: input.delegationRole }),
             ...(input.workflowRunId !== undefined && {
@@ -435,18 +442,26 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
 export function setChatModel(
     store: Store,
     chatId: string,
-    change: { engine?: EngineId; model?: string | null; effort?: string | null }
+    change: { engine?: EngineId; model?: string | null; effort?: string | null; fast?: boolean }
 ): Chat {
     return store.tx(() => {
         const chat = requireChat(store, chatId);
-        const { engine: currentEngine, model: currentModel, effort: currentEffort, ...rest } = chat;
-        const next = applyAgentChoice({ engine: currentEngine, model: currentModel, effort: currentEffort }, change);
+        const { engine: currentEngine, model: currentModel, effort: currentEffort, fast: currentFast, ...rest } = chat;
+        const next = applyAgentChoice(
+            { engine: currentEngine, model: currentModel, effort: currentEffort, fast: currentFast },
+            change
+        );
 
         if (next.engine !== currentEngine && chat.orchestratorRunId) {
             throw conflict('The provider of a chat is fixed once its first message was sent');
         }
 
-        if (next.engine === currentEngine && next.model === currentModel && next.effort === currentEffort) {
+        if (
+            next.engine === currentEngine &&
+            next.model === currentModel &&
+            next.effort === currentEffort &&
+            next.fast === currentFast
+        ) {
             return chat;
         }
 
@@ -455,6 +470,7 @@ export function setChatModel(
             ...(next.engine && { engine: next.engine }),
             ...(next.model && { model: next.model }),
             ...(next.effort && { effort: next.effort }),
+            ...(next.fast && { fast: true }),
         });
     });
 }

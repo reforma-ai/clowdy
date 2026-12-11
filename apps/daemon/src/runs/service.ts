@@ -83,6 +83,7 @@ export interface NewRun {
     model?: string;
     /** The reasoning level, in the engine's own spelling. */
     effort?: string;
+    fast?: boolean;
     /** Where the engine works; absent, the folder its chat works in, else the project's main folder (`workingFolder` in `domain/places.ts`). */
     cwd?: string;
     /** What the run's first turn is told. */
@@ -219,7 +220,7 @@ export class RunService {
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
-            const { model, effort } = input;
+            const { model, effort, fast } = input;
             const run: Run = {
                 id,
                 projectId: project.id,
@@ -233,6 +234,7 @@ export class RunService {
                 engine,
                 ...(model && { model }),
                 ...(effort && { effort }),
+                ...(fast && { fast: true }),
                 createdAt: Date.now(),
             };
 
@@ -1349,20 +1351,21 @@ export class RunService {
     }
 
     /** Sets the model and level the run's next turn applies (the run's chat changed its choice); `undefined` leaves the engine's own. */
-    setChoice(runId: string, choice: { model?: string; effort?: string }): void {
+    setChoice(runId: string, choice: { model?: string; effort?: string; fast?: boolean }): void {
         const current = this.require(runId);
 
-        if (current.model === choice.model && current.effort === choice.effort) {
+        if (current.model === choice.model && current.effort === choice.effort && current.fast === choice.fast) {
             return;
         }
 
         this.update(runId, run => {
-            const { model: _model, effort: _effort, ...rest } = run;
+            const { model: _model, effort: _effort, fast: _fast, ...rest } = run;
 
             return {
                 ...rest,
                 ...(choice.model && { model: choice.model }),
                 ...(choice.effort && { effort: choice.effort }),
+                ...(choice.fast && { fast: true }),
             };
         });
     }

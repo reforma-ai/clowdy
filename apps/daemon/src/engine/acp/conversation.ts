@@ -11,11 +11,12 @@ import type { EngineEvent, SessionTitle } from '../types';
  * naming the session, putting the system prompt and the record in front of the message, and what a prompt that ended without an answer means.
  */
 
-/** A select option of an agent's session, read into one shape from either protocol's options. */
+/** A select option or boolean speed toggle, read into one shape from either protocol. */
 export interface SelectOption {
     id: string;
     category?: string | null;
     currentValue: string;
+    boolean?: true;
     choices: { value: string; name: string }[];
 }
 
@@ -23,8 +24,27 @@ export interface SelectOption {
 export interface ConfigChange {
     configId: string;
     value: string;
+    boolean?: true;
     /** The option is on this value already, so there is nothing to send. */
     unchanged: boolean;
+}
+
+/** ACP v2 exposes speed as a boolean even when the same adapter offers a select in v1. */
+export function booleanSpeedOption(id: string, category: string | null | undefined, current: boolean): SelectOption[] {
+    return id === 'fast' || id === 'fast-mode'
+        ? [
+              {
+                  id,
+                  category,
+                  boolean: true,
+                  currentValue: String(current),
+                  choices: [
+                      { value: 'false', name: 'Off' },
+                      { value: 'true', name: 'On' },
+                  ],
+              },
+          ]
+        : [];
 }
 
 /** The select options of one category: `model` picks the model, `thought_level` the reasoning level, `mode` the permission mode. */
@@ -47,7 +67,14 @@ function changeTo(option: SelectOption, wanted: string): ConfigChange | undefine
         option.choices.find(choice => choice.value.toLowerCase() === lower) ??
         option.choices.find(choice => choice.name.toLowerCase() === lower);
 
-    return match && { configId: option.id, value: match.value, unchanged: option.currentValue === match.value };
+    return (
+        match && {
+            configId: option.id,
+            value: match.value,
+            ...(option.boolean && { boolean: true }),
+            unchanged: option.currentValue === match.value,
+        }
+    );
 }
 
 /** The id of the option that picks the model, and the value of `model` among its choices (by value or by name). */
@@ -94,6 +121,7 @@ export interface Choices {
     model?: string;
     strictModel?: boolean;
     effort?: string;
+    fast?: boolean;
     /** The agent's own id of the permission mode the person's preset asks for (`ResolvedAgent.permission.mode`); absent when the preset sets none. */
     mode?: string;
     strictMode?: boolean;
@@ -116,6 +144,7 @@ export async function applyChoices({
     model,
     strictModel,
     effort,
+    fast,
     mode,
     strictMode,
     set,
@@ -128,12 +157,12 @@ export async function applyChoices({
         const choice = modelChoice(current, model);
 
         if (!choice && (selectsOf(current, 'model').length > 0 || !(await setLegacyModel?.(model)))) {
-            if (strictModel) throw new Error(`${agent} does not offer the selected model "${model}"`);
+            if (strictModel || fast) throw new Error(`${agent} does not offer the selected model "${model}"`);
             console.warn(`[clowdy] ${agent} offers no model called "${model}"; it keeps its own choice`);
         } else if (choice && !choice.unchanged) {
             const updated = await set(choice);
             const returnedModel = updated?.find(option => option.id === choice.configId);
-            if (strictModel && returnedModel && returnedModel.currentValue !== choice.value) {
+            if ((strictModel || fast) && returnedModel && returnedModel.currentValue !== choice.value) {
                 throw new Error(`${agent} did not select the requested model "${model}"`);
             }
             current = updated ?? current;
@@ -148,8 +177,21 @@ export async function applyChoices({
                 `[clowdy] ${agent} offers no reasoning level called "${effort}"${model ? ` for ${model}` : ''}; it keeps its own choice`
             );
         } else if (!choice.unchanged) {
-            await set(choice);
+            current = (await set(choice)) ?? current;
         }
+    }
+
+    // ACP adapters expose fast mode as a speed select (on/off); Cursor uses true/false.
+    // Apply after the model and effort since these may change its advertised options.
+    const speed = current.find(option => option.id === 'fast' || option.id === 'fast-mode');
+    const tier = speed && (changeTo(speed, fast ? 'on' : 'off') ?? changeTo(speed, fast ? 'true' : 'false'));
+    if (fast && !tier) throw new Error(`${agent} does not offer fast mode for the selected model`);
+    if (tier && !tier.unchanged) {
+        const updated = await set(tier);
+        const reported = updated?.find(option => option.id === tier.configId);
+        if (reported && reported.currentValue !== tier.value)
+            throw new Error(`${agent} did not apply the requested speed`);
+        current = updated ?? current;
     }
 
     if (mode) {

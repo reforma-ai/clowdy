@@ -236,7 +236,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
         // The orchestrator's next turn reads its own row.
         if (chat.orchestratorRunId) {
-            runs.setChoice(chat.orchestratorRunId, { model: chat.model, effort: chat.effort });
+            runs.setChoice(chat.orchestratorRunId, { model: chat.model, effort: chat.effort, fast: chat.fast });
             if (chat.model !== before.model || chat.engine !== before.engine) {
                 setRunWork(store.db, chat.orchestratorRunId, { strictModel: null });
             }

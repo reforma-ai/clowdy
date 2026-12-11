@@ -7,6 +7,7 @@ export interface ModelChoice {
     engine: string;
     model?: string;
     effort?: string;
+    fast?: boolean;
 }
 
 /** A model the person picked, with the provider it belongs to. */

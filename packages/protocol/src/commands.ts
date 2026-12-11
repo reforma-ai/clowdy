@@ -609,6 +609,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         engine: engine.optional(),
         model: model.optional(),
         effort: effort.optional(),
+        fast: z.boolean().optional(),
         folderId: z.string().min(1).optional(),
         workspace: chatWorkspaceChoice.optional(),
     }),
@@ -627,6 +628,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         engine: engine.optional(),
         model: model.nullable().optional(),
         effort: effort.nullable().optional(),
+        fast: z.boolean().optional(),
     }),
     /**
      * Asks the chat's agent to compact its context (its own `/compact`) as a turn of the orchestrator, which the stream shows. An orchestrator that works

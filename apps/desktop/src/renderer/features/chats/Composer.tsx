@@ -1101,6 +1101,7 @@ export function Composer({
                                   engine: choice.engine,
                                   ...(choice.model && { model: choice.model }),
                                   ...(choice.effort && { effort: choice.effort }),
+                                  ...(choice.fast && { fast: true }),
                               }),
                           };
                 if (
@@ -1729,6 +1730,7 @@ export function Composer({
                                                     </Unavailable>
                                                 ) : (
                                                     <ModelPicker
+                                                        allowFast
                                                         choice={model.choice}
                                                         providers={model.providers}
                                                         onPick={model.pick}

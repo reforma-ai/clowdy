@@ -44,6 +44,7 @@ export interface NewChatDraft {
     readonly engine?: string;
     readonly model?: string;
     readonly effort?: string;
+    readonly fast?: boolean;
     /** The task the chat is made for (`chat.create` carries it): the draft of a task's Start, found by the task and never by its place. */
     readonly taskId?: string;
 }
@@ -143,6 +144,7 @@ function restore(value: unknown): NewChatDraft[] {
                 (item.engine !== undefined && typeof item.engine !== 'string') ||
                 (item.model !== undefined && typeof item.model !== 'string') ||
                 (item.effort !== undefined && typeof item.effort !== 'string') ||
+                (item.fast !== undefined && typeof item.fast !== 'boolean') ||
                 (item.taskId !== undefined && typeof item.taskId !== 'string') ||
                 (item.attachments !== undefined &&
                     (!Array.isArray(item.attachments) ||
@@ -193,6 +195,7 @@ function restore(value: unknown): NewChatDraft[] {
                 engine,
                 model,
                 effort,
+                fast,
                 taskId,
             }) => ({
                 id,
@@ -215,6 +218,7 @@ function restore(value: unknown): NewChatDraft[] {
                 ...(engine && { engine }),
                 ...(model && { model }),
                 ...(effort && { effort }),
+                ...(fast && { fast: true }),
                 ...(taskId && { taskId }),
             })
         );
@@ -439,7 +443,11 @@ export class NewChatDrafts {
     }
 
     updateEngine(id: string, engine: string | null): void {
-        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine: engine ?? undefined } : draft));
+        this.drafts = this.drafts.map(draft =>
+            draft.id === id
+                ? { ...draft, engine: engine ?? undefined, ...(draft.engine !== engine && { fast: undefined }) }
+                : draft
+        );
         this.persist();
     }
 
@@ -447,9 +455,10 @@ export class NewChatDrafts {
         id: string,
         engine: string | undefined,
         model: string | undefined,
-        effort: string | undefined
+        effort: string | undefined,
+        fast?: boolean
     ): void {
-        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine, model, effort } : draft));
+        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine, model, effort, fast } : draft));
         this.persist();
     }
 

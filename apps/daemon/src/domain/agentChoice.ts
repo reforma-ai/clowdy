@@ -3,6 +3,7 @@ export interface AgentChoice {
     engine?: string;
     model?: string;
     effort?: string;
+    fast?: boolean;
 }
 
 /** A field left out stays when it still belongs; `null` clears it. */
@@ -10,6 +11,7 @@ export interface AgentChoicePatch {
     engine?: string | null;
     model?: string | null;
     effort?: string | null;
+    fast?: boolean;
 }
 
 /** What a field becomes when a call may name it: the value it names, nothing for `null`, and `kept` when the call leaves it out. */
@@ -31,7 +33,10 @@ export function applyAgentChoice(
     const model = named(patch.model, agentChanged ? undefined : current.model);
     const effort = named(patch.effort, agentChanged || !sameModel(current.model, model) ? undefined : current.effort);
 
+    const fast = patch.fast ?? (!agentChanged && sameModel(current.model, model) && current.fast);
+
     return {
+        ...(fast && { fast: true }),
         ...(engine && { engine }),
         ...(model && { model }),
         ...(effort && { effort }),

@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-11
 
+- Per-chat fast mode on supported models, with a lightning toggle in the model picker (implemented, awaiting integration).
 - Optional parent-provider preference for delegated threads and workflow workers, with quota-aware fallback (implemented, awaiting integration).
 
 ## 2026-12-10

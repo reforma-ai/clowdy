@@ -22,7 +22,7 @@
 
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
-- **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work.
+- **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats (awaiting integration).
 - **Control the process:** Define how agents plan, review and deliver. Decide when they need your input.
 - **Control your code:** Organize repositories and worktrees, review changes and merge them when ready.
 - **Control your workspace:** Make the layout, notifications and behavior your own.

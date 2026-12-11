@@ -357,6 +357,7 @@ describe('Codex models', () => {
         });
         expect(codexModel({ id: 'old', hidden: true })).toBeUndefined();
         expect(codexModel({ model: 'slug-only' })).toEqual({ id: 'slug-only', name: 'slug-only' });
+        expect(codexModel({ id: 'legacy', additionalSpeedTiers: ['fast'] })).toMatchObject({ supportsFast: true });
     });
 
     test('is read from `codex app-server`, page after page', async () => {
