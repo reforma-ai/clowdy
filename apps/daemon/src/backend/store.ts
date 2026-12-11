@@ -13,7 +13,7 @@ import {
 } from './authSchema';
 import { CHAT_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
-import { MACHINE_SCHEMA } from './machineSchema';
+import { MACHINE_SCHEMA, MACHINE_WORKSPACE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
 import type {
@@ -32,7 +32,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 21;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -134,6 +134,15 @@ function upgradeFromV9(db: Database, directory: string): string | undefined {
     return undefined;
 }
 
+/** Why a full-workspace grant ended, as its audit row records it. */
+export type WorkspaceRevocationReason =
+    | 'owner'
+    | 'unshared'
+    | 'access-removed'
+    | 'membership-removed'
+    | 'account-disabled'
+    | 'machine-removed';
+
 type MembershipChange = { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
 
 /** A new database, deliberately unrelated to the execution daemon's database. */
@@ -200,6 +209,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 20 &&
             version !== 19 &&
             version !== 18 &&
             version !== 11 &&
@@ -394,6 +404,29 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 20) {
+            const backup = join(directory, `backend.v20-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 20)
+                        return;
+                    // Only a new, empty table: existing shares, restrictions and Space grants keep their scoped meaning, and
+                    // nobody gains full workspace access. Earlier binaries refuse v21, so none of them can bypass its revocations.
+                    this.db.exec(MACHINE_SCHEMA);
+                    this.db.exec(MACHINE_WORKSPACE_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 20, to: 21, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=21');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -407,6 +440,7 @@ export class BackendStore {
             this.db.exec(PROFILE_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
+        if (!existing) this.db.exec(MACHINE_WORKSPACE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
         const taskColumns = this.db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
         if (!taskColumns.some(column => column.name === 'priority'))
@@ -598,6 +632,13 @@ export class BackendStore {
                 if (losesAdmin && this.access.isAdmin(teamId, userId) && this.access.activeAdmins(teamId) <= 1)
                     throw new BackendError('conflict', 'An Organization keeps at least one administrator');
                 if (change === null) {
+                    // Full trust in this Organization ends both ways: grants the user held, and grants on the user's machines.
+                    this.revokeWorkspaceGrants(
+                        actor,
+                        'membership-removed',
+                        'g.teamId=? AND (g.userId=? OR m.ownerUserId=?)',
+                        [teamId, userId, userId]
+                    );
                     this.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [teamId, userId]);
                     // The user's machines stop being shared with the Organization, and the user loses its machines.
                     this.db.run('UPDATE machines SET teamId=NULL, restricted=0 WHERE ownerUserId=? AND teamId=?', [
@@ -651,6 +692,35 @@ export class BackendStore {
             })
             .immediate();
     }
+    /**
+     * Deletes the full-workspace grants that `where` selects (an internal SQL condition over `machine_workspace_grants g` joined
+     * with `machines m`), with one audit row each. A deleted grant is gone for good: restoring the access that ended it restores no
+     * grant. Returns the affected machine IDs, so live workspace sessions there can be closed once they exist.
+     */
+    revokeWorkspaceGrants(
+        actor: BackendPrincipal,
+        reason: WorkspaceRevocationReason,
+        where: string,
+        params: string[]
+    ): string[] {
+        const grants = this.db
+            .query(
+                `SELECT g.machineId, g.userId, g.teamId FROM machine_workspace_grants g JOIN machines m ON m.id=g.machineId
+                WHERE ${where} ORDER BY g.machineId, g.userId`
+            )
+            .all(...params) as { machineId: string; userId: string; teamId: string }[];
+        for (const grant of grants) {
+            this.db.run('DELETE FROM machine_workspace_grants WHERE machineId=? AND userId=?', [
+                grant.machineId,
+                grant.userId,
+            ]);
+            this.audit(actor, 'machine.workspace-revoked', grant.teamId, grant.userId, {
+                machineId: grant.machineId,
+                reason,
+            });
+        }
+        return [...new Set(grants.map(grant => grant.machineId))];
+    }
     /** The user's machines stop acting in Spaces the user no longer reaches: live claims are released, grants removed. */
     private revokeSpaces(userId: string, spaceIds: string[], keepGrants = false): void {
         for (const spaceId of spaceIds) {
@@ -670,7 +740,8 @@ export class BackendStore {
     }
     /**
      * Server administrator: disables an account (its member credentials stop at once and it reaches no Organization; history and
-     * memberships stay) or enables it again. Machine grants are kept for a re-enabled account; live claims are released.
+     * memberships stay) or enables it again. Machine Space grants are kept for a re-enabled account; live claims are released.
+     * Full-workspace grants the account held, and those on its machines, are deleted and not restored by enabling it.
      */
     setUserDisabled(actor: BackendPrincipal, userId: string, disabled: unknown): BackendUser {
         this.assertAdmin(actor);
@@ -688,6 +759,11 @@ export class BackendStore {
                     const spaces = this.access.spacesOf(userId).map(space => space.id);
                     this.db.run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), userId]);
                     this.revokeSpaces(userId, spaces, true);
+                    // Unlike scoped grants, full workspace trust does not wait for the account to come back.
+                    this.revokeWorkspaceGrants(actor, 'account-disabled', 'g.userId=? OR m.ownerUserId=?', [
+                        userId,
+                        userId,
+                    ]);
                 } else {
                     this.db.run('UPDATE users SET disabledAt=NULL WHERE id=?', [userId]);
                     this.db.run(

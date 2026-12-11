@@ -19,3 +19,16 @@ export const MACHINE_SCHEMA = `
         seq INTEGER PRIMARY KEY AUTOINCREMENT, UNIQUE(machineId, requesterUserId, id));
     CREATE INDEX IF NOT EXISTS machine_requests_open ON machine_requests(machineId, state);
 `;
+
+/**
+ * v21: an owner's explicit full-workspace grants, one per member, bound to the Organization the machine was shared with. Separate
+ * from `machine_users` and `machine_grants`, which never confer it. Removed rows are gone for good (the audit keeps the history),
+ * so restoring a share or membership restores no grant. Created without IF NOT EXISTS, so a clash fails the upgrade.
+ */
+export const MACHINE_WORKSPACE_SCHEMA = `
+    CREATE TABLE machine_workspace_grants (
+        machineId TEXT NOT NULL REFERENCES machines(id), userId TEXT NOT NULL REFERENCES users(id),
+        teamId TEXT NOT NULL REFERENCES teams(id), grantedByUserId TEXT NOT NULL REFERENCES users(id),
+        grantedAt INTEGER NOT NULL, confirmation TEXT NOT NULL, PRIMARY KEY(machineId, userId));
+    CREATE INDEX machine_workspace_grants_user ON machine_workspace_grants(userId);
+`;

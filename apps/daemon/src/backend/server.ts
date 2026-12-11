@@ -448,6 +448,19 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
         ],
         [
+            'PUT',
+            /^\/v1\/machines\/([^/]+)\/workspace-grants\/([^/]+)$/,
+            ({ actor, params: [machine, user], body }) => machines.grantWorkspace(actor, machine, user, body),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/machines\/([^/]+)\/workspace-grants\/([^/]+)$/,
+            ({ actor, params: [machine, user] }) => {
+                machines.revokeWorkspace(actor, machine, user);
+                return { ok: true };
+            },
+        ],
+        [
             'POST',
             /^\/v1\/machines\/([^/]+)\/requests$/,
             ({ actor, params: [machine], body }) => {

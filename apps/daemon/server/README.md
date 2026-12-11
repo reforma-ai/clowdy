@@ -130,6 +130,7 @@ The backend's schema is `PRAGMA user_version` of `backend.sqlite`. Release by re
 | Schema 13 → 14 | Records the issuing authority for invitations, with a private backup. |
 | Schema 14 → 15 | Adds verified email, email links and self-service Organization records. |
 | Schema 15 → 16 | Adds provider identities and social sign-in records. |
+| Schema 20 → 21 | Writes a compatible `backend.v20-<time>-<id>.sqlite` copy, then adds an empty table of full machine workspace grants in one transaction. Existing machine shares, restrictions and Space grants keep their meaning and give nobody workspace access. A failure leaves the schema 20 database as it was |
 | Any unsupported schema, older or newer | Refuses it and does not start. Older releases cannot open a newer schema or widen what Selected Spaces allow |
 
 With the backend role, `upgrade` (and `install` over another version) does this with the backend:

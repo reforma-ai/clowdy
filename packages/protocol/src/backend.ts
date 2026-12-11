@@ -83,7 +83,9 @@ export type BackendAuditAction =
     | 'account.email-verified'
     | 'account.password-reset'
     | 'account.identity-linked'
-    | 'account.identity-unlinked';
+    | 'account.identity-unlinked'
+    | 'machine.workspace-granted'
+    | 'machine.workspace-revoked';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -147,6 +149,35 @@ export interface BackendMachineView extends BackendMachine {
     /** Owner only: users allowed on a restricted team machine, and the Spaces the worker may act in. */
     allowedUserIds?: BackendUserId[];
     spaceIds?: BackendSpaceId[];
+    /** Full workspace authority on this machine; absent from backends that predate it. */
+    workspace?: BackendMachineWorkspace;
+}
+
+/**
+ * Version of the warning a machine's owner confirms before trusting a member with its full workspace: interactive work runs as
+ * the machine's OS account and may read its files and credentials, so only a dedicated environment should be shared this way.
+ * A grant records the version it was confirmed with; a changed warning gets a new version.
+ */
+export const BACKEND_WORKSPACE_CONFIRMATION = 'machine-workspace-os-account-v1';
+/**
+ * The caller's authority over a machine's full workspace (files, terminals, Git), separate from the scoped team share and Space
+ * grants, which never confer it. `owner`: an active owner of their own machine. `granted`: a member the owner explicitly trusted,
+ * while still an active member allowed on the shared machine. `none`: everyone else. Authority only: whether the machine offers
+ * a workspace connection at all is reported separately, and none does yet.
+ */
+export type BackendMachineWorkspaceAccess = 'owner' | 'granted' | 'none';
+/** An owner's explicit full-workspace grant to one member, bound to the Organization the machine was shared with at the time. */
+export interface BackendMachineWorkspaceGrant {
+    userId: BackendUserId;
+    teamId: BackendTeamId;
+    grantedByUserId: BackendUserId;
+    grantedAt: number;
+    confirmation: string;
+}
+export interface BackendMachineWorkspace {
+    access: BackendMachineWorkspaceAccess;
+    /** Owner (and the server administrator, read-only): current grants, by user ID. */
+    grants?: BackendMachineWorkspaceGrant[];
 }
 /** A one-time code a member gives a worker to pair it; it expires and works once. */
 export interface BackendPairing {
@@ -692,6 +723,18 @@ export interface BackendRoutes {
     'DELETE /v1/machines/:id': { response: { ok: true } };
     /** Owner (a member of the Space's team) or admin: let the worker act in a Space for its owner, or stop it. */
     'POST /v1/machines/:id/spaces': { body: { spaceId: BackendSpaceId; granted: boolean }; response: { ok: true } };
+    /**
+     * Owner only (the server administrator is refused): trust one member with the machine's full workspace. The machine must be
+     * shared with an Organization and the member allowed on it; `confirmation` must be `BACKEND_WORKSPACE_CONFIRMATION`. Granting
+     * again returns the existing grant. Unsharing, a changed restriction that excludes the member, the member's or the owner's
+     * removal from the Organization, disabling either account and unpairing delete the grant; restoring access does not bring it back.
+     */
+    'PUT /v1/machines/:id/workspace-grants/:userId': {
+        body: { confirmation: typeof BACKEND_WORKSPACE_CONFIRMATION };
+        response: BackendMachineWorkspaceGrant;
+    };
+    /** Owner only: withdraw a member's full workspace grant; withdrawing a grant that does not exist changes nothing. */
+    'DELETE /v1/machines/:id/workspace-grants/:userId': { response: { ok: true } };
     /** A user allowed on the machine; a request in a Space also needs the Space's team membership and the machine's grant. */
     'POST /v1/machines/:id/requests': {
         body: {

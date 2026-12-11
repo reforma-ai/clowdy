@@ -1,0 +1,113 @@
+# Enrolled-machine workspace parity
+
+> Update each stage after verification, independent review and commit. Record actual checks and remaining gaps.
+
+**Goal:** Use an enrolled execution machine with the same workspace tools as this computer, without requiring SSH.
+
+**Approach:** Reuse the existing daemon workspace services, desktop transport and environment lifecycle. Keep backend-scoped shared chats distinct from full machine access; connect explicitly to an authenticated enrolled environment without changing the selected machine silently.
+
+**Tasks:** `CLO-757`
+
+## Decisions
+
+- Machines are private to their enrolling account by default. An active owner can use their own machine. Sharing full workspace access is explicit for each authorized member; existing scoped team sharing never upgrades automatically. A member grant is separate from Space access and requires owner confirmation. Removing the encompassing share, membership, account or enrollment invalidates the full grant; restoring scoped access does not restore the full grant.
+- The confirmation explains that interactive work runs as the machine's OS account and may expose its files and credentials. Use a dedicated trusted environment for shared machines. There is no isolated OS account per member; application-specific owner-only controls are not OS isolation.
+- Preserve the existing scoped backend chat and permission model; full-workspace sessions have a recorded backend actor and cannot borrow the enrolling account's backend authentication. Keep backend membership and administrative APIs separate from workspace access. Do not imply private machine-local data is protected from an explicitly trusted collaborator.
+- Reuse the desktop's existing workspace views and transport rather than recreating file, terminal and Git screens. The workspace connection is bound to the selected enrolled machine and account. Retain managed SSH as an independent option and the existing local behavior. Never silently fall back to another machine.
+- Include remote development commands and managed previews in the completed feature; implement and review those separately from the workspace connection. Browser/device-local operations still run on their actual device; no claim of cross-platform OS-native parity where unavailable.
+- Do not create a general network forwarding service, expose a daemon listener publicly, share credentials with the renderer, or relax existing backend authorization. Bound resource use and close revoked workspace sessions promptly. No production deployment or restart of the running app.
+
+**Reuse:** `apps/desktop/src/renderer/daemon/transport.ts`, `apps/desktop/src/main/remote/`, `apps/daemon/src/http/`, `packages/protocol/src/api.ts`, `apps/daemon/src/backend/machines.ts`, `apps/daemon/src/backend/worker/`, and the existing backend access and audit services.
+
+**Research:** `research/index.md`, `research/transport-and-data-ownership.md`, `research/backend-machine-permissions.md`, `research/surface-parity-matrix.md`, `research/trust-model-and-contract.md`. This plan supersedes the suggested open decisions in those research notes.
+
+## Stage 1 — Grant model
+
+**Depends on:** None.
+**Tasks:** `CLO-758`
+
+- [ ] Complete
+  - [ ] Model active owner access and explicit per-member grants, with stable identities and migration preserving existing scoped access
+  - [ ] Owner-only authorization, audit and grant lifecycle; no escalation via scoped sharing
+  - [ ] Test revocation, persistence, unavailable members, re-grant and existing scoped chat behavior
+
+**Read:** `apps/daemon/src/backend/README.md`, `apps/daemon/src/backend/access.ts`, `apps/daemon/src/backend/machineSchema.ts`, `apps/daemon/src/backend/store.ts`, `apps/daemon/src/backend/machines.ts`, `packages/protocol/src/backend.ts`.
+
+**Files:** machine schema/store migration and authorization in `apps/daemon/src/backend/`; member-facing contract in `packages/protocol/src/backend.ts`; focused existing/new machine and access tests in `apps/daemon/test/`. No workspace transport yet.
+
+**Done when:** prior scoped shares grant no new authority; owner and explicitly granted active members are correctly distinguished, and access removal does not silently restore full grants.
+**Verify:** focused backend machine/access/auth and schema migration suites, daemon and protocol typecheck, scoped lint.
+**Commits:** None yet.
+
+## Stage 2 — Workspace connection
+
+**Depends on:** Stage 1.
+**Tasks:** `CLO-759`
+
+- [ ] Complete
+  - [ ] Authenticated workspace connection for authorized enrolled machines using current daemon services
+  - [ ] Worker-side policy, actor identity, lifecycle, streaming and resource bounds
+  - [ ] Revocation, offline, reconnect and cross-account/machine separation; no arbitrary destination access
+
+**Read:** `research/transport-and-data-ownership.md`, `research/trust-model-and-contract.md`, `packages/protocol/src/api.ts`, `apps/daemon/src/http/server.ts`, `apps/daemon/src/backend/server.ts`, `apps/daemon/src/backend/worker/worker.ts`, `apps/desktop/src/main/backends/service.ts`, `apps/desktop/src/main/remote/connection.ts`.
+
+**Files:** protocol and separately organized backend/worker workspace connection feature, existing daemon service integration; Electron main connection adapter under `apps/desktop/src/main/remote/` and `apps/desktop/src/main/backends/`. Tests alongside each owner.
+
+**Done when:** disposable enrolled daemon requests and live streams operate under the selected authorized session, are closed on revocation and recover safely from disconnect; unauthorized users cannot open the workspace.
+**Verify:** focused daemon/backend transport and desktop connection suites, typecheck and scoped lint; real disposable worker round trip.
+**Commits:** None yet.
+
+## Stage 3 — Workspace UI and sharing
+
+**Depends on:** Stage 2.
+**Tasks:** `CLO-760`
+
+- [ ] Complete
+  - [ ] Explicit grant and revoke controls in Settings > Machines; plain sharing warning
+  - [ ] Connect selected enrolled environment, preserve machine/identity in shared chat workspace navigation, show offline and removed access
+  - [ ] Existing local and SSH paths unchanged
+
+**Read:** `apps/desktop/src/renderer/features/backends/MachinesPage.tsx`, `apps/desktop/src/renderer/features/backends/MachineRow.tsx`, `apps/desktop/src/renderer/features/remote/`, `apps/desktop/src/renderer/root.ts`, `apps/desktop/src/main/remote/service.ts`.
+
+**Files:** existing backends and remote features, their bridge contracts and main IPC as needed; use shared design components and existing views; tests and fixtures.
+
+**Done when:** a signed-in owner or explicitly trusted member can connect to the correct enrolled environment without SSH and it is clearly identified; a scoped member cannot connect. Local switching remains intact.
+**Verify:** focused desktop backends/remote/transport and UI suites, disposable visual check, typecheck and scoped lint.
+**Commits:** None yet.
+
+## Stage 4 — Workspace surface parity
+
+**Depends on:** Stage 3.
+**Tasks:** `CLO-761`
+
+- [ ] Complete
+  - [ ] Files, documents, search, file watch, uploads/downloads, terminal streams, Git and worktrees work through existing UI
+  - [ ] Agents/providers/models, chats, tasks, attachments, settings and navigation use the correct machine and identity
+  - [ ] Remote commands and daemon-managed development previews work with explicit authorization and correct browser machine context
+  - [ ] Review all native-only exceptions and make their device context clear
+
+**Read:** `research/surface-parity-matrix.md`, `apps/desktop/src/renderer/daemon/transport.ts`, `apps/desktop/src/renderer/features/remote/`, `apps/desktop/src/renderer/features/servers/`, `apps/desktop/src/renderer/features/browser/`, `apps/daemon/src/http/servers.ts`.
+
+**Files:** owning surfaces and existing daemon/transport features as identified by the parity matrix; no parallel UI. Preview support must stay within managed server scope.
+
+**Done when:** each workspace feature is observed working locally and on the enrolled disposable machine, with documented genuinely device-specific limits.
+**Verify:** scoped surface and transport suites, real disposable local/remote flow including browser preview; no unsupported surface reported as passed.
+**Commits:** None yet.
+
+## Stage 5 — Integrated acceptance
+
+**Depends on:** Stage 4.
+**Tasks:** `CLO-762`
+
+- [ ] Complete
+  - [ ] Independent defensive review, fix in-scope issues and repeat changed checks
+  - [ ] Exercise local and remote owner, explicitly trusted member and scoped member; account and machine isolation, revoke during use, worker restart, reconnect and no fallback
+  - [ ] Update README and CHANGELOG accurately; report platform and packaging gaps
+
+**Read:** previous stage evidence, `research/surface-parity-matrix.md`, `README.md`, `CHANGELOG.md`, `apps/daemon/server/README.md`.
+
+**Files:** feature defects only, acceptance evidence, docs and changelog.
+
+**Done when:** the integrated revision meets the acceptance matrix and the review; no unverified feature is claimed. Record tested revision, environment, command results and gaps.
+**Verify:** scoped integration gates and disposable acceptance, packaged Linux worker where feasible; full suite only with user authorization per AGENTS.md.
+**Commits:** None yet.

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { BACKEND_MACHINE_OPS, BACKEND_MACHINE_PLATFORMS } from '@clowdy/protocol';
+import { BACKEND_MACHINE_OPS, BACKEND_MACHINE_PLATFORMS, BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { BackendError, digest, nameOf } from './store';
 
@@ -12,12 +12,14 @@ import type {
     BackendMachinePlatform,
     BackendMachineRequest,
     BackendMachineView,
+    BackendMachineWorkspaceAccess,
+    BackendMachineWorkspaceGrant,
     BackendPairing,
     BackendPrincipal,
     BackendRequestEnvelope,
     BackendWorkerMessage,
 } from '@clowdy/protocol';
-import type { BackendStore } from './store';
+import type { BackendStore, WorkspaceRevocationReason } from './store';
 
 const PAIRING_TTL = 10 * 60_000;
 const REQUEST_TTL = 5 * 60_000;
@@ -36,6 +38,24 @@ interface MachineRow {
     capabilities: string | null;
     lastSeenAt: number | null;
     revokedAt: number | null;
+}
+interface WorkspaceGrantRow {
+    machineId: string;
+    userId: string;
+    teamId: string;
+    grantedByUserId: string;
+    grantedAt: number;
+    confirmation: string;
+}
+/**
+ * A member credential's full authority over one machine's workspace, as `authorizeWorkspace` decided it just now. A workspace
+ * transport asks again on every open and while a session lasts; nothing here says the machine offers a workspace connection.
+ */
+export interface BackendWorkspaceAuthorization {
+    machineId: string;
+    ownerUserId: string;
+    userId: string;
+    access: Exclude<BackendMachineWorkspaceAccess, 'none'>;
 }
 interface RequestRow {
     seq: number;
@@ -149,6 +169,135 @@ export class BackendMachines {
         return machine;
     }
 
+    /**
+     * Full workspace authority, never derived from the scoped share alone: the owner of their own machine, or a member with the
+     * owner's explicit grant made for the Organization the machine is shared with now, while the owner and the member are both
+     * active members of it and the member is allowed on the machine. Everyone else, administrators included, has none.
+     */
+    private workspaceAccess(machine: MachineRow, userId: string): BackendMachineWorkspaceAccess {
+        if (!this.canUse(machine, userId)) return 'none';
+        if (machine.ownerUserId === userId) return 'owner';
+        const grant = this.db
+            .query('SELECT teamId FROM machine_workspace_grants WHERE machineId=? AND userId=?')
+            .get(machine.id, userId) as { teamId: string } | null;
+        if (!grant || !machine.teamId || grant.teamId !== machine.teamId) return 'none';
+        return this.store.isMember(machine.teamId, machine.ownerUserId) ? 'granted' : 'none';
+    }
+
+    /**
+     * The backend's one decision on full workspace access to a machine, for the workspace transport to call on every open and
+     * recheck. Only a member credential qualifies; a machine the member may not use is `not_found` as everywhere else, and one
+     * they may use without full trust is `forbidden`. It does not look at whether the machine is online or what it advertises.
+     */
+    authorizeWorkspace(actor: BackendPrincipal, machineId: string): BackendWorkspaceAuthorization {
+        const userId = this.client(actor);
+        const machine = this.row(machineId);
+        if (!machine || !this.canUse(machine, userId)) throw new BackendError('not_found', 'Machine not found');
+        const access = this.workspaceAccess(machine, userId);
+        if (access === 'none') throw new BackendError('forbidden', 'You have no workspace access to this machine');
+        return { machineId: machine.id, ownerUserId: machine.ownerUserId, userId, access };
+    }
+
+    /** The owner's member credential only: the server administrator manages machines, but never confers workspace trust. */
+    private ownedByOwner(actor: BackendPrincipal, machineId: string): MachineRow {
+        const { machine, userId } = this.usable(actor, machineId);
+        if (machine.ownerUserId !== userId)
+            throw new BackendError('forbidden', 'Only the owner manages workspace access');
+        return machine;
+    }
+
+    private workspaceGrants(machine: MachineRow): BackendMachineWorkspaceGrant[] {
+        return (
+            this.db
+                .query('SELECT * FROM machine_workspace_grants WHERE machineId=? ORDER BY userId')
+                .all(machine.id) as WorkspaceGrantRow[]
+        )
+            .filter(row => this.workspaceAccess(machine, row.userId) === 'granted')
+            .map(({ machineId: _, ...grant }) => grant);
+    }
+
+    /** Deletes the machine's grants that no longer hold (after a share or restriction changed), with an audit row each. */
+    private pruneWorkspaceGrants(actor: BackendPrincipal, machineId: string, reason: WorkspaceRevocationReason): void {
+        const machine = this.row(machineId);
+        const users = (
+            this.db.query('SELECT userId FROM machine_workspace_grants WHERE machineId=?').all(machineId) as {
+                userId: string;
+            }[]
+        )
+            .map(row => row.userId)
+            .filter(userId => !machine || this.workspaceAccess(machine, userId) !== 'granted');
+        for (const userId of users)
+            this.store.revokeWorkspaceGrants(actor, reason, 'g.machineId=? AND g.userId=?', [machineId, userId]);
+    }
+
+    /**
+     * Owner only: trust a member with the machine's full workspace after confirming `BACKEND_WORKSPACE_CONFIRMATION`. The machine
+     * must be shared with an Organization and the member allowed on it. Granting again returns the grant that holds.
+     */
+    grantWorkspace(
+        actor: BackendPrincipal,
+        machineId: string,
+        memberId: unknown,
+        body: Record<string, unknown>
+    ): BackendMachineWorkspaceGrant {
+        return this.db
+            .transaction(() => {
+                const machine = this.ownedByOwner(actor, machineId);
+                if (body.confirmation !== BACKEND_WORKSPACE_CONFIRMATION)
+                    throw new BackendError('invalid', 'Confirm that the member may use the machine as its OS account');
+                const userId = printable(memberId, 'userId');
+                if (userId === machine.ownerUserId)
+                    throw new BackendError('invalid', 'The owner already has full access to the machine');
+                if (!machine.teamId) throw new BackendError('conflict', 'Share the machine with an Organization first');
+                if (!this.canUse(machine, userId))
+                    throw new BackendError('invalid', 'The member must be an active member allowed on the machine');
+                const existing = this.db
+                    .query('SELECT * FROM machine_workspace_grants WHERE machineId=? AND userId=?')
+                    .get(machineId, userId) as WorkspaceGrantRow | null;
+                if (existing && this.workspaceAccess(machine, userId) === 'granted') {
+                    const { machineId: _, ...grant } = existing;
+                    return grant;
+                }
+                if (existing)
+                    this.store.revokeWorkspaceGrants(actor, 'access-removed', 'g.machineId=? AND g.userId=?', [
+                        machineId,
+                        userId,
+                    ]);
+                const grant: BackendMachineWorkspaceGrant = {
+                    userId,
+                    teamId: machine.teamId,
+                    grantedByUserId: machine.ownerUserId,
+                    grantedAt: Date.now(),
+                    confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+                };
+                this.db.run('INSERT INTO machine_workspace_grants VALUES (?,?,?,?,?,?)', [
+                    machineId,
+                    grant.userId,
+                    grant.teamId,
+                    grant.grantedByUserId,
+                    grant.grantedAt,
+                    grant.confirmation,
+                ]);
+                this.store.audit(actor, 'machine.workspace-granted', grant.teamId, userId, {
+                    machineId,
+                    confirmation: grant.confirmation,
+                });
+                return grant;
+            })
+            .immediate();
+    }
+
+    /** Owner only: withdraw a member's full workspace grant; one that does not exist changes nothing. */
+    revokeWorkspace(actor: BackendPrincipal, machineId: string, memberId: unknown): void {
+        const userId = printable(memberId, 'userId');
+        this.db
+            .transaction(() => {
+                this.ownedByOwner(actor, machineId);
+                this.store.revokeWorkspaceGrants(actor, 'owner', 'g.machineId=? AND g.userId=?', [machineId, userId]);
+            })
+            .immediate();
+    }
+
     private view(machine: MachineRow, userId: string | null, online: boolean): BackendMachineView {
         const view: BackendMachineView = {
             id: machine.id,
@@ -175,7 +324,11 @@ export class BackendMachines {
                     spaceId: string;
                 }[]
             ).map(row => row.spaceId);
-        }
+            view.workspace = {
+                access: userId === null ? 'none' : 'owner',
+                grants: this.workspaceGrants(machine),
+            };
+        } else view.workspace = { access: this.workspaceAccess(machine, userId) };
         return view;
     }
 
@@ -324,6 +477,8 @@ export class BackendMachines {
                         this.db.run('UPDATE machines SET restricted=1 WHERE id=?', [machineId]);
                     }
                 }
+                // A grant is bound to its share: moving or ending the share, or excluding the member, deletes it for good.
+                this.pruneWorkspaceGrants(actor, machineId, teamId !== machine.teamId ? 'unshared' : 'access-removed');
             })
             .immediate();
         return this.view(this.row(machineId) as MachineRow, actor.kind === 'client' ? actor.userId : null, online);
@@ -336,6 +491,7 @@ export class BackendMachines {
         this.db
             .transaction(() => {
                 this.dropCredentials(machineId);
+                this.store.revokeWorkspaceGrants(actor, 'machine-removed', 'g.machineId=?', [machineId]);
                 this.db.run('UPDATE machines SET revokedAt=?, teamId=NULL, restricted=0 WHERE id=?', [now, machineId]);
                 this.db.run('DELETE FROM machine_users WHERE machineId=?', [machineId]);
                 const spaces = this.db.query('SELECT spaceId FROM machine_grants WHERE machineId=?').all(machineId) as {
