@@ -32,7 +32,9 @@
 **Depends on:** Stage 3. **Tasks:** CLO-745
 - [ ] Complete
 - [ ] Matrix from task description, measured baseline/candidate, independent review, relevant lint/typecheck/build and isolated checks; document remaining gaps.
-- [ ] Commit and push `clowdy/dev` to PR #82, not main.
+- [x] Commit and push `clowdy/dev` to PR #82, not main.
+
+**Stage 4 evidence:** `512f7f6bc` isolated relay report, `75dbb7d61` final matrix, `7a52f7199` combined background admission, `d24c5da79` backend yielding. See `final-integration.md` and `final-matrix.md`. Implementation and feasible scoped checks are delivered. Acceptance remains in Review: the 1 Mbit/s backend overload cells fail, real SSH forwarding was unsuccessful, packet loss/multiple windows/Windows are unverified, and feed-loss recovery still needs full history. A reliable server change cursor and byte-level backpressure/incremental board APIs would be separate design work; do not treat those as implemented. Root typecheck and unrelated desktop failures reproduced on baseline.
 
 ### Stage 2 implementation boundaries
 
