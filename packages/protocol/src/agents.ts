@@ -51,7 +51,7 @@ export interface AgentInfo {
     maintenance?: AgentMaintenance;
     /** The Node.js an npm install of this client needs, as the selected environment has it. Present for the clients Clowdy installs with npm. */
     node?: AgentNode;
-    /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
+    /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.13.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
     fetches?: string;

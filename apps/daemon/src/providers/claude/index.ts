@@ -31,9 +31,9 @@ const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clo
 
 /**
  * Claude Code: a role's choices go into the SDK options the pinned adapter spreads into `query` on new, resumed and forked sessions
- * (`claude-agent-acp@0.109.0`, `dist/v2/agent.js`, before the session's own `mcpServers`, permission mode and callback). `strictMcpConfig` loads only
+ * (`claude-agent-acp@0.115.1`, `dist/v2/agent.js`, before the session's own `mcpServers`, permission mode and callback). `strictMcpConfig` loads only
  * the MCP servers of the session request, which is where the runtime's own server is, and none of the person's (user and project settings, plugins,
- * `.mcp.json`); `skills: []` lists no skill to the model and adds no `Skill(...)` permission rule (`sdk.d.ts` and `sdk.mjs` of the SDK 0.3.328 the
+ * `.mcp.json`); `skills: []` lists no skill to the model and adds no `Skill(...)` permission rule (`sdk.d.ts` and `sdk.mjs` of the SDK 0.3.337 the
  * adapter pins). Setting sources, permissions and hooks stay as they are. Only all of the person's servers can be left out: keeping some would mean
  * passing their configuration, which is theirs.
  */
@@ -114,7 +114,7 @@ export const claude: Provider = {
         elicitation: true,
         launch: {
             kind: 'package',
-            package: '@agentclientprotocol/claude-agent-acp@0.109.0',
+            package: '@agentclientprotocol/claude-agent-acp@0.115.1',
             pathEnv: 'CLAUDE_CODE_EXECUTABLE',
         },
         // ACP v2: background commands, sub-agents and workflows are told as `state_update`s, and the agent's own turns come on the same session.
@@ -124,8 +124,8 @@ export const claude: Provider = {
         promptCacheTtlMs: 60 * 60_000,
         // A coding plan or an own endpoint is these two variables (the GLM plan's address as the example).
         envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
-        // `claude-agent-acp@0.107.0` forks at an exact assistant message (the SDK's `forkSession` with `upToMessageId`), inclusive. Checked through the daemon
-        // on 2026-11-20 against the pin: `.briefback/message-actions/research/real-checks.md`.
+        // Forks at an exact assistant message, inclusive. Checked through the daemon with 0.115.1 on 2026-12-10;
+        // rerun the procedure in `.briefback/message-actions/research/real-checks.md` on every pin change.
         fork: true,
         // Sub-agents are a feature, this only caps hidden fan-out. The rest of what a run does not do by default (claude.ai
         // connectors, the agent's own memory) is a setting below, off until the person turns it on. Without the last variable
