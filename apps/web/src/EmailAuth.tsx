@@ -1,8 +1,7 @@
-import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
 
-import { AuthCard, AuthField, authStyles } from './AuthCard';
+import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { AuthError, auth, type Session } from './auth';
 
 export type EmailFlow = { kind: 'register' | 'reset' | 'email'; token: string } | { kind: 'recover' };

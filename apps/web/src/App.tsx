@@ -1,10 +1,9 @@
-import { Button } from '@clowdy/components/Button';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-import { AuthCard, AuthField, authStyles } from './AuthCard';
+import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { Administration } from './administration/Administration';
 import { AuthError, auth, readEntry, type Session } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
@@ -526,7 +525,7 @@ export function AppContent() {
                         <Button type="submit" color="primary" fullWidth isDisabled={pending || !code.trim()}>
                             Authorize desktop
                         </Button>
-                        <Button fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                        <Button variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
                             Cancel desktop request
                         </Button>
                     </div>

@@ -1,8 +1,6 @@
-import { Button } from '@clowdy/components/Button';
-
 import github from '../../../packages/icons/src/logo/github.svg';
 import google from '../../../packages/icons/src/logo/google..svg';
-import { authStyles } from './AuthCard';
+import { authStyles, AuthButton as Button } from './AuthCard';
 import { auth } from './auth';
 import { administrationTarget } from './navigation';
 

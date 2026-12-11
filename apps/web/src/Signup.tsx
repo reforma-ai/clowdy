@@ -1,11 +1,10 @@
-import { Button } from '@clowdy/components/Button';
 import { CodeInput } from '@clowdy/components/CodeInput';
 import { Input, PasswordInput } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
-import { AuthCard, authStyles } from './AuthCard';
+import { AuthCard, authStyles, AuthButton as Button } from './AuthCard';
 import { AuthError, auth, type Session } from './auth';
 
 import type { MouseEvent, ReactNode } from 'react';
