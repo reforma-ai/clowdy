@@ -1,4 +1,6 @@
-import { lstat, rm, rmdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, open, readdir, readlink, rm, rmdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
@@ -466,13 +468,16 @@ async function removeWorktreeAndBranch(
     config: Pick<Config, 'workspacesDir'>,
     verdict: Removable,
     afterTree?: () => void,
-    beforeTree?: () => void
+    beforeTree?: () => void | (() => void) | Promise<void | (() => void)>,
+    beforeBranch?: () => void,
+    afterBranch?: () => void
 ): Promise<void> {
     const step = { log: () => undefined };
 
     const original = await lstat(verdict.listedPath).catch(() => undefined);
 
-    beforeTree?.();
+    const validateTreeRemoval = await beforeTree?.();
+    if (typeof validateTreeRemoval === 'function') validateTreeRemoval();
     try {
         // `core.longpaths` as the checkout has it: a deep `node_modules` made by the setup is still removable on Windows.
         await mustGit(
@@ -545,6 +550,7 @@ async function removeWorktreeAndBranch(
                         'The worktree was removed, but the branch could not be verified. The branch was kept'
                     );
                 }
+                beforeBranch?.();
                 const deleted = await gitRead(verdict.folder, [
                     'update-ref',
                     '--no-deref',
@@ -553,9 +559,15 @@ async function removeWorktreeAndBranch(
                     verdict.expectedBranch.commit,
                 ]);
                 if (!deleted.ok)
-                    throw conflict('The worktree was removed, but the branch changed. The branch was kept');
+                    throw conflict(
+                        beforeBranch
+                            ? 'The worktree was removed, but the branch deletion could not be confirmed'
+                            : 'The worktree was removed, but the branch changed. The branch was kept'
+                    );
+                afterBranch?.();
                 return;
             }
+            beforeBranch?.();
             await mustGit(
                 verdict.folder,
                 ['branch', '-D', '--', verdict.branch.name],
@@ -563,6 +575,7 @@ async function removeWorktreeAndBranch(
                 BRANCH_TIMEOUT_MS,
                 'delete the branch'
             );
+            afterBranch?.();
         } catch (error) {
             throw error instanceof WorkspaceError ? conflict(`The worktree was removed. ${error.message}`) : error;
         }
@@ -679,8 +692,137 @@ export function worktreeRemovalSnapshot(store: Store, projectId: string, workspa
 
 export type WorktreeRemovalSnapshot = ReturnType<typeof worktreeRemovalSnapshot>;
 
+/** Raw content confirmation, including ignored files and link targets; never runs filters or follows a link. */
+export async function worktreeRemovalContentPin(path: string): Promise<string> {
+    const hash = createHash('sha256');
+    let bytes = 0;
+    let entries = 0;
+    const limitBytes = 128 * 1024 * 1024;
+    const limitEntries = 25_000;
+    const deadline = Date.now() + 15_000;
+    const inspected: { path: string; stamp: string }[] = [];
+    const stamp = (info: Awaited<ReturnType<typeof lstat>>) =>
+        `${info.dev}:${info.ino}:${info.mode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const visit = async (relative: string): Promise<void> => {
+        if (++entries > limitEntries || Date.now() > deadline)
+            throw conflict('The worktree is too large to confirm safely');
+        const full = relative ? join(path, relative) : path;
+        const before = await lstat(full);
+        hash.update(JSON.stringify([relative, before.mode, before.dev, before.ino]));
+        if (before.isSymbolicLink()) {
+            if (!relative) throw conflict('The worktree root changed to a symbolic link');
+            const target = await readlink(full, { encoding: 'buffer' });
+            bytes += target.byteLength;
+            if (bytes > limitBytes) throw conflict('The worktree is too large to confirm safely');
+            hash.update(JSON.stringify(['link', target.byteLength]));
+            hash.update(target);
+        } else if (before.isDirectory()) {
+            const names = (await readdir(full)).sort();
+            hash.update(JSON.stringify(['directory', names]));
+            for (const name of names) await visit(relative ? join(relative, name) : name);
+            if (JSON.stringify((await readdir(full)).sort()) !== JSON.stringify(names))
+                throw conflict('The worktree contents changed. Preview the removal again');
+        } else if (before.isFile()) {
+            if (bytes + before.size > limitBytes) throw conflict('The worktree is too large to confirm safely');
+            const file = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+            try {
+                if (stamp(await file.stat()) !== stamp(before))
+                    throw conflict('The worktree contents changed. Preview the removal again');
+                hash.update(JSON.stringify(['file', before.size]));
+                const buffer = Buffer.alloc(64 * 1024);
+                let count = 0;
+                while (true) {
+                    const read = await file.read(buffer, 0, buffer.length, null);
+                    if (!read.bytesRead) break;
+                    count += read.bytesRead;
+                    bytes += read.bytesRead;
+                    if (bytes > limitBytes || Date.now() > deadline)
+                        throw conflict('The worktree is too large to confirm safely');
+                    hash.update(buffer.subarray(0, read.bytesRead));
+                }
+                if (count !== before.size || stamp(await file.stat()) !== stamp(before))
+                    throw conflict('The worktree contents changed. Preview the removal again');
+            } finally {
+                await file.close();
+            }
+        } else throw conflict('The worktree contains a file type that cannot be confirmed safely');
+        if (stamp(await lstat(full)) !== stamp(before))
+            throw conflict('The worktree contents changed. Preview the removal again');
+        inspected.push({ path: full, stamp: stamp(before) });
+    };
+    // Index content lives outside a linked worktree; include semantic staged state and HEAD as well as raw files.
+    const index = await gitRead(path, ['ls-files', '--stage', '-z']);
+    const head = await gitRead(path, ['rev-parse', '--verify', 'HEAD']);
+    const branch = await gitRead(path, ['symbolic-ref', '--quiet', 'HEAD']);
+    if (!index.ok || !head.ok || (!branch.ok && branch.reason === 'unavailable'))
+        throw conflict('The worktree state could not be confirmed');
+    hash.update(JSON.stringify([index.stdout, head.stdout, branch.ok ? branch.stdout : null]));
+    await visit('');
+    const afterIndex = await gitRead(path, ['ls-files', '--stage', '-z']);
+    const afterHead = await gitRead(path, ['rev-parse', '--verify', 'HEAD']);
+    const afterBranch = await gitRead(path, ['symbolic-ref', '--quiet', 'HEAD']);
+    if (
+        !afterIndex.ok ||
+        !afterHead.ok ||
+        afterIndex.stdout !== index.stdout ||
+        afterHead.stdout !== head.stdout ||
+        afterBranch.ok !== branch.ok ||
+        (afterBranch.ok && (!branch.ok || afterBranch.stdout !== branch.stdout))
+    )
+        throw conflict('The worktree state changed. Preview the removal again');
+    for (const entry of inspected) {
+        if (Date.now() > deadline) throw conflict('The worktree is too large to confirm safely');
+        if (stamp(await lstat(entry.path)) !== entry.stamp)
+            throw conflict('The worktree contents changed. Preview the removal again');
+    }
+    return hash.digest('hex');
+}
+
+export interface NativeWorktreeRemovalOrigin {
+    branch: string;
+    commit: string;
+    /** Exact configured effective push URL; a precondition, never a supplied destination. */
+    url: string;
+}
+
+/** Credential-bearing HTTP addresses are not copied into confirmations or durable journals. */
+export function worktreeRemovalOriginUrlSafe(value: string): boolean {
+    try {
+        const url = new URL(value);
+        return !url.password && (!['http:', 'https:'].includes(url.protocol) || !url.username);
+    } catch {
+        // Native Git also accepts local paths and scp-style SSH addresses.
+        return !/^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+    }
+}
+
+/** Read-only origin tracking/configuration pin. Authorization for a network write is separate. */
+export async function worktreeRemovalOriginPin(
+    path: string,
+    branch: string
+): Promise<NativeWorktreeRemovalOrigin | undefined> {
+    const urls = await gitRead(path, ['remote', 'get-url', '--push', '--all', 'origin']);
+    const commit = await commitOf(path, `refs/remotes/origin/${branch}`);
+    const values = urls.ok ? urls.stdout.trim().split('\n').filter(Boolean) : [];
+    if (
+        values.length !== 1 ||
+        !commit ||
+        /[\r\n\0]/.test(values[0]!) ||
+        values[0]!.length > 4096 ||
+        !worktreeRemovalOriginUrlSafe(values[0]!)
+    )
+        return undefined;
+    return { branch, commit, url: values[0]! };
+}
+
 /** Explicit clean removal keeps the branch and may dispose of the whole confirmed shared closure. */
-export async function previewWorktreeRemoval(store: Store, projectId: string, workspaceId: string) {
+export async function previewWorktreeRemoval(
+    store: Store,
+    projectId: string,
+    workspaceId: string,
+    extended = false,
+    tidy = false
+) {
     const snapshot = worktreeRemovalSnapshot(store, projectId, workspaceId);
     const record = getWorkspace(store.db, workspaceId)!;
     const project = getProject(store.db, projectId);
@@ -695,10 +837,15 @@ export async function previewWorktreeRemoval(store: Store, projectId: string, wo
             record,
             allowed: new Set(snapshot.localChatIds),
         },
-        { allowMissing: false, discard: false }
+        { allowMissing: false, discard: extended }
     );
     if (!verdict.removable) return { snapshot, removable: false as const, reason: verdict.reason };
     try {
+        if (tidy) {
+            const folder = project.folders.find(candidate => candidate.id === snapshot.folderId)!;
+            if (verdict.force) throw conflict('Tidy cannot discard changes');
+            await checkTidy(verdict, folder, record);
+        }
         if (otherWorkspaceChatUse(store, snapshot.path, workspaceId) || activeRunInWorktree(store, snapshot.path))
             throw conflict('Another workspace or run is using this worktree');
         for (const root of affectedChats(store, record).roots) stoppedSubtree(store, root);
@@ -713,7 +860,25 @@ export async function previewWorktreeRemoval(store: Store, projectId: string, wo
             reason: error instanceof Error ? error.message : 'The worktree is unavailable',
         };
     }
-    return { snapshot, removable: true as const };
+    if (!extended) return { snapshot, removable: true as const };
+    const contentPin = await worktreeRemovalContentPin(snapshot.path);
+    const symbolic = await gitRead(snapshot.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+    const name = symbolic.ok ? symbolic.stdout.trim() : undefined;
+    const commit = name ? await commitOf(snapshot.folderPath, `refs/heads/${name}`) : undefined;
+    const origin = name ? await worktreeRemovalOriginPin(snapshot.path, name) : undefined;
+    if (JSON.stringify(worktreeRemovalSnapshot(store, projectId, workspaceId)) !== JSON.stringify(snapshot))
+        throw conflict('The worktree binding or affected chats changed');
+    assertWorkspaceAvailable(store, snapshot.path);
+    return {
+        snapshot,
+        removable: true as const,
+        confirmation: {
+            dirty: verdict.force,
+            contentPin,
+            ...(name && commit && { branch: { name, commit } }),
+            ...(origin && { origin }),
+        },
+    };
 }
 
 /** Shared synchronous disposition, atomic with the journal checkpoint when supplied. */
@@ -721,7 +886,7 @@ function disposeWorktreeChats(
     store: Store,
     record: WorkspaceRecord,
     affected: ReturnType<typeof affectedChats>,
-    disposition: 'archive' | 'delete' | undefined,
+    disposition: 'archive' | 'delete' | 'keep' | undefined,
     attachments: AttachmentsService,
     afterLocalDisposition?: () => void
 ): void {
@@ -743,7 +908,7 @@ function disposeWorktreeChats(
 export async function completeRemovedWorktreeDisposition(
     store: Store,
     snapshot: WorktreeRemovalSnapshot,
-    disposition: 'archive' | 'delete',
+    disposition: 'archive' | 'delete' | 'keep',
     attachments: AttachmentsService,
     hooks: Pick<WorktreeRemovalHooks, 'beforeEffects' | 'beforeChatDisposition' | 'afterLocalDisposition'>
 ): Promise<void> {
@@ -865,7 +1030,9 @@ export interface WorktreeRemoval {
 export interface WorktreeRemovalHooks {
     /** Internal durable admission while the exact native path and chat set are reserved. */
     beforeEffects?: () => Promise<void>;
-    beforeTreeRemoval?: () => void;
+    beforeTreeRemoval?: () => void | (() => void) | Promise<void | (() => void)>;
+    beforeBranchRemoval?: () => void;
+    afterBranchRemoved?: () => void;
     afterTreeRemoved?: () => void;
     /** Runs in the same Store transaction as archive/delete. */
     afterLocalDisposition?: () => void;
@@ -922,7 +1089,7 @@ export async function removeWorktree(
         throw invalid('The path of a worktree must be absolute');
     }
 
-    if (request.expectedBranch && (!request.deleteBranch || request.tidy)) {
+    if (request.expectedBranch && !request.deleteBranch) {
         throw invalid('Expected branch requires an individual branch deletion');
     }
     if (request.expectedChatIds !== undefined && !request.chatDisposition) {
@@ -1040,15 +1207,15 @@ export async function removeWorktree(
                 throw conflict('The chats linked to this worktree changed. Try again');
             }
             assertWorkspaceAvailable(store, request.path);
-            if (request.chatDisposition || automatic) {
-                if (hooks.beforeEffects) {
-                    const releaseAdmission = reserveRemoval(store, project.id, request.path, affected.ids);
-                    try {
-                        await hooks.beforeEffects();
-                    } finally {
-                        releaseAdmission();
-                    }
+            if (hooks.beforeEffects) {
+                const releaseAdmission = reserveRemoval(store, project.id, request.path, affected.ids);
+                try {
+                    await hooks.beforeEffects();
+                } finally {
+                    releaseAdmission();
                 }
+            }
+            if (request.chatDisposition || automatic) {
                 if (!automatic) hooks.beforeChatDisposition?.(affected.roots);
                 for (const root of affected.roots) stoppedSubtree(store, root);
             } else if (
@@ -1161,7 +1328,9 @@ export async function removeWorktree(
                             hooks.afterTreeRemoved?.();
                             disposeChats();
                         },
-                        hooks.beforeTreeRemoval
+                        hooks.beforeTreeRemoval,
+                        hooks.beforeBranchRemoval,
+                        hooks.afterBranchRemoved
                     );
             } finally {
                 release();

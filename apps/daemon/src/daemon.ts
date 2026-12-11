@@ -10,6 +10,7 @@ import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { chatPreview } from './backend/worker/preview';
+import { WorkerRemovalOrigins } from './backend/worker/removalOrigins';
 import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { previewWorkerWorktreeRemoval, workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
@@ -529,6 +530,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const workerStore = workerStoreFor(config.dataDir);
             // Chats a backend routes here run through this daemon's own commands, queue and agents.
             const chats = new WorkerChats(services, workerStore, WorkerChats.managedRootOf(config.workspacesDir));
+            const removalJournal = new NativeWorktreeRemovalJournal({
+                ...services,
+                beforeChatDisposition: roots =>
+                    cancelWorkflowsOfTrees(
+                        services,
+                        roots.map(root => root.id),
+                        'The worktree of the chat that started the workflow was removed'
+                    ),
+            });
+            const removalOrigins = new WorkerRemovalOrigins(services.store, workerStore, removalJournal);
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
@@ -536,22 +547,19 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 removalReconcile: workerWorktreeRemovals(
                     services.store,
                     workerStore,
-                    new NativeWorktreeRemovalJournal({
-                        ...services,
-                        beforeChatDisposition: roots =>
-                            cancelWorkflowsOfTrees(
-                                services,
-                                roots.map(root => root.id),
-                                'The worktree of the chat that started the workflow was removed'
-                            ),
-                    }),
-                    WorkerChats.managedRootOf(config.workspacesDir)
+                    removalJournal,
+                    WorkerChats.managedRootOf(config.workspacesDir),
+                    removalOrigins
                 ),
                 // Workspace ingress rechecks finite policy; canonical contexts enter native dispatch explicitly.
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
-                    if (route.operation === 'chat-worktree-removal-preview') {
+                    if (
+                        route.operation === 'chat-worktree-removal-preview' ||
+                        route.operation === 'chat-worktree-removal-options-preview' ||
+                        route.operation === 'chat-worktree-removal-origin-preview'
+                    ) {
                         if (!membership || !binding || typeof body !== 'string')
                             throw new Error('Worktree removal preview context unavailable');
                         return previewWorkerWorktreeRemoval(
@@ -650,7 +658,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 githubResolve: workerGitResolver(
                     services,
                     workerStore,
-                    join(config.dataDir, 'team-github-credentials')
+                    join(config.dataDir, 'team-github-credentials'),
+                    undefined,
+                    undefined,
+                    removalOrigins
                 ),
             });
             chats.deliver = row => worker.transcript(row);

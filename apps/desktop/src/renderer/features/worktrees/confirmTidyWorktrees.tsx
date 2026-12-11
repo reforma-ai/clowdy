@@ -5,15 +5,23 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { errorMessage } from '@clowdy/lib';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { worktreeLabel } from '../agents/workspaceChoice';
 import { refreshFolderGit } from '../openWith';
-import { affectedChats, chatPreviewChanged, readRemoval, removeWorktree } from './worktreeActions';
+import {
+    affectedChats,
+    chatPreviewChanged,
+    readOriginRemoval,
+    readRemoval,
+    removeWorktree,
+    runWorktreeRemoval,
+} from './worktreeActions';
 import { deleteBranchByDefault, removalPlan, removeHint } from './worktreeView';
 
 import type { FolderId, Project, ProjectId, ProjectSnapshot, WorktreeInfo } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
+import type { OriginRemoval } from './worktreeActions';
 
 export const keyOf = (folderId: FolderId, path: string) => JSON.stringify([folderId, path]);
 
@@ -48,6 +56,8 @@ type TidyPreview = {
     safe: boolean;
     chats: ReturnType<typeof affectedChats>;
 };
+
+type TidySelection = { deleteBranches: boolean; origins: ReadonlyMap<string, OriginRemoval> };
 
 /** The base branch must outlive its dependents' merge checks. Groups can share a Git repository,
  * so matching names across folder groups conservatively count as a dependency too. Unrelated ready rows
@@ -88,12 +98,26 @@ function removalOrder(previews: readonly TidyPreview[], deleteBranches: boolean)
 /** Confirm the branch choice before handing off to the background operation. */
 function TidyConfirmation({
     previews,
+    readOrigins,
     onConfirm,
 }: {
     previews: TidyPreview[];
-    onConfirm: (deleteBranches: boolean) => void;
+    readOrigins?: () => Promise<Map<string, OriginRemoval>>;
+    onConfirm: (selection: TidySelection) => void;
 }) {
     const [deleteBranches, setDeleteBranches] = useState(true);
+    const [deleteOrigins, setDeleteOrigins] = useState(false);
+    const [origins, setOrigins] = useState<Map<string, OriginRemoval>>();
+    useEffect(() => {
+        if (!deleteOrigins || !readOrigins) return;
+        let active = true;
+        void readOrigins().then(result => {
+            if (active) setOrigins(result);
+        });
+        return () => {
+            active = false;
+        };
+    }, [deleteOrigins, readOrigins]);
     const label = `Remove ${previews.length} ${previews.length === 1 ? 'worktree' : 'worktrees'}`;
     const warnings = [
         previews.some(({ row }) => !row.missing && (row.changes > 0 || row.submodules)) &&
@@ -115,15 +139,57 @@ function TidyConfirmation({
                             {warnings.length > 1 ? '.' : ''}
                         </Text>
                     )}
-                    <Switch size="sm" isSelected={deleteBranches} onChange={setDeleteBranches}>
+                    <Switch
+                        size="sm"
+                        isSelected={deleteBranches}
+                        onChange={selected => {
+                            setDeleteBranches(selected);
+                            if (!selected) setDeleteOrigins(false);
+                        }}
+                    >
                         Also delete merged branches
                     </Switch>
+                    {readOrigins && deleteBranches && (
+                        <Switch
+                            size="sm"
+                            isSelected={deleteOrigins}
+                            onChange={selected => {
+                                setOrigins(undefined);
+                                setDeleteOrigins(selected);
+                            }}
+                        >
+                            Remove from origin
+                        </Switch>
+                    )}
+                    {deleteOrigins && (
+                        <Box gap="xs">
+                            <Text variant="sm" color="secondary">
+                                {!origins
+                                    ? 'Checking origin branches…'
+                                    : origins.size
+                                      ? 'Only the origin branches listed here will be removed'
+                                      : 'No origin branches could be confirmed for deletion'}
+                            </Text>
+                            {previews.map(({ folderId, row }) => {
+                                const key = keyOf(folderId, row.path);
+                                const origin = origins?.get(key);
+                                return (
+                                    origin && (
+                                        <Text key={key} variant="sm" wrap="anywhere">
+                                            origin/{origin.expectedOrigin.branch} ({row.path})
+                                        </Text>
+                                    )
+                                );
+                            })}
+                        </Box>
+                    )}
                 </Box>
             }
             confirmLabel={label}
             destructive
             initialFocus="cancel"
-            onConfirm={() => onConfirm(deleteBranches)}
+            isConfirmDisabled={deleteOrigins && !origins}
+            onConfirm={() => onConfirm({ deleteBranches, origins: deleteOrigins && origins ? origins : new Map() })}
         />
     );
 }
@@ -172,8 +238,24 @@ export function confirmTidyWorktrees({
         toast.error({ message: errorMessage(error, "Couldn't read linked chats") });
         return;
     }
-    let accepted: boolean | undefined;
-    const run = async (deleteBranches: boolean) => {
+    const originCandidates = previews.filter(({ row }) => row.workspaceId && deleteBranchByDefault(row));
+    const readOrigins =
+        root.transport.getWorktreeRemovalOptions && originCandidates.length
+            ? async () => {
+                  const origins = new Map<string, OriginRemoval>();
+                  for (const { folderId, row, safe } of originCandidates) {
+                      try {
+                          const origin = await readOriginRemoval({ root, projectId, folderId }, row, safe);
+                          if (origin) origins.set(keyOf(folderId, row.path), origin);
+                      } catch {
+                          // Unavailable previews never become part of the confirmed origin list.
+                      }
+                  }
+                  return origins;
+              }
+            : undefined;
+    let accepted: TidySelection | undefined;
+    const run = async ({ deleteBranches, origins }: TidySelection) => {
         const progress = toast.progress({ title: 'Removing worktrees', total: previews.length });
         try {
             let removed = 0;
@@ -192,8 +274,9 @@ export function confirmTidyWorktrees({
                     );
                     if (read.drift.branch || read.drift.chats || chatPreviewChanged(expectedChats, read.chats.affected))
                         throw new Error('The worktree or linked chats changed. Try again');
+                    const origin = origins.get(keyOf(folderId, row.path));
                     if (safe) {
-                        const result = await root.command({
+                        const result = await runWorktreeRemoval(root, {
                             type: 'workspace.remove',
                             projectId,
                             folderId,
@@ -204,13 +287,16 @@ export function confirmTidyWorktrees({
                                 expectedChatIds: [...read.chats.ids],
                             }),
                             ...(deleteBranches && removalPlan(row).branch?.selected && { deleteBranch: true }),
+                            ...origin,
                         });
                         if (!result.ok) throw new Error(result.error.message);
                     } else {
-                        await removeWorktree(target, read, {
-                            deleteBranch: deleteBranches && deleteBranchByDefault(row),
-                            disposition: 'archive',
-                        });
+                        await removeWorktree(
+                            target,
+                            read,
+                            { deleteBranch: deleteBranches && deleteBranchByDefault(row), disposition: 'archive' },
+                            origin
+                        );
                     }
                     for (const chat of read.chats.affected) archivedByThisAction.add(chat.id);
                     removed++;
@@ -234,23 +320,24 @@ export function confirmTidyWorktrees({
         component: (
             <TidyConfirmation
                 previews={previews}
-                onConfirm={deleteBranches => {
+                readOrigins={readOrigins}
+                onConfirm={selection => {
                     if (running.has(projectId)) {
                         toast.info({ message: 'Worktree cleanup is already running' });
                         return;
                     }
                     running.add(projectId);
-                    accepted = deleteBranches;
+                    accepted = selection;
                 }}
             />
         ),
         onClose: () => {
             if (accepted === undefined) return;
-            const deleteBranches = accepted;
+            const selection = accepted;
             // The child must close first, so it cannot restore focus into a closed parent.
             queueMicrotask(() => {
                 onStart();
-                void run(deleteBranches)
+                void run(selection)
                     .then(({ removed, errors }) => {
                         if (errors.length) {
                             toast.warning({

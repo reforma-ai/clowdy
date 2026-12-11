@@ -27,6 +27,42 @@ describe('workspace route boundary', () => {
                 JSON.stringify({ expectedPlace, path: '/other' })
             )
         ).toBeNull();
+        const extended = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-options-preview';
+        expect(classifyBackendWorkspaceRoute('POST', extended, 'http')?.operation).toBe(
+            'chat-worktree-removal-options-preview'
+        );
+        expect(classifyBackendWorkspaceRoute('POST', `${extended}?deleteBranch=true`, 'http')).toBeNull();
+        expect(
+            parseBackendWorkspaceBody('chat-worktree-removal-options-preview', JSON.stringify({ expectedPlace }))
+        ).toBe(JSON.stringify({ expectedPlace }));
+        expect(
+            parseBackendWorkspaceBody(
+                'chat-worktree-removal-options-preview',
+                JSON.stringify({ expectedPlace, discard: true })
+            )
+        ).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-preview'])).not.toContain(
+            'chat-worktree-removal-options-preview'
+        );
+        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-options-preview'])).toContain(
+            'chat-worktree-removal-options-preview'
+        );
+        const origin = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-origin-preview';
+        expect(classifyBackendWorkspaceRoute('POST', origin, 'http')?.operation).toBe(
+            'chat-worktree-removal-origin-preview'
+        );
+        expect(
+            parseBackendWorkspaceBody('chat-worktree-removal-origin-preview', JSON.stringify({ expectedPlace }))
+        ).toBe(JSON.stringify({ expectedPlace }));
+        expect(
+            parseBackendWorkspaceBody(
+                'chat-worktree-removal-origin-preview',
+                JSON.stringify({ expectedPlace, url: 'https://elsewhere' })
+            )
+        ).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-options-preview'])).not.toContain(
+            'chat-worktree-removal-origin-preview'
+        );
         expect(negotiateBackendWorkspaceOperations(BACKEND_WORKSPACE_BASE_OPERATIONS)).not.toContain(
             'chat-worktree-removal-preview'
         );
@@ -452,6 +488,16 @@ describe('local repository writes', () => {
             expectedBranch: { name: 'clowdy/x', commit: sha },
         };
         expect(parseBackendWorkspaceBody('workspace-command', JSON.stringify(remove))).not.toBeNull();
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({
+                    ...remove,
+                    expectedOrigin: { branch: 'clowdy/x', commit: sha, url: 'https://github.com/acme/repo.git' },
+                    expectedContentPin: 'a'.repeat(64),
+                })
+            )
+        ).toBeNull();
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...remove, chatDisposition: 'archive' }))
         ).toBeNull();

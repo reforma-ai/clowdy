@@ -997,4 +997,32 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE worktree_removal_journal ADD COLUMN native_snapshot TEXT');
         },
     },
+    {
+        version: 64,
+        up(db) {
+            db.run(`ALTER TABLE worktree_removal_journal ADD COLUMN removal_options TEXT;
+                ALTER TABLE worktree_removal_journal ADD COLUMN branch_outcome TEXT NOT NULL DEFAULT 'not-requested'
+                CHECK(branch_outcome IN ('not-requested','pending','deleting','deleted','not-attempted','failed','uncertain'));`);
+        },
+    },
+    {
+        version: 65,
+        rebuildsTables: true,
+        up(db) {
+            db.run(`CREATE TABLE worktree_removal_journal_next (
+                operation_id TEXT PRIMARY KEY, journal_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL,
+                project_id TEXT NOT NULL, workspace_id TEXT NOT NULL, folder_id TEXT NOT NULL,
+                path TEXT NOT NULL, local_chat_ids TEXT NOT NULL,
+                disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete','keep')),
+                phase TEXT NOT NULL CHECK(phase IN ('prepared','admitted','removing','tree-removed','local-disposed','completed','refused','uncertain')),
+                error TEXT, native_snapshot TEXT, removal_options TEXT,
+                branch_outcome TEXT NOT NULL DEFAULT 'not-requested'
+                    CHECK(branch_outcome IN ('not-requested','pending','deleting','deleted','not-attempted','failed','uncertain')),
+                origin_outcome TEXT NOT NULL DEFAULT 'not-requested'
+                    CHECK(origin_outcome IN ('not-requested','pending','deleting','deleted','not-attempted','failed','uncertain')));
+                INSERT INTO worktree_removal_journal_next SELECT *, 'not-requested' FROM worktree_removal_journal;
+                DROP TABLE worktree_removal_journal;
+                ALTER TABLE worktree_removal_journal_next RENAME TO worktree_removal_journal;`);
+        },
+    },
 ];

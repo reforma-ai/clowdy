@@ -682,7 +682,10 @@ export class HttpTransport implements Transport {
             return (await this.#body(response).json()) as T;
         };
         return {
-            preview: expectedPlace => request('POST', `${base}/removal-preview`, { expectedPlace }),
+            preview: (expectedPlace, mode) =>
+                request('POST', `${base}/removal-${mode ? `${mode}-` : ''}preview`, {
+                    expectedPlace,
+                }),
             confirm: body => request('POST', `${base}/removals`, body),
             status: operationId => request('GET', `/v1/worktree-removals/${encodeURIComponent(operationId)}`),
         };
@@ -1262,6 +1265,22 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitMerge(projectId), { ...place, ...request });
     }
 
+    getWorktreeRemovalStatus(projectId: ProjectId, operationId: string): Promise<unknown> {
+        return this.#get(
+            `/v1/projects/${encodeURIComponent(projectId)}/worktree-removal-operations/${encodeURIComponent(operationId)}`
+        );
+    }
+
+    getWorktreeRemovalOptions(
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspaceId: string,
+        tidy?: boolean
+    ): ReturnType<NonNullable<Transport['getWorktreeRemovalOptions']>> {
+        const query = new URLSearchParams({ folderId, workspaceId, ...(tidy && { tidy: 'true' }) });
+        return this.#get(`/v1/projects/${encodeURIComponent(projectId)}/worktree-removal-options?${query}`);
+    }
+
     getProjectWorktrees(
         projectId: ProjectId,
         options: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string } = {}
@@ -1746,7 +1765,8 @@ export class HttpTransport implements Transport {
         const body = JSON.stringify({ ...command, requestId: command.requestId ?? crypto.randomUUID() });
         let failure: unknown;
 
-        for (let attempt = 1; attempt <= COMMAND_ATTEMPTS; attempt++) {
+        const attempts = command.type === 'workspace.remove' && command.expectedOrigin ? 1 : COMMAND_ATTEMPTS;
+        for (let attempt = 1; attempt <= attempts; attempt++) {
             if (attempt > 1) await this.#sleep(COMMAND_RETRY_MS * (attempt - 1));
 
             try {

@@ -568,6 +568,21 @@ export const commandSchema = z.discriminatedUnion('type', [
             .optional(),
         chatDisposition: z.enum(['archive', 'delete']).optional(),
         expectedChatIds: z.array(z.string().min(1)).optional(),
+        expectedContentPin: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+        expectedOrigin: z
+            .strictObject({
+                branch: z.string().min(1).max(200),
+                commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+                url: z
+                    .string()
+                    .min(1)
+                    .max(2048)
+                    .refine(value => !/[\r\n\0]/.test(value)),
+            })
+            .optional(),
         tidy: z.boolean().optional(),
         /** Finish the confirmed chat disposition when Git no longer lists the worktree; leaves files and branch untouched. */
         forgetMissing: z.boolean().optional(),

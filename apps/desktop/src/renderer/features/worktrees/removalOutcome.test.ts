@@ -25,12 +25,18 @@ it('retains operation identity before confirm and recovers a lost response witho
             expectedPlace: { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: 'w' },
             participants: [],
         },
-        'archive',
+        { disposition: 'archive', discard: true, deleteBranch: true },
         id => {
             retained = id;
         }
     );
     expect(result.state).toBe('started');
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith({
+        previewId: 'preview',
+        disposition: 'archive',
+        discard: true,
+        deleteBranch: true,
+    });
     expect(status).toHaveBeenCalledWith('operation');
 });

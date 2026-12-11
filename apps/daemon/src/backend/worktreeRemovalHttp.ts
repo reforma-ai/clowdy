@@ -1,4 +1,4 @@
-import { MAX_BACKEND_WORKSPACE_JSON_BYTES, parseBackendWorkspaceBody } from '@clowdy/protocol';
+import { branchNameProblem, MAX_BACKEND_WORKSPACE_JSON_BYTES, parseBackendWorkspaceBody } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from './store';
@@ -23,6 +23,15 @@ const evidence = {
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     error: z.string().max(2000).optional(),
 };
+const branchOutcome = z.enum([
+    'not-requested',
+    'pending',
+    'deleting',
+    'deleted',
+    'not-attempted',
+    'failed',
+    'uncertain',
+]);
 const schemas = {
     admit: z.strictObject({
         participants: z.array(participant).min(1).max(1000),
@@ -32,12 +41,19 @@ const schemas = {
         z.strictObject({ error: z.string().max(2000).optional() }),
         z.strictObject({ ...evidence, treeRemovalStarted: z.literal(false) }),
     ]),
-    progress: z.strictObject({ ...evidence, phase: z.enum(['tree-removed', 'local-disposed', 'uncertain']) }),
+    progress: z.strictObject({
+        ...evidence,
+        phase: z.enum(['tree-removed', 'local-disposed', 'uncertain']),
+        branchOutcome: branchOutcome.optional(),
+        originOutcome: branchOutcome.optional(),
+    }),
     finalize: z.strictObject({
         ...evidence,
         treeRemoved: z.literal(true),
         localDispositionComplete: z.literal(true),
         branchDeleted: z.boolean(),
+        branchOutcome: branchOutcome.optional(),
+        originOutcome: branchOutcome.optional(),
     }),
 };
 
@@ -47,10 +63,16 @@ export function worktreeRemovalWorkerRequest(
     actor: BackendPrincipal,
     operationId: string,
     action: string,
-    body: unknown
+    body: unknown,
+    supportsOptions = false,
+    supportsOrigin = false
 ) {
     if (actor.kind !== 'worker') throw new BackendError('forbidden');
     if (!id.safeParse(operationId).success) throw new BackendError('invalid');
+    if (service.get(actor, operationId).scope.options && !supportsOptions)
+        throw new BackendError('conflict', 'This worker does not support the confirmed removal choices');
+    if (service.get(actor, operationId).scope.options?.expectedOrigin && !supportsOrigin)
+        throw new BackendError('conflict', 'This worker does not support confirmed origin deletion');
     switch (action) {
         case 'admit': {
             const parsed = schemas.admit.safeParse(body);
@@ -87,8 +109,46 @@ const workerPreview = z.strictObject({
     participants: z.array(participant).min(1).max(1000),
     removable: z.boolean(),
     reason: z.string().max(2000).optional(),
+    confirmation: z
+        .strictObject({
+            dirty: z.boolean(),
+            contentPin: evidence.fingerprint,
+            branch: z
+                .strictObject({
+                    name: z
+                        .string()
+                        .min(1)
+                        .max(200)
+                        .refine(value => !branchNameProblem(value)),
+                    commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+                })
+                .optional(),
+            origin: z
+                .strictObject({
+                    branch: z
+                        .string()
+                        .min(1)
+                        .max(200)
+                        .refine(value => !branchNameProblem(value)),
+                    commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+                    url: z
+                        .string()
+                        .min(1)
+                        .max(4096)
+                        .refine(value => !/[\r\n\0]/.test(value)),
+                })
+                .optional(),
+        })
+        .optional(),
+    originIdentity: z.enum(['team', 'personal']).nullable().optional(),
 });
-const confirmation = z.strictObject({ previewId: id, disposition: z.enum(['archive', 'delete']) });
+const confirmation = z.strictObject({
+    previewId: id,
+    disposition: z.enum(['archive', 'delete']),
+    discard: z.literal(true).optional(),
+    deleteBranch: z.literal(true).optional(),
+    deleteOrigin: z.literal(true).optional(),
+});
 
 /** Backend-owned public flow. The only machine request is the finite canonical preview read. */
 export async function worktreeRemovalSessionRequest(
@@ -107,7 +167,7 @@ export async function worktreeRemovalSessionRequest(
     if (status && request.method === 'GET')
         return Response.json(service.status(store.authenticate(token), status[1]!, pin.machineId));
     const chat =
-        /^spaces\/([A-Za-z0-9_-]{1,200})\/chats\/([A-Za-z0-9_-]{1,200})\/worktree\/(removal-preview|removals)$/.exec(
+        /^spaces\/([A-Za-z0-9_-]{1,200})\/chats\/([A-Za-z0-9_-]{1,200})\/worktree\/(removal-preview|removal-options-preview|removal-origin-preview|removals)$/.exec(
             rest
         );
     if (!chat || request.method !== 'POST') throw new BackendError('invalid');
@@ -116,10 +176,30 @@ export async function worktreeRemovalSessionRequest(
         const parsed = confirmation.safeParse(body);
         if (!parsed.success) throw new BackendError('invalid');
         return Response.json(
-            service.confirm(store.authenticate(token), pin, initiating, parsed.data.previewId, parsed.data.disposition)
+            service.confirm(
+                store.authenticate(token),
+                pin,
+                initiating,
+                parsed.data.previewId,
+                parsed.data.disposition,
+                {
+                    ...(parsed.data.discard && { discard: true }),
+                    ...(parsed.data.deleteBranch && { deleteBranch: true }),
+                    ...(parsed.data.deleteOrigin && { deleteOrigin: true }),
+                }
+            )
         );
     }
-    const canonical = parseBackendWorkspaceBody('chat-worktree-removal-preview', JSON.stringify(body));
+    const origin = chat[3] === 'removal-origin-preview';
+    const extended = origin || chat[3] === 'removal-options-preview';
+    const canonical = parseBackendWorkspaceBody(
+        origin
+            ? 'chat-worktree-removal-origin-preview'
+            : extended
+              ? 'chat-worktree-removal-options-preview'
+              : 'chat-worktree-removal-preview',
+        JSON.stringify(body)
+    );
     if (canonical === null) throw new BackendError('invalid');
     const response = await sessions.request(
         token,
@@ -139,6 +219,13 @@ export async function worktreeRemovalSessionRequest(
     }
     const parsed = workerPreview.safeParse(value);
     if (!parsed.success) throw new BackendError('conflict', 'Worktree preview is unavailable');
+    if ((!extended && parsed.data.confirmation) || (extended && parsed.data.removable && !parsed.data.confirmation))
+        throw new BackendError('conflict', 'The machine does not support these removal choices');
+    if (
+        (!origin && (parsed.data.originIdentity !== undefined || parsed.data.confirmation?.origin)) ||
+        (origin && parsed.data.removable && parsed.data.originIdentity === undefined)
+    )
+        throw new BackendError('conflict', 'The machine does not support origin confirmation');
     return Response.json(
         service.preview(
             store.authenticate(token),
@@ -149,4 +236,10 @@ export async function worktreeRemovalSessionRequest(
             parsed.data
         )
     );
+}
+
+export function removalOriginEvidence(body: unknown): { journalId: string; fingerprint: string } {
+    const parsed = z.strictObject({ journalId: evidence.journalId, fingerprint: evidence.fingerprint }).safeParse(body);
+    if (!parsed.success) throw new BackendError('invalid');
+    return parsed.data;
 }

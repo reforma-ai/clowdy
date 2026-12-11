@@ -198,7 +198,8 @@ export interface Transport {
         chatId: string
     ) => {
         preview: (
-            expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
+            expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace,
+            mode?: 'options' | 'origin'
         ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalPreview>;
         confirm: (
             request: import('@clowdy/protocol').BackendChatWorktreeRemovalConfirm
@@ -522,6 +523,24 @@ export interface Transport {
      * in a terminal or by an agent. The daemon keeps what it read of each tree for a few seconds; `fresh` bypasses cached tree state; folderId and path narrow the inspection to a single target, optionally located by workspaceId. Rejects with a
      * `TransportError` of status 404 for a project the daemon does not have.
      */
+    getWorktreeRemovalStatus?: (projectId: ProjectId, operationId: string) => Promise<unknown>;
+    getWorktreeRemovalOptions?: (
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspaceId: string,
+        tidy?: boolean
+    ) => Promise<{
+        removable: boolean;
+        path: string;
+        folderId: FolderId;
+        workspaceId: string;
+        confirmation?: {
+            dirty: boolean;
+            contentPin: string;
+            branch?: { name: string; commit: string };
+            origin?: { branch: string; commit: string; url: string };
+        };
+    }>;
     getProjectWorktrees: (
         projectId: ProjectId,
         options?: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string }

@@ -1,14 +1,19 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { BackendChats } from '../src/backend/chats';
+import { BackendGitHub } from '../src/backend/github';
+import { runTeamGit } from '../src/backend/githubOperations';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { BackendTasks } from '../src/backend/tasks';
+import { workerGitResolver } from '../src/backend/worker/github';
+import { WorkerRemovalOrigins } from '../src/backend/worker/removalOrigins';
 import { WorkerStore } from '../src/backend/worker/store';
+import { BackendWorker } from '../src/backend/worker/worker';
 import { connectWorkspace } from '../src/backend/worker/workspace';
 import { previewWorkerWorktreeRemoval, workerWorktreeRemovals } from '../src/backend/worker/worktreeRemovals';
 import { BackendWorktreeRemovals } from '../src/backend/worktreeRemovals';
@@ -20,15 +25,21 @@ import { NativeWorktreeRemovalJournal } from '../src/domain/worktreeRemovalJourn
 import { cleanTempDirs, git, latch, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
 import type { Project } from '@clowdy/protocol';
+import type { TeamGitHubIssuer } from '../src/backend/github';
+import type { runProgram } from '../src/process/run';
 
 afterAll(cleanTempDirs);
 
-async function setup(disposition: 'archive' | 'delete' = 'archive', granted = false) {
+async function setup(
+    disposition: 'archive' | 'delete' = 'archive',
+    granted = false,
+    backendOptions: Parameters<typeof startBackend>[1] = {}
+) {
     const h = await startHarness();
     const root = tempDir('worker-removal');
     const backend = new BackendStore(join(root, 'backend'));
     const worker = new WorkerStore(join(root, 'worker'));
-    const server = startBackend(backend);
+    const server = startBackend(backend, backendOptions);
     let refuseFinalize = true;
     const proxy = Bun.serve({
         port: 0,
@@ -121,7 +132,8 @@ async function setup(disposition: 'archive' | 'delete' = 'archive', granted = fa
         ],
     });
     const journal = new NativeWorktreeRemovalJournal(h.daemon.services);
-    const reconcile = workerWorktreeRemovals(h.store, worker, journal, h.config.workspacesDir);
+    const origins = new WorkerRemovalOrigins(h.store, worker, journal);
+    const reconcile = workerWorktreeRemovals(h.store, worker, journal, h.config.workspacesDir, origins);
     const membership = worker.membership(backend.backendId)!;
     return {
         h,
@@ -140,6 +152,10 @@ async function setup(disposition: 'archive' | 'delete' = 'archive', granted = fa
         chat,
         operation,
         journal,
+        origins,
+        root,
+        admin,
+        team,
         reconcile: () => reconcile(worker.membership(membership.backendId)!, new AbortController().signal),
         removals,
         path,
@@ -165,7 +181,7 @@ test.each(['archive', 'delete'] as const)(
             expect(f.journal.get(f.operation.id)?.phase).toBe('completed');
             expect(existsSync(f.path)).toBe(false);
             expect(existsSync(f.other)).toBe(true);
-            expect(git(f.repo, 'branch', '--list', 'selected').trim()).toBe('selected');
+            expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
             expect(f.removals.get(f.actor, f.operation.id).state).toBe('started');
             expect(
                 disposition === 'archive'
@@ -232,14 +248,22 @@ test('worker rechecks a granted actor revoked while native removal is queued', a
     }
 });
 
-async function publicFixture(granted = false) {
-    const f = await setup('archive', granted);
+async function publicFixture(granted = false, backendOptions: Parameters<typeof startBackend>[1] = {}) {
+    const f = await setup('archive', granted, backendOptions);
     f.removals.refuse(f.actor, f.operation.id);
     const membership = f.worker.membership(f.backend.backendId)!;
     f.worker.saveMembership({ ...membership, url: f.serverUrl });
     const current = f.worker.membership(f.backend.backendId)!;
     const stop = connectWorkspace(current, (route, init) => {
-        if (route.operation !== 'chat-worktree-removal-preview' || !init.binding || typeof init.body !== 'string')
+        if (
+            ![
+                'chat-worktree-removal-preview',
+                'chat-worktree-removal-options-preview',
+                'chat-worktree-removal-origin-preview',
+            ].includes(route.operation) ||
+            !init.binding ||
+            typeof init.body !== 'string'
+        )
             throw new Error('Unexpected fixture operation');
         return previewWorkerWorktreeRemoval(
             f.h.store,
@@ -253,13 +277,20 @@ async function publicFixture(granted = false) {
         );
     });
     const token = granted ? f.member.credential.token : f.client.token;
-    const call = (path: string, method = 'GET', body?: unknown, credential = token) =>
+    const call = (
+        path: string,
+        method = 'GET',
+        body?: unknown,
+        credential = token,
+        extraHeaders: Record<string, string> = {}
+    ) =>
         fetch(`${f.serverUrl}/v1/${path}`, {
             method,
             headers: {
                 authorization: `Bearer ${credential}`,
                 'x-clowdy-backend-protocol': '1',
                 'content-type': 'application/json',
+                ...extraHeaders,
             },
             ...(body !== undefined && { body: JSON.stringify(body) }),
         });
@@ -344,7 +375,7 @@ test.each(['archive', 'delete'] as const)(
             expect(await status.json()).toMatchObject({ state: 'finalized', disposition, progress: 'completed' });
             expect(existsSync(f.path)).toBe(false);
             expect(existsSync(f.other)).toBe(true);
-            expect(git(f.repo, 'branch', '--list', 'selected').trim()).toBe('selected');
+            expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
             if (disposition === 'archive') {
                 expect(typeof getChat(f.h.store.db, second.id)?.archivedAt).toBe('number');
             } else {
@@ -501,7 +532,7 @@ test('worker resumes only native disposition after positively journaled tree rem
             await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${record.operationId}`)).json()
         ).toMatchObject({ state: 'finalized', progress: 'completed' });
         expect(typeof getChat(f.h.store.db, f.chat.id)?.archivedAt).toBe('number');
-        expect(git(f.repo, 'branch', '--list', 'selected').trim()).toBe('selected');
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
         expect(existsSync(f.other)).toBe(true);
     } finally {
         await f.close();
@@ -537,7 +568,8 @@ async function admittedNativeFixture(f: Awaited<ReturnType<typeof confirmedFixtu
         f.project.id,
         'selected-workspace',
         [f.chat.id],
-        'archive'
+        f.operation.disposition,
+        f.operation.scope.options
     );
     const participants = f.operation.participants.map(({ snapshot: _snapshot, ...p }) => p);
     expect(
@@ -546,9 +578,551 @@ async function admittedNativeFixture(f: Awaited<ReturnType<typeof confirmedFixtu
                 `worker/worktree-removals/${f.operation.id}/admit`,
                 'POST',
                 { participants },
-                f.pair.credential.token
+                f.pair.credential.token,
+                { 'x-clowdy-worktree-removal-version': '2' }
             )
         ).status
     ).toBe(200);
     return record;
 }
+
+test.each([
+    ['archive', false],
+    ['delete', true],
+] as const)(
+    'options confirmation discards exact dirty contents with %s and preserves the requested branch outcome',
+    async (disposition, deleteBranch) => {
+        const f = await publicFixture(deleteBranch);
+        try {
+            const shared = f.addRouted('shared-options');
+            writeFileSync(join(f.path, 'dirty.txt'), 'discard exactly this');
+            const response = await f.call(`${f.base()}/removal-options-preview`, 'POST', {
+                expectedPlace: f.expectedPlace,
+            });
+            expect(response.status).toBe(200);
+            const preview = await response.json();
+            expect(preview.choices).toMatchObject({
+                discardRequired: true,
+                deleteBranch: { name: 'selected', commit: git(f.path, 'rev-parse', 'HEAD') },
+            });
+            expect(preview.participants).toHaveLength(2);
+            expect(preview.confirmation).toBeUndefined();
+            expect(
+                (await f.call(`${f.base()}/removals`, 'POST', { previewId: preview.previewId, disposition })).status
+            ).toBe(409);
+            const confirmed = await f.call(`${f.base()}/removals`, 'POST', {
+                previewId: preview.previewId,
+                disposition,
+                discard: true,
+                ...(deleteBranch && { deleteBranch: true }),
+            });
+            expect(confirmed.status).toBe(200);
+            const operation = await confirmed.json();
+            const workerPath = 'worker/worktree-removals';
+            expect(await (await f.call(workerPath, 'GET', undefined, f.pair.credential.token)).json()).toEqual({
+                operations: [],
+            });
+            const modern = await (
+                await f.call(workerPath, 'GET', undefined, f.pair.credential.token, {
+                    'x-clowdy-worktree-removal-version': '2',
+                })
+            ).json();
+            expect(modern.operations[0].id).toBe(operation.id);
+            const participants = modern.operations[0].participants.map(
+                ({ snapshot: _snapshot, ...p }: { snapshot: string }) => p
+            );
+            expect(
+                (await f.call(`${workerPath}/${operation.id}/admit`, 'POST', { participants }, f.pair.credential.token))
+                    .status
+            ).toBe(409);
+            await f.reconcile();
+            const status = await (
+                await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)
+            ).json();
+            expect(status).toMatchObject({
+                state: 'finalized',
+                discard: true,
+                branchOutcome: deleteBranch ? 'deleted' : 'not-requested',
+            });
+            expect(existsSync(f.path)).toBe(false);
+            expect(existsSync(f.other)).toBe(true);
+            expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe(
+                deleteBranch ? '' : 'selected'
+            );
+            expect(
+                disposition === 'archive'
+                    ? typeof getChat(f.h.store.db, shared.id)?.archivedAt === 'number'
+                    : !getChat(f.h.store.db, shared.id)
+            ).toBe(true);
+        } finally {
+            await f.close();
+        }
+    }
+);
+
+test('options content pin refuses a changed file with unchanged Git status', async () => {
+    const f = await publicFixture();
+    try {
+        writeFileSync(join(f.path, 'dirty.txt'), 'first bytes');
+        const preview = await (
+            await f.call(`${f.base()}/removal-options-preview`, 'POST', { expectedPlace: f.expectedPlace })
+        ).json();
+        const statusBefore = git(f.path, 'status', '--porcelain');
+        const confirmed = await (
+            await f.call(`${f.base()}/removals`, 'POST', {
+                previewId: preview.previewId,
+                disposition: 'archive',
+                discard: true,
+                deleteBranch: true,
+            })
+        ).json();
+        writeFileSync(join(f.path, 'dirty.txt'), 'different bytes');
+        expect(git(f.path, 'status', '--porcelain')).toBe(statusBefore);
+        await f.reconcile();
+        expect(
+            await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${confirmed.id}`)).json()
+        ).toMatchObject({ state: 'refused' });
+        expect(readFileSync(join(f.path, 'dirty.txt'), 'utf8')).toBe('different bytes');
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
+        expect(existsSync(f.other)).toBe(true);
+    } finally {
+        await f.close();
+    }
+});
+
+test('legacy clean preview tokens cannot authorize new destructive choices', async () => {
+    const f = await publicFixture();
+    try {
+        const preview = await (
+            await f.call(`${f.base()}/removal-preview`, 'POST', { expectedPlace: f.expectedPlace })
+        ).json();
+        expect(preview.choices).toBeUndefined();
+        expect(
+            (
+                await f.call(`${f.base()}/removals`, 'POST', {
+                    previewId: preview.previewId,
+                    disposition: 'archive',
+                    deleteBranch: true,
+                })
+            ).status
+        ).toBe(409);
+        expect(
+            (
+                await f.call(`${f.base()}/removals`, 'POST', {
+                    previewId: preview.previewId,
+                    disposition: 'archive',
+                    discard: true,
+                })
+            ).status
+        ).toBe(409);
+        expect(existsSync(f.path)).toBe(true);
+    } finally {
+        await f.close();
+    }
+});
+
+test('queued options removal refuses revoked grant before discarding files or deleting a branch', async () => {
+    const f = await publicFixture(true);
+    const hold = latch();
+    const entered = latch();
+    let queue: Promise<void> | undefined;
+    try {
+        writeFileSync(join(f.path, 'dirty.txt'), 'keep on revoke');
+        const preview = await (
+            await f.call(`${f.base()}/removal-options-preview`, 'POST', { expectedPlace: f.expectedPlace })
+        ).json();
+        const confirmed = await (
+            await f.call(`${f.base()}/removals`, 'POST', {
+                previewId: preview.previewId,
+                disposition: 'delete',
+                discard: true,
+                deleteBranch: true,
+            })
+        ).json();
+        queue = exclusive(f.h.store, pathKey(f.path), undefined, async () => {
+            entered.release();
+            await hold.wait();
+        });
+        await entered.wait();
+        const running = f.reconcile();
+        await waitFor(() => f.journal.get(confirmed.id)?.phase === 'prepared', 'queued options journal');
+        f.machines.revokeWorkspace(f.client.principal, f.pair.machine.id, f.member.user.id);
+        hold.release();
+        await queue;
+        await running;
+        expect(f.journal.get(confirmed.id)?.phase).toBe('refused');
+        expect(readFileSync(join(f.path, 'dirty.txt'), 'utf8')).toBe('keep on revoke');
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
+        expect(getChat(f.h.store.db, f.chat.id)?.id).toBe(f.chat.id);
+    } finally {
+        hold.release();
+        await queue;
+        await f.close();
+    }
+});
+
+async function confirmedOptionsFixture() {
+    const f = await publicFixture();
+    const preview = await (
+        await f.call(`${f.base()}/removal-options-preview`, 'POST', { expectedPlace: f.expectedPlace })
+    ).json();
+    const response = await f.call(`${f.base()}/removals`, 'POST', {
+        previewId: preview.previewId,
+        disposition: 'archive',
+        deleteBranch: true,
+    });
+    expect(response.status).toBe(200);
+    const status = await response.json();
+    return { ...f, operation: f.removals.get(f.actor, status.id) };
+}
+
+test('options recovery finalizes local disposition with a truthful unattempted branch deletion warning', async () => {
+    const f = await confirmedOptionsFixture();
+    try {
+        const record = await admittedNativeFixture(f);
+        git(f.repo, 'worktree', 'remove', f.path);
+        f.h.store.db.run('UPDATE worktree_removal_journal SET phase=? WHERE operation_id=?', [
+            'tree-removed',
+            record.operationId,
+        ]);
+        await f.reconcile();
+        const status = await (
+            await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${record.operationId}`)
+        ).json();
+        expect(status).toMatchObject({
+            state: 'finalized',
+            deleteBranch: true,
+            branchOutcome: 'not-attempted',
+            progress: 'completed',
+        });
+        expect(typeof status.error).toBe('string');
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
+        expect(typeof getChat(f.h.store.db, f.chat.id)?.archivedAt).toBe('number');
+        expect(existsSync(f.other)).toBe(true);
+    } finally {
+        await f.close();
+    }
+});
+
+test('options branch crash retains an unknown outcome without guessing success or replaying branch deletion', async () => {
+    const f = await confirmedOptionsFixture();
+    try {
+        const record = await admittedNativeFixture(f);
+        git(f.repo, 'worktree', 'remove', f.path);
+        f.h.store.db.run('UPDATE worktree_removal_journal SET phase=? WHERE operation_id=?', [
+            'tree-removed',
+            record.operationId,
+        ]);
+        f.worker.saveMembership({ ...f.worker.membership(f.backend.backendId)!, url: f.lossyUrl });
+        await f.reconcile();
+        // Simulate a process crash after the durable branch-start marker, with no conclusive result.
+        f.h.store.db.run(
+            'UPDATE worktree_removal_journal SET phase=?,branch_outcome=?,error=NULL WHERE operation_id=?',
+            ['local-disposed', 'deleting', record.operationId]
+        );
+        await f.reconcile();
+        const status = await (
+            await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${record.operationId}`)
+        ).json();
+        expect(status).toMatchObject({
+            state: 'started',
+            deleteBranch: true,
+            branchOutcome: 'uncertain',
+            progress: 'reconciliation-required',
+        });
+        expect(f.removals.get(f.actor, record.operationId).outcome).not.toHaveProperty('branchDeleted');
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
+        await f.reconcile();
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected').trim()).toBe('selected');
+        expect(existsSync(f.other)).toBe(true);
+    } finally {
+        await f.close();
+    }
+});
+
+async function originFixture(
+    options: {
+        granted?: boolean;
+        identity?: 'team' | 'personal';
+        lostResult?: boolean;
+        issuerGate?: ReturnType<typeof latch>;
+        issuerEntered?: ReturnType<typeof latch>;
+    } = {}
+) {
+    const issuerCalls: { permissions: unknown }[] = [];
+    const issuer: TeamGitHubIssuer = {
+        async withToken(request, use) {
+            issuerCalls.push(request);
+            options.issuerEntered?.release();
+            if (options.issuerGate) await options.issuerGate.wait();
+            return use('origin-fixture-secret');
+        },
+    };
+    const f = await publicFixture(options.granted, { githubIssuer: issuer });
+    const bare = join(f.root, 'origin.git');
+    git(f.root, 'clone', '--bare', f.repo, bare);
+    git(f.repo, 'remote', 'add', 'origin', 'https://github.com/acme/repo.git');
+    const tip = git(f.path, 'rev-parse', 'HEAD');
+    git(f.repo, 'update-ref', 'refs/remotes/origin/selected', tip);
+    f.worker.db.run('UPDATE chat_links SET gitIdentity=? WHERE localChatId=?', [options.identity ?? 'team', f.chat.id]);
+    f.backend.db.run('UPDATE space_folders SET gitUrl=? WHERE id=?', ['https://github.com/acme/repo.git', 'portable']);
+    const github = new BackendGitHub(f.backend);
+    github.bindInstallation(f.admin.principal, 1, f.team.id);
+    github.put(f.client.principal, f.space.id, {
+        repository: 'acme/repo',
+        installationId: 1,
+        repositoryId: 2,
+        operations: ['push'],
+        revision: 0,
+    });
+    let pushes = 0;
+    const program: typeof runProgram = async (name, args, input) => {
+        expect(JSON.stringify([args, input.env])).not.toContain('origin-fixture-secret');
+        const network = args.includes('ls-remote') || args.includes('push');
+        const local = args.map(arg =>
+            network && arg.startsWith('remote.clowdy-github-') && arg.includes('.url=')
+                ? arg.replace(/=.*/, `=${bare}`)
+                : arg
+        );
+        if (args.includes('push')) pushes++;
+        const result = Bun.spawnSync([name, ...(network ? ['-c', 'protocol.file.allow=always'] : []), ...local], {
+            cwd: input.cwd,
+            env: { ...input.env, ...(network && { GIT_ALLOW_PROTOCOL: 'file' }) },
+        });
+        return {
+            code: options.lostResult && args.includes('push') && result.exitCode === 0 ? 1 : result.exitCode,
+            stdout: result.stdout.toString(),
+            stderr: result.stderr.toString(),
+            timedOut: false,
+        };
+    };
+    const machine = new BackendWorker(f.worker, {
+        ops: {},
+        rescanMs: 20,
+        githubResolve: workerGitResolver(
+            f.h.daemon.services,
+            f.worker,
+            join(f.root, 'credentials'),
+            input => runTeamGit(input, program),
+            undefined,
+            f.origins
+        ),
+    });
+    machine.start();
+    await waitFor(() => machine.connected(f.backend.backendId), 'origin ephemeral Git worker');
+    return {
+        ...f,
+        bare,
+        tip,
+        github,
+        issuerCalls,
+        get pushes() {
+            return pushes;
+        },
+        async close() {
+            machine.stop();
+            await f.close();
+        },
+    };
+}
+
+async function confirmOrigin(f: Awaited<ReturnType<typeof originFixture>>) {
+    const response = await f.call(`${f.base()}/removal-origin-preview`, 'POST', { expectedPlace: f.expectedPlace });
+    expect(response.status).toBe(200);
+    const preview = await response.json();
+    expect(preview.choices.deleteOrigin).toEqual({ branch: 'selected', commit: f.tip, repository: 'acme/repo' });
+    const confirmed = await f.call(`${f.base()}/removals`, 'POST', {
+        previewId: preview.previewId,
+        disposition: 'archive',
+        deleteBranch: true,
+        deleteOrigin: true,
+    });
+    expect(confirmed.status).toBe(200);
+    return (await confirmed.json()) as { id: string };
+}
+
+test('origin opt-in uses actor-issued repository credentials and exact removal-bound CAS after local disposition', async () => {
+    const f = await originFixture({ granted: true });
+    try {
+        const operation = await confirmOrigin(f);
+        const legacy = await (
+            await f.call('worker/worktree-removals', 'GET', undefined, f.pair.credential.token, {
+                'x-clowdy-worktree-removal-version': '2',
+            })
+        ).json();
+        expect(legacy.operations).toEqual([]);
+        await f.reconcile();
+        const status = await (
+            await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)
+        ).json();
+        expect(status).toMatchObject({
+            state: 'finalized',
+            branchOutcome: 'deleted',
+            originOutcome: 'deleted',
+            deleteOrigin: true,
+        });
+        expect(git(f.bare, 'branch', '--format=%(refname:short)', '--list', 'selected')).toBe('');
+        expect(git(f.repo, 'branch', '--format=%(refname:short)', '--list', 'selected')).toBe('');
+        expect(existsSync(f.other)).toBe(true);
+        expect(f.issuerCalls).toHaveLength(1);
+        expect(f.issuerCalls[0]!.permissions).toEqual({ contents: 'write' });
+        expect(f.pushes).toBe(1);
+        const record = f.journal.get(operation.id)!;
+        expect(
+            (
+                await f.call(
+                    `worker/worktree-removals/${operation.id}/origin-delete`,
+                    'POST',
+                    { journalId: record.journalId, fingerprint: record.fingerprint },
+                    f.pair.credential.token,
+                    { 'x-clowdy-worktree-removal-version': '3' }
+                )
+            ).status
+        ).toBe(409);
+        expect(f.pushes).toBe(1);
+    } finally {
+        await f.close();
+    }
+});
+
+test('origin opt-in never deletes an advanced remote ref and reports truthful partial local success', async () => {
+    const f = await originFixture();
+    try {
+        const operation = await confirmOrigin(f);
+        git(f.bare, 'config', 'user.name', 'Fixture');
+        git(f.bare, 'config', 'user.email', 'fixture@example.test');
+        const advanced = git(
+            f.bare,
+            'commit-tree',
+            git(f.bare, 'rev-parse', 'HEAD^{tree}'),
+            '-p',
+            f.tip,
+            '-m',
+            'Advanced'
+        );
+        git(f.bare, 'update-ref', 'refs/heads/selected', advanced);
+        await f.reconcile();
+        expect(
+            await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)).json()
+        ).toMatchObject({ state: 'finalized', branchOutcome: 'deleted', originOutcome: 'failed' });
+        expect(git(f.bare, 'rev-parse', 'refs/heads/selected')).toBe(advanced);
+        expect(f.pushes).toBe(0);
+        expect(existsSync(f.path)).toBe(false);
+        expect(existsSync(f.other)).toBe(true);
+    } finally {
+        await f.close();
+    }
+});
+
+test('origin result loss remains uncertain and never replays an already-started push', async () => {
+    const f = await originFixture({ lostResult: true });
+    try {
+        const operation = await confirmOrigin(f);
+        await f.reconcile();
+        expect(
+            await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)).json()
+        ).toMatchObject({ state: 'started', originOutcome: 'uncertain', progress: 'reconciliation-required' });
+        expect(git(f.bare, 'branch', '--format=%(refname:short)', '--list', 'selected')).toBe('');
+        await f.reconcile();
+        expect(f.pushes).toBe(1);
+        expect(f.issuerCalls).toHaveLength(1);
+    } finally {
+        await f.close();
+    }
+});
+
+test('origin choice is hidden for a personal identity without attempting any credential fallback', async () => {
+    const f = await originFixture({ identity: 'personal' });
+    try {
+        const preview = await (
+            await f.call(`${f.base()}/removal-origin-preview`, 'POST', { expectedPlace: f.expectedPlace })
+        ).json();
+        expect(preview.choices).toMatchObject({ originUnavailable: 'personal-identity' });
+        expect(preview.choices.deleteOrigin).toBeUndefined();
+        expect(
+            (
+                await f.call(`${f.base()}/removals`, 'POST', {
+                    previewId: preview.previewId,
+                    disposition: 'archive',
+                    deleteBranch: true,
+                    deleteOrigin: true,
+                })
+            ).status
+        ).toBe(409);
+        expect(
+            (
+                await f.call(`spaces/${f.space.id}/github/execute`, 'POST', {
+                    identity: 'team',
+                    machineId: f.pair.machine.id,
+                    repository: 'acme/repo',
+                    operation: 'delete_branch',
+                    chatId: 'routed',
+                    folderId: 'portable',
+                })
+            ).status
+        ).toBe(400);
+        expect(f.issuerCalls).toHaveLength(0);
+        expect(f.pushes).toBe(0);
+        expect(existsSync(f.path)).toBe(true);
+    } finally {
+        await f.close();
+    }
+});
+
+test('origin authority is rechecked after asynchronous token issuance and revoke prevents the push', async () => {
+    const gate = latch();
+    const entered = latch();
+    const f = await originFixture({ granted: true, issuerGate: gate, issuerEntered: entered });
+    try {
+        const operation = await confirmOrigin(f);
+        const running = f.reconcile();
+        await entered.wait();
+        f.machines.revokeWorkspace(f.client.principal, f.pair.machine.id, f.member.user.id);
+        gate.release();
+        await running;
+        const outcome = f.removals.get(
+            { backendId: f.backend.backendId, kind: 'worker', machineId: f.pair.machine.id },
+            operation.id
+        );
+        expect(outcome).toMatchObject({
+            state: 'finalized',
+            outcome: { branchOutcome: 'deleted', originOutcome: 'failed' },
+        });
+        expect(git(f.bare, 'rev-parse', 'refs/heads/selected')).toBe(f.tip);
+        expect(f.pushes).toBe(0);
+        expect(existsSync(f.path)).toBe(false);
+        expect(existsSync(f.other)).toBe(true);
+    } finally {
+        gate.release();
+        await f.close();
+    }
+});
+
+test('origin preview hides unsupported providers and missing actor push authority', async () => {
+    const f = await originFixture();
+    try {
+        git(f.repo, 'remote', 'set-url', 'origin', 'https://gitlab.com/acme/repo.git');
+        const unsupported = await (
+            await f.call(`${f.base()}/removal-origin-preview`, 'POST', { expectedPlace: f.expectedPlace })
+        ).json();
+        expect(unsupported.choices).toMatchObject({ originUnavailable: 'unsupported-provider' });
+        expect(unsupported.choices.deleteOrigin).toBeUndefined();
+        git(f.repo, 'remote', 'set-url', 'origin', 'https://github.com/acme/repo.git');
+        f.github.put(f.client.principal, f.space.id, {
+            repository: 'acme/repo',
+            installationId: 1,
+            repositoryId: 2,
+            operations: [],
+            revision: 1,
+        });
+        const denied = await (
+            await f.call(`${f.base()}/removal-origin-preview`, 'POST', { expectedPlace: f.expectedPlace })
+        ).json();
+        expect(denied.choices).toMatchObject({ originUnavailable: 'not-authorized' });
+        expect(denied.choices.deleteOrigin).toBeUndefined();
+        expect(f.issuerCalls).toHaveLength(0);
+        expect(f.pushes).toBe(0);
+    } finally {
+        await f.close();
+    }
+});

@@ -1,5 +1,12 @@
 import { networkInterfaces } from 'node:os';
-import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL, MAX_BACKEND_WORKSPACE_WRITE_BYTES } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER,
+    BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION,
+    BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
+    INTERACTIVE_SUBPROTOCOL,
+    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+} from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
@@ -18,7 +25,11 @@ import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
 import { WorkspaceSessions } from './workspace/sessions';
 import { WorkspaceTerminal } from './workspace/terminal';
-import { worktreeRemovalSessionRequest, worktreeRemovalWorkerRequest } from './worktreeRemovalHttp';
+import {
+    removalOriginEvidence,
+    worktreeRemovalSessionRequest,
+    worktreeRemovalWorkerRequest,
+} from './worktreeRemovalHttp';
 import { BackendWorktreeRemovals } from './worktreeRemovals';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
@@ -241,8 +252,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const machines = new BackendMachines(store);
     const chats = new BackendChats(store, machines, tasks);
     const workspace = new WorkspaceSessions(store, machines, chats);
-    const removals = new BackendWorktreeRemovals(store, machines, chats, (pin, machineId, userId) =>
-        workspace.assertRemovalPin(pin, machineId, userId)
+    const removals = new BackendWorktreeRemovals(
+        store,
+        machines,
+        chats,
+        (pin, machineId, userId) => workspace.assertRemovalPin(pin, machineId, userId),
+        { github, available: !!githubIssuer }
     );
     const hub = new WorkerHub(machines, chats);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
@@ -303,7 +318,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const channel = socket.data.git;
                     await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
                         validateTarget();
-                        if (context.operation === 'create_pull_request' || hub.sockets.get(lease.machineId) !== socket)
+                        if (
+                            context.operation === 'create_pull_request' ||
+                            context.operation === 'delete_branch' ||
+                            hub.sockets.get(lease.machineId) !== socket
+                        )
                             throw new BackendError('forbidden');
                         return channel.execute(
                             {
@@ -1000,8 +1019,59 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
+                    const removalVersion = request.headers.get(BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER);
+                    const supportsRemovalOrigin = removalVersion === BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION;
+                    const supportsRemovalOptions =
+                        supportsRemovalOrigin || removalVersion === BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION;
+                    const originRemoval = /^\/v1\/worker\/worktree-removals\/([^/]+)\/origin-delete$/.exec(
+                        url.pathname
+                    );
+                    if (originRemoval && request.method === 'POST') {
+                        if (actor.kind !== 'worker' || !supportsRemovalOrigin || !githubIssuer)
+                            throw new BackendError('forbidden');
+                        const evidence = removalOriginEvidence(await readBody(request));
+                        const currentWorker = store.authenticate(token);
+                        const context = removals.startOrigin(currentWorker, originRemoval[1]!, evidence);
+                        const socket = hub.sockets.get(context.operation.machineId);
+                        if (!socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
+                        const removal = { operationId: context.operation.id, ...evidence, origin: context.origin };
+                        const authorization = github.authorizeRemovalOrigin(
+                            context.actor,
+                            context.authority.spaceId,
+                            context.operation.machineId,
+                            context.authority.repository,
+                            context.authority.revision,
+                            removal
+                        );
+                        await github.execute(currentWorker, authorization, githubIssuer, (credential, lease) => {
+                            removals.assertOriginCurrent(store.authenticate(token), context.operation.id, evidence);
+                            if (
+                                lease.operation !== 'delete_branch' ||
+                                JSON.stringify(lease.removal) !== JSON.stringify(removal) ||
+                                hub.sockets.get(context.operation.machineId) !== socket
+                            )
+                                throw new BackendError('forbidden');
+                            return socket.data.git!.execute(
+                                {
+                                    backendId: store.backendId,
+                                    machineId: context.operation.machineId,
+                                    spaceId: context.authority.spaceId,
+                                    chatId: context.authority.chatId,
+                                    folderId: context.authority.folderId,
+                                    actorUserId: context.operation.actorUserId,
+                                    repository: context.authority.repository,
+                                    operation: 'delete_branch',
+                                    removal,
+                                },
+                                credential
+                            );
+                        });
+                        return Response.json({ ok: true });
+                    }
                     if (request.method === 'GET' && url.pathname === '/v1/worker/worktree-removals')
-                        return Response.json({ operations: removals.pending(actor) });
+                        return Response.json({
+                            operations: removals.pending(actor, supportsRemovalOptions, supportsRemovalOrigin),
+                        });
                     const removal = /^\/v1\/worker\/worktree-removals\/([^/]+)\/(admit|refuse|progress|finalize)$/.exec(
                         url.pathname
                     );
@@ -1015,7 +1085,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 store.authenticate(token),
                                 removal[1]!,
                                 removal[2]!,
-                                body
+                                body,
+                                supportsRemovalOptions,
+                                supportsRemovalOrigin
                             )
                         );
                     }
@@ -1037,7 +1109,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
                         if (
                             rest &&
-                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removals)$/.test(
+                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removal-options-preview|removal-origin-preview|removals)$/.test(
                                 rest
                             ) ||
                                 /^worktree-removals\/[A-Za-z0-9_-]{1,200}$/.test(rest))

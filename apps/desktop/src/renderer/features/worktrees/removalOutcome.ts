@@ -11,13 +11,13 @@ export async function removalOutcome(
         status: (id: string) => Promise<BackendChatWorktreeRemovalStatus>;
     },
     preview: BackendChatWorktreeRemovalPreview,
-    disposition: 'archive' | 'delete',
+    choices: Omit<BackendChatWorktreeRemovalConfirm, 'previewId'>,
     retain: (id: string) => void
 ) {
     retain(preview.operationId);
     let result: BackendChatWorktreeRemovalStatus;
     try {
-        result = await port.confirm({ previewId: preview.previewId, disposition });
+        result = await port.confirm({ ...choices, previewId: preview.previewId });
     } catch {
         result = await port.status(preview.operationId);
     }

@@ -288,6 +288,8 @@ export class WorkspaceSessions {
             route.operation === 'chat-binding-status' ||
             route.operation === 'chat-worktree-comparison-base' ||
             route.operation === 'chat-worktree-removal-preview' ||
+            route.operation === 'chat-worktree-removal-options-preview' ||
+            route.operation === 'chat-worktree-removal-origin-preview' ||
             route.operation === 'chat-preview-http' ||
             route.operation.startsWith('chat-git-') ||
             route.operation.startsWith('chat-server-')

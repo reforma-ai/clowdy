@@ -17,6 +17,8 @@ export type BackendWorkspaceOperation =
     | 'chat-server-stop'
     | 'chat-git-switch-dirty'
     | 'chat-worktree-removal-preview'
+    | 'chat-worktree-removal-options-preview'
+    | 'chat-worktree-removal-origin-preview'
     | 'chat-worktree-comparison-base'
     | 'chat-git-switch-local'
     | 'chat-git-stash-inspect'
@@ -114,8 +116,8 @@ export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
  * (`BackendWorkspaceSession.operations`), so a client checks it before using an operation added after the base set.
  */
 export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
-    'chat-preview-http',
     ...BACKEND_WORKSPACE_BASE_OPERATIONS,
+    'chat-preview-http',
     'workspace-command',
     'projects-info',
     'chat-workspace',
@@ -126,6 +128,8 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'chat-server-stop',
     'chat-git-switch-dirty',
     'chat-worktree-removal-preview',
+    'chat-worktree-removal-options-preview',
+    'chat-worktree-removal-origin-preview',
     'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
@@ -219,6 +223,8 @@ const JSON_BODIES = [
     'chat-server-stop',
     'chat-git-switch-dirty',
     'chat-worktree-removal-preview',
+    'chat-worktree-removal-options-preview',
+    'chat-worktree-removal-origin-preview',
     'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
@@ -260,6 +266,8 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'chat-server-stop',
     'chat-git-switch-dirty',
     'chat-worktree-removal-preview',
+    'chat-worktree-removal-options-preview',
+    'chat-worktree-removal-origin-preview',
     'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
@@ -425,6 +433,16 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape(
+        'chat-worktree-removal-origin-preview',
+        'POST',
+        `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/removal-origin-preview`
+    ),
+    shape(
+        'chat-worktree-removal-options-preview',
+        'POST',
+        `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/removal-options-preview`
+    ),
     shape('chat-worktree-removal-preview', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/removal-preview`),
     shape('chat-worktree-comparison-base', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/comparison-base`),
     shape('chat-git-switch-dirty', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/switch-dirty`),
@@ -621,7 +639,10 @@ const workspaceCommand = commandSchema.refine(command => {
         ].every(key => value[key] === undefined) &&
         !(command.type === 'chat.delete' && command.removeWorkspace) &&
         // A removal that archives or deletes chats names exactly the chats the person confirmed, so each is judged.
-        !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
+        !(
+            command.type === 'workspace.remove' &&
+            ((command.chatDisposition && !command.expectedChatIds) || command.expectedOrigin)
+        )
     );
 });
 
@@ -634,6 +655,8 @@ const expectedPlace$ = z.strictObject({
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
     'chat-worktree-removal-preview': z.strictObject({ expectedPlace: expectedPlace$ }),
+    'chat-worktree-removal-options-preview': z.strictObject({ expectedPlace: expectedPlace$ }),
+    'chat-worktree-removal-origin-preview': z.strictObject({ expectedPlace: expectedPlace$ }),
     'chat-worktree-comparison-base': z.strictObject({
         expectedPlace: expectedPlace$,
         expectedBase: branch$.nullable(),
@@ -933,17 +956,50 @@ export interface BackendChatWorktreeRemovalPreview {
     expiresAt: number;
     expectedPlace: BackendChatExpectedPlace;
     participants: { spaceId: string; chatId: string; title: string }[];
+    /** Present only for negotiated exact-content removal choices. */
+    choices?: {
+        discardRequired: boolean;
+        deleteBranch?: { name: string; commit: string };
+        deleteOrigin?: { branch: string; commit: string; repository: string };
+        originUnavailable?:
+            | 'not-present'
+            | 'personal-identity'
+            | 'unsupported-provider'
+            | 'not-authorized'
+            | 'issuer-unavailable';
+    };
 }
 export interface BackendChatWorktreeRemovalConfirm {
     previewId: string;
     disposition: 'archive' | 'delete';
+    discard?: true;
+    deleteBranch?: true;
+    deleteOrigin?: true;
 }
+/** Worker HTTP compatibility guard; older reconcilers must never silently ignore persisted destructive choices. */
+export const BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER = 'x-clowdy-worktree-removal-version';
+export const BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION = '2';
+export const BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION = '3';
 /** Readable by the initiating actor after native/backend chat disposition, while machine access remains current. */
+export type BackendWorktreeRemovalBranchOutcome =
+    | 'not-requested'
+    | 'pending'
+    | 'deleting'
+    | 'deleted'
+    | 'not-attempted'
+    | 'failed'
+    | 'uncertain';
+
 export interface BackendChatWorktreeRemovalStatus {
     id: string;
     state: 'reserved' | 'started' | 'finalized' | 'refused';
     disposition: 'archive' | 'delete';
     participants: { spaceId: string; chatId: string }[];
     progress: 'tree-removed' | 'local-disposed' | 'completed' | 'reconciliation-required' | null;
+    discard?: true;
+    deleteBranch?: true;
+    branchOutcome?: BackendWorktreeRemovalBranchOutcome;
+    deleteOrigin?: true;
+    originOutcome?: BackendWorktreeRemovalBranchOutcome;
     error?: string;
 }

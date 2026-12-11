@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { ConfirmModalContent, openFormDialog } from '@clowdy/components/modals';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { runInAction } from 'mobx';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -29,6 +30,7 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
     const [error, setError] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [choice, setChoice] = useState<RemoveChoice>({ deleteBranch: false, disposition: 'archive' });
+    const [deleteOrigin, setDeleteOrigin] = useState(false);
     const expectedPlace = {
         projectId: target.projectId,
         chatId: target.bindingChatId!,
@@ -66,7 +68,12 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
             return;
         }
         let live = true;
-        port.preview(expectedPlace)
+        const mode = target.operations?.includes('chat-worktree-removal-origin-preview')
+            ? 'origin'
+            : target.operations?.includes('chat-worktree-removal-options-preview')
+              ? 'options'
+              : undefined;
+        port.preview(expectedPlace, mode)
             .then(value => {
                 if (!live || !workspace.isAvailable()) return;
                 if (JSON.stringify(value.expectedPlace) !== JSON.stringify(expectedPlace))
@@ -98,7 +105,17 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
         setBusy(true);
         let outcome: BackendChatWorktreeRemovalStatus | undefined;
         try {
-            outcome = await removalOutcome(port, preview, choice.disposition, id => sessionStorage.setItem(key, id));
+            outcome = await removalOutcome(
+                port,
+                preview,
+                {
+                    disposition: choice.disposition,
+                    ...(preview.choices?.discardRequired && { discard: true }),
+                    ...(preview.choices?.deleteBranch && choice.deleteBranch && { deleteBranch: true as const }),
+                    ...(preview.choices?.deleteOrigin && choice.deleteBranch && deleteOrigin && { deleteOrigin: true }),
+                },
+                id => sessionStorage.setItem(key, id)
+            );
             accept(outcome);
         } catch (error) {
             setError(
@@ -111,6 +128,10 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
             throw new Error(
                 `Operation ${preview.operationId} is ${outcome?.state ?? 'unknown'}; check its status without submitting again`
             );
+        if (outcome.branchOutcome === 'failed' || outcome.branchOutcome === 'not-attempted')
+            throw new Error('The worktree was removed, but Clowdy could not delete the branch');
+        if (outcome.deleteOrigin && outcome.originOutcome !== 'deleted')
+            throw new Error('The worktree was removed, but Clowdy could not delete the branch from origin');
     };
     const affected = (preview?.participants ?? []).map(chat => ({
         id: chat.chatId,
@@ -120,7 +141,13 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
     return (
         <ConfirmModalContent
             title="Remove worktree"
-            confirmLabel={operationId ? 'Removal submitted' : 'Remove worktree'}
+            confirmLabel={
+                operationId
+                    ? 'Removal submitted'
+                    : preview?.choices?.discardRequired
+                      ? 'Discard changes and remove worktree'
+                      : 'Remove worktree'
+            }
             destructive
             initialFocus="cancel"
             isConfirmDisabled={!preview || !!operationId || busy}
@@ -132,21 +159,42 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
                         <RemoveMessage
                             worktree={{ path: target.place.workspace!.path }}
                             plan={{
-                                kind: 'plain',
+                                kind: preview.choices?.discardRequired ? 'discard' : 'plain',
                                 title: '',
                                 confirmLabel: 'Remove worktree',
-                                notes: [],
+                                notes: preview.choices?.discardRequired ? ['Uncommitted changes will be lost'] : [],
+                                branch: preview.choices?.deleteBranch && {
+                                    name: preview.choices.deleteBranch.name,
+                                    selected: false,
+                                    standing: 'unknown',
+                                },
                                 stranded: false,
                             }}
                             choice={choice}
-                            onChoice={setChoice}
+                            onChoice={next => {
+                                if (!next.deleteBranch) setDeleteOrigin(false);
+                                setChoice(next);
+                            }}
                             count={affected.length}
                             affected={affected}
                             outsideUnarchived={0}
                             locked={busy || !!operationId}
                         />
                     )}
-                    <Text variant="sm">Only clean worktrees can be removed here; the branch is kept</Text>
+                    {choice.deleteBranch && preview?.choices?.deleteOrigin && (
+                        <Switch
+                            size="sm"
+                            isSelected={deleteOrigin}
+                            onChange={setDeleteOrigin}
+                            isDisabled={busy || !!operationId}
+                        >
+                            Remove from origin ({preview.choices.deleteOrigin.repository}:{' '}
+                            {preview.choices.deleteOrigin.branch})
+                        </Switch>
+                    )}
+                    {preview && !preview.choices && (
+                        <Text variant="sm">Only clean worktrees can be removed here. The branch is kept.</Text>
+                    )}
                     {preview?.participants.map(chat => (
                         <Text key={`${chat.spaceId}/${chat.chatId}`} variant="sm">
                             {chat.title} ({chat.spaceId}/{chat.chatId})
@@ -181,6 +229,8 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
                                 setPreview(undefined);
                                 setStatus(undefined);
                                 setError(undefined);
+                                setChoice({ deleteBranch: false, disposition: 'archive' });
+                                setDeleteOrigin(false);
                                 setPreviewAttempt(attempt => attempt + 1);
                             }}
                         >

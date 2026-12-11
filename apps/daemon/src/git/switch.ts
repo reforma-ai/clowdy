@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { MAX_GIT_SIDE_BYTES } from '@clowdy/protocol';
 
+import { getProject } from '../db/projects';
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { gitAnswer, gitRead } from '../domain/git';
 import { chatsWorkingIn } from '../domain/places';
@@ -37,6 +38,7 @@ import type {
     Project,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { NativeWorktreeRemovalOrigin } from '../domain/workspaceRemoval';
 import type { GitNetwork } from '../github/gitTransport';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
@@ -530,24 +532,7 @@ export class GitSwitch {
             }
 
             if (request.originCommit !== undefined) {
-                await requireBranchTip(cwd, `refs/remotes/${ORIGIN}/${branch}`, request.originCommit);
-                const ref = `refs/heads/${branch}`;
-                await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, (config, scoped, remote) =>
-                    this.#runDeletion(
-                        cwd,
-                        scoped,
-                        [
-                            ...config,
-                            'push',
-                            '--no-follow-tags',
-                            '--no-recurse-submodules',
-                            `--force-with-lease=${ref}:${request.originCommit}`,
-                            remote,
-                            `:${ref}`,
-                        ],
-                        `delete ${branch} on ${ORIGIN}`
-                    )
-                );
+                await this.#deleteOriginPinned(cwd, branch, request.originCommit, env);
             }
         } catch (error) {
             if (localDeleted)
@@ -567,6 +552,92 @@ export class GitSwitch {
             ...(switchedTo && { switchedTo }),
             ...(warning && { warning }),
         };
+    }
+
+    /** Native queues and read-only policy only; the caller supplies its separately authorized network executor. */
+    async withConfirmedOriginBranch(
+        project: Project,
+        place: Place,
+        pin: NativeWorktreeRemovalOrigin,
+        use: (validate: () => Promise<void>) => Promise<void>
+    ): Promise<void> {
+        const branch = await this.#nameOf(place, pin.branch);
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+            const repo = await switchRepositoryKey(place.path);
+            return exclusive(this.#store, repo, this.#stopper.signal, async () => {
+                const validate = async () => {
+                    const current = getProject(this.#store.db, project.id);
+                    const folder = current?.folders.find(candidate => candidate.id === place.folder.id);
+                    if (!current || !folder || folder.path !== place.folder.path)
+                        throw conflict('The pinned origin folder changed');
+                    const preview = await this.#deletionPreview(current, { ...place, folder }, branch, true);
+                    if (preview.blocked) throw conflict(preview.blocked);
+                    if (preview.originCommit !== pin.commit)
+                        throw conflict('The origin branch changed. Preview the removal again');
+                    const read = await gitRead(place.path, ['remote', 'get-url', '--push', '--all', ORIGIN]);
+                    const urls = read.ok ? read.stdout.trim().split('\n').filter(Boolean) : [];
+                    if (urls.length !== 1 || urls[0] !== pin.url)
+                        throw conflict('The origin destination changed. Preview the removal again');
+                };
+                await validate();
+                await use(validate);
+            });
+        });
+    }
+
+    /** Native local credential path only. Routed workers supply a separate backend actor executor. */
+    async deleteConfirmedOriginBranch(
+        project: Project,
+        place: Place,
+        pin: NativeWorktreeRemovalOrigin,
+        beforeEffect: () => void
+    ): Promise<void> {
+        return this.withConfirmedOriginBranch(project, place, pin, async validate => {
+            const env = await this.environment.of(place.path);
+            await this.#deleteOriginPinned(place.path, pin.branch, pin.commit, env, beforeEffect, pin.url, validate);
+        });
+    }
+
+    /** Shared picker/removal lease. The remote address is selected by native GitNetwork, never by the pin. */
+    async #deleteOriginPinned(
+        cwd: string,
+        branch: string,
+        commit: string,
+        env: Record<string, string>,
+        beforeEffect?: () => void,
+        expectedUrl?: string,
+        validatePolicy?: () => Promise<void>
+    ): Promise<void> {
+        const validate = async () => {
+            await validatePolicy?.();
+            await requireBranchTip(cwd, `refs/remotes/${ORIGIN}/${branch}`, commit);
+            if (expectedUrl !== undefined) {
+                const read = await gitRead(cwd, ['remote', 'get-url', '--push', '--all', ORIGIN]);
+                const urls = read.ok ? read.stdout.trim().split('\n').filter(Boolean) : [];
+                if (urls.length !== 1 || urls[0] !== expectedUrl)
+                    throw conflict('The origin destination changed. Preview the removal again');
+            }
+        };
+        await validate();
+        const ref = `refs/heads/${branch}`;
+        await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, async (config, scoped, remote) => {
+            await validate();
+            beforeEffect?.();
+            await this.#runDeletion(
+                cwd,
+                scoped,
+                [
+                    ...config,
+                    'push',
+                    '--no-follow-tags',
+                    '--no-recurse-submodules',
+                    `--force-with-lease=${ref}:${commit}`,
+                    remote,
+                    `:${ref}`,
+                ],
+                `delete ${branch} on ${ORIGIN}`
+            );
+        });
     }
 
     async #runDeletion(cwd: string, env: Record<string, string>, args: string[], action: string): Promise<void> {

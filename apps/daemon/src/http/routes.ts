@@ -61,6 +61,7 @@ import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } fro
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
+import { worktreeRemovalRoutes } from './worktreeRemoval';
 
 import type {
     ArchiveRetentionPreview,
@@ -372,6 +373,7 @@ export function createRoutes(context: RouteContext): Route[] {
 
     return [
         ...serverRoutes(context),
+        ...worktreeRemovalRoutes(context),
         ...backendWorkerRoutes(context),
         {
             method: 'GET',

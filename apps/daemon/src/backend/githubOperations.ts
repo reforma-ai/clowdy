@@ -1,3 +1,5 @@
+import { branchNameProblem } from '@clowdy/protocol';
+
 import { GitHubApi } from '../github/api';
 import { GitHubGitTransport, teamGitEnv } from '../github/gitTransport';
 import { runProgram } from '../process/run';
@@ -27,12 +29,15 @@ export interface MappedTeamGit {
     cwd: string;
     cloneDestination?: string;
     pushBranch?: string;
+    deleteOrigin?: { branch: string; commit: string; url: string };
+    beforeEffect?: () => void;
+    validate?: () => Promise<void>;
 }
 /** Executes fixed Git commands through the existing credential/config/remote hardening. Output never leaves this boundary. */
 export async function runTeamGit(
     input: {
         repository: string;
-        operation: 'clone' | 'fetch' | 'push';
+        operation: 'clone' | 'fetch' | 'push' | 'delete_branch';
         token: string;
         mapping: MappedTeamGit;
         credentialDirectory: string;
@@ -41,7 +46,7 @@ export async function runTeamGit(
     program = runProgram
 ): Promise<void> {
     const { repository, operation, mapping, signal } = input;
-    if (!['clone', 'fetch', 'push'].includes(operation) || !input.token || /[\r\n]/.test(input.token))
+    if (!['clone', 'fetch', 'push', 'delete_branch'].includes(operation) || !input.token || /[\r\n]/.test(input.token))
         throw new BackendError('invalid');
     let credentialGranted = false;
     if (!/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(repository) || /\/(?:\.|\.\.)$/.test(repository))
@@ -79,53 +84,115 @@ export async function runTeamGit(
         if (operation === 'clone' && !mapping.cloneDestination) throw new BackendError('invalid');
         if (operation === 'push' && (!mapping.pushBranch || !/^[a-z\d][a-z\d/_-]*$/i.test(mapping.pushBranch)))
             throw new BackendError('invalid');
-        if (operation === 'push') {
+        if (
+            operation === 'delete_branch' &&
+            (!mapping.deleteOrigin ||
+                !mapping.beforeEffect ||
+                !mapping.validate ||
+                branchNameProblem(mapping.deleteOrigin.branch) ||
+                !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mapping.deleteOrigin.commit))
+        )
+            throw new BackendError('invalid');
+        const verifyOrigin = async () => {
+            if (operation !== 'delete_branch') return;
+            const result = await program('git', ['remote', 'get-url', '--push', '--all', 'origin'], {
+                cwd: mapping.cwd,
+                env: teamGitEnv(env),
+                signal,
+                timeoutMs: 10_000,
+                maxChars: 4096,
+                untilGone: true,
+            });
+            if (
+                result.code !== 0 ||
+                result.error ||
+                result.timedOut ||
+                result.stdout.trim() !== mapping.deleteOrigin!.url
+            )
+                throw new BackendError('forbidden');
+        };
+        await verifyOrigin();
+        if (operation === 'push' || operation === 'delete_branch') {
             // Private repositories require authentication to advertise HEAD. The read gets its own
             // one-shot helper for the same repository token, and completes before any push starts.
             await transport.run(target, 'read', env, async (config, scoped, remote) => {
-                const result = await program('git', [...config, 'ls-remote', '--symref', '--', remote, 'HEAD'], {
-                    cwd: mapping.cwd,
-                    env: scoped,
-                    signal,
-                    timeoutMs: 10_000,
-                    maxChars: 4096,
-                    untilGone: true,
-                });
+                const ref = operation === 'delete_branch' ? `refs/heads/${mapping.deleteOrigin!.branch}` : undefined;
+                const result = await program(
+                    'git',
+                    [...config, 'ls-remote', '--symref', '--', remote, 'HEAD', ...(ref ? [ref] : [])],
+                    {
+                        cwd: mapping.cwd,
+                        env: scoped,
+                        signal,
+                        timeoutMs: 10_000,
+                        maxChars: 4096,
+                        untilGone: true,
+                    }
+                );
                 const defaultBranch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(result.stdout)?.[1];
                 if (
                     result.code !== 0 ||
                     result.error ||
                     result.timedOut ||
                     !defaultBranch ||
-                    mapping.pushBranch === defaultBranch
+                    (operation === 'delete_branch' ? mapping.deleteOrigin!.branch : mapping.pushBranch) ===
+                        defaultBranch
+                )
+                    throw new BackendError('forbidden');
+                if (
+                    ref &&
+                    result.stdout
+                        .split('\n')
+                        .find(line => line.trim().split(/\s+/)[1] === ref)
+                        ?.split(/\s+/)[0] !== mapping.deleteOrigin!.commit
                 )
                     throw new BackendError('forbidden');
             });
         }
-        await transport.run(target, operation === 'push' ? 'write' : 'read', env, async (config, scoped, remote) => {
-            if (!credentialGranted || config.length === 0) throw new BackendError('forbidden');
-            const args =
-                operation === 'clone'
-                    ? ['clone', '--', remote, mapping.cloneDestination!]
-                    : operation === 'fetch'
-                      ? ['fetch', '--prune', '--no-recurse-submodules', '--', remote]
-                      : [
-                            'push',
-                            '--no-verify',
-                            '--',
-                            remote,
-                            `refs/heads/${mapping.pushBranch}:refs/heads/${mapping.pushBranch}`,
-                        ];
-            const result = await program('git', [...config, ...args], {
-                cwd: mapping.cwd,
-                env: scoped,
-                signal,
-                timeoutMs: 120_000,
-                maxChars: 1024,
-                untilGone: true,
-            });
-            if (result.code !== 0 || result.error) throw new BackendError('forbidden');
-        });
+        await transport.run(
+            target,
+            operation === 'push' || operation === 'delete_branch' ? 'write' : 'read',
+            env,
+            async (config, scoped, remote) => {
+                if (!credentialGranted || config.length === 0) throw new BackendError('forbidden');
+                const args =
+                    operation === 'clone'
+                        ? ['clone', '--', remote, mapping.cloneDestination!]
+                        : operation === 'fetch'
+                          ? ['fetch', '--prune', '--no-recurse-submodules', '--', remote]
+                          : operation === 'delete_branch'
+                            ? [
+                                  'push',
+                                  '--no-verify',
+                                  '--no-follow-tags',
+                                  '--no-recurse-submodules',
+                                  `--force-with-lease=refs/heads/${mapping.deleteOrigin!.branch}:${mapping.deleteOrigin!.commit}`,
+                                  '--',
+                                  remote,
+                                  `:refs/heads/${mapping.deleteOrigin!.branch}`,
+                              ]
+                            : [
+                                  'push',
+                                  '--no-verify',
+                                  '--',
+                                  remote,
+                                  `refs/heads/${mapping.pushBranch}:refs/heads/${mapping.pushBranch}`,
+                              ];
+                await verifyOrigin();
+                if (operation === 'delete_branch') await mapping.validate!();
+                signal?.throwIfAborted();
+                if (operation === 'delete_branch') mapping.beforeEffect!();
+                const result = await program('git', [...config, ...args], {
+                    cwd: mapping.cwd,
+                    env: scoped,
+                    signal,
+                    timeoutMs: 120_000,
+                    maxChars: 1024,
+                    untilGone: true,
+                });
+                if (result.code !== 0 || result.error || result.timedOut) throw new BackendError('forbidden');
+            }
+        );
     } catch {
         throw new BackendError('forbidden', 'Team Git operation failed');
     }

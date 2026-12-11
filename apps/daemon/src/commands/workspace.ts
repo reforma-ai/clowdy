@@ -1,10 +1,14 @@
+import { createHash } from 'node:crypto';
+
+import { backendLinkOf, workerStoreFor } from '../backend/client';
 import { getChat } from '../db/chats';
-import { chatsOfWorkspace, getWorkspace, updateWorkspace } from '../db/workspaces';
+import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../db/workspaces';
 import { mergeFolderSettings } from '../domain/folderSettings';
 import { requireProject } from '../domain/projects';
-import { removeWorktree } from '../domain/workspaceRemoval';
-import { assertWorkspaceAvailable, createStandaloneWorktree, openWorkspace } from '../domain/workspaces';
-import { notFound } from '../errors';
+import { removeWorktree, worktreeRemovalSnapshot } from '../domain/workspaceRemoval';
+import { assertWorkspaceAvailable, createStandaloneWorktree, openWorkspace, samePlace } from '../domain/workspaces';
+import { NativeWorktreeRemovalJournal } from '../domain/worktreeRemovalJournal';
+import { invalid, notFound } from '../errors';
 import { cancelWorkflowsOfTrees } from './chat';
 
 import type { AsyncHandlers, Handlers } from './context';
@@ -43,6 +47,115 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
     /** Waits for Git to remove the worktree and, when asked, its branch. The removal updates the store as it goes. */
     'workspace.remove': async (services, command) => {
         const { store, config, attachments } = services;
+        if (command.expectedOrigin) {
+            if (backendLinkOf(config.dataDir, command.projectId))
+                throw invalid('Origin deletion for a linked project requires the backend actor route');
+            if (
+                !command.deleteBranch ||
+                !command.expectedBranch ||
+                !command.expectedContentPin ||
+                command.forgetMissing
+            )
+                throw invalid('Origin deletion requires exact branch and content confirmation');
+            if (command.chatDisposition && !command.expectedChatIds)
+                throw invalid('Origin deletion with chat disposition requires the exact confirmed chat set');
+            const journal = new NativeWorktreeRemovalJournal({
+                ...services,
+                beforeChatDisposition: roots =>
+                    cancelWorkflowsOfTrees(
+                        services,
+                        roots.map(root => root.id),
+                        'The worktree of the chat that started the workflow was removed'
+                    ),
+            });
+            const operationId = `native-worktree:${command.requestId}`;
+            const fingerprint = createHash('sha256')
+                .update(
+                    JSON.stringify({
+                        projectId: command.projectId,
+                        folderId: command.folderId,
+                        path: command.path,
+                        discard: command.discard,
+                        deleteBranch: command.deleteBranch,
+                        expectedBranch: command.expectedBranch,
+                        expectedOrigin: command.expectedOrigin,
+                        expectedContentPin: command.expectedContentPin,
+                        chatDisposition: command.chatDisposition,
+                        expectedChatIds: command.expectedChatIds,
+                        tidy: command.tidy,
+                    })
+                )
+                .digest('hex');
+            // The command receipt is written after async work. Reuse the durable native intent first if a crash lost that receipt.
+            let prepared = journal.get(operationId);
+            if (prepared && prepared.fingerprint !== fingerprint) throw invalid('The worktree removal request changed');
+            if (!prepared) {
+                const project = requireProject(store, command.projectId);
+                const record = listWorkspacesOfProject(store.db, project.id).find(
+                    workspace => workspace.folderId === command.folderId && samePlace(workspace.path, command.path)
+                );
+                if (!record) throw invalid('Open the recorded worktree before confirming origin deletion');
+                const snapshot = worktreeRemovalSnapshot(store, project.id, record.id);
+                prepared = journal.prepare(
+                    operationId,
+                    fingerprint,
+                    project.id,
+                    record.id,
+                    command.expectedChatIds ?? snapshot.localChatIds,
+                    command.chatDisposition ?? 'keep',
+                    {
+                        expectedContentPin: command.expectedContentPin,
+                        expectedBranch: command.expectedBranch,
+                        expectedOrigin: command.expectedOrigin,
+                        deleteBranch: true,
+                        ...(command.discard && { discard: true }),
+                        ...(command.tidy && { tidy: true }),
+                    }
+                );
+            }
+            const pinned = prepared;
+            const assertNativeAuthority = () => {
+                if (
+                    backendLinkOf(config.dataDir, pinned.projectId) ||
+                    pinned.localChatIds.some(chatId => workerStoreFor(config.dataDir).chatOfLocal(chatId))
+                )
+                    throw invalid('Origin deletion for a routed chat requires the backend actor route');
+            };
+            assertNativeAuthority();
+            const outcome = await journal.execute(
+                pinned,
+                async () => assertNativeAuthority,
+                (pin, beforeEffect) => {
+                    const project = requireProject(store, pinned.projectId);
+                    const folder = project.folders.find(candidate => candidate.id === pinned.folderId);
+                    if (!folder || folder.path !== pinned.nativeSnapshot?.folderPath)
+                        throw invalid('The pinned worktree folder changed');
+                    return services.gitSwitch.deleteConfirmedOriginBranch(
+                        project,
+                        { folder, path: folder.path },
+                        pin,
+                        () => {
+                            assertNativeAuthority();
+                            beforeEffect();
+                        }
+                    );
+                }
+            );
+            return () => ({
+                path: outcome.path,
+                operationId,
+                phase: outcome.phase,
+                branchOutcome: outcome.branchOutcome,
+                originOutcome: outcome.originOutcome,
+                ...(!['pending', 'deleting', 'uncertain'].includes(outcome.branchOutcome) && {
+                    branchDeleted: outcome.branchOutcome === 'deleted',
+                }),
+                ...(!['pending', 'deleting', 'uncertain'].includes(outcome.originOutcome) && {
+                    originDeleted: outcome.originOutcome === 'deleted',
+                }),
+                ...(outcome.error && { error: outcome.error }),
+            });
+        }
         const removed = await removeWorktree(
             store,
             config,

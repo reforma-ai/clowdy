@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { BACKEND_PROTOCOL_VERSION, parseBackendWorkspaceBody } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER,
+    BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
+    parseBackendWorkspaceBody,
+} from '@clowdy/protocol';
 
 import { previewWorktreeRemoval, worktreeRemovalSnapshot } from '../../domain/worktreeRemovalJournal';
 import { conflict, invalid } from '../../errors';
@@ -10,6 +15,7 @@ import type { BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { NativeWorktreeRemovalJournal, NativeWorktreeRemovalRecord } from '../../domain/worktreeRemovalJournal';
 import type { Store } from '../../store';
 import type { RemovalOperation, RemovalParticipant, WorkerRemovalPreview } from '../worktreeRemovals';
+import type { WorkerRemovalOrigins } from './removalOrigins';
 import type { WorkerMembership, WorkerStore } from './store';
 
 export type WorktreeRemovalReconcile = (membership: WorkerMembership, signal: AbortSignal) => Promise<void>;
@@ -81,7 +87,9 @@ export async function previewWorkerWorktreeRemoval(
             };
         });
     const participants = attest();
-    const preview = await previewWorktreeRemoval(store, snapshot.projectId, snapshot.workspaceId);
+    const originPreview = route.operation === 'chat-worktree-removal-origin-preview';
+    const extended = originPreview || route.operation === 'chat-worktree-removal-options-preview';
+    const preview = await previewWorktreeRemoval(store, snapshot.projectId, snapshot.workspaceId, extended);
     context.assertCurrent();
     if (JSON.stringify(attest()) !== JSON.stringify(participants)) throw conflict('The affected chat links changed');
     if (nativeFingerprint(snapshot) !== nativeFingerprint(preview.snapshot))
@@ -95,6 +103,18 @@ export async function previewWorkerWorktreeRemoval(
         participants,
         removable: preview.removable,
         ...(preview.reason && { reason: preview.reason }),
+        ...(extended &&
+            preview.confirmation && {
+                confirmation: {
+                    dirty: preview.confirmation.dirty,
+                    contentPin: preview.confirmation.contentPin,
+                    ...(preview.confirmation.branch && { branch: preview.confirmation.branch }),
+                    ...(originPreview && preview.confirmation.origin && { origin: preview.confirmation.origin }),
+                },
+            }),
+        ...(originPreview && {
+            originIdentity: worker.chatLink(membership.backendId, route.target.split('/')[5]!)?.gitIdentity ?? null,
+        }),
     };
     return Response.json(result);
 }
@@ -104,7 +124,8 @@ export function workerWorktreeRemovals(
     store: Store,
     worker: WorkerStore,
     journal: NativeWorktreeRemovalJournal,
-    managedRoot: string
+    managedRoot: string,
+    origins?: WorkerRemovalOrigins
 ): WorktreeRemovalReconcile {
     const running = new Set<string>();
     return async (membership, signal) => {
@@ -130,9 +151,13 @@ export function workerWorktreeRemovals(
                     authorization: `Bearer ${membership.token}`,
                     'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                     'content-type': 'application/json',
+                    [BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER]: BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
                 },
                 ...(body !== undefined && { body: JSON.stringify(body) }),
-                signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+                signal: AbortSignal.any([
+                    signal,
+                    AbortSignal.timeout(path.endsWith('/origin-delete') ? 150_000 : 15_000),
+                ]),
                 redirect: 'manual',
                 ...(membership.ca && { tls: { ca: membership.ca } }),
             });
@@ -199,17 +224,43 @@ export function workerWorktreeRemovals(
         const report = async (operation: RemovalOperation, record: NativeWorktreeRemovalRecord) => {
             const path = `/${encodeURIComponent(operation.id)}`;
             const evidence = { journalId: record.journalId, fingerprint: record.fingerprint };
+            const branchEvidence = operation.scope.options
+                ? { branchOutcome: record.branchOutcome ?? ('uncertain' as const) }
+                : {};
+            const originEvidence = operation.scope.options?.expectedOrigin
+                ? { originOutcome: record.originOutcome }
+                : {};
             if (record.phase === 'completed' || record.phase === 'local-disposed') {
+                if (
+                    (operation.scope.options?.deleteBranch &&
+                        (!record.branchOutcome ||
+                            ['pending', 'deleting', 'uncertain'].includes(record.branchOutcome))) ||
+                    (operation.scope.options?.expectedOrigin &&
+                        (!record.originOutcome || ['pending', 'deleting', 'uncertain'].includes(record.originOutcome)))
+                ) {
+                    await request(`${path}/progress`, {
+                        ...evidence,
+                        ...branchEvidence,
+                        ...originEvidence,
+                        phase: 'local-disposed',
+                        error: record.error ?? 'The branch deletion needs reconciliation',
+                    });
+                    return;
+                }
                 await request(`${path}/finalize`, {
                     ...evidence,
+                    ...branchEvidence,
+                    ...originEvidence,
                     treeRemoved: true,
                     localDispositionComplete: true,
-                    branchDeleted: false,
+                    branchDeleted: record.branchOutcome === 'deleted',
                     ...(record.error && { error: record.error }),
                 });
             } else if (record.phase === 'tree-removed') {
                 await request(`${path}/progress`, {
                     ...evidence,
+                    ...branchEvidence,
+                    ...originEvidence,
                     phase: 'tree-removed',
                     ...(record.error && { error: record.error }),
                 });
@@ -217,6 +268,8 @@ export function workerWorktreeRemovals(
                 const previous = operation.outcome && 'phase' in operation.outcome ? operation.outcome.phase : null;
                 await request(`${path}/progress`, {
                     ...evidence,
+                    ...branchEvidence,
+                    ...originEvidence,
                     phase: previous === 'tree-removed' || previous === 'local-disposed' ? previous : 'uncertain',
                     error: record.error ?? 'The interrupted removal needs reconciliation',
                 });
@@ -241,7 +294,15 @@ export function workerWorktreeRemovals(
                 )
                     continue;
                 let record = journal.get(operation.id);
-                if (record && record.fingerprint !== operation.fingerprint) continue;
+                if (
+                    record &&
+                    (record.fingerprint !== operation.fingerprint ||
+                        record.projectId !== operation.scope.projectId ||
+                        record.workspaceId !== operation.scope.workspaceId ||
+                        record.disposition !== operation.disposition ||
+                        JSON.stringify(record.options ?? {}) !== JSON.stringify(operation.scope.options ?? {}))
+                )
+                    continue;
                 try {
                     if (!record && operation.state === 'reserved') {
                         attest(operation);
@@ -251,10 +312,15 @@ export function workerWorktreeRemovals(
                             operation.scope.projectId,
                             operation.scope.workspaceId,
                             operation.participants.map(value => value.localChatId),
-                            operation.disposition
+                            operation.disposition,
+                            operation.scope.options
                         );
                     }
                     if (!record) continue;
+                    if (record.phase === 'local-disposed')
+                        record = await journal.execute(record, async () => {
+                            throw new Error('A completed tree removal must never replay a destructive action');
+                        });
                     if (record.phase === 'admitted' || (operation.state === 'started' && record.phase === 'prepared'))
                         record = journal.refuseBeforeTreeRemoval(
                             record,
@@ -267,16 +333,28 @@ export function workerWorktreeRemovals(
                         const pinned = record;
                         const recovery = record.phase === 'tree-removed';
                         if (recovery) await report(operation, record);
-                        record = await journal.execute(record, async () => {
-                            const participants = attest(operation, pinned);
-                            await request(`/${encodeURIComponent(operation.id)}/admit`, {
-                                participants,
-                                ...(recovery && { recovery: 'local-disposition' }),
-                            });
-                            return () => {
-                                attest(operation, pinned);
-                            };
-                        });
+                        record = await journal.execute(
+                            record,
+                            async () => {
+                                const participants = attest(operation, pinned);
+                                await request(`/${encodeURIComponent(operation.id)}/admit`, {
+                                    participants,
+                                    ...(recovery && { recovery: 'local-disposition' }),
+                                });
+                                return () => {
+                                    attest(operation, pinned);
+                                };
+                            },
+                            origins
+                                ? (origin, beforeEffect) =>
+                                      origins.run(operation, pinned, membership, origin, beforeEffect, () =>
+                                          request(`/${encodeURIComponent(operation.id)}/origin-delete`, {
+                                              journalId: pinned.journalId,
+                                              fingerprint: operation.fingerprint,
+                                          })
+                                      )
+                                : undefined
+                        );
                     }
                     await report(operation, record);
                 } catch (error) {

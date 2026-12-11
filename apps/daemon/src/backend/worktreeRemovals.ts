@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import { branchNameProblem } from '@clowdy/protocol';
 
+import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { BackendError } from './store';
 
 import type {
@@ -7,8 +9,10 @@ import type {
     BackendChatWorktreeRemovalPreview,
     BackendChatWorktreeRemovalStatus,
     BackendPrincipal,
+    BackendWorktreeRemovalBranchOutcome,
 } from '@clowdy/protocol';
 import type { BackendChats } from './chats';
+import type { BackendGitHub } from './github';
 import type { BackendMachines } from './machines';
 import type { BackendStore } from './store';
 
@@ -29,8 +33,24 @@ export interface RemovalReservation {
         workspaceId: string;
         nativeFingerprint?: string;
         session?: { sessionId: string; proof: string };
+        options?: RemovalOptions;
+        originAuthority?: RemovalOriginAuthority;
     };
     participants: RemovalParticipant[];
+}
+export interface RemovalOptions {
+    discard?: true;
+    expectedContentPin: string;
+    deleteBranch?: true;
+    expectedBranch?: { name: string; commit: string };
+    expectedOrigin?: { branch: string; commit: string; url: string };
+}
+interface RemovalOriginAuthority {
+    spaceId: string;
+    chatId: string;
+    folderId: string;
+    repository: string;
+    revision: number;
 }
 interface PinnedParticipant extends RemovalParticipant {
     snapshot: string;
@@ -54,6 +74,8 @@ export interface RemovalProgress {
     fingerprint: string;
     phase: 'tree-removed' | 'local-disposed' | 'uncertain';
     error?: string;
+    branchOutcome?: BackendWorktreeRemovalBranchOutcome;
+    originOutcome?: BackendWorktreeRemovalBranchOutcome;
 }
 export interface RemovalCompletion {
     journalId: string;
@@ -62,6 +84,8 @@ export interface RemovalCompletion {
     treeRemoved: true;
     branchDeleted: boolean;
     error?: string;
+    branchOutcome?: BackendWorktreeRemovalBranchOutcome;
+    originOutcome?: BackendWorktreeRemovalBranchOutcome;
 }
 export interface RemovalNoEffect {
     journalId: string;
@@ -74,6 +98,13 @@ export interface WorkerRemovalPreview {
     participants: RemovalParticipant[];
     removable: boolean;
     reason?: string;
+    confirmation?: {
+        dirty: boolean;
+        contentPin: string;
+        branch?: { name: string; commit: string };
+        origin?: { branch: string; commit: string; url: string };
+    };
+    originIdentity?: 'team' | 'personal' | null;
 }
 interface PublicPreview {
     id: string;
@@ -86,6 +117,8 @@ interface PublicPreview {
     expectedPlace: BackendChatExpectedPlace;
     scope: WorkerRemovalPreview['scope'];
     participants: PinnedParticipant[];
+    confirmation?: WorkerRemovalPreview['confirmation'];
+    originAuthority?: RemovalOriginAuthority;
 }
 const PREVIEW_TTL_MS = 60_000;
 const MAX_PREVIEWS = 256;
@@ -116,7 +149,8 @@ export class BackendWorktreeRemovals {
             pin: { sessionId: string; proof: string },
             machineId: string,
             userId: string
-        ) => void
+        ) => void,
+        private originPolicy?: { github: BackendGitHub; available: boolean }
     ) {}
 
     private session(scope: RemovalReservation['scope'], machineId: string, userId: string): void {
@@ -126,6 +160,74 @@ export class BackendWorktreeRemovals {
         }
         if (!this.sessionAdmission) throw conflict('The initiating workspace session is unavailable');
         this.sessionAdmission(scope.session, machineId, userId);
+    }
+
+    private originAuthority(
+        actor: BackendPrincipal,
+        machineId: string,
+        participant: { spaceId: string; chatId: string; folderId: string },
+        origin: NonNullable<RemovalOptions['expectedOrigin']>,
+        revision?: number
+    ): RemovalOriginAuthority {
+        if (!this.originPolicy?.available) throw new BackendError('forbidden');
+        const chat = this.chats.get(actor, participant.spaceId, participant.chatId).chat;
+        const folder = this.chats.folders(actor, participant.spaceId).find(f => f.id === participant.folderId);
+        const configured = folder?.git?.url;
+        const repository = isGitHubComRemote(origin.url) && parseRemote(origin.url);
+        const mapped = configured && isGitHubComRemote(configured) && parseRemote(configured);
+        if (
+            !repository ||
+            !mapped ||
+            chat.machineId !== machineId ||
+            chat.folderId !== participant.folderId ||
+            `${repository.owner}/${repository.name}`.toLowerCase() !== `${mapped.owner}/${mapped.name}`.toLowerCase()
+        )
+            throw new BackendError('forbidden');
+        const name = `${repository.owner}/${repository.name}`.toLowerCase();
+        const current = this.originPolicy.github.removalOriginAuthority(actor, participant.spaceId, machineId, name);
+        if (revision !== undefined && current !== revision) throw new BackendError('forbidden');
+        return {
+            spaceId: participant.spaceId,
+            chatId: participant.chatId,
+            folderId: participant.folderId,
+            repository: name,
+            revision: current,
+        };
+    }
+
+    assertOriginCurrent(worker: BackendPrincipal, id: string, evidence: { journalId: string; fingerprint: string }) {
+        const op = this.row(id);
+        this.worker(worker, op);
+        this.evidence(op, evidence as RemovalProgress);
+        if (op.state !== 'started' || !op.scope.options?.expectedOrigin || !op.scope.originAuthority)
+            throw conflict('Origin deletion was not confirmed');
+        const actor: BackendPrincipal = { backendId: this.store.backendId, kind: 'client', userId: op.actorUserId };
+        this.session(op.scope, op.machineId, op.actorUserId);
+        if (JSON.stringify(this.pin(actor, op.machineId, op.participants)) !== JSON.stringify(op.participants))
+            throw conflict('The confirmed removal authority changed');
+        const authority = this.originAuthority(
+            actor,
+            op.machineId,
+            op.scope.originAuthority,
+            op.scope.options.expectedOrigin,
+            op.scope.originAuthority.revision
+        );
+        return { operation: op, actor, authority, origin: op.scope.options.expectedOrigin };
+    }
+
+    /** Durable one-shot network admission. A lost response must never authorize another push. */
+    startOrigin(worker: BackendPrincipal, id: string, evidence: { journalId: string; fingerprint: string }) {
+        const context = this.assertOriginCurrent(worker, id, evidence);
+        const previous = context.operation.outcome;
+        if (previous && 'originOutcome' in previous && previous.originOutcome && previous.originOutcome !== 'pending')
+            throw conflict('Origin deletion was already admitted');
+        this.recordProgress(worker, id, {
+            ...evidence,
+            phase: 'local-disposed',
+            branchOutcome: 'deleted',
+            originOutcome: 'deleting',
+        });
+        return context;
     }
 
     /** Consumes only a worker attestation requested under the initiating live session. No caller native IDs are stored. */
@@ -157,6 +259,22 @@ export class BackendWorktreeRemovals {
         const id = crypto.randomUUID();
         const operationId = crypto.randomUUID();
         const expiresAt = Date.now() + PREVIEW_TTL_MS;
+        let originAuthority: RemovalOriginAuthority | undefined;
+        let originUnavailable: NonNullable<BackendChatWorktreeRemovalPreview['choices']>['originUnavailable'];
+        if (attested.originIdentity !== undefined) {
+            const origin = attested.confirmation?.origin;
+            if (!origin) originUnavailable = 'not-present';
+            else if (attested.originIdentity !== 'team') originUnavailable = 'personal-identity';
+            else if (!isGitHubComRemote(origin.url)) originUnavailable = 'unsupported-provider';
+            else if (!this.originPolicy?.available) originUnavailable = 'issuer-unavailable';
+            else {
+                try {
+                    originAuthority = this.originAuthority(actor, machineId, first, origin);
+                } catch {
+                    originUnavailable = 'not-authorized';
+                }
+            }
+        }
         this.previews.set(id, {
             id,
             operationId,
@@ -168,6 +286,8 @@ export class BackendWorktreeRemovals {
             expectedPlace,
             scope: attested.scope,
             participants,
+            ...(attested.confirmation && { confirmation: attested.confirmation }),
+            ...(originAuthority && { originAuthority }),
         });
         return {
             state: 'ready',
@@ -180,6 +300,21 @@ export class BackendWorktreeRemovals {
                 chatId: p.chatId,
                 title: this.chats.get(actor, p.spaceId, p.chatId).chat.title,
             })),
+            ...(attested.confirmation && {
+                choices: {
+                    discardRequired: attested.confirmation.dirty,
+                    ...(attested.confirmation.branch && { deleteBranch: attested.confirmation.branch }),
+                    ...(originAuthority &&
+                        attested.confirmation.origin && {
+                            deleteOrigin: {
+                                branch: attested.confirmation.origin.branch,
+                                commit: attested.confirmation.origin.commit,
+                                repository: originAuthority.repository,
+                            },
+                        }),
+                    ...(originUnavailable && { originUnavailable }),
+                },
+            }),
         };
     }
 
@@ -188,7 +323,8 @@ export class BackendWorktreeRemovals {
         session: PublicPreview['session'],
         initiating: PublicPreview['initiating'],
         previewId: string,
-        disposition: 'archive' | 'delete'
+        disposition: 'archive' | 'delete',
+        choices: { discard?: true; deleteBranch?: true; deleteOrigin?: true } = {}
     ): BackendChatWorktreeRemovalStatus {
         const preview = this.previews.get(previewId);
         if (
@@ -206,12 +342,42 @@ export class BackendWorktreeRemovals {
         const current = this.pin(actor, preview.machineId, preview.participants);
         if (JSON.stringify(current) !== JSON.stringify(preview.participants))
             throw conflict('The confirmed removal participants changed');
+        if (
+            (choices.discard && !preview.confirmation?.dirty) ||
+            (preview.confirmation?.dirty && !choices.discard) ||
+            (choices.deleteBranch && !preview.confirmation?.branch) ||
+            (choices.deleteOrigin &&
+                (!choices.deleteBranch || !preview.originAuthority || !preview.confirmation?.origin))
+        )
+            throw conflict('The requested removal choice was not confirmed by this preview');
+        const options: RemovalOptions | undefined = preview.confirmation && {
+            expectedContentPin: preview.confirmation.contentPin,
+            ...(choices.discard && { discard: true }),
+            ...(choices.deleteBranch && {
+                deleteBranch: true,
+                expectedBranch: preview.confirmation.branch!,
+            }),
+            ...(choices.deleteOrigin && { expectedOrigin: preview.confirmation.origin! }),
+        };
+        if (choices.deleteOrigin)
+            this.originAuthority(
+                actor,
+                preview.machineId,
+                preview.originAuthority!,
+                preview.confirmation!.origin!,
+                preview.originAuthority!.revision
+            );
         const operation = this.reserve(
             actor,
             {
                 machineId: preview.machineId,
                 disposition,
-                scope: { ...preview.scope, session },
+                scope: {
+                    ...preview.scope,
+                    session,
+                    ...(options && { options }),
+                    ...(choices.deleteOrigin && { originAuthority: preview.originAuthority! }),
+                },
                 participants: preview.participants,
             },
             preview.operationId
@@ -221,21 +387,40 @@ export class BackendWorktreeRemovals {
     }
 
     private statusOf(op: RemovalOperation): BackendChatWorktreeRemovalStatus {
+        const branchOutcome = op.outcome && 'branchOutcome' in op.outcome ? op.outcome.branchOutcome : undefined;
+        const branchPending =
+            op.scope.options?.deleteBranch &&
+            (!branchOutcome || ['pending', 'deleting', 'uncertain'].includes(branchOutcome));
+        const originOutcome = op.outcome && 'originOutcome' in op.outcome ? op.outcome.originOutcome : undefined;
+        const originPending =
+            op.scope.options?.expectedOrigin &&
+            (!originOutcome || ['pending', 'deleting', 'uncertain'].includes(originOutcome));
         return {
             id: op.id,
             state: op.state,
             disposition: op.disposition,
             participants: op.participants.map(p => ({ spaceId: p.spaceId, chatId: p.chatId })),
-            progress: op.outcome
-                ? 'phase' in op.outcome
-                    ? op.outcome.phase === 'uncertain'
-                        ? 'reconciliation-required'
-                        : op.outcome.phase
-                    : op.state === 'finalized'
-                      ? 'completed'
-                      : null
-                : null,
+            progress:
+                (branchPending || originPending) &&
+                op.outcome &&
+                'phase' in op.outcome &&
+                op.outcome.phase === 'local-disposed'
+                    ? 'reconciliation-required'
+                    : op.outcome
+                      ? 'phase' in op.outcome
+                          ? op.outcome.phase === 'uncertain'
+                              ? 'reconciliation-required'
+                              : op.outcome.phase
+                          : op.state === 'finalized'
+                            ? 'completed'
+                            : null
+                      : null,
             ...(op.outcome?.error && { error: op.outcome.error }),
+            ...(op.scope.options?.discard && { discard: true }),
+            ...(op.scope.options?.deleteBranch && { deleteBranch: true }),
+            ...(branchOutcome && { branchOutcome }),
+            ...(op.scope.options?.expectedOrigin && { deleteOrigin: true }),
+            ...(originOutcome && { originOutcome }),
         };
     }
 
@@ -358,7 +543,7 @@ export class BackendWorktreeRemovals {
     }
 
     /** Reconciliation reads never authorize execution or replay. */
-    pending(actor: BackendPrincipal): RemovalOperation[] {
+    pending(actor: BackendPrincipal, supportsOptions = false, supportsOrigin = false): RemovalOperation[] {
         if (actor.backendId !== this.store.backendId || actor.kind !== 'worker') throw new BackendError('forbidden');
         return (
             this.store.db
@@ -366,7 +551,13 @@ export class BackendWorktreeRemovals {
                     "SELECT id FROM worktree_removal_operations WHERE machineId=? AND state IN ('reserved','started') ORDER BY createdAt,id"
                 )
                 .all(actor.machineId) as { id: string }[]
-        ).map(row => this.row(row.id));
+        )
+            .map(row => this.row(row.id))
+            .filter(
+                operation =>
+                    (supportsOptions || !operation.scope.options) &&
+                    (supportsOrigin || !operation.scope.options?.expectedOrigin)
+            );
     }
 
     get(actor: BackendPrincipal, id: string): RemovalOperation {
@@ -394,6 +585,30 @@ export class BackendWorktreeRemovals {
             actor.kind !== 'client' ||
             !validId(input.machineId) ||
             !['archive', 'delete'].includes(input.disposition)
+        )
+            throw new BackendError('invalid');
+        const options = input.scope.options;
+        if (
+            options &&
+            (!/^[a-f0-9]{64}$/.test(options.expectedContentPin) ||
+                (options.discard !== undefined && options.discard !== true) ||
+                (options.deleteBranch !== undefined && options.deleteBranch !== true) ||
+                (options.deleteBranch &&
+                    (!options.expectedBranch ||
+                        branchNameProblem(options.expectedBranch.name) ||
+                        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(options.expectedBranch.commit))) ||
+                (!options.deleteBranch && options.expectedBranch))
+        )
+            throw new BackendError('invalid');
+        if (
+            options?.expectedOrigin &&
+            (!options.deleteBranch ||
+                options.expectedOrigin.branch !== options.expectedBranch?.name ||
+                !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(options.expectedOrigin.commit) ||
+                !isGitHubComRemote(options.expectedOrigin.url) ||
+                /[\r\n\0]/.test(options.expectedOrigin.url) ||
+                /^https?:\/\/[^/]*@/i.test(options.expectedOrigin.url) ||
+                !input.scope.originAuthority)
         )
             throw new BackendError('invalid');
         return this.store.db
@@ -493,7 +708,7 @@ export class BackendWorktreeRemovals {
         );
     }
 
-    /** A pre-effect worker refusal can release intent even after the initiating user's grant was revoked. */
+    /** A guaranteed pre-tree refusal can release intent even after the initiating user's grant was revoked. */
     refuseWorker(
         actor: BackendPrincipal,
         id: string,
@@ -501,7 +716,7 @@ export class BackendWorktreeRemovals {
     ): RemovalOperation {
         const op = this.row(id);
         this.worker(actor, op);
-        if (op.state === 'started') {
+        if (op.state === 'started' || (op.state === 'reserved' && evidence)) {
             if (!evidence || evidence.treeRemovalStarted !== false)
                 throw conflict('A started removal requires native no-effect evidence');
             this.evidence(op, evidence);
@@ -553,12 +768,34 @@ export class BackendWorktreeRemovals {
             fingerprint: progress.fingerprint,
             phase: progress.phase,
             ...(progress.error !== undefined && { error: progress.error }),
+            ...(progress.branchOutcome !== undefined && { branchOutcome: progress.branchOutcome }),
+            ...(progress.originOutcome !== undefined && { originOutcome: progress.originOutcome }),
         };
         return this.store.db
             .transaction(() => {
                 const op = this.row(id);
                 this.worker(actor, op);
                 this.evidence(op, progress);
+                if (progress.branchOutcome && !op.scope.options) throw conflict('Branch progress was not requested');
+                if (progress.originOutcome && !op.scope.options?.expectedOrigin)
+                    throw conflict('Origin deletion was not requested');
+                if (
+                    op.outcome &&
+                    'originOutcome' in op.outcome &&
+                    op.outcome.originOutcome &&
+                    ((op.outcome.originOutcome === 'deleting' && progress.originOutcome === 'pending') ||
+                        (['deleted', 'failed', 'not-attempted'].includes(op.outcome.originOutcome) &&
+                            progress.originOutcome !== op.outcome.originOutcome))
+                )
+                    throw conflict('Origin outcome cannot go backwards');
+                if (
+                    op.outcome &&
+                    'branchOutcome' in op.outcome &&
+                    op.outcome.branchOutcome &&
+                    ['deleted', 'failed', 'not-attempted'].includes(op.outcome.branchOutcome) &&
+                    progress.branchOutcome !== op.outcome.branchOutcome
+                )
+                    throw conflict('Branch outcome cannot go backwards');
                 if (op.state !== 'started' || !['tree-removed', 'local-disposed', 'uncertain'].includes(progress.phase))
                     throw conflict('The removal is not in progress');
                 if (
@@ -586,12 +823,34 @@ export class BackendWorktreeRemovals {
             treeRemoved: outcome.treeRemoved,
             branchDeleted: outcome.branchDeleted,
             ...(outcome.error !== undefined && { error: outcome.error }),
+            ...(outcome.branchOutcome !== undefined && { branchOutcome: outcome.branchOutcome }),
+            ...(outcome.originOutcome !== undefined && { originOutcome: outcome.originOutcome }),
         };
         return this.store.db
             .transaction(() => {
                 const op = this.row(id);
                 this.worker(actor, op);
                 this.evidence(op, outcome);
+                if (op.scope.options?.expectedOrigin) {
+                    if (
+                        !outcome.originOutcome ||
+                        !['deleted', 'not-attempted', 'failed'].includes(outcome.originOutcome)
+                    )
+                        throw conflict('The origin deletion outcome is unresolved');
+                } else if (outcome.originOutcome && outcome.originOutcome !== 'not-requested')
+                    throw conflict('Origin deletion was not requested');
+                if (op.scope.options?.deleteBranch) {
+                    if (
+                        !outcome.branchOutcome ||
+                        !['deleted', 'not-attempted', 'failed'].includes(outcome.branchOutcome) ||
+                        outcome.branchDeleted !== (outcome.branchOutcome === 'deleted')
+                    )
+                        throw conflict('The branch deletion outcome is not resolved');
+                } else if (
+                    outcome.branchDeleted ||
+                    (outcome.branchOutcome && outcome.branchOutcome !== 'not-requested')
+                )
+                    throw conflict('Branch deletion was not requested');
                 if (
                     outcome.localDispositionComplete !== true ||
                     outcome.treeRemoved !== true ||
