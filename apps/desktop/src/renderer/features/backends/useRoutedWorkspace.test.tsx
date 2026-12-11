@@ -170,3 +170,25 @@ it('keeps the renderer alive when IPC throws before returning a promise', async 
     expect('target' in f.state()).toBe(false);
     await f.dispose();
 });
+
+it('retains only canonical location metadata while a missing workspace waits for retry', async () => {
+    const f = fixture();
+    await f.draw(selection('one'));
+    const first = f.requests[0]!.id;
+    await f.answer(0, connected(first, 'one'));
+    await f.emit({ requestId: first, status: 'missing' });
+    expect(f.state()).toMatchObject({ status: 'missing', lastPlace: { machineId: 'one', path: '/one' } });
+    expect('target' in f.state()).toBe(false);
+    await act(async () => f.state().retry());
+    expect(f.state().status).toBe('connecting');
+    expect(f.bridge.close).toHaveBeenCalledWith(first);
+    const retry = f.requests[1]!.id;
+    await f.answer(1, connected(retry, 'one'));
+    expect(f.state().status).toBe('connected');
+    await f.draw(selection('two'));
+    const other = f.requests[2]!.id;
+    await f.answer(2, { requestId: other, status: 'missing' });
+    expect(f.state()).toMatchObject({ status: 'missing' });
+    expect('lastPlace' in f.state()).toBe(false);
+    await f.dispose();
+});

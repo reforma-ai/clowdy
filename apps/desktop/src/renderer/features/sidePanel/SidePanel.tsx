@@ -131,13 +131,15 @@ function RoutedPanelStatus({ workspace }: { workspace: ReturnType<typeof useRout
             ? 'This panel is not available for remote chats yet'
             : status === 'offline'
               ? 'The chat’s machine is offline'
-              : status === 'revoked'
-                ? 'Workspace access is unavailable'
-                : status === 'pending' || status === 'not_ready'
-                  ? 'The worktree is not ready yet'
-                  : status === 'connecting'
-                    ? 'Connecting to the chat’s machine'
-                    : 'Workspace unavailable for this chat';
+              : status === 'missing' && workspace && 'lastPlace' in workspace && workspace.lastPlace
+                ? 'The chat’s worktree is unavailable'
+                : status === 'revoked'
+                  ? 'Workspace access is unavailable'
+                  : status === 'pending' || status === 'not_ready'
+                    ? 'The worktree is not ready yet'
+                    : status === 'connecting'
+                      ? 'Connecting to the chat’s machine'
+                      : 'Workspace unavailable for this chat';
     return (
         <>
             <PanelHeader>
@@ -151,12 +153,13 @@ function RoutedPanelStatus({ workspace }: { workspace: ReturnType<typeof useRout
             ) : (
                 <PanelEmptyState
                     title={title}
+                    description={
+                        status === 'missing' && workspace && 'lastPlace' in workspace && workspace.lastPlace
+                            ? `Last known location: ${workspace.lastPlace.path} on ${workspace.lastPlace.machineId}. The chat remains selected; restore the directory or check its mapping, then retry.`
+                            : undefined
+                    }
                     action={
-                        workspace &&
-                        status !== 'connected' &&
-                        status !== 'pending' &&
-                        status !== 'not_ready' &&
-                        status !== 'unsupported' ? (
+                        workspace && status !== 'connected' && status !== 'unsupported' ? (
                             <Button variant="bordered" onPress={workspace.retry}>
                                 Retry
                             </Button>

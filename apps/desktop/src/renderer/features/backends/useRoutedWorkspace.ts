@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { HttpTransport } from '../../daemon/httpTransport';
 import { purgeRemoteFileDrafts } from '../sidePanel/workspaceTarget';
@@ -12,7 +12,7 @@ import type { ChatWorkspaceTarget } from '../sidePanel/workspaceTarget';
 
 type Unavailable = Exclude<RoutedWorkspaceResult['status'], 'connected'> | 'unsupported';
 export type RoutedWorkspaceState =
-    | { status: 'local' | 'connecting' | Unavailable }
+    | { status: 'local' | 'connecting' | Unavailable; lastPlace?: { machineId: string; path: string } }
     | { status: 'connected'; target: ChatWorkspaceTarget };
 
 const keyOf = (selection: RoutedWorkspaceSelection) =>
@@ -32,6 +32,7 @@ export function useRoutedWorkspace(
     bridge: RoutedWorkspaceBridge | undefined = window.desktop?.routedWorkspace
 ): RoutedWorkspaceState & { retry: () => void } {
     const key = selection ? keyOf(selection) : undefined;
+    const lastPlace = useRef<{ key: string; place: { machineId: string; path: string } } | undefined>(undefined);
     const [generation, setGeneration] = useState(0);
     const attempt = useMemo(() => ({ key, bridge, generation }), [key, bridge, generation]);
     const [result, setResult] = useState<{ attempt: typeof attempt; state: RoutedWorkspaceState }>();
@@ -55,12 +56,16 @@ export function useRoutedWorkspace(
             if (!active || ended) return;
             ended = true;
             if (status === 'revoked') {
+                lastPlace.current = undefined;
                 const { connectionId, backendId, accountId, machineId } = selected;
                 purgeRemoteFileDrafts({ connectionId, backendId, accountId, machineId });
             }
             transport?.close();
             transport = undefined;
-            setResult({ attempt, state: { status } });
+            setResult({
+                attempt,
+                state: { status, ...(lastPlace.current?.key === key && { lastPlace: lastPlace.current.place }) },
+            });
             if (status === 'offline' || status === 'pending' || status === 'not_ready') {
                 timer = setTimeout(() => setGeneration(value => value + 1), RETRY_MS);
             }
@@ -84,6 +89,10 @@ export function useRoutedWorkspace(
                     return;
                 }
                 const { binding } = answer;
+                lastPlace.current = {
+                    key,
+                    place: { machineId: selected.machineId, path: binding.workspace?.path ?? binding.folder.path },
+                };
                 transport = new HttpTransport({ ...answer.address, mode: 'enrolled-http-sse' });
                 setResult({
                     attempt,
