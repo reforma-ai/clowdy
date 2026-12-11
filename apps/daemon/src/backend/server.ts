@@ -237,8 +237,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
-    const workspace = new WorkspaceSessions(store, machines);
     const chats = new BackendChats(store, machines, tasks);
+    const workspace = new WorkspaceSessions(store, machines, chats);
     const hub = new WorkerHub(machines, chats);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
     const machineOf = (chatId: string) =>

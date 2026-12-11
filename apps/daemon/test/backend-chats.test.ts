@@ -1022,3 +1022,97 @@ test('transcript ingest drops entries after the machine Space grant is revoked',
     chats.ingest(f.machineA.id, chatId, { kind: 'truncate', runId: 'fixture', fromSeq: 0 });
     expect(await f.itemsOf(f.alice.token, chatId)).toEqual(before);
 });
+
+test('full machine sessions resolve readable chats through exact worker links', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION } = await import('@clowdy/protocol');
+    const open = (token: string, machine = f.machineA.id) =>
+        f.api(token, 'POST', `machines/${machine}/workspace-sessions`);
+    const owner = await until(async () => {
+        const r = await open(f.alice.token);
+        return r.status === 200 && r.body;
+    }, 'session');
+    expect(owner.operations).toContain('chat-binding');
+    expect((await open(f.bob.credential.token)).status).toBe(403);
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'binding',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'binding worktree',
+    });
+    expect(created.status).toBe(200);
+    const id = created.body.chat.id;
+    const target = `spaces/${f.space.id}/chats/${id}/binding`;
+    const read = (token = f.alice.token, session = owner.id, t = target) =>
+        f.api(token, 'GET', `workspace-sessions/${session}/${t}`);
+    await until(async () => f.gate.isStarted('binding worktree'), 'worktree prepared');
+    const resolved = await until(async () => {
+        const r = await read();
+        return r.body.state === 'ready' && r;
+    }, 'binding ready');
+    expect(resolved.body.chatId).toBe(f.localChat(f.a, id));
+    expect(resolved.body.workspace.path).not.toBe(resolved.body.folder.path);
+    expect(existsSync(resolved.body.workspace.path)).toBe(true);
+    expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/binding`)).status).toBe(404);
+    const worker = workerStoreFor(f.a.config.dataDir);
+    f.store.db.run("UPDATE chat_commands SET kind='send' WHERE chatId=? AND kind='create'", [id]);
+    f.store.db.run("UPDATE chats SET state='pending' WHERE id=?", [id]);
+    expect((await read()).body).toEqual({ state: 'pending' });
+    f.store.db.run("UPDATE chats SET state='ready' WHERE id=?", [id]);
+    f.store.db.run("UPDATE chat_commands SET kind='create' WHERE chatId=?", [id]);
+    const link = worker.chatLink(f.store.backendId, id)!;
+    worker.db.run('DELETE FROM chat_links WHERE backendId=? AND chatId=?', [f.store.backendId, id]);
+    expect((await read()).body).toEqual({ state: 'missing' });
+    worker.linkChat(link);
+    const nativeWorkspace = resolved.body.workspace.id;
+    f.a.store.db.run('UPDATE workspaces SET ready=0 WHERE id=?', [nativeWorkspace]);
+    expect((await read()).body).toEqual({ state: 'not_ready' });
+    f.a.store.db.run('UPDATE workspaces SET ready=1 WHERE id=?', [nativeWorkspace]);
+    worker.saveMembership({
+        backendId: 'other-backend',
+        machineId: 'other-machine',
+        url: f.url,
+        token: 'unused',
+        ca: null,
+    });
+    worker.db.run('UPDATE project_links SET backendId=? WHERE projectId=?', ['other-backend', link.projectId]);
+    expect((await read()).body).toEqual({ state: 'missing' });
+    worker.db.run('UPDATE project_links SET backendId=? WHERE projectId=?', [f.store.backendId, link.projectId]);
+    worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', ['stale', f.store.backendId, id]);
+    expect((await read()).body).toEqual({ state: 'missing' });
+    worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
+        f.folder.id,
+        f.store.backendId,
+        id,
+    ]);
+    expect(
+        (
+            await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+                confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+            })
+        ).status
+    ).toBe(200);
+    const granted = (await open(f.bob.credential.token)).body;
+    expect((await read(f.bob.credential.token, granted.id)).body).toEqual(resolved.body);
+    const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'private-binding',
+        machineId: f.machineA.id,
+        visibility: 'private',
+        text: 'private binding',
+    });
+    expect(privateChat.status).toBe(200);
+    expect(
+        (
+            await read(
+                f.bob.credential.token,
+                granted.id,
+                `spaces/${f.space.id}/chats/${privateChat.body.chat.id}/binding`
+            )
+        ).status
+    ).toBe(404);
+    const other = (await open(f.bob.credential.token, f.machineB.id)).body;
+    expect((await read(f.bob.credential.token, other.id)).status).toBe(404);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
+    f.gate.release('binding worktree');
+});

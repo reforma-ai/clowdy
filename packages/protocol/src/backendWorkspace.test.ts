@@ -13,6 +13,7 @@ import {
 
 describe('workspace route boundary', () => {
     test.each([
+        ['/v1/spaces/spc_1/chats/cht_1/binding', 'http', 'chat-binding'],
         ['/v1/health', 'http', 'health'],
         ['/v1/snapshot', 'http', 'snapshot'],
         ['/v1/events?cursor=42&projectId=prj_1', 'sse', 'events'],
@@ -436,4 +437,13 @@ describe('local repository writes', () => {
             )
         ).not.toBeNull();
     });
+});
+
+test('binding rejects local claims and streams and stays outside legacy negotiation', () => {
+    const target = '/v1/spaces/spc_1/chats/cht_1/binding';
+    for (const suffix of ['?folderId=x', '?projectId=x', '?backendId=x', '?workspaceId=x', '?chatId=x'])
+        expect(classifyBackendWorkspaceRoute('GET', target + suffix, 'http')).toBeNull();
+    expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toBeNull();
+    expect(classifyBackendWorkspaceRoute('GET', target, 'sse')).toBeNull();
+    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-binding');
 });

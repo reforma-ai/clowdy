@@ -29,6 +29,7 @@ import {
 } from './wire';
 
 import type { ServerWebSocket } from 'bun';
+import type { BackendChats } from '../chats';
 import type { BackendMachines } from '../machines';
 import type { BackendStore } from '../store';
 
@@ -61,6 +62,7 @@ interface Pending {
     /** An event stream ends cleanly when closed early; a finite body errors, so a cut answer never looks whole. */
     events: boolean;
     started: boolean;
+    authorize?: () => void;
     output?: ReadableStreamDefaultController<Uint8Array>;
     hasBody?: boolean;
     resolve(response: Response): void;
@@ -89,7 +91,8 @@ export class WorkspaceSessions {
     private timer = setInterval(() => this.sweep(), 250);
     constructor(
         private store: BackendStore,
-        private machines: BackendMachines
+        private machines: BackendMachines,
+        private chats: BackendChats
     ) {}
 
     open(peer: Peer): void {
@@ -222,6 +225,27 @@ export class WorkspaceSessions {
             throw new BackendError('invalid', 'This workspace request is not supported');
         if (!s.peer.data.operations?.includes(route.operation))
             throw new BackendError('invalid', 'This machine does not support this workspace request');
+        let authorize: (() => void) | undefined;
+        let binding: { folderId: string; mode: 'root' | 'worktree' } | undefined;
+        if (route.operation === 'chat-binding') {
+            const [, , , spaceId, , chatId] = route.target.split('/');
+            const { chat } = this.chats.get(this.store.authenticate(token), spaceId!, chatId!);
+            if (chat.machineId !== s.machineId) throw new BackendError('not_found');
+            if (chat.state !== 'ready')
+                return Response.json({ state: chat.state === 'pending' ? 'pending' : 'not_ready' });
+            if (!chat.folderId) return Response.json({ state: 'missing' });
+            binding = { folderId: chat.folderId, mode: chat.workspace.mode };
+            authorize = () => {
+                const current = this.chats.get(this.store.authenticate(token), spaceId!, chatId!).chat;
+                if (
+                    current.machineId !== s.machineId ||
+                    current.state !== 'ready' ||
+                    current.folderId !== binding!.folderId ||
+                    current.workspace.mode !== binding!.mode
+                )
+                    throw new BackendError('not_found');
+            };
+        }
         const kind = backendWorkspaceBody(route.operation);
         const write = kind !== 'none';
         for (const name of REQUEST_HEADERS) {
@@ -249,6 +273,7 @@ export class WorkspaceSessions {
         const response = new Promise<Response>((resolve, reject) => {
             const pending: Pending = {
                 session: id,
+                authorize,
                 peer: s.peer,
                 upload: new Credit(),
                 download: creditedStream(
@@ -293,6 +318,7 @@ export class WorkspaceSessions {
                         operation: route.operation,
                         method: route.method,
                         target: route.target,
+                        ...(binding && { binding }),
                         transport: route.transport,
                         headers: pickHeaders(request.headers, REQUEST_HEADERS),
                         body: write,
@@ -329,6 +355,7 @@ export class WorkspaceSessions {
     private respond(requestId: string, p: Pending, status: number, headers: Record<string, string>): void {
         try {
             this.valid(p.session);
+            p.authorize?.();
         } catch {
             this.drop(p.session);
             return;
@@ -481,6 +508,13 @@ export class WorkspaceSessions {
             } catch {
                 peer.close(4001);
                 this.close(peer);
+            }
+        }
+        for (const [id, pending] of this.requests) {
+            try {
+                pending.authorize?.();
+            } catch {
+                this.cancel(id);
             }
         }
         for (const id of this.sessions.keys()) {

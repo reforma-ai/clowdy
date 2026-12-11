@@ -4,6 +4,7 @@ import { classifyBackendWorkspaceRoute, isTerminalRunStatus, PROTOCOL_VERSION } 
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { resolveChatBinding } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
@@ -517,9 +518,24 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
                 // The only door from the workspace channel into this daemon: its own loopback listener, the route checked again.
-                workspaceFetch: (route, { headers, body, signal }) => {
+                workspaceFetch: (route, { headers, body, signal, membership, binding }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation === 'chat-binding') {
+                        if (!membership || !binding) throw new Error('Chat binding context required');
+                        return Promise.resolve(
+                            Response.json(
+                                resolveChatBinding(
+                                    services.store,
+                                    workerStore,
+                                    membership,
+                                    route.target,
+                                    binding,
+                                    WorkerChats.managedRootOf(config.workspacesDir)
+                                )
+                            )
+                        );
+                    }
                     if (route.operation === 'terminal-stream') {
                         if (!(body instanceof ReadableStream)) throw new Error('Terminal input required');
                         return nativeTerminal(`ws://127.0.0.1:${info.port}${route.target}`, config.token, body, signal);

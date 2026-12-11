@@ -5,10 +5,13 @@ import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { isTerminalSize } from './terminals';
 
+import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
+
 /** Explicit workspace surface. Adding a route requires policy review on both peers. */
 export type BackendWorkspaceOperation =
     | 'workspace-command'
     | 'projects-info'
+    | 'chat-binding'
     | 'chat-workspace'
     | 'agent-inventory'
     | 'agent-models'
@@ -89,6 +92,7 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'workspace-command',
     'projects-info',
     'chat-workspace',
+    'chat-binding',
     'agent-inventory',
     'agent-models',
 
@@ -315,6 +319,7 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-binding', 'GET', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/binding`),
     shape('workspace-command', 'POST', '/v1/commands'),
     shape('projects-info', 'GET', '/v1/projects/info', { project: id }),
     shape('chat-workspace', 'GET', `/v1/chats/${ID_TEXT}/workspace`),
@@ -572,3 +577,14 @@ export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, 
     const parsed = schema.safeParse(value);
     return parsed.success ? JSON.stringify(parsed.data) : null;
 }
+
+/** Full-machine access is required in addition to visibility of the backend chat. No transcript or settings. */
+export type BackendChatBinding =
+    | { state: 'pending' | 'not_ready' | 'missing' }
+    | {
+          state: 'ready';
+          projectId: Chat['projectId'];
+          chatId: Chat['id'];
+          folder: Pick<ProjectFolder, 'id' | 'path'>;
+          workspace?: ChatWorkspace;
+      };

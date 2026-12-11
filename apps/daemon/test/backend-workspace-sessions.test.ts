@@ -8,6 +8,8 @@ import {
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
 } from '@clowdy/protocol';
 
+import { BackendChats } from '../src/backend/chats';
+import { BackendTasks } from '../src/backend/tasks';
 import { WorkspaceSessions } from '../src/backend/workspace/sessions';
 import { Credit, creditedStream, encodeChunk, pump, WINDOW } from '../src/backend/workspace/wire';
 import { cleanup, closeFixtures, fixture, frames, idOf, isEvent } from './backend-workspace-fixture';
@@ -409,7 +411,11 @@ test('revoking a session interrupts a finite response still queued after worker 
         platform: 'darwin',
         arch: 'arm64',
     });
-    const sessions = new WorkspaceSessions(f.store, f.machines);
+    const sessions = new WorkspaceSessions(
+        f.store,
+        f.machines,
+        new BackendChats(f.store, f.machines, new BackendTasks(f.store))
+    );
     cleanup.push(() => sessions.stop());
     const sent: { type: string; id?: string }[] = [];
     const peer = {

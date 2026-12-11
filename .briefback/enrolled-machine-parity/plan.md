@@ -96,8 +96,8 @@
 
 The existing backend chat creation already pins a chat to a machine and provisions its worktree. Window-level enrollment is only a transport proof. The normal flow must not reload or change the window daemon when selecting a chat.
 
-- [ ] Resolve a readable routed chat's canonical worker place through an authorized full-machine session. Bind backend/account/Space/chat/machine identity to the actual project, folder and worktree; do not trust client-local IDs. Pending, offline and revoked cases remain explicit.
-- [ ] Main-owned independent workspace adapters for different chat contexts under the same backend connection, with connection-wide invalidation and isolated cleanup.
+- [x] Resolve a readable routed chat's canonical worker place through an authorized full-machine session. Bind backend/account/Space/chat/machine identity to the actual project, folder and worktree; do not trust client-local IDs. Pending, offline and revoked cases remain explicit.
+- [x] Main-owned independent workspace adapters for different chat contexts under the same backend connection, with connection-wide invalidation and isolated cleanup.
 - [ ] Bind a renderer transport and scoped panel state to the selected chat's canonical place. Keep local transport active for local chats and backend actor-aware operations for routed chat messages/tasks.
 - [ ] Use the existing new-chat machine and worktree controls, and show local and routed chats together. A machine remains fixed to its chat.
 - [ ] Route Files, Docs, Terminal, Git and managed previews to the selected worktree. Preserve native confirmations, stale-response isolation, offline transcript readability and explicit unavailable state for panels.

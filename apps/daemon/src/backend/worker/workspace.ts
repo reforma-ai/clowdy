@@ -33,7 +33,13 @@ import type { WorkerMembership } from './store';
  */
 export type WorkspaceLocalFetch = (
     route: BackendWorkspaceRoute,
-    init: { headers: Record<string, string>; body?: ReadableStream<Uint8Array> | string; signal: AbortSignal }
+    init: {
+        headers: Record<string, string>;
+        body?: ReadableStream<Uint8Array> | string;
+        signal: AbortSignal;
+        membership?: WorkerMembership;
+        binding?: { folderId: string; mode: 'root' | 'worktree' };
+    }
 ) => Promise<Response>;
 
 interface Active {
@@ -74,7 +80,12 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             if (!active.delete(id)) return;
             send(JSON.stringify({ type, id }));
         };
-        const serve = async (id: string, route: BackendWorkspaceRoute, headers: Record<string, string>) => {
+        const serve = async (
+            id: string,
+            route: BackendWorkspaceRoute,
+            headers: Record<string, string>,
+            binding?: { folderId: string; mode: 'root' | 'worktree' }
+        ) => {
             const entry = active.get(id)!;
             // A native answer must start within this; a stream then runs until it ends, the backend cancels or the socket drops.
             const deadline = setTimeout(() => entry.abort.abort(), backendWorkspaceDeadlineMs(route.operation));
@@ -92,6 +103,8 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     headers,
                     ...(body !== undefined && { body }),
                     signal: entry.abort.signal,
+                    membership: m,
+                    binding,
                 });
                 clearTimeout(deadline);
                 if (entry.abort.signal.aborted) return;
@@ -170,7 +183,17 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 };
             }
             active.set(id, next);
-            void serve(id, route, pickHeaders(msg.headers, REQUEST_HEADERS));
+            if (route.operation === 'chat-binding') {
+                const b = msg.binding as { folderId?: unknown; mode?: unknown } | undefined;
+                if (!b || typeof b.folderId !== 'string' || !['root', 'worktree'].includes(String(b.mode)))
+                    throw new Error();
+            }
+            void serve(
+                id,
+                route,
+                pickHeaders(msg.headers, REQUEST_HEADERS),
+                msg.binding as { folderId: string; mode: 'root' | 'worktree' } | undefined
+            );
         };
         socket.onmessage = event => {
             try {
