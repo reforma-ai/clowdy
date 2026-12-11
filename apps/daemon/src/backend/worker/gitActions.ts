@@ -20,10 +20,16 @@ export async function mutateChatGit(
     route: BackendWorkspaceRoute,
     raw: string,
     signal: AbortSignal,
-    admit: () => Promise<void>
+    admit: (() => Promise<void>) | undefined
 ): Promise<Response> {
     try {
-        if (route.operation !== 'chat-git-commit' && route.operation !== 'chat-git-discard')
+        if (
+            route.operation !== 'chat-git-commit' &&
+            route.operation !== 'chat-git-discard' &&
+            !['chat-git-branch-create', 'chat-git-branch-delete', 'chat-git-branch-delete-preview'].includes(
+                route.operation
+            )
+        )
             throw invalid('Unsupported Git action');
         const canonical = parseBackendWorkspaceBody(route.operation, raw);
         if (!canonical) throw invalid('Invalid Git request');
@@ -55,6 +61,7 @@ export async function mutateChatGit(
         const start = async () => {
             signal.throwIfAborted();
             if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
+            if (!admit) throw invalid('Mutation admission required');
             await admit();
             signal.throwIfAborted();
             if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
@@ -63,10 +70,34 @@ export async function mutateChatGit(
                 if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
             };
         };
-        const result =
-            route.operation === 'chat-git-commit'
-                ? await services.gitWrites.commit(place, { paths: body.paths, message: body.message }, start)
-                : await services.gitDiscard.discard(place, body.paths, start);
+        let result;
+        if (route.operation === 'chat-git-branch-create')
+            result = await services.gitSwitch.createBranch(place, body.branch, body.create, {
+                expectedHead: body.expectedHead,
+                admit: start,
+            });
+        else if (route.operation === 'chat-git-branch-delete')
+            result = await services.gitSwitch.deleteBranch(
+                requireProject(services.store, initial.projectId),
+                place,
+                {
+                    action: 'delete',
+                    branch: body.branch,
+                    localCommit: body.localCommit,
+                    localUnmerged: body.localUnmerged,
+                },
+                { admit: start }
+            );
+        else if (route.operation === 'chat-git-branch-delete-preview') {
+            result = await services.gitSwitch.deleteBranch(requireProject(services.store, initial.projectId), place, {
+                action: 'preview',
+                branch: body.branch,
+            });
+            signal.throwIfAborted();
+            if (JSON.stringify(resolve()) !== JSON.stringify(initial)) throw conflict('Workspace changed');
+        } else if (route.operation === 'chat-git-commit')
+            result = await services.gitWrites.commit(place, { paths: body.paths, message: body.message }, start);
+        else result = await services.gitDiscard.discard(place, body.paths, start);
         return Response.json(result);
     } catch (error) {
         if (error instanceof CommandError)

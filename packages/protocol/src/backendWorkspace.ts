@@ -14,6 +14,9 @@ export type BackendWorkspaceOperation =
     | 'chat-server-list'
     | 'chat-server-start'
     | 'chat-server-stop'
+    | 'chat-git-branch-create'
+    | 'chat-git-branch-delete'
+    | 'chat-git-branch-delete-preview'
     | 'chat-git-commit'
     | 'chat-git-discard'
     | 'chat-git-viewed-set'
@@ -109,6 +112,9 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'chat-server-list',
     'chat-server-start',
     'chat-server-stop',
+    'chat-git-branch-create',
+    'chat-git-branch-delete',
+    'chat-git-branch-delete-preview',
     'chat-git-commit',
     'chat-git-discard',
     'chat-git-viewed-set',
@@ -190,6 +196,9 @@ export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
 const JSON_BODIES = [
     'chat-server-start',
     'chat-server-stop',
+    'chat-git-branch-create',
+    'chat-git-branch-delete',
+    'chat-git-branch-delete-preview',
     'chat-git-commit',
     'chat-git-discard',
     'chat-git-viewed-set',
@@ -219,6 +228,9 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 const SLOW = new Set<BackendWorkspaceOperation>([
     'chat-server-start',
     'chat-server-stop',
+    'chat-git-branch-create',
+    'chat-git-branch-delete',
+    'chat-git-branch-delete-preview',
     'chat-git-commit',
     'chat-git-discard',
     'chat-git-viewed-set',
@@ -252,6 +264,8 @@ const SLOW = new Set<BackendWorkspaceOperation>([
  * never cancelled on the machine once it started, so giving up first would report a failure for a change that is made.
  */
 const GIT_WRITES = new Set<BackendWorkspaceOperation>([
+    'chat-git-branch-create',
+    'chat-git-branch-delete',
     'chat-git-commit',
     'chat-git-discard',
     'git-commit',
@@ -367,6 +381,10 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-git-branch-create', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-create`),
+    shape('chat-git-branch-delete', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-delete`),
+    shape('chat-git-branch-delete-preview', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-delete-preview`),
+
     shape('chat-server-list', 'GET', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/servers`),
     shape('chat-server-start', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/servers/start`),
     shape('chat-server-stop', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/servers/stop`),
@@ -560,6 +578,19 @@ const expectedPlace$ = z.strictObject({
 });
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-git-branch-create': z.strictObject({
+        expectedPlace: expectedPlace$,
+        expectedHead: commit$,
+        branch: branch$,
+        create: start$,
+    }),
+    'chat-git-branch-delete-preview': z.strictObject({ expectedPlace: expectedPlace$, branch: branch$ }),
+    'chat-git-branch-delete': z.strictObject({
+        expectedPlace: expectedPlace$,
+        branch: branch$,
+        localCommit: commit$,
+        localUnmerged: z.literal(true).optional(),
+    }),
     'chat-server-start': z.strictObject({ expectedPlace: expectedPlace$, name: z.string().min(1).max(100) }),
     'chat-server-stop': z.strictObject({ expectedPlace: expectedPlace$, name: z.string().min(1).max(100) }),
     'chat-git-commit': z.strictObject({
@@ -711,4 +742,19 @@ export interface BackendChatGitCommit extends BackendChatGitDiscard {
 export interface BackendChatServerAction {
     expectedPlace: BackendChatExpectedPlace;
     name: string;
+}
+
+export interface BackendChatBranchCreate {
+    expectedPlace: BackendChatExpectedPlace;
+    expectedHead: string;
+    branch: string;
+    create: { start: 'current' | 'default' };
+}
+export interface BackendChatBranchDeletePreview {
+    expectedPlace: BackendChatExpectedPlace;
+    branch: string;
+}
+export interface BackendChatBranchDelete extends BackendChatBranchDeletePreview {
+    localCommit: string;
+    localUnmerged?: true;
 }

@@ -1201,6 +1201,64 @@ test('full machine sessions resolve readable chats through exact worker links', 
     });
     expect(committed.status).toBe(200);
     expect(committed.body.subject).toBe('Selected routed commit');
+    const branchCreate = {
+        expectedPlace,
+        expectedHead: committed.body.sha,
+        branch: 'routed-local',
+        create: { start: 'current' },
+    };
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-create'), {
+                ...branchCreate,
+                expectedHead: '0'.repeat(40),
+            })
+        ).status
+    ).toBe(409);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-create'), {
+                ...branchCreate,
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+            })
+        ).status
+    ).toBe(409);
+    expect((await f.api(f.alice.token, 'POST', actionTarget('branch-create'), branchCreate)).status).toBe(200);
+    const deletion = await f.api(f.alice.token, 'POST', actionTarget('branch-delete-preview'), {
+        expectedPlace,
+        branch: 'routed-local',
+    });
+    expect(deletion.status).toBe(200);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-delete'), {
+                expectedPlace,
+                branch: 'routed-local',
+                localCommit: '0'.repeat(40),
+            })
+        ).status
+    ).toBe(409);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-delete'), {
+                expectedPlace,
+                branch: 'routed-local',
+                localCommit: committed.body.sha,
+                originCommit: committed.body.sha,
+            })
+        ).status
+    ).toBe(400);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-delete'), {
+                expectedPlace,
+                branch: 'routed-local',
+                localCommit: committed.body.sha,
+                localUnmerged: true,
+            })
+        ).status
+    ).toBe(200);
+
     const remaining = JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body);
     expect(remaining).toContain('leave-alone.txt');
     expect(remaining).not.toContain('only-first.txt');
@@ -1281,6 +1339,14 @@ test('full machine sessions resolve readable chats through exact worker links', 
         ).status
     ).toBe(200);
     const granted = (await open(f.bob.credential.token)).body;
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', actionTarget('branch-create').replace(owner.id, granted.id), {
+                ...branchCreate,
+                branch: 'keep-after-revoke',
+            })
+        ).status
+    ).toBe(200);
     expect((await read(f.bob.credential.token, granted.id)).body).toEqual(resolved.body);
     expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(200);
     expect(
@@ -1374,6 +1440,18 @@ test('full machine sessions resolve readable chats through exact worker links', 
     });
     await entered.wait();
     writeFileSync(join(resolved.body.workspace.path, 'queued.txt'), 'must survive');
+    const queuedDelete = f.api(
+        f.bob.credential.token,
+        'POST',
+        actionTarget('branch-delete').replace(owner.id, granted.id),
+        { expectedPlace, branch: 'keep-after-revoke', localCommit: committed.body.sha, localUnmerged: true }
+    );
+    const queuedBranch = f.api(
+        f.bob.credential.token,
+        'POST',
+        actionTarget('branch-create').replace(owner.id, granted.id),
+        { ...branchCreate, branch: 'must-not-create' }
+    );
     const queuedCommit = f.api(f.bob.credential.token, 'POST', actionTarget('commit').replace(owner.id, granted.id), {
         expectedPlace,
         paths: ['queued.txt'],
@@ -1396,6 +1474,14 @@ test('full machine sessions resolve readable chats through exact worker links', 
     held.release();
     await holding;
     expect((await queuedCommit).status).not.toBe(200);
+    expect((await queuedBranch).status).not.toBe(200);
+    expect((await queuedDelete).status).not.toBe(200);
+    expect(
+        JSON.stringify((await read(f.alice.token, owner.id, target.replace('/binding', '/git/branches'))).body)
+    ).toContain('keep-after-revoke');
+    expect(
+        JSON.stringify((await read(f.alice.token, owner.id, target.replace('/binding', '/git/branches'))).body)
+    ).not.toContain('must-not-create');
     expect((await queuedDiscard).status).not.toBe(200);
     expect(await Bun.file(join(resolved.body.workspace.path, 'queued.txt')).text()).toBe('must survive');
     expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);

@@ -77,6 +77,12 @@ interface Plan {
     leaving?: string;
 }
 
+/** Additional authority for routed local branch mutations; local IDs are resolved by the caller. */
+export interface BranchAdmission {
+    expectedHead?: string;
+    admit: () => Promise<void | (() => void)>;
+}
+
 /**
  * Changes the branch checked out in a place (`POST /v1/projects/:id/git/switch`): this moves files the person and their agents are working with, so it is
  * guarded before Git runs. Dirty named branches require an explicit leave/carry policy; changes are saved through ManagedStashes, never forced. The person's own `git switch` runs in the place with their configuration and the write environment
@@ -223,7 +229,13 @@ export class GitSwitch {
     }
 
     /** Create a branch without changing any checkout. */
-    async createBranch(place: Place, branch: string, create: { start: string }): Promise<GitSwitchResult> {
+    async createBranch(
+        place: Place,
+        branch: string,
+        create: { start: string },
+        options?: BranchAdmission
+    ): Promise<GitSwitchResult> {
+        if (options && !options.expectedHead) throw invalid('The expected HEAD is required');
         const start = startOf(create);
         const name = await this.#nameOf(place, branch);
         return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
@@ -233,11 +245,22 @@ export class GitSwitch {
             return exclusive(this.#store, repo, this.#stopper.signal, async () => {
                 const head = await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
                 if (!head) throw invalid('The repository has no commits yet');
+                if (options && head !== options.expectedHead) throw conflict('The checkout changed');
                 if (await refExists(cwd, `refs/heads/${name}`)) throw invalid(`A branch called ${name} exists already`);
                 if (await refExists(cwd, `refs/remotes/${ORIGIN}/${name}`))
                     throw invalid(`${ORIGIN} has a branch called ${name} already`);
                 const commit = await startCommit(place, start, head);
                 const env = await this.environment.of(cwd);
+                if (options) {
+                    const validate = await options.admit();
+                    if ((await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== options.expectedHead)
+                        throw conflict('The checkout changed');
+                    if (await refExists(cwd, `refs/heads/${name}`)) throw conflict('The branch already exists');
+                    if (await refExists(cwd, `refs/remotes/${ORIGIN}/${name}`))
+                        throw conflict('The remote branch already exists');
+                    if ((await startCommit(place, start, head)) !== commit) throw conflict('The branch base changed');
+                    validate?.();
+                }
                 const run = await runProgram('git', ['branch', '--no-track', '--', name, commit], {
                     env,
                     cwd,
@@ -260,8 +283,18 @@ export class GitSwitch {
     async deleteBranch(
         project: Project,
         place: Place,
-        request: GitBranchDeleteRequest
+        request: GitBranchDeleteRequest,
+        options?: BranchAdmission
     ): Promise<GitBranchDeleteResult> {
+        if (
+            options &&
+            (request.action !== 'delete' ||
+                request.originCommit !== undefined ||
+                request.originUnmerged !== undefined ||
+                request.switchTo !== undefined ||
+                request.localCommit === undefined)
+        )
+            throw invalid('Only local branch deletion is available');
         const name = await this.#nameOf(place, request.branch);
 
         if (request.action === 'delete' && request.localCommit === undefined && request.originCommit === undefined)
@@ -275,7 +308,7 @@ export class GitSwitch {
             return exclusive(this.#store, repo, this.#stopper.signal, () =>
                 request.action === 'preview'
                     ? this.#deletionPreview(project, place, name, request.remote === true)
-                    : this.#deleteLocked(project, place, name, request)
+                    : this.#deleteLocked(project, place, name, request, options)
             );
         });
     }
@@ -354,11 +387,13 @@ export class GitSwitch {
         project: Project,
         place: Place,
         branch: string,
-        request: Extract<GitBranchDeleteRequest, { action: 'delete' }>
+        request: Extract<GitBranchDeleteRequest, { action: 'delete' }>,
+        options?: BranchAdmission
     ): Promise<GitBranchDeleteResult> {
         const cwd = place.path;
         const env = await this.environment.of(cwd);
         const plan = await this.#deletionPreview(project, place, branch, request.localCommit === undefined);
+        if (options && plan.switchTo !== undefined) throw conflict('Switch away from this branch before deleting it');
         requireDeletion(plan, request, request.switchTo);
 
         let switchedTo: string | undefined;
@@ -385,6 +420,14 @@ export class GitSwitch {
                 // Check the confirmed tip immediately before it runs. The daemon's repository lock serializes its
                 // own writes, but external git commands are not covered by that lock.
                 await requireBranchTip(cwd, `refs/heads/${branch}`, request.localCommit);
+                if (options) {
+                    const validate = await options.admit();
+                    const fresh = await this.#deletionPreview(project, place, branch, false);
+                    if (fresh.switchTo !== undefined) throw conflict('Switch away from this branch before deleting it');
+                    requireDeletion(fresh, request, undefined);
+                    await requireBranchTip(cwd, `refs/heads/${branch}`, request.localCommit);
+                    validate?.();
+                }
                 await this.#runDeletion(cwd, env, ['branch', '-D', '--', branch], `delete ${branch}`);
                 localDeleted = true;
             }

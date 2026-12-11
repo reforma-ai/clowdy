@@ -539,8 +539,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             admit
                         );
                     }
-                    if (route.operation === 'chat-git-commit' || route.operation === 'chat-git-discard') {
-                        if (!membership || !binding || !admit || typeof body !== 'string')
+                    if (
+                        route.operation === 'chat-git-commit' ||
+                        route.operation === 'chat-git-discard' ||
+                        route.operation.startsWith('chat-git-branch-')
+                    ) {
+                        if (!membership || !binding || typeof body !== 'string')
                             throw new Error('Mutation context required');
                         return mutateChatGit(
                             services,
