@@ -539,6 +539,18 @@ export const DelegationPage = observer(function DelegationPage() {
             <SettingsLayout.Section title="Model usage">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        title="Prefer same provider as parent chat"
+                        description="Strongly favor the parent chat’s provider while allowing other configured models, especially as its usage limits approach"
+                    >
+                        <Switch
+                            size="sm"
+                            aria-label="Prefer same provider as parent chat"
+                            isSelected={settings?.preferParentProvider === true}
+                            isDisabled={!settings}
+                            onChange={enabled => save(previous => ({ ...previous, preferParentProvider: enabled }))}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
                         title="Reduce usage at"
                         description="Choose models less often as their provider quota fills up"
                     >

@@ -93,11 +93,12 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
         yield* (route ? route[1] : says('Done'))(turn);
     });
-    // The same scripts stand in for Claude Code, the agent with a compact command, for a thread that names it.
+    // The same scripts stand in for real providers when a test names one.
     const h = await startHarness(overrides, {
         engines: new Map([
             ['fake', engine],
             ['claude', engine],
+            ['codex', engine],
         ]),
     });
 
@@ -665,11 +666,54 @@ describe('thread_spawn', () => {
         }
     });
 
+    test.each([
+        ['disabled', false, 60, 0.5, 'claude'],
+        ['healthy parent quota', true, 60, 0.5, 'codex'],
+        ['soft preference', true, 60, 0.001, 'claude'],
+        ['nearly exhausted parent quota', true, 99, 0.5, 'claude'],
+        ['exhausted parent quota', true, 100, 0.999, 'claude'],
+    ] as const)(
+        'prefers the parent provider within the role pool: %s',
+        async (_case, preferParentProvider, usedPercent, draw, expected) => {
+            const { h, root, spawn } = await setup();
+            const parent = await root('Provider parent', latch(), { engine: 'codex', model: 'gpt-parent' });
+            h.ok('settings.setDelegation', {
+                settings: {
+                    preferParentProvider,
+                    research: [
+                        { kind: 'model', engine: 'claude', model: 'sonnet', effort: 'low' },
+                        { kind: 'model', engine: 'codex', model: 'gpt-research', effort: 'high' },
+                    ],
+                },
+            });
+            const { providers } = h.daemon.services;
+            const originalUsage = providers.usageOf.bind(providers);
+            const originalRandom = Math.random;
+            providers.usageOf = engine => ({
+                state: 'ok',
+                windows: [{ id: 'weekly', label: 'Week', usedPercent: engine === 'codex' ? usedPercent : 0 }],
+            });
+            Math.random = () => draw;
+            try {
+                const thread = await spawn(parent.run, 'Research work', held(latch()), { role: 'research' });
+                expect(thread.run()).toMatchObject(
+                    expected === 'codex'
+                        ? { engine: 'codex', model: 'gpt-research', effort: 'high' }
+                        : { engine: 'claude', model: 'sonnet', effort: 'low' }
+                );
+            } finally {
+                Math.random = originalRandom;
+                providers.usageOf = originalUsage;
+            }
+        }
+    );
+
     test('uses role and default pools with empty role inheritance', async () => {
         const { h, root, spawn, chatOf } = await setup();
         const parent = await root('Delegation parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
             settings: {
+                preferParentProvider: true,
                 default: [{ kind: 'model', engine: 'claude', model: 'sonnet', effort: 'low' }],
                 research: [{ kind: 'model', engine: 'claude', model: 'opus', effort: 'high' }],
                 review: [],
@@ -1045,7 +1089,10 @@ describe('thread_spawn', () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Override parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
-            settings: { research: [{ kind: 'model', engine: 'fake', model: 'gone', effort: 'low' }] },
+            settings: {
+                preferParentProvider: true,
+                research: [{ kind: 'model', engine: 'fake', model: 'gone', effort: 'low' }],
+            },
         });
         const thread = await spawn(parent.run, 'Override task', held(latch()), {
             role: 'research',

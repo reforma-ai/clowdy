@@ -738,6 +738,13 @@ describe('delegation model pools', () => {
             mcpServers: false,
         });
     });
+    test('accepts only boolean parent-provider preferences', () => {
+        expect(delegationSettingsSchema.parse({ preferParentProvider: true })).toEqual({ preferParentProvider: true });
+        expect(delegationSettingsSchema.parse({ preferParentProvider: false })).toEqual({
+            preferParentProvider: false,
+        });
+        expect(delegationSettingsSchema.safeParse({ preferParentProvider: 'true' }).success).toBe(false);
+    });
     test('validates threshold order and bounds', () => {
         for (const settings of [
             { reduceUsageAt: -1 },

@@ -509,12 +509,18 @@ export class ThreadService {
                     model => model.id === choice.model || model.resolvedId === choice.model
                 );
                 if (known?.state === 'ok' && !knownModel) return [];
-                const weight = delegationWeight(
+                const quotaWeight = delegationWeight(
                     this.deps.usageOf?.(choice.engine),
                     knownModel?.resolvedId ?? choice.model,
                     settings.reduceUsageAt ?? 80,
                     settings.stopUsageAt ?? 100
                 );
+                // Keep the quota curve, but give models from other providers 1% of their usual selection weight.
+                // A near-exhausted parent provider can still lose to another one; a stopped provider never wins.
+                const weight =
+                    settings.preferParentProvider && choice.engine !== current.engine
+                        ? quotaWeight * 0.01
+                        : quotaWeight;
                 return weight > 0 ? [{ choice, weight }] : [];
             });
             const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);

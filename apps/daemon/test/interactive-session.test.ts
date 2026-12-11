@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { INTERACTIVE_CLOSE, INTERACTIVE_HIGH_WATER_BYTES, MAX_INTERACTIVE_BUFFERED_BYTES } from '@clowdy/protocol';
 
 import { InteractiveSession } from '../src/http/interactive-session';
+import { admitInteractive, describeInteractiveRoute } from '../src/http/interactive-socket';
 
 import type { InteractiveLane, InteractiveLimits } from '@clowdy/protocol';
 import type { InteractiveFeed, InteractiveFeedRow, InteractiveHost } from '../src/http/interactive-session';
@@ -18,6 +19,8 @@ interface Call {
 function harness(
     options: {
         limits?: Partial<InteractiveLimits>;
+        admit?: InteractiveHost['admit'];
+        diagnostics?: InteractiveHost['diagnostics'];
         authorize?: () => boolean;
         feed?: InteractiveFeed;
         /** Runs after each frame is sent; its number is what `send` returns. */
@@ -30,12 +33,16 @@ function harness(
     let closed: { code: number; reason: string } | undefined;
     const host: InteractiveHost = {
         protocol: 2,
-        admit: (method, pathname) => {
-            if (pathname === '/v1/write') return method === 'POST' ? (['control', 'interactive'] as const) : undefined;
-            return pathname.startsWith('/v1/read') && method === 'GET'
-                ? (['control', 'interactive', 'background'] as InteractiveLane[])
-                : undefined;
-        },
+        admit:
+            options.admit ??
+            ((method, pathname) => {
+                if (pathname === '/v1/write')
+                    return method === 'POST' ? (['control', 'interactive'] as const) : undefined;
+                return pathname.startsWith('/v1/read') && method === 'GET'
+                    ? (['control', 'interactive', 'background'] as InteractiveLane[])
+                    : undefined;
+            }),
+        diagnostics: options.diagnostics,
         dispatch: async request => {
             const body = await request.text();
             return new Promise<Response>(resolve =>
@@ -85,6 +92,16 @@ function harness(
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const jsonResponse = (body: unknown, status = 200) => Response.json(body, { status });
+
+test.each([
+    ['GET', '/v1/projects/p%2Fsecret/git/status', '/v1/projects/:id/git/status'],
+    ['GET', '/v1/projects/git/tasks/secret-task/detail', '/v1/projects/:id/tasks/:id/detail'],
+    ['POST', '/v1/projects/private/git/pull-requests/archive', '/v1/projects/:id/git/pull-requests/archive'],
+    ['GET', '/v1/skills/briefback/update', '/v1/skills/briefback/update'],
+    ['GET', '/v1/projects/secret/unknown', 'unclassified'],
+] as const)('describes the admitted %s route without dynamic path segments', (method, path, expected) => {
+    expect(describeInteractiveRoute(method, path)).toBe(expected);
+});
 
 describe('requests', () => {
     test('opens with the protocol and the limits in force', () => {
@@ -220,6 +237,172 @@ describe('requests', () => {
         h.calls[0].answer(jsonResponse(1));
         await settle();
         expect(h.calls.map(call => call.path)).toEqual(['/v1/read/first', '/v1/read/background', '/v1/read/control']);
+    });
+
+    test('slow queue logs identify canceled handlers still holding permits without leaking request data', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const h = harness({
+            limits: { maxForeground: 1 },
+            admit: admitInteractive,
+            diagnostics: { describeRoute: describeInteractiveRoute, slowAfterMs: 20 },
+        });
+        const entries = () =>
+            warn.mock.calls.map(([line]) => JSON.parse(String(line).slice('[clowdy] interactive request '.length)));
+        try {
+            h.request('secret-request', '/v1/projects/secret-project/git/commit?token=secret-query', {
+                method: 'POST',
+                body: { message: 'secret-body' },
+            });
+            await settle();
+            h.cancel('secret-request');
+            h.request('waiting', '/v1/projects/secret-project/git/changes?workspaceId=secret-worktree', {
+                timeoutMs: 1000,
+            });
+            await Bun.sleep(35);
+            expect(entries()).toContainEqual(
+                expect.objectContaining({
+                    event: 'slow',
+                    route: '/v1/projects/:id/git/changes',
+                    phase: 'queued',
+                    lane: 'interactive',
+                    running: 1,
+                    permits: 1,
+                    blockers: [
+                        expect.objectContaining({
+                            method: 'POST',
+                            route: '/v1/projects/:id/git/commit',
+                            aborted: true,
+                            executionMs: expect.any(Number),
+                        }),
+                    ],
+                })
+            );
+            h.calls[0]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            h.calls[1]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            expect(entries()).toContainEqual(
+                expect.objectContaining({
+                    event: 'released',
+                    route: '/v1/projects/:id/git/commit',
+                })
+            );
+            expect(entries()).toContainEqual(
+                expect.objectContaining({
+                    event: 'http:200',
+                    route: '/v1/projects/:id/git/changes',
+                    queuedMs: expect.any(Number),
+                    executionMs: expect.any(Number),
+                })
+            );
+            expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-');
+        } finally {
+            h.session.closedBySocket();
+            warn.mockRestore();
+        }
+    });
+
+    test('timeout and release are logged separately for slow executing routes', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const h = harness({
+            admit: admitInteractive,
+            diagnostics: { describeRoute: describeInteractiveRoute, slowAfterMs: 10 },
+        });
+        try {
+            h.request('working', '/v1/projects/private/git/status', { timeoutMs: 40 });
+            await Bun.sleep(60);
+            h.calls[0]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            const entries = warn.mock.calls.map(([line]) =>
+                JSON.parse(String(line).slice('[clowdy] interactive request '.length))
+            );
+            expect(entries.map(entry => [entry.event, entry.phase, entry.route])).toEqual([
+                ['slow', 'executing', '/v1/projects/:id/git/status'],
+                ['timeout', 'executing', '/v1/projects/:id/git/status'],
+                ['released', 'executing', '/v1/projects/:id/git/status'],
+            ]);
+        } finally {
+            h.session.closedBySocket();
+            warn.mockRestore();
+        }
+    });
+
+    test('a closed socket reports its slow requests and clears their timers', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const h = harness({
+            limits: { maxForeground: 1 },
+            admit: admitInteractive,
+            diagnostics: { describeRoute: describeInteractiveRoute, slowAfterMs: 20 },
+        });
+        try {
+            h.request('first', '/v1/projects/private/git/status');
+            h.request('second', '/v1/projects/private/git/changes');
+            await Bun.sleep(35);
+            h.session.closedBySocket();
+            h.calls[0]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            const entries = warn.mock.calls.map(([line]) =>
+                JSON.parse(String(line).slice('[clowdy] interactive request '.length))
+            );
+            expect(entries.map(entry => [entry.event, entry.phase, entry.route])).toEqual([
+                ['slow', 'executing', '/v1/projects/:id/git/status'],
+                ['slow', 'queued', '/v1/projects/:id/git/changes'],
+                ['closed', 'executing', '/v1/projects/:id/git/status'],
+                ['closed', 'queued', '/v1/projects/:id/git/changes'],
+                ['released', 'executing', '/v1/projects/:id/git/status'],
+            ]);
+            expect(h.session.pending).toBe(0);
+        } finally {
+            h.session.closedBySocket();
+            warn.mockRestore();
+        }
+    });
+
+    test('diagnostic failures do not prevent a slow route from answering or releasing its permit', async () => {
+        const h = harness({
+            limits: { maxForeground: 1 },
+            admit: admitInteractive,
+            diagnostics: {
+                describeRoute: () => {
+                    throw new Error('diagnostics unavailable');
+                },
+                slowAfterMs: 20,
+            },
+        });
+        try {
+            h.request('first', '/v1/projects/private/git/status');
+            h.request('second', '/v1/projects/private/git/changes');
+            await Bun.sleep(35);
+            h.calls[0]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            h.calls[1]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            expect(h.answers().map(frame => [frame.id, frame.status])).toEqual([
+                ['first', 200],
+                ['second', 200],
+            ]);
+            expect(h.session.pending).toBe(0);
+        } finally {
+            h.session.closedBySocket();
+        }
+    });
+
+    test('fast requests produce no slow-route logs', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const h = harness({
+            admit: admitInteractive,
+            diagnostics: { describeRoute: describeInteractiveRoute, slowAfterMs: 1000 },
+        });
+        try {
+            h.request('fast', '/v1/projects/private/git/status');
+            await settle();
+            h.calls[0]!.answer(jsonResponse({ ok: true }));
+            await settle();
+            expect(warn).not.toHaveBeenCalled();
+        } finally {
+            h.session.closedBySocket();
+            warn.mockRestore();
+        }
     });
 
     test('canceling a waiting request ends it unstarted and it never runs', async () => {

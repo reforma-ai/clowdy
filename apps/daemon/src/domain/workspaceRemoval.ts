@@ -653,6 +653,20 @@ function sameIds(first: ReadonlySet<string>, second: ReadonlySet<string>): boole
     return first.size === second.size && [...first].every(id => second.has(id));
 }
 
+/** Only chat-created worktrees with a recorded branch and old archived history are automatic candidates. */
+export function idleArchivedWorktree(store: Store, record: WorkspaceRecord | undefined, cutoff: number): boolean {
+    if (!record?.managed || !record.ready || !record.branch || !record.base || isStandaloneWorktree(record))
+        return false;
+    const { ids } = affectedChats(store, record);
+    return (
+        ids.size > 0 &&
+        [...ids].every(id => {
+            const chat = getChat(store.db, id);
+            return chat?.archivedAt !== undefined && chat.archivedAt <= cutoff && chat.updatedAt <= cutoff;
+        })
+    );
+}
+
 /** An explicit run cwd can use a worktree without a workspace row (e.g. a thread started in a hand-made checkout). */
 function activeRunInWorktree(store: Store, path: string): boolean {
     const target = placeOf(path);
@@ -671,11 +685,12 @@ function otherProjectFolders(store: Store, projectId: string, folderId: string):
 async function checkTidy(
     verdict: Removable,
     folder: ProjectFolder,
-    record: WorkspaceRecord | undefined
+    record: WorkspaceRecord | undefined,
+    allowFallback = true
 ): Promise<string> {
     const base = await resolveWorktreeBase(
         record?.base,
-        () => baseOf(folder),
+        () => (allowFallback ? baseOf(folder) : undefined),
         name => readWorktreeBase(folder.path, name)
     );
     if (!base || !(await isMerged(verdict.path, 'HEAD', base.commit))) {
@@ -711,6 +726,9 @@ export interface WorktreeRemoval {
 
 /** What a caller adds to a removal by path without the domain knowing about it. */
 export interface WorktreeRemovalHooks {
+    /** Internal daemon-only cleanup guard, never accepted from a workspace.remove command. */
+    idleCleanup?: { workspaceId: string; cutoff: number; inUse: () => boolean; signal: AbortSignal };
+
     /**
      * Called with the root chats that a removal with a `chatDisposition` is about to archive or delete, once the worktree is known to be removable and before their
      * subtrees are checked for work still running, so the caller can stop what it owns (the workers of a workflow) and let the check pass. It may refuse with a `conflict`,
@@ -814,6 +832,21 @@ export async function removeWorktree(
     // A worktree some chat has used has its row already, and it is marked before anything is waited for, as a chat's removal marks its own.
     const first = recordOf();
     const initial = affectedChats(store, first);
+    const automatic = hooks.idleCleanup;
+    const assertIdle = (record: WorkspaceRecord | undefined) => {
+        if (
+            automatic &&
+            (automatic.signal.aborted ||
+                record?.id !== automatic.workspaceId ||
+                record.branch !== first?.branch ||
+                record.base !== first?.base ||
+                !idleArchivedWorktree(store, record, automatic.cutoff) ||
+                automatic.inUse())
+        ) {
+            throw conflict('The worktree is no longer idle');
+        }
+    };
+    assertIdle(first);
     if (request.expectedChatIds !== undefined && !sameIds(new Set(request.expectedChatIds), initial.ids)) {
         throw conflict('The chats linked to this worktree changed. Try again');
     }
@@ -831,7 +864,7 @@ export async function removeWorktree(
             throw invalid('A worktree needs the root of a git repository, and this folder is not one');
         }
 
-        return await exclusive(store, pathKey(first?.path ?? request.path), undefined, async () => {
+        return await exclusive(store, pathKey(first?.path ?? request.path), automatic?.signal, async () => {
             let verdict: Removable | undefined;
             if (request.forgetMissing) {
                 const listed = await gitRead(folder.path, ['worktree', 'list', '--porcelain']);
@@ -845,7 +878,13 @@ export async function removeWorktree(
                 verdict = checked;
             }
 
-            const tidyBase = request.tidy && verdict ? await checkTidy(verdict, folder, recordOf()) : undefined;
+            const tidyBase =
+                request.tidy && verdict ? await checkTidy(verdict, folder, recordOf(), !automatic) : undefined;
+            if (automatic) {
+                // Do not remove a checkout that has changed to a different or detached branch.
+                const branch = await gitRead(request.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+                if (!branch.ok || branch.stdout.trim() !== first?.branch) throw conflict('The worktree branch changed');
+            }
             const current = target();
             const affected = affectedChats(store, current.record);
             const busy = busyChat(store, current);
@@ -853,11 +892,11 @@ export async function removeWorktree(
             if (busy !== undefined) throw conflict(busy);
 
             // Do not unexpectedly dispose of a newly attached chat or descendant, even one already stopped.
-            if (request.chatDisposition && !sameIds(affected.ids, initial.ids)) {
+            if ((request.chatDisposition || automatic) && !sameIds(affected.ids, initial.ids)) {
                 throw conflict('The chats linked to this worktree changed. Try again');
             }
-            if (request.chatDisposition) {
-                hooks.beforeChatDisposition?.(affected.roots);
+            if (request.chatDisposition || automatic) {
+                if (!automatic) hooks.beforeChatDisposition?.(affected.roots);
                 for (const root of affected.roots) stoppedSubtree(store, root);
             } else if (
                 current.record &&
@@ -891,13 +930,14 @@ export async function removeWorktree(
             store.assertIdleSessionsStopped({ chatIds: affected.ids, path: request.path });
 
             const record = current.record;
+            assertIdle(record);
             if (record) mark(record.id);
 
             let release = reserveRemoval(
                 store,
                 project.id,
                 request.path,
-                request.chatDisposition ? affected.ids : new Set()
+                request.chatDisposition || automatic ? affected.ids : new Set()
             );
             try {
                 if (request.expectedBranch) {
@@ -924,6 +964,16 @@ export async function removeWorktree(
                     }
                 }
                 const disposeChats = () => {
+                    if (automatic && record) {
+                        store.tx(() => {
+                            updateWorkspace(store.db, record.id, { ready: false });
+                            for (const id of chatsOfWorkspace(store.db, record.id)) {
+                                const chat = requireChat(store, id);
+                                store.emit(chat.projectId, { type: 'chat.upserted', chat });
+                            }
+                        });
+                        return;
+                    }
                     release();
                     store.tx(() => {
                         if (request.chatDisposition === 'delete') {

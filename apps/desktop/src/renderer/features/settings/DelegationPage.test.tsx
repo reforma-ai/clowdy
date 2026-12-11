@@ -654,3 +654,21 @@ it('keeps the three delegation switches independent and persists each choice', a
     await vi.waitFor(() => expect(control('Native subagents').checked).toBe(false));
     expect(control('Native workflows').checked).toBe(true);
 });
+
+it('persists the parent-provider preference without changing the role pools', async () => {
+    const toggle = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Prefer same provider as parent chat"]'
+    )!;
+    expect(toggle.checked).toBe(false);
+    await act(async () => toggle.click());
+    await vi.waitFor(async () =>
+        expect((await transport.getRootSnapshot()).delegation).toEqual({
+            preferParentProvider: true,
+            research: [{ kind: 'model', engine: 'retired-provider', model: 'old-model' }],
+        })
+    );
+    await act(async () => toggle.click());
+    await vi.waitFor(async () =>
+        expect((await transport.getRootSnapshot()).delegation?.preferParentProvider).toBe(false)
+    );
+});

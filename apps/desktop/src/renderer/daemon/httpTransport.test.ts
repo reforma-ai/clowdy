@@ -1088,36 +1088,86 @@ describe('HttpTransport event feed', () => {
         }
     });
 
-    it('keeps interactive requests and the feed on separate sockets', async () => {
+    it('reopens the Git socket at a replaced daemon and does not share a read from its previous address', async () => {
         const { open, sockets } = scriptedSockets();
         const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
+        const place = { folderId: 'f', workspaceId: 'w' };
+        const previous = transport.getGitStatus('p', place);
+        const previousRejected = expect(previous).rejects.toMatchObject({ outcome: 'unknown' });
+        try {
+            sockets[0]!.ready();
+            transport.setAddress({ url: 'http://new-daemon', token: 'new-secret' });
+            const refreshed = transport.getGitStatus('p', place);
+            expect(sockets[0]!.readyState).toBe(3);
+            expect(sockets).toHaveLength(2);
+            const git = sockets[1]!;
+            expect(git.url).toBe('ws://new-daemon/v1/interactive?protocol=2');
+            git.ready();
+            expect(git.sent[0]).toMatchObject({
+                lane: 'interactive',
+                path: '/v1/projects/p/git/status?folderId=f&workspaceId=w',
+            });
+            git.reply({ type: 'response', id: git.sent[0]!.id, status: 200, body: { isRepository: false } });
+            expect(await refreshed).toEqual({ isRepository: false });
+            await previousRejected;
+        } finally {
+            transport.close();
+        }
+        expect(sockets[1]!.readyState).toBe(3);
+    });
+
+    it('loads local Git while metadata and GitHub reads wait, without occupying the chat socket', async () => {
+        const { open, sockets } = scriptedSockets();
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
+        const place = { folderId: 'f', workspaceId: 'w' };
         transport.subscribe(
             0,
             () => undefined,
             () => undefined
         );
+        const metadata = transport.getProjectsInfo();
         const snapshot = transport.getRootSnapshot();
-        const status = transport.getGitStatus('p', { folderId: 'f' });
+        const access = transport.getGitHubRepositoryAccess('p', place);
+        const status = transport.getGitStatus('p', place);
+        const changes = transport.getGitChanges('p', place, 'all');
 
-        expect(sockets).toHaveLength(2);
-        for (const socket of sockets) socket.ready();
-        const [background, foreground] = sockets as [ScriptedSocket, ScriptedSocket];
-        expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
-            ['subscribe', undefined, undefined],
-            ['request', 'background', '/v1/projects/p/git/status?folderId=f'],
-        ]);
-        expect(foreground.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
-            ['request', 'interactive', '/v1/snapshot'],
-        ]);
-        foreground.reply({
-            type: 'response',
-            id: foreground.sent[0]!.id,
-            status: 200,
-            body: { cursor: 3, projects: [] },
-        });
-        background.reply({ type: 'response', id: background.sent[1]!.id, status: 200, body: { isRepository: false } });
-        expect(await snapshot).toEqual({ cursor: 3, projects: [] });
-        expect(await status).toEqual({ isRepository: false });
+        try {
+            expect(sockets).toHaveLength(3);
+            for (const socket of sockets) socket.ready();
+            const [background, foreground, git] = sockets as [ScriptedSocket, ScriptedSocket, ScriptedSocket];
+            expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+                ['subscribe', undefined, undefined],
+                ['request', 'background', '/v1/projects/info'],
+            ]);
+            expect(foreground.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+                ['request', 'interactive', '/v1/snapshot'],
+            ]);
+            expect(git.sent.map(frame => [frame.lane, frame.path, frame.timeoutMs])).toEqual([
+                ['interactive', '/v1/projects/p/git/status?folderId=f&workspaceId=w', 30000],
+                ['interactive', '/v1/projects/p/git/changes?folderId=f&workspaceId=w&scope=all', 30000],
+                ['background', '/v1/projects/p/git/github-access?folderId=f&workspaceId=w', 30000],
+            ]);
+            // The metadata and provider requests still have no answer; the current place and chat can load.
+            foreground.reply({
+                type: 'response',
+                id: foreground.sent[0]!.id,
+                status: 200,
+                body: { cursor: 3, projects: [] },
+            });
+            git.reply({ type: 'response', id: git.sent[0]!.id, status: 200, body: { isRepository: false } });
+            git.reply({ type: 'response', id: git.sent[1]!.id, status: 200, body: { isRepository: false } });
+            expect(await Promise.all([snapshot, status, changes])).toEqual([
+                { cursor: 3, projects: [] },
+                { isRepository: false },
+                { isRepository: false },
+            ]);
+            background.reply({ type: 'response', id: background.sent[1]!.id, status: 200, body: [] });
+            git.reply({ type: 'response', id: git.sent[2]!.id, status: 200, body: { state: 'not_github' } });
+            expect(await Promise.all([metadata, access])).toEqual([[], { state: 'not_github' }]);
+        } finally {
+            void Promise.allSettled([metadata, snapshot, access, status, changes]);
+            transport.close();
+        }
     });
 });
 

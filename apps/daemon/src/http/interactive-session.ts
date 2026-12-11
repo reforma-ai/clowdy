@@ -61,6 +61,11 @@ export interface InteractiveHost {
     /** Whether the socket's credential is still good; asked before each route starts. A session whose credential stopped being good closes. */
     authorize?(): boolean;
     feed?: InteractiveFeed;
+    /** Optional slow-route logging. Describe must return only a safe endpoint template, never a raw URL or body. */
+    diagnostics?: {
+        describeRoute(method: InteractiveMethod, pathname: string): string;
+        slowAfterMs?: number;
+    };
     limits?: Partial<InteractiveLimits>;
     /** The base every request's path is resolved against; never sent by the client. */
     origin?: string;
@@ -73,7 +78,10 @@ interface Pending {
     pool: 'foreground' | 'background';
     controller: AbortController;
     timer: ReturnType<typeof setTimeout>;
-    started: boolean;
+    admittedAt: number;
+    startedAt?: number;
+    slowTimer?: ReturnType<typeof setTimeout>;
+    slowReported?: boolean;
     done: boolean;
 }
 
@@ -84,6 +92,7 @@ interface Subscription {
     controller: AbortController;
 }
 
+const SLOW_REQUEST_MS = 5000;
 const FEED_BATCH = 200;
 const FEED_IDLE_MS = 15_000;
 
@@ -115,6 +124,8 @@ export class InteractiveSession {
     private readonly subscriptions = new Map<string, Subscription>();
     private readonly queues: Record<InteractiveLane, Pending[]> = { control: [], interactive: [], background: [] };
     private readonly running = { foreground: 0, background: 0 };
+    // A timed-out or canceled handler keeps its permit until it really returns, even after its id leaves requests.
+    private readonly executing = new Set<Pending>();
     private readonly drained = new Set<() => void>();
     private closed = false;
 
@@ -208,7 +219,9 @@ export class InteractiveSession {
         for (const pending of this.requests.values()) {
             pending.done = true;
             clearTimeout(pending.timer);
+            clearTimeout(pending.slowTimer);
             pending.controller.abort(new DOMException('The session closed', 'AbortError'));
+            if (this.host.diagnostics && this.isSlow(pending)) this.logRequest(pending, 'closed');
         }
         this.requests.clear();
         for (const queue of Object.values(this.queues)) queue.length = 0;
@@ -280,9 +293,16 @@ export class InteractiveSession {
             pool: frame.lane === 'background' ? 'background' : 'foreground',
             controller: new AbortController(),
             timer: setTimeout(() => this.expire(pending), timeoutMs),
-            started: false,
+            admittedAt: performance.now(),
             done: false,
         };
+        if (this.host.diagnostics) {
+            pending.slowTimer = setTimeout(() => {
+                if (pending.done) return;
+                pending.slowReported = true;
+                this.logRequest(pending, 'slow');
+            }, this.host.diagnostics.slowAfterMs ?? SLOW_REQUEST_MS);
+        }
         this.requests.set(frame.id, pending);
         this.queues[frame.lane].push(pending);
         if (
@@ -305,7 +325,7 @@ export class InteractiveSession {
 
     /** Ends an open request without its answer: taken out of its queue when it waits, told through its signal when it runs. */
     private end(pending: Pending, code: 'timeout' | 'canceled', message: string): void {
-        if (!pending.started) {
+        if (pending.startedAt === undefined) {
             const queue = this.queues[pending.frame.lane];
             const index = queue.indexOf(pending);
             if (index >= 0) queue.splice(index, 1);
@@ -314,14 +334,70 @@ export class InteractiveSession {
         }
         this.finish(
             pending,
-            JSON.stringify(interactiveError(code, message, pending.started ? 'unknown' : 'not_started', pending.id))
+            JSON.stringify(
+                interactiveError(code, message, pending.startedAt === undefined ? 'not_started' : 'unknown', pending.id)
+            ),
+            code
         );
     }
 
-    private finish(pending: Pending, text: string): void {
+    /** One bounded, sanitized line for a slow request (including permits held by otherwise finished requests). */
+    private logRequest(pending: Pending, event: string): void {
+        const diagnostics = this.host.diagnostics;
+        if (!diagnostics) return;
+        try {
+            const now = performance.now();
+            const describe = (request: Pending) => ({
+                method: request.frame.method,
+                route: diagnostics.describeRoute(request.frame.method, request.url.pathname),
+                lane: request.frame.lane,
+                queuedMs: Math.round((request.startedAt ?? now) - request.admittedAt),
+                executionMs: request.startedAt === undefined ? 0 : Math.round(now - request.startedAt),
+                ...(request.controller.signal.aborted && { aborted: true }),
+            });
+            const blockers =
+                pending.startedAt === undefined
+                    ? [...this.executing].filter(request => request.pool === pending.pool).map(describe)
+                    : undefined;
+            console.warn(
+                '[clowdy] interactive request ' +
+                    JSON.stringify({
+                        at: new Date().toISOString(),
+                        event,
+                        ...describe(pending),
+                        phase: pending.startedAt === undefined ? 'queued' : 'executing',
+                        ...(blockers && {
+                            blockers,
+                            running: this.running[pending.pool],
+                            permits:
+                                pending.pool === 'background' ? this.limits.maxBackground : this.limits.maxForeground,
+                            queued: {
+                                control: this.queues.control.length,
+                                interactive: this.queues.interactive.length,
+                                background: this.queues.background.length,
+                            },
+                            bufferedBytes: this.socket.bufferedAmount(),
+                        }),
+                    })
+            );
+        } catch {
+            // Diagnostics must never keep a route waiting or holding its permit.
+        }
+    }
+
+    private isSlow(pending: Pending): boolean {
+        return (
+            pending.slowReported === true ||
+            performance.now() - pending.admittedAt >= (this.host.diagnostics?.slowAfterMs ?? SLOW_REQUEST_MS)
+        );
+    }
+
+    private finish(pending: Pending, text: string, outcome = 'answered'): void {
         if (pending.done) return;
         pending.done = true;
         clearTimeout(pending.timer);
+        clearTimeout(pending.slowTimer);
+        if (this.host.diagnostics && (this.isSlow(pending) || outcome === 'timeout')) this.logRequest(pending, outcome);
         // The id may be used again at once, even while a canceled route still runs: its answer is dropped, its permit held until it ends.
         if (this.requests.get(pending.id) === pending) this.requests.delete(pending.id);
         this.send(text);
@@ -351,7 +427,8 @@ export class InteractiveSession {
                 pending,
                 JSON.stringify(
                     interactiveError('revoked', 'The credential is no longer valid', 'not_started', pending.id)
-                )
+                ),
+                'revoked'
             );
             this.close(INTERACTIVE_CLOSE.revoked, 'The credential is no longer valid');
             return;
@@ -362,8 +439,9 @@ export class InteractiveSession {
             )
         )
             return;
-        pending.started = true;
+        pending.startedAt = performance.now();
         this.running[pending.pool]++;
+        this.executing.add(pending);
         const { frame } = pending;
         try {
             const request = new Request(pending.url, {
@@ -391,7 +469,8 @@ export class InteractiveSession {
                             pending.id,
                             { status: response.status }
                         )
-                    )
+                    ),
+                    'unsupported_response'
                 );
                 return;
             }
@@ -407,13 +486,15 @@ export class InteractiveSession {
                             pending.id,
                             { status: response.status, limit: this.limits.maxResponseBytes }
                         )
-                    )
+                    ),
+                    'response_too_large'
                 );
                 return;
             }
             this.finish(
                 pending,
-                `{"v":${INTERACTIVE_VERSION},"type":"response","id":${JSON.stringify(pending.id)},"status":${response.status},"body":${text.trim() === '' ? 'null' : text}}`
+                `{"v":${INTERACTIVE_VERSION},"type":"response","id":${JSON.stringify(pending.id)},"status":${response.status},"body":${text.trim() === '' ? 'null' : text}}`,
+                `http:${response.status}`
             );
         } catch (error) {
             if (!pending.done) {
@@ -422,11 +503,15 @@ export class InteractiveSession {
                     pending,
                     JSON.stringify(
                         interactiveError('internal', 'The target failed to handle the request', 'unknown', pending.id)
-                    )
+                    ),
+                    'internal'
                 );
             }
         } finally {
+            this.executing.delete(pending);
             this.running[pending.pool]--;
+            if (this.host.diagnostics && pending.controller.signal.aborted && this.isSlow(pending))
+                this.logRequest(pending, 'released');
             this.pump();
         }
     }

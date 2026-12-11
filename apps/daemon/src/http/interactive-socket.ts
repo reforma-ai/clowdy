@@ -113,6 +113,20 @@ export function admitInteractive(method: InteractiveMethod, pathname: string): r
     return INTERACTIVE_ROUTES.find(route => route.method === method && route.pattern.test(pathname))?.lanes;
 }
 
+/** Exact admitted endpoint with wildcard path segments replaced, without ever logging query values or ids. */
+export function describeInteractiveRoute(method: InteractiveMethod, pathname: string): string {
+    const route = INTERACTIVE_ROUTES.find(route => route.method === method && route.pattern.test(pathname));
+    if (!route) return 'unclassified';
+    const indices = new RegExp(route.pattern.source.replaceAll(ID, `(${ID})`), 'd').exec(pathname)?.indices;
+    if (!indices) return 'unclassified';
+    let description = pathname;
+    // Only the ID placeholders capture; every choice of a literal endpoint is a non-capturing group.
+    for (const span of indices.slice(1).reverse()) {
+        if (span) description = description.slice(0, span[0]) + ':id' + description.slice(span[1]);
+    }
+    return description;
+}
+
 /** The daemon's change feed as a session follows it: the same rows, refusals and wake-ups as `GET /v1/events`. */
 export function storeFeed(store: Store): InteractiveFeed {
     return {
@@ -144,7 +158,13 @@ export function daemonInteractiveHost(
     store: Store,
     dispatch: (request: Request) => Promise<Response>
 ): InteractiveHost {
-    return { protocol: PROTOCOL_VERSION, admit: admitInteractive, dispatch, feed: storeFeed(store) };
+    return {
+        protocol: PROTOCOL_VERSION,
+        admit: admitInteractive,
+        dispatch,
+        feed: storeFeed(store),
+        diagnostics: { describeRoute: describeInteractiveRoute },
+    };
 }
 
 /**
