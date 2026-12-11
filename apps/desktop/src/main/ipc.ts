@@ -19,6 +19,7 @@ import {
 } from '../shared/bridge';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { registerBackendsIpc } from './backends/ipc';
+import { registerRoutedWorkspaceIpc } from './backends/routedWorkspace';
 import { computerIssue } from './computer/diagnostics';
 import { LegacyReads, LegacyWatches } from './legacyWatch';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
@@ -28,6 +29,7 @@ import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
 import type { MicrophoneAccess } from '../shared/speech';
+import type { BackendService } from './backends/service';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
@@ -123,6 +125,7 @@ export interface IpcActions {
     remote?: RemoteActions;
     /** The collaboration backends; each call checks what the page sent. Absent: the bridge has no `backends`. */
     backends?: BackendsBridge;
+    routedWorkspace?: BackendService;
     /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
 }
@@ -144,6 +147,7 @@ export function registerIpc(
         pasteClipboardFiles,
         remote,
         backends,
+        routedWorkspace,
         speech,
     }: IpcActions
 ): void {
@@ -458,6 +462,8 @@ export function registerIpc(
 
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
 
+    if (routedWorkspace)
+        registerRoutedWorkspaceIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), routedWorkspace);
     if (backends) registerBackendsIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), backends);
 
     if (speech)

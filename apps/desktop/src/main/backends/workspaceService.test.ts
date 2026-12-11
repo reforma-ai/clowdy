@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -6,10 +7,14 @@ import { BACKEND_WORKSPACE_LIVE_OPERATIONS } from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
+import { ROUTED_WORKSPACE_CHANNELS } from '../../shared/routedWorkspace';
 import { BackendPool } from './client';
+import { parseChatBinding, RoutedWorkspaces, registerRoutedWorkspaceIpc } from './routedWorkspace';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
 import { ConnectionStore } from './store';
+
+import type { WebContents } from 'electron';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -29,12 +34,17 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
     let token = 'fixture_credential_1234567890';
     let backendId = 'backend';
     let revoked = false;
+    let offline = false;
     let access = 'owner';
     let sessionCounter = 0;
     const sessions = new Map<string, string>();
     let localPause: Promise<void> | undefined;
     let localEntered: (() => void) | undefined;
     const server = createServer(async (req, res) => {
+        if (offline) {
+            res.writeHead(503).end();
+            return;
+        }
         if (revoked) {
             res.writeHead(403).end();
             return;
@@ -56,6 +66,18 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
             );
         } else if (req.url === '/v1/machines/machine')
             res.end(JSON.stringify({ id: 'machine', workspace: { access } }));
+        else if (req.url === '/v1/spaces/space/chats')
+            res.end(JSON.stringify([{ id: 'chat', spaceId: 'space', machineId: 'machine' }]));
+        else if (req.url?.endsWith('/binding'))
+            res.end(
+                JSON.stringify({
+                    state: 'ready',
+                    projectId: 'project',
+                    chatId: 'local-chat',
+                    folder: { id: 'folder', path: '/worker/project' },
+                    backendSecret: 'must-not-escape',
+                })
+            );
         else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
         else if (req.method === 'DELETE') {
             releases++;
@@ -161,6 +183,9 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
         },
         replaceLocal: () => {
             backendId = 'replacement-backend';
+        },
+        offline: () => {
+            offline = true;
         },
         revoke: () => {
             revoked = true;
@@ -456,4 +481,139 @@ it('keeps sibling operations independent while repeated stops await their own cl
     paused.resume();
     await Promise.all([stopped, repeated]);
     await sibling.stop();
+});
+
+function windowFixture() {
+    const sender = new EventEmitter() as EventEmitter & { isDestroyed(): boolean; send: ReturnType<typeof vi.fn> };
+    sender.isDestroyed = () => false;
+    sender.send = vi.fn();
+    return sender as unknown as WebContents;
+}
+
+function routedSelection(f: Awaited<ReturnType<typeof fixture>>) {
+    return {
+        connectionId: f.selection.connectionId,
+        backendId: 'backend',
+        accountId: 'user',
+        spaceId: 'space',
+        chatId: 'chat',
+        machineId: 'machine',
+    };
+}
+
+it('resolves canonical worker bindings independently in two windows and tears down on navigation and destroy', async () => {
+    const f = await fixture();
+    const controller = new RoutedWorkspaces(f.service);
+    const a = windowFixture();
+    const b = windowFixture();
+    const first = await controller.open(a, 'a', routedSelection(f));
+    const second = await controller.open(b, 'b', routedSelection(f));
+    expect(first.status).toBe('connected');
+    expect(second.status).toBe('connected');
+    if (first.status !== 'connected' || second.status !== 'connected') throw new Error('Fixture unavailable');
+    expect(first.binding).toEqual({
+        state: 'ready',
+        projectId: 'project',
+        chatId: 'local-chat',
+        folder: { id: 'folder', path: '/worker/project' },
+    });
+    expect(first.address.url).not.toBe(second.address.url);
+    a.emit('did-start-navigation', {}, 'app://clowdy', false, true);
+    await expect(fetch(first.address.url)).rejects.toThrow();
+    expect(
+        (
+            await fetch(`${second.address.url}/v1/health`, {
+                headers: { authorization: `Bearer ${second.address.token}` },
+            })
+        ).status
+    ).toBe(200);
+    b.emit('destroyed');
+    await expect(fetch(second.address.url)).rejects.toThrow();
+});
+
+it('refuses renderer account and machine tuples without exposing an adapter', async () => {
+    const f = await fixture();
+    const controller = new RoutedWorkspaces(f.service);
+    expect(await controller.open(windowFixture(), 'a', { ...routedSelection(f), accountId: 'other' })).toEqual({
+        requestId: 'a',
+        status: 'revoked',
+    });
+    expect(await controller.open(windowFixture(), 'b', { ...routedSelection(f), chatId: 'hidden' })).toEqual({
+        requestId: 'b',
+        status: 'missing',
+    });
+});
+
+it('cancels a stale routed open and preserves the newer selection', async () => {
+    const f = await fixture();
+    const controller = new RoutedWorkspaces(f.service);
+    const sender = windowFixture();
+    const paused = f.pauseIdentity();
+    const stale = controller.open(sender, 'old', routedSelection(f));
+    await paused.waiting;
+    const current = controller.open(sender, 'new', routedSelection(f));
+    paused.resume();
+    expect(await stale).toEqual({ requestId: 'old', status: 'cancelled' });
+    expect((await current).status).toBe('connected');
+    controller.close(sender, 'old');
+    expect(sender.send).not.toHaveBeenCalledWith(ROUTED_WORKSPACE_CHANNELS.status, {
+        requestId: 'new',
+        status: 'cancelled',
+    });
+    controller.close(sender, 'new');
+});
+
+it('withdraws every routed window on account invalidation', async () => {
+    const f = await fixture();
+    const controller = new RoutedWorkspaces(f.service);
+    const sender = windowFixture();
+    const result = await controller.open(sender, 'a', routedSelection(f));
+    expect(result.status).toBe('connected');
+    await f.service.signOut(f.selection.connectionId);
+    expect(sender.send).toHaveBeenCalledWith(ROUTED_WORKSPACE_CHANNELS.status, { requestId: 'a', status: 'revoked' });
+    if (result.status === 'connected') await expect(fetch(result.address.url)).rejects.toThrow();
+});
+
+it('reports backend refusal without an address and rejects untrusted workspace IPC', async () => {
+    const f = await fixture();
+    f.offline();
+    const controller = new RoutedWorkspaces(f.service);
+    expect(await controller.open(windowFixture(), 'a', routedSelection(f))).toEqual({
+        requestId: 'a',
+        status: 'offline',
+    });
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    registerRoutedWorkspaceIpc(
+        {
+            handle: (channel, handler) => {
+                handlers.set(channel, handler as never);
+            },
+        },
+        () => {
+            throw new Error('Untrusted sender');
+        },
+        f.service
+    );
+    expect(() => handlers.get(ROUTED_WORKSPACE_CHANNELS.open)!({}, 'a', routedSelection(f))).toThrow(
+        'Untrusted sender'
+    );
+    expect(() => handlers.get(ROUTED_WORKSPACE_CHANNELS.close)!({}, 'a')).toThrow('Untrusted sender');
+    expect(
+        parseChatBinding({
+            state: 'ready',
+            projectId: 'p',
+            chatId: 'c',
+            folder: { id: 'f', path: '/x' },
+            workspace: { id: 'w', folderId: 'other' },
+        })
+    ).toBeUndefined();
+});
+
+it('reports refused canonical account authority as revoked', async () => {
+    const f = await fixture();
+    f.revoke();
+    expect(await new RoutedWorkspaces(f.service).open(windowFixture(), 'refused', routedSelection(f))).toEqual({
+        requestId: 'refused',
+        status: 'revoked',
+    });
 });

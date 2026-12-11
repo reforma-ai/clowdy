@@ -915,6 +915,7 @@ function start(): void {
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
             backends,
+            routedWorkspace: backends,
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
         });
 

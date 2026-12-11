@@ -7,6 +7,7 @@ import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { BrowsingDataChoice } from './browsingData';
 import type { LinkDestinations } from './linkDestinations';
 import type { RemoteBridge } from './remote';
+import type { RoutedWorkspaceBridge } from './routedWorkspace';
 import type { SpeechBridge } from './speech';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
@@ -376,6 +377,7 @@ export interface DesktopBridge {
     remote?: RemoteBridge;
     /** The collaboration backends this app is connected to, the one on this computer included. Main keeps every credential. */
     backends?: BackendsBridge;
+    routedWorkspace?: RoutedWorkspaceBridge;
     /** Voice dictation on this computer: the model, the microphone permission and the recognizer, all local. Absent in a shell that predates it. */
     speech?: SpeechBridge;
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */

@@ -19,6 +19,7 @@ import { type DownloadNotice } from '../shared/browserDownloads';
 import { parseNativeActivityTarget } from '../shared/nativeActivity';
 import { isEnrolledEnvironment, REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
+import { ROUTED_WORKSPACE_CHANNELS, type RoutedWorkspaceBridge } from '../shared/routedWorkspace';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
 
 // Synchronous, so the field exists before the page's first script runs. The main process answers only the app's own top frame.
@@ -53,6 +54,16 @@ const remote: RemoteBridge = {
         ipcRenderer.on(REMOTE_CHANNELS.changed, handler);
 
         return () => void ipcRenderer.removeListener(REMOTE_CHANNELS.changed, handler);
+    },
+};
+
+const routedWorkspace: RoutedWorkspaceBridge = {
+    open: (requestId, selection) => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.open, requestId, selection),
+    close: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.close, requestId),
+    onStatus: listener => {
+        const handler = (_event: unknown, result: Parameters<typeof listener>[0]) => listener(result);
+        ipcRenderer.on(ROUTED_WORKSPACE_CHANNELS.status, handler);
+        return () => void ipcRenderer.removeListener(ROUTED_WORKSPACE_CHANNELS.status, handler);
     },
 };
 
@@ -297,6 +308,7 @@ const desktop: DesktopBridge = {
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     backends,
+    routedWorkspace,
     speech,
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
