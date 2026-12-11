@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createFixtureData } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 import type { Chat } from '@clowdy/protocol';
 
@@ -24,7 +25,7 @@ function recording(answer: () => Response) {
         return answer();
     }) as typeof fetch;
 
-    return { calls, transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
+    return { calls, transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
 }
 
 describe('HttpTransport archive retention', () => {

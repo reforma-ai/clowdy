@@ -16,17 +16,17 @@
 
 ## Stage 2 — Desktop daemon transport
 **Depends on:** Stage 1
-- [ ] Complete
-- [ ] Replace desktop JSON calls and SSE feed with native socket; preserve HTTP bulk and existing terminal/filesystem streams. Use control/interactive and event/background capacity independently, bounded queues and resumable event cursors.
-- [ ] Reconnect explicitly, reconcile events and mutation outcomes; no legacy fallback. Validate initial history, edit/truncate and cursor gaps. Retain safe full recovery if no durable change journal exists; implement bounded incremental recovery with an authoritative cursor in stage 4.
-**Verify:** focused renderer transport/store tests, isolated fixture, disconnect at send/ack boundaries.
+- [x] Complete
+- [x] Replace desktop JSON calls and SSE feed with native socket; preserve HTTP bulk and existing terminal/filesystem streams. Use control/interactive and event/background capacity independently, bounded queues and resumable event cursors.
+- [x] Reconnect explicitly, reconcile events and mutation outcomes; no legacy fallback. Validate initial history, edit/truncate and cursor gaps. Retain safe full recovery if no durable change journal exists; implement bounded incremental recovery with an authoritative cursor in stage 4.
+**Verify:** Independent review fixed subscription-cancel and byte-bound/timeout liveness defects; final targeted 97 tests passed, desktop types/lint clean, isolated real daemon integration repeatedly passed. See `stage2.md`; broader suite 1054 pass/2 pre-existing MIME expectations, network/load acceptance remains.
 
 ## Stage 3 — Backend desktop transport
 **Depends on:** Stage 1 (may run independently of stage 2 after shared contract)
-- [ ] Complete
-- [ ] Main-process credential-owning native socket; backend authenticated client endpoint with current credential and authorization checks. Keep TLS/CA/identity lifecycle, checked IPC and existing worker receipt/ack semantics; never expose bearer to renderer. Retain HTTPS sign-in and non-desktop API.
-- [ ] Replace desktop interactive backend calls, keep HTTP bulk/auth, explicit failure and no arbitrary mutation replay. No old-version fallback.
-**Verify:** backend/socket/bridge tests, real isolated paired workers and reconnect/revocation.
+- [x] Complete
+- [x] Main-process credential-owning native socket; backend authenticated client endpoint with current credential and authorization checks. Keep TLS/CA/identity lifecycle, checked IPC and existing worker receipt/ack semantics; never expose bearer to renderer. Retain HTTPS sign-in and non-desktop API.
+- [x] Replace desktop interactive backend calls, keep HTTP bulk/auth, explicit failure and no arbitrary mutation replay. No old-version fallback.
+**Verify:** independent review fixed foreground teardown on background failure. 110 desktop, 47 daemon, 11 protocol tests passed; protocol types and scoped lint passed. Main changes shipped `95b054f8e`; see `stage3.md`. Integrated platform/network checks remain stage 4.
 
 ## Stage 4 — Resumable synchronization and acceptance
 **Depends on:** Stages 2, 3

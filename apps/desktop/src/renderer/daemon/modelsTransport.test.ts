@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 import type { Chat, ClowdyEvent, CommandResult, Run } from '@clowdy/protocol';
 import type { CommandInput } from './transport';
@@ -16,7 +17,7 @@ describe('getAgentModels', () => {
 
             return new Response(JSON.stringify(models), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getAgentModels('my agent')).toEqual(models);
         expect(await transport.getAgentModels('my agent', true)).toEqual(models);
@@ -27,7 +28,7 @@ describe('getAgentModels', () => {
     });
 
     it('fails when the daemon refuses', async () => {
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch,

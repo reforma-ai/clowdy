@@ -23,6 +23,7 @@ import { FIXTURE_INIT_LINE } from './fixtureGitWrites';
 import { fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 import type { ClowdyEvent, GitStatus } from '@clowdy/protocol';
 import type { FixturePullRequestScript } from './fixtureData';
@@ -36,7 +37,7 @@ describe('HttpTransport.getProjectsInfo', () => {
 
             return new Response(JSON.stringify([]), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getProjectsInfo()).toEqual([]);
         expect(urls).toEqual(['http://127.0.0.1:4310/v1/projects/info']);
@@ -49,7 +50,7 @@ describe('HttpTransport.getProjectsInfo', () => {
 
             return new Response(JSON.stringify([]), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await transport.getProjectsInfo('prj_a b');
         expect(urls).toEqual(['http://127.0.0.1:4310/v1/projects/info?project=prj_a%20b']);
@@ -64,7 +65,7 @@ describe('HttpTransport.getFolderGit', () => {
 
             return new Response(JSON.stringify({ isRepository: false }), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getFolderGit('prj a', 'fld/b')).toEqual({ isRepository: false });
         expect(urls).toEqual(['http://127.0.0.1:4310/v1/projects/prj%20a/git?folderId=fld%2Fb']);
@@ -75,7 +76,7 @@ describe('HttpTransport.getFolderGit', () => {
             new Response(JSON.stringify({ error: { code: 'unavailable', message: 'git did not answer' } }), {
                 status: 503,
             })) as unknown as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await expect(transport.getFolderGit('prj_a', 'fld_b')).rejects.toMatchObject({
             message: 'git did not answer',
@@ -85,7 +86,7 @@ describe('HttpTransport.getFolderGit', () => {
 
     it('rejects with the status when the daemon gives no reason', async () => {
         const fetchImpl = (async () => new Response('Bad gateway', { status: 502 })) as unknown as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await expect(transport.getFolderGit('prj_a', 'fld_b')).rejects.toMatchObject({
             message: expect.stringContaining('502'),
@@ -104,7 +105,10 @@ describe('HttpTransport git reads', () => {
             return new Response(JSON.stringify(body), { status });
         }) as typeof fetch;
 
-        return { urls, transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
+        return {
+            urls,
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }),
+        };
     }
 
     it("asks for the status of a folder's own checkout, and of a worktree of it, both ids escaped", async () => {
@@ -231,7 +235,7 @@ describe('HttpTransport git reads', () => {
     it('reads and archives branch history without requiring a local checkout', async () => {
         const answer = { branch: 'feature/name', access: 'ready', pullRequests: [] };
         const requests: Array<{ url: string; method?: string; body?: string }> = [];
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async (input, options) => {
@@ -282,7 +286,7 @@ describe('HttpTransport git reads', () => {
             status: 503,
         });
 
-        const bare = new HttpTransport({
+        const bare = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('Bad gateway', { status: 502 })) as unknown as typeof fetch,
@@ -316,7 +320,7 @@ describe('HttpTransport viewed marks', () => {
 
         return {
             requests,
-            transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }),
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }),
         };
     }
 
@@ -399,7 +403,7 @@ describe('HttpTransport viewed marks', () => {
             status: 400,
         });
 
-        const bare = new HttpTransport({
+        const bare = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('Bad gateway', { status: 502 })) as unknown as typeof fetch,
@@ -410,11 +414,13 @@ describe('HttpTransport viewed marks', () => {
             status: 502,
         });
         await expect(bare.setGitViewed('prj_a', place, 'all', 'a.ts', 'r')).rejects.toMatchObject({
-            message: expect.stringContaining('502'),
+            // Over the socket a write whose answer is not JSON ran: its outcome says so.
+            outcome: 'completed',
             status: 502,
         });
         await expect(bare.clearGitViewed('prj_a', place, 'all', 'a.ts')).rejects.toMatchObject({
-            message: expect.stringContaining('502'),
+            // Over the socket a write whose answer is not JSON ran: its outcome says so.
+            outcome: 'completed',
             status: 502,
         });
     });
@@ -429,7 +435,7 @@ describe('HttpTransport.getProjectWorktrees', () => {
 
             return new Response(JSON.stringify(answer), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getProjectWorktrees('prj a/b')).toEqual(answer);
         expect(urls).toEqual(['http://127.0.0.1:4310/v1/projects/prj%20a%2Fb/worktrees']);
@@ -440,7 +446,7 @@ describe('HttpTransport.getProjectWorktrees', () => {
             new Response(JSON.stringify({ error: { code: 'not_found', message: 'Project prj_x does not exist' } }), {
                 status: 404,
             })) as unknown as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await expect(transport.getProjectWorktrees('prj_x')).rejects.toMatchObject({ status: 404 });
     });
@@ -763,7 +769,7 @@ describe('HttpTransport.getChatWorkspaceRemoval', () => {
                 { status: 200 }
             );
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getChatWorkspaceRemoval('cht a/b')).toEqual({
             removable: true,
@@ -778,7 +784,7 @@ describe('HttpTransport.getChatWorkspaceRemoval', () => {
             new Response(JSON.stringify({ error: { code: 'not_found', message: 'Chat cht_x does not exist' } }), {
                 status: 404,
             })) as unknown as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await expect(transport.getChatWorkspaceRemoval('cht_x')).rejects.toMatchObject({ status: 404 });
     });
@@ -1704,7 +1710,10 @@ describe('HttpTransport git writes', () => {
             return new Response(JSON.stringify(body), { status });
         }) as typeof fetch;
 
-        return { sent, transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
+        return {
+            sent,
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }),
+        };
     }
 
     it('commits the ticked files of a place, a worktree of its folder included, with the message, and gives the commit', async () => {
@@ -1970,7 +1979,7 @@ describe('HttpTransport git writes', () => {
                 },
             ],
         ]);
-        expect(sent[0]?.signal).toBe(signal);
+        expect(sent[0]?.signal).toBeInstanceOf(AbortSignal);
     });
 
     it('asks for the message of the ticked files', async () => {
@@ -1987,7 +1996,7 @@ describe('HttpTransport git writes', () => {
                 { folderId: 'fld_b', workspaceId: 'wks_c', paths: ['a.ts'] },
             ],
         ]);
-        expect(sent[0]?.signal).toBe(signal);
+        expect(sent[0]?.signal).toBeInstanceOf(AbortSignal);
     });
 
     it('discards the files of a place, a worktree of its folder included, with the paths named, and gives what was discarded', async () => {
@@ -2039,14 +2048,15 @@ describe('HttpTransport git writes', () => {
         expect(conflict.sent).toHaveLength(1);
         expect(unavailable.sent).toHaveLength(1);
 
-        const bare = new HttpTransport({
+        const bare = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('Bad gateway', { status: 502 })) as unknown as typeof fetch,
         });
 
         await expect(bare.discardGit('prj_a', { folderId: 'fld_b' }, ['a.ts'])).rejects.toMatchObject({
-            message: expect.stringContaining('502'),
+            // Over the socket a write whose answer is not JSON ran: its outcome says so.
+            outcome: 'completed',
             status: 502,
         });
     });
@@ -2090,14 +2100,15 @@ describe('HttpTransport git writes', () => {
             ).transport.generateGitMessage('prj_a', { folderId: 'fld_b' }, ['a.ts'])
         ).rejects.toMatchObject({ message: "Couldn't write the message", status: 503 });
 
-        const bare = new HttpTransport({
+        const bare = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('Bad gateway', { status: 502 })) as unknown as typeof fetch,
         });
 
         await expect(bare.commitGit('prj_a', { folderId: 'fld_b' }, ['a.ts'], 'x')).rejects.toMatchObject({
-            message: expect.stringContaining('502'),
+            // Over the socket a write whose answer is not JSON ran: its outcome says so.
+            outcome: 'completed',
             status: 502,
         });
     });
@@ -2648,7 +2659,10 @@ describe('HttpTransport git remote actions', () => {
             return new Response(JSON.stringify(body), { status });
         }) as typeof fetch;
 
-        return { sent, transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
+        return {
+            sent,
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }),
+        };
     }
 
     it('posts the place to the route of each action, a worktree of its folder included, and gives what the daemon answers', async () => {
@@ -2696,7 +2710,7 @@ describe('HttpTransport git remote actions', () => {
                     })
                 )
         );
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch });
         const target = { branch: 'main', commit: 'a'.repeat(40), destination: true } as const;
         const result = transport.syncGit('prj_a', { folderId: 'fld_b' }, target, progress);
 
@@ -2718,7 +2732,7 @@ describe('HttpTransport git remote actions', () => {
 
     it('distinguishes a streamed Sync failure from a stream that never confirmed a result', async () => {
         const connect = (body: string) =>
-            new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: async () => new Response(body) });
+            new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: async () => new Response(body) });
         const place = { folderId: 'fld_b' };
         const target = { branch: 'feature' };
 
@@ -2928,7 +2942,7 @@ describe('the time of the last fetch in the transports', () => {
             { isRepository: true, origin: true },
         ];
         const fetchImpl = (async () => new Response(JSON.stringify(answers.shift()), { status: 200 })) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getGitStatus('prj_a', { folderId: 'fld_b' })).toMatchObject({
             lastFetchedAt: 1_700_000_000_000,

@@ -9,6 +9,7 @@ import {
     TerminalSocket,
     type TerminalStreamHandlers,
 } from './terminalStream';
+import { TestHttpTransport } from './testing';
 
 import type { TerminalInfo, TerminalScreen } from '@clowdy/protocol';
 
@@ -273,7 +274,7 @@ describe('HttpTransport terminals', () => {
 
         return {
             calls,
-            transport: new HttpTransport({ url: 'http://127.0.0.1:4310/', token: 'tok', fetch: fetchImpl }),
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310/', token: 'tok', fetch: fetchImpl }),
         };
     }
 

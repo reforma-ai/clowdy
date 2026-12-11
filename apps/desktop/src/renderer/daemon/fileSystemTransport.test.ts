@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 describe('FixtureTransport.fileSystem', () => {
     it("is the folder's files, with what a few of them hold, and what the person writes stays for the session", async () => {
@@ -38,7 +39,7 @@ describe('HttpTransport.fileSystem', () => {
 
             return new Response('[]');
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 'a', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 'a', fetch: fetchImpl });
         const files = transport.fileSystem('prj 1', 'fld_1');
 
         await files.list();

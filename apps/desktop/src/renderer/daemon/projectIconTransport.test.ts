@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PERSONAL_PROJECT_ID, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 const URL_BASE = 'http://127.0.0.1:4310';
 
@@ -22,7 +23,7 @@ describe('HttpTransport.getProjectIcon', () => {
                   )
                 : new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
         const icon = await transport.getProjectIcon('prj 1');
 
         expect(await icon?.text()).toBe('<svg/>');
@@ -32,7 +33,7 @@ describe('HttpTransport.getProjectIcon', () => {
     });
 
     it('rejects when the daemon fails otherwise', async () => {
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: URL_BASE,
             token: 't',
             fetch: (async () => new Response('', { status: 500 })) as typeof fetch,

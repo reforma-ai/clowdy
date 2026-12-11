@@ -9,6 +9,7 @@ import {
 } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 import type { FixtureBranchScript } from './fixtureGitBranches';
 
@@ -26,7 +27,10 @@ describe('HttpTransport git branches and the switch', () => {
             return new Response(JSON.stringify(body), { status });
         }) as typeof fetch;
 
-        return { sent, transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
+        return {
+            sent,
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }),
+        };
     }
 
     it('reads the branches of a place from its route with the folder and the worktree, and gives what the daemon answers', async () => {

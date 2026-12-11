@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createTransport } from './config';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 describe('HttpTransport.getHealth', () => {
     it('asks the daemon about itself and returns what it said', async () => {
@@ -20,7 +21,7 @@ describe('HttpTransport.getHealth', () => {
 
             return new Response(JSON.stringify(health), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getHealth()).toEqual(health);
         expect(urls).toEqual(['http://127.0.0.1:4310/v1/health']);
@@ -32,7 +33,7 @@ describe('HttpTransport.getHealth', () => {
             expect(init?.signal).toBe(controller.signal);
             return new Response('{}');
         }) as typeof fetch;
-        await new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }).getHealth(
+        await new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }).getHealth(
             controller.signal
         );
     });
@@ -45,14 +46,14 @@ describe('HttpTransport.getHealth', () => {
             return new Response('{}', { status: 200 });
         }) as typeof fetch;
 
-        await new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }).getHealth();
+        await new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }).getHealth();
 
         expect(new Headers(sent[0]).has(PROTOCOL_HEADER)).toBe(false);
         expect(new Headers(sent[0]).has('authorization')).toBe(false);
     });
 
     it('fails when the daemon refuses', async () => {
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch,

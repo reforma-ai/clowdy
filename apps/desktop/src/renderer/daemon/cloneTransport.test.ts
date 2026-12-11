@@ -4,6 +4,7 @@ import { cloneName, FIXTURE_PROJECTS_FOLDER, FixtureGitClone } from './fixtureGi
 import { createFixtureTransport, fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 
 import type { GitCloneRequest } from '@clowdy/protocol';
@@ -20,7 +21,7 @@ describe('HttpTransport.getGitCloneTarget', () => {
 
             return Response.json({ folder: '/Users/dev/Clowdy/Projects' });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310/', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310/', token: 't', fetch: fetchImpl });
 
         expect(await transport.getGitCloneTarget('git@github.com:acme/api.git')).toEqual({
             folder: '/Users/dev/Clowdy/Projects',
@@ -33,24 +34,27 @@ describe('HttpTransport.getGitCloneTarget', () => {
         ]);
     });
 
-    it('hands the signal to the request, so an answer that is no longer wanted can be dropped', async () => {
-        const signals: Array<AbortSignal | null | undefined> = [];
-        const fetchImpl = (async (_input: RequestInfo | URL, init: RequestInit = {}) => {
-            signals.push(init.signal);
-
-            return Response.json({ folder: '/x' });
+    it('cancels the request when its signal aborts, so an answer that is no longer wanted is dropped', async () => {
+        const signals: AbortSignal[] = [];
+        const fetchImpl = ((_input: RequestInfo | URL, init: RequestInit = {}) => {
+            signals.push(init.signal!);
+            // The daemon works until the cancel reaches it.
+            return new Promise<Response>((_resolve, reject) =>
+                init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
+            );
         }) as typeof fetch;
         const controller = new AbortController();
 
-        await new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).getGitCloneTarget(
+        const pending = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).getGitCloneTarget(
             'u',
             undefined,
             controller.signal
         );
-
+        await vi.waitFor(() => expect(signals).toHaveLength(1));
         controller.abort();
-        expect(signals[0]?.aborted).toBe(true);
-        expect(signals[0]?.reason).toBe(controller.signal.reason);
+
+        await expect(pending).rejects.toBe(controller.signal.reason);
+        await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
     });
 
     it("rejects with the daemon's reason", async () => {
@@ -61,7 +65,7 @@ describe('HttpTransport.getGitCloneTarget', () => {
             )) as typeof fetch;
 
         await expect(
-            new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).getGitCloneTarget('u')
+            new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).getGitCloneTarget('u')
         ).rejects.toMatchObject({ message: 'No projects folder', status: 503 });
     });
 });
@@ -86,7 +90,7 @@ describe('HttpTransport.cloneGit', () => {
                 })
             );
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 'secret', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 'secret', fetch: fetchImpl });
 
         await expect(transport.cloneGit(REQUEST, progress)).resolves.toBe(REQUEST.path);
 
@@ -101,7 +105,7 @@ describe('HttpTransport.cloneGit', () => {
 
     it('distinguishes a clone that failed from a stream that never said how it ended', async () => {
         const connect = (body: string) =>
-            new HttpTransport({ url: 'http://d', token: 't', fetch: async () => new Response(body) });
+            new TestHttpTransport({ url: 'http://d', token: 't', fetch: async () => new Response(body) });
 
         await expect(
             connect(
@@ -119,7 +123,7 @@ describe('HttpTransport.cloneGit', () => {
     });
 
     it('rejects with the reason of a request the daemon refused before it began', async () => {
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://d',
             token: 't',
             fetch: async () =>
@@ -151,7 +155,7 @@ describe('HttpTransport.cloneGit', () => {
                 })
             );
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
         const controller = new AbortController();
         const progress = vi.fn();
         const request = transport.cloneGit(REQUEST, progress, controller.signal);
