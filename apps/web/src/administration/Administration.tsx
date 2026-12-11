@@ -2,19 +2,14 @@ import { Avatar } from '@clowdy/components/Avatar';
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
-import {
-    ListBox,
-    ListBoxHeader,
-    ListBoxItem,
-    ListBoxSection,
-    Menu,
-    MenuItem,
-    MenuTrigger,
-} from '@clowdy/components/List';
+import { ListBox, ListBoxItem, ListBoxSection, Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Dialog } from '@clowdy/components/Modal';
 import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import { ChevronDown } from '@clowdy/icons/10';
 import { More } from '@clowdy/icons/12';
+import { Plus } from '@clowdy/icons/14';
 import { Logout, Projects, Settings, Team, UserSettings } from '@clowdy/icons/16';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -22,6 +17,7 @@ import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-rou
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 import { CreateOrganization } from './CreateOrganization';
+import { UserAvatar } from './UserAvatar';
 
 import type { BackendBrowserDirectory } from '@clowdy/protocol';
 
@@ -64,6 +60,7 @@ export function Administration({
     const [data, setData] = useState<BackendBrowserDirectory>();
     const [headerAction, setHeaderAction] = useState<HTMLDivElement | null>(null);
     const [error, setError] = useState('');
+    const [creating, setCreating] = useState(false);
     const [revision, setRevision] = useState(0);
     const epoch = useRef(0);
     const reload = () => setRevision(value => value + 1);
@@ -100,9 +97,9 @@ export function Administration({
         void routerNavigate(adminRoute(nextOrg, nextPage, nextSpace));
     }
     const items = [
-        { id: 'overview', name: 'Spaces', icon: <Projects /> },
+        ...(org ? [{ id: 'overview', name: 'Spaces', icon: <Projects /> }] : []),
         ...(admin ? [{ id: 'people', name: 'People', icon: <Team /> }] : []),
-        { id: 'policy', name: 'Policy', icon: <Settings /> },
+        ...(org ? [{ id: 'policy', name: 'Policy', icon: <Settings /> }] : []),
         { id: 'account', name: 'Your account', icon: <UserSettings /> },
     ];
     // A Space's page is one of the Organization's Spaces: the sidebar keeps Spaces selected.
@@ -122,37 +119,60 @@ export function Administration({
     return (
         <div className={styles.shell}>
             <aside className={styles.sidebar}>
-                {!org && (
-                    <div className={styles.inset}>
-                        <Text variant="heading-4">Clowdy</Text>
-                        <Text variant="xs" color="secondary">
-                            Administration
-                        </Text>
-                    </div>
-                )}
                 {data && (
                     <>
-                        {data.organizations.length > 0 && (
-                            <Select
-                                aria-label="Organization"
-                                className={styles.organization}
-                                size="lg"
+                        <MenuTrigger>
+                            <Button
+                                aria-label={org ? `Organization: ${org.name}` : 'Organizations'}
+                                isDisabled={!org && !canCreateOrganization}
                                 variant="transparent"
-                                selectedKey={org?.id ?? null}
-                                onSelectionChange={(key: unknown) => navigate(String(key), 'overview')}
-                                items={data.organizations}
+                                className={styles.organization}
+                                contentClassName={styles.organizationContent}
                             >
-                                {item => (
-                                    <ListBoxItem id={item.id} textValue={item.name}>
-                                        <Avatar
-                                            color="primary"
-                                            title={item.name}
-                                            fallback={item.name.slice(0, 1).toUpperCase()}
+                                <Card direction="row" align="center" justify="between" gap="sm" fullWidth hoverable>
+                                    <Avatar
+                                        color="primary"
+                                        title={org?.name ?? 'Organizations'}
+                                        fallback={org?.name.trim().slice(0, 1).toUpperCase() ?? <Projects />}
+                                    />
+                                    <ChevronDown />
+                                </Card>
+                            </Button>
+                            <Popover placement="bottom start" width="trigger">
+                                <Menu aria-label="Organizations" size="md">
+                                    {data.organizations.map(item => (
+                                        <MenuItem
+                                            key={item.id}
+                                            id={item.id}
+                                            text={item.name}
+                                            endAffix={
+                                                item.id === org?.id ? (
+                                                    <Text color="secondary" variant="xs">
+                                                        Current
+                                                    </Text>
+                                                ) : undefined
+                                            }
+                                            icon={
+                                                <Avatar
+                                                    size="xxs"
+                                                    color="primary"
+                                                    fallback={item.name.trim().slice(0, 1).toUpperCase()}
+                                                />
+                                            }
+                                            href={adminRoute(item.id)}
                                         />
-                                    </ListBoxItem>
-                                )}
-                            </Select>
-                        )}
+                                    ))}
+                                    {canCreateOrganization && (
+                                        <MenuItem
+                                            id="create"
+                                            text="Create organization"
+                                            icon={<Plus />}
+                                            onAction={() => setCreating(true)}
+                                        />
+                                    )}
+                                </Menu>
+                            </Popover>
+                        </MenuTrigger>
                         {/* A narrow page has no room for the list: the same pages are a menu beside the Organization. */}
                         <Select
                             aria-label="Page"
@@ -176,7 +196,6 @@ export function Administration({
                             disallowEmptySelection
                         >
                             <ListBoxSection>
-                                {!org && <ListBoxHeader>Administration</ListBoxHeader>}
                                 {items.map(item => (
                                     <ListBoxItem
                                         key={item.id}
@@ -192,10 +211,10 @@ export function Administration({
                         </ListBox>
                         <div className={styles.identity}>
                             <Card direction="row" align="center" justify="between" gap="sm" fullWidth>
-                                <Avatar
-                                    title={data.account.name}
+                                <UserAvatar
+                                    userId={data.account.id}
+                                    title={data.account.email ?? data.account.name}
                                     description={org ? (admin ? 'Administrator' : 'Member') : 'Personal account'}
-                                    fallback={data.account.name.trim().slice(0, 1).toUpperCase()}
                                 />
                                 <MenuTrigger>
                                     <Button size="sm" variant="transparent" iconOnly aria-label="Account menu">
@@ -222,6 +241,18 @@ export function Administration({
                     </>
                 )}
             </aside>
+            {canCreateOrganization && (
+                <Dialog title="Create organization" width={400} isOpen={creating} onOpenChange={setCreating}>
+                    <CreateOrganization
+                        session={session}
+                        created={id => {
+                            setCreating(false);
+                            reload();
+                            navigate(id, 'overview');
+                        }}
+                    />
+                </Dialog>
+            )}
             <main className={styles.content}>
                 <ContentColumn className={styles.column}>
                     {!data ? (
@@ -256,9 +287,6 @@ export function Administration({
                                     {active === 'people' && admin && <div ref={setHeaderAction} />}
                                 </div>
                             </header>
-                            {canCreateOrganization && (active === 'account' || !org) && (
-                                <CreateOrganization session={session} created={reload} />
-                            )}
                             <Outlet
                                 context={{
                                     data,

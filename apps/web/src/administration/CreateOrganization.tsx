@@ -6,7 +6,7 @@ import { useRef, useState } from 'react';
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 
-export function CreateOrganization({ session, created }: { session: Session; created: () => void }) {
+export function CreateOrganization({ session, created }: { session: Session; created: (id: string) => void }) {
     const [name, setName] = useState('');
     const [error, setError] = useState('');
     const [pending, setPending] = useState(false);
@@ -20,10 +20,10 @@ export function CreateOrganization({ session, created }: { session: Session; cre
                 busy.current = true;
                 setPending(true);
                 setError('');
-                void auth('organizations', { name }, session.csrf)
-                    .then(() => {
+                void auth<{ id: string }>('organizations', { name }, session.csrf)
+                    .then(result => {
                         setName('');
-                        created();
+                        created(result.id);
                     })
                     .catch(cause =>
                         setError(cause instanceof AuthError ? cause.message : 'Couldn’t create the Organization')
@@ -51,7 +51,7 @@ export function CreateOrganization({ session, created }: { session: Session; cre
                 isDisabled={pending}
             />
             <Button type="submit" color="primary" isPending={pending}>
-                Create an organization
+                Create organization
             </Button>
         </form>
     );

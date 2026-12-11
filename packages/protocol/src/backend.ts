@@ -742,7 +742,8 @@ export type BackendDesktopPoll =
 
 /** Only the signed-in account and its currently permitted Organizations and Spaces. */
 export interface BackendBrowserDirectory {
-    account: BackendUser;
+    personalOrganizationId?: string;
+    account: BackendUser & { email?: string | null };
     organizations: BackendTeam[];
     spaces: BackendSpace[];
 }

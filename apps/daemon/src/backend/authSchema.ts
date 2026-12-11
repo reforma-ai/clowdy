@@ -48,3 +48,8 @@ export const SIGNUP_SCHEMA = `
 CREATE TABLE pending_signups (binder TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL, code TEXT NOT NULL, expiresAt INTEGER NOT NULL, sentAt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sends INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX pending_signups_expiry ON pending_signups(expiresAt);
 `;
+
+/** v18: durable identity of each account's automatically provisioned organization. */
+export const PERSONAL_ORGANIZATION_SCHEMA = `
+CREATE TABLE personal_organizations (userId TEXT PRIMARY KEY REFERENCES users(id), teamId TEXT UNIQUE NOT NULL REFERENCES teams(id));
+`;

@@ -4,7 +4,13 @@ import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { BackendAccess, spaceAccessSql } from './access';
-import { ACCOUNT_EMAIL_SCHEMA, AUTH_SCHEMA, SIGNUP_SCHEMA, SOCIAL_SCHEMA } from './authSchema';
+import {
+    ACCOUNT_EMAIL_SCHEMA,
+    AUTH_SCHEMA,
+    PERSONAL_ORGANIZATION_SCHEMA,
+    SIGNUP_SCHEMA,
+    SOCIAL_SCHEMA,
+} from './authSchema';
 import { CHAT_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
@@ -25,7 +31,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -107,6 +113,25 @@ export class BackendStore {
     readonly access: BackendAccess;
     /** The backup written by a v9 upgrade at this start, if one ran. */
     readonly upgradeBackup?: string;
+    /** Does not repair membership: a revoked membership must stay revoked. Safe inside signup transactions. */
+    ensurePersonalOrganization(userId: string): string {
+        return this.db
+            .transaction(() => {
+                const existing = this.db
+                    .query('SELECT teamId FROM personal_organizations WHERE userId=?')
+                    .get(userId) as { teamId: string } | null;
+                if (existing) return existing.teamId;
+                const teamId = id();
+                this.db.run('INSERT INTO teams VALUES (?,?)', [teamId, 'Personal']);
+                this.db.run('INSERT INTO personal_organizations VALUES (?,?)', [userId, teamId]);
+                const actor = { kind: 'client' as const, backendId: this.backendId, userId };
+                this.audit(actor, 'organization.created', teamId, null, { name: 'Personal' });
+                this.setMembership({ kind: 'admin', backendId: this.backendId }, teamId, userId, { role: 'admin' });
+                return teamId;
+            })
+            .immediate();
+    }
+
     constructor(directory: string) {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         chmodSync(directory, 0o700);
@@ -149,7 +174,8 @@ export class BackendStore {
             version !== 13 &&
             version !== 14 &&
             version !== 15 &&
-            version !== 16
+            version !== 16 &&
+            version !== 17
         )
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
@@ -277,6 +303,24 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 17) {
+            const backup = join(directory, `backend.v17-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    this.db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 17, to: 18, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=18');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -285,6 +329,7 @@ export class BackendStore {
             this.db.exec(ACCOUNT_EMAIL_SCHEMA);
             this.db.exec(SOCIAL_SCHEMA);
             this.db.exec(SIGNUP_SCHEMA);
+            this.db.exec(PERSONAL_ORGANIZATION_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);

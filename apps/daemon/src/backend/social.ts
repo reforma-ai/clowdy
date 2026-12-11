@@ -312,6 +312,7 @@ export class BackendSocialAuth {
                 now,
                 now,
             ]);
+            this.auth.store.ensurePersonalOrganization(userId);
             // Pending emailed registrations for the address end: it has an account now.
             this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [email]);
             this.auth.store.audit(this.actor(userId), 'user.created', null, userId, { provider });

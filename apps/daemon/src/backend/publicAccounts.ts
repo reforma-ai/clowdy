@@ -272,6 +272,7 @@ export class BackendPublicAccounts {
                 this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, pending.email, Date.now()]);
                 this.db.run('DELETE FROM pending_signups WHERE email=?', [pending.email]);
                 this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [pending.email]);
+                this.auth.store.ensurePersonalOrganization(userId);
                 this.auth.store.audit(this.actor(userId), 'user.created', null, userId);
                 this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
                 return this.auth.openSession(userId, origin);
@@ -348,6 +349,7 @@ export class BackendPublicAccounts {
                 this.db.run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, link.email, hash]);
                 this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, link.email, Date.now()]);
                 this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [link.email]);
+                this.auth.store.ensurePersonalOrganization(userId);
                 this.auth.store.audit(this.actor(userId), 'user.created', null, userId);
                 this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
                 return { ok: true as const, userId };
@@ -407,6 +409,11 @@ export class BackendPublicAccounts {
             })
             .immediate();
         return { ok: true };
+    }
+    personalOrganization(userId: string): string | undefined {
+        if (backendAuthMode(this.config) !== 'public' || !this.auth.store.isActiveUser(userId)) return undefined;
+        if (!this.db.query('SELECT 1 FROM account_emails WHERE userId=?').get(userId)) return undefined;
+        return this.auth.store.ensurePersonalOrganization(userId);
     }
     account(userId: string): BackendBrowserAccount {
         return this.db

@@ -298,10 +298,20 @@ export class BackendAuthHttp {
             if (path === '/auth/ai-members')
                 return reply(new BackendTasks(this.auth.store).aiMembers(actor, url.searchParams.get('spaceId') ?? ''));
             if (path === '/auth/directory') {
-                const account = this.auth.store.db.query('SELECT id, name FROM users WHERE id=?').get(session.userId);
+                const account = this.auth.store.db
+                    .query(
+                        'SELECT u.id, u.name, e.email FROM users u LEFT JOIN account_emails e ON e.userId=u.id WHERE u.id=?'
+                    )
+                    .get(session.userId);
+                const personalOrganizationId = this.accounts.personalOrganization(session.userId);
+                const organizations = this.auth.store.teams(actor);
+                organizations.sort(
+                    (a, b) => Number(b.id === personalOrganizationId) - Number(a.id === personalOrganizationId)
+                );
                 return reply({
                     account,
-                    organizations: this.auth.store.teams(actor),
+                    personalOrganizationId,
+                    organizations,
                     spaces: this.auth.store.spaces(actor, true),
                 });
             }

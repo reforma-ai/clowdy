@@ -87,7 +87,7 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
     // The backup is a readable v9 database, private to the owner, with the original rows.
     const [backup] = backupsIn(directory);
     expect(store.upgradeBackup).toBe(join(directory, backup!));
@@ -145,9 +145,13 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             detail: { from: 16, to: 17, backup: expect.stringMatching(/^backend\.v16-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 17, to: 18, backup: expect.stringMatching(/^backend\.v17-/) },
+        }),
     ]);
 
-    // A second start opens v17 as it is: no second backup.
+    // A second start opens v18 as it is: no second backup.
     store.close();
     cleanup.pop();
     const again = new BackendStore(directory);
@@ -176,18 +180,18 @@ test('a failed upgrade leaves the v9 database untouched beside its backup', () =
 });
 
 test('databases of other versions are refused, and v16 is refused by earlier binaries', () => {
-    for (const version of [8, 18]) {
+    for (const version of [8, 19]) {
         const { directory } = v9Fixture();
         const db = new Database(join(directory, 'backend.sqlite'));
         db.exec(`PRAGMA user_version=${version}`);
         db.close();
-        expect(() => new BackendStore(directory)).toThrow(version > 17 ? /newer version/ : /earlier version/);
+        expect(() => new BackendStore(directory)).toThrow(version > 18 ? /newer version/ : /earlier version/);
         expect(backupsIn(directory)).toEqual([]);
     }
     // A v9 binary opens only `user_version` 9; an upgraded database reports 16, so that binary refuses it at start.
     const { directory } = v9Fixture();
     new BackendStore(directory).close();
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
 });
 
 test('populated v10 upgrades through v16 with a recoverable v10 copy and legacy credential revocation metadata', () => {
@@ -196,13 +200,13 @@ test('populated v10 upgrades through v16 with a recoverable v10 copy and legacy 
     current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; DROP TABLE account_passwords; DROP TABLE account_links; DROP TABLE browser_sessions; DROP TABLE desktop_authorizations; DROP TABLE credential_lifecycle; DROP TABLE login_attempts; PRAGMA user_version=10'
+        'DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; DROP TABLE account_passwords; DROP TABLE account_links; DROP TABLE browser_sessions; DROP TABLE desktop_authorizations; DROP TABLE credential_lifecycle; DROP TABLE login_attempts; PRAGMA user_version=10'
     );
     previous.close();
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
     expect(versionOf(store.upgradeBackup!)).toBe(10);
     expect(store.authenticate('ada-token').kind).toBe('client');
     const backup = new Database(store.upgradeBackup!, { readonly: true });
@@ -215,14 +219,14 @@ test('populated v11 upgrades transactionally with a private recoverable backup a
     new BackendStore(directory).close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; PRAGMA user_version=11'
+        'DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; PRAGMA user_version=11'
     );
     previous.run("INSERT INTO account_passwords VALUES ('usr_ada','ada','synthetic-password-hash')");
     previous.close();
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
     expect(versionOf(store.upgradeBackup!)).toBe(11);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.authenticate('ada-token')).toMatchObject({ userId: 'usr_ada' });
@@ -246,13 +250,13 @@ test('populated v12 preserves Space identity history profiles and settings with 
     current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; PRAGMA user_version=12'
+        'DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; PRAGMA user_version=12'
     );
     previous.close();
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
     expect(versionOf(store.upgradeBackup!)).toBe(12);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     const ada = store.authenticate('ada-token');
@@ -275,13 +279,13 @@ test('populated v14 gains verified emails with a recoverable private copy and ke
     current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; PRAGMA user_version=14'
+        'DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; PRAGMA user_version=14'
     );
     previous.close();
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
     expect(versionOf(store.upgradeBackup!)).toBe(14);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.db.query('SELECT userId,login FROM account_passwords').all()).toEqual([
@@ -293,7 +297,7 @@ test('populated v14 gains verified emails with a recoverable private copy and ke
         store.db
             .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
             .get()
-    ).toMatchObject({ detail: expect.stringContaining('"from":16,"to":17') });
+    ).toMatchObject({ detail: expect.stringContaining('"from":17,"to":18') });
 });
 
 test('populated v15 gains social identities with a recoverable private copy and links no account', () => {
@@ -304,13 +308,13 @@ test('populated v15 gains social identities with a recoverable private copy and 
     current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; PRAGMA user_version=15'
+        'DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; PRAGMA user_version=15'
     );
     previous.close();
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(18);
     expect(versionOf(store.upgradeBackup!)).toBe(15);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.db.query('SELECT userId,email FROM account_emails').all()).toEqual([
@@ -321,5 +325,43 @@ test('populated v15 gains social identities with a recoverable private copy and 
         store.db
             .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
             .get()
-    ).toMatchObject({ detail: expect.stringContaining('"from":16,"to":17') });
+    ).toMatchObject({ detail: expect.stringContaining('"from":17,"to":18') });
+});
+
+test('v17 upgrade keeps a private recoverable copy and Personal identity survives reopening', () => {
+    const { directory, backendId } = v9Fixture();
+    const current = new BackendStore(directory);
+    current.db.run("INSERT INTO account_emails VALUES ('usr_ada','ada@example.com',1)");
+    current.close();
+    const previous = new Database(join(directory, 'backend.sqlite'));
+    previous.exec('DROP TABLE personal_organizations; PRAGMA user_version=17');
+    previous.close();
+
+    const upgraded = new BackendStore(directory);
+    const backup = upgraded.upgradeBackup!;
+    expect(versionOf(backup)).toBe(17);
+    expect(statSync(backup).mode & 0o777).toBe(0o600);
+    const recoverable = new Database(backup, { readonly: true });
+    expect(recoverable.query('SELECT userId,email FROM account_emails').all()).toEqual([
+        { userId: 'usr_ada', email: 'ada@example.com' },
+    ]);
+    recoverable.close();
+    expect(upgraded.db.query('SELECT * FROM personal_organizations').all()).toEqual([]);
+    const personal = upgraded.ensurePersonalOrganization('usr_ada');
+    const actor = { kind: 'client' as const, backendId, userId: 'usr_ada' };
+    expect(upgraded.teams(actor)).toEqual(
+        expect.arrayContaining([
+            { id: 'team_acme', name: 'Acme', role: 'admin' },
+            { id: personal, name: 'Personal', role: 'admin' },
+        ])
+    );
+    upgraded.close();
+
+    const reopened = new BackendStore(directory);
+    cleanup.push(() => reopened.close());
+    expect(reopened.upgradeBackup).toBeUndefined();
+    expect(reopened.ensurePersonalOrganization('usr_ada')).toBe(personal);
+    expect(reopened.access.membership(personal, 'usr_ada')).toMatchObject({ role: 'admin' });
+    expect(reopened.access.membership(personal, 'usr_bob')).toBeNull();
+    expect(reopened.db.query('SELECT * FROM organization_creators').all()).toEqual([]);
 });

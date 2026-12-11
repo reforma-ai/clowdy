@@ -351,7 +351,14 @@ test('Google registers a verified account, signs it in again and creates only it
             },
         ],
     });
-    expect((await page.call('/auth/directory')).body).toMatchObject({ organizations: [], spaces: [] });
+    const directory = (await page.call('/auth/directory')).body;
+    expect(directory).toMatchObject({
+        personalOrganizationId: expect.any(String),
+        account: { email: 'ada@example.com' },
+        organizations: [{ id: directory.personalOrganizationId, name: 'Personal' }],
+        spaces: [],
+    });
+    expect((await page.call('/auth/directory')).body).toEqual(directory);
     expect(store.access.membership(local.team.id, account.id as string)).toBeNull();
     const created = await page.call('/auth/organizations', { name: 'Ada Labs' });
     expect(created.status).toBe(200);
