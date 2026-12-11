@@ -1326,14 +1326,31 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/stash$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, false);
                 if (refused) return refused;
                 const body = await readJson(request, gitStashBody);
-                const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
-                context.keepOpen(request);
-                return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)));
+                if (native && ['restore', 'delete'].includes(body.action) && !native.admission)
+                    throw invalid('Mutation admission required');
+                const project = native?.workspace.project ?? requireProject(store, id);
+                const place = native?.workspace.place ?? resolvePlace(store, project, body.folderId, body.workspaceId);
+                if (!native) context.keepOpen(request);
+                return gitOperation(async () =>
+                    json(
+                        await services.gitSwitch.stash(
+                            project,
+                            place,
+                            body,
+                            native
+                                ? {
+                                      readOnly: !native.admission,
+                                      expectedHead: native.constraints?.expectedHead,
+                                      admit: native.admission,
+                                  }
+                                : undefined
+                        )
+                    )
+                );
             },
         },
         {

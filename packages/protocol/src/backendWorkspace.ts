@@ -16,6 +16,10 @@ export type BackendWorkspaceOperation =
     | 'chat-server-start'
     | 'chat-server-stop'
     | 'chat-git-switch-local'
+    | 'chat-git-stash-inspect'
+    | 'chat-git-stash-recover'
+    | 'chat-git-stash-restore'
+    | 'chat-git-stash-delete'
     | 'chat-git-branch-create'
     | 'chat-git-branch-delete'
     | 'chat-git-branch-delete-preview'
@@ -116,6 +120,10 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-local',
+    'chat-git-stash-inspect',
+    'chat-git-stash-recover',
+    'chat-git-stash-restore',
+    'chat-git-stash-delete',
     'chat-git-branch-create',
     'chat-git-branch-delete',
     'chat-git-branch-delete-preview',
@@ -202,6 +210,10 @@ const JSON_BODIES = [
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-local',
+    'chat-git-stash-inspect',
+    'chat-git-stash-recover',
+    'chat-git-stash-restore',
+    'chat-git-stash-delete',
     'chat-git-branch-create',
     'chat-git-branch-delete',
     'chat-git-branch-delete-preview',
@@ -236,6 +248,10 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-local',
+    'chat-git-stash-inspect',
+    'chat-git-stash-recover',
+    'chat-git-stash-restore',
+    'chat-git-stash-delete',
     'chat-git-branch-create',
     'chat-git-branch-delete',
     'chat-git-branch-delete-preview',
@@ -273,6 +289,9 @@ const SLOW = new Set<BackendWorkspaceOperation>([
  */
 const GIT_WRITES = new Set<BackendWorkspaceOperation>([
     'chat-git-switch-local',
+    'chat-git-stash-recover',
+    'chat-git-stash-restore',
+    'chat-git-stash-delete',
     'chat-git-branch-create',
     'chat-git-branch-delete',
     'chat-git-commit',
@@ -390,6 +409,11 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-git-stash-inspect', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-inspect`),
+    shape('chat-git-stash-recover', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-recover`),
+    shape('chat-git-stash-restore', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-restore`),
+    shape('chat-git-stash-delete', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-delete`),
+
     shape('chat-preview-http', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/preview`),
     shape('chat-git-switch-local', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/switch-local`),
     shape('chat-git-branch-create', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-create`),
@@ -589,6 +613,35 @@ const expectedPlace$ = z.strictObject({
 });
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-git-stash-inspect': z.discriminatedUnion('action', [
+        z.strictObject({ expectedPlace: expectedPlace$, action: z.literal('list') }),
+        z.strictObject({
+            expectedPlace: expectedPlace$,
+            action: z.enum(['files', 'diff']),
+            branch: branch$,
+            oid: oid$,
+        }),
+        z.strictObject({
+            expectedPlace: expectedPlace$,
+            action: z.literal('file'),
+            branch: branch$,
+            oid: oid$,
+            path: named$,
+        }),
+    ]),
+    'chat-git-stash-recover': z.strictObject({ expectedPlace: expectedPlace$, expectedHead: commit$ }),
+    'chat-git-stash-restore': z.strictObject({
+        expectedPlace: expectedPlace$,
+        expectedHead: commit$,
+        branch: branch$,
+        oid: oid$,
+    }),
+    'chat-git-stash-delete': z.strictObject({
+        expectedPlace: expectedPlace$,
+        expectedHead: commit$,
+        branch: branch$,
+        oid: oid$,
+    }),
     'chat-preview-http': z.strictObject({
         expectedPlace: expectedPlace$,
         expectedEndpoint: z.string().regex(/^[0-9a-f]{64}$/),
@@ -800,4 +853,18 @@ export interface BackendChatPreviewRequest {
     expectedEndpoint: string;
     name: string;
     path: string;
+}
+
+export type BackendChatStashInspect = { expectedPlace: BackendChatExpectedPlace } & (
+    | { action: 'list' }
+    | { action: 'files' | 'diff'; branch: string; oid: string }
+    | { action: 'file'; branch: string; oid: string; path: string }
+);
+export interface BackendChatStashRecover {
+    expectedPlace: BackendChatExpectedPlace;
+    expectedHead: string;
+}
+export interface BackendChatStashMutation extends BackendChatStashRecover {
+    branch: string;
+    oid: string;
 }

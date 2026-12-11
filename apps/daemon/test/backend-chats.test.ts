@@ -1721,3 +1721,106 @@ test('configured routed preview allows external loopback and refuses other desti
     expect((await call(f.bob.credential.token, granted.id)).status).toBe(404);
     f.gate.release('preview gate');
 });
+
+test('routed managed stash inspection is stable and recovery restore delete require exact queued admission', async () => {
+    const f = await fixture();
+    const { git } = await import('./helpers');
+    const { BACKEND_WORKSPACE_CONFIRMATION, TERMINAL_RUN_STATUSES } = await import('@clowdy/protocol');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'stash',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'stash gate',
+    });
+    await until(async () => f.gate.isStarted('stash gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}/git/`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix.replace('/git/', '/binding'))).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    const expectedHead = git(binding.workspace.path, 'rev-parse', 'HEAD');
+    const branch = binding.workspace.branch;
+    const call = (action: string, body: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', prefix + 'stash-' + action, { expectedPlace, ...body });
+    writeFileSync(join(binding.workspace.path, 'saved.txt'), 'saved value');
+    git(binding.workspace.path, 'stash', 'push', '--include-untracked', '-m', 'fixture');
+    const oid = git(binding.workspace.path, 'rev-parse', 'refs/stash');
+    git(binding.workspace.path, 'update-ref', '-d', 'refs/stash');
+    const common = git(binding.workspace.path, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const recovery = join(common, 'clowdy-stashes', createHash('sha256').update(branch).digest('hex'));
+    mkdirSync(join(recovery, 'refs'), { recursive: true });
+    writeFileSync(join(recovery, 'branch'), branch);
+    writeFileSync(join(recovery, 'refs/stash'), oid);
+    expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
+    expect(existsSync(recovery)).toBe(true);
+    expect((await call('recover', { expectedHead: '0'.repeat(40) })).status).toBe(409);
+    expect(existsSync(recovery)).toBe(true);
+    f.gate.release('stash gate');
+    await until(async () => {
+        const rows = f.a.store.db.query('SELECT status FROM runs WHERE chat_id=?').all(binding.chatId) as {
+            status: string;
+        }[];
+        return rows.every(r => (TERMINAL_RUN_STATUSES as readonly string[]).includes(r.status));
+    }, 'idle');
+    const recovered = await call('recover', { expectedHead });
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.stashes).toEqual([{ branch, oid }]);
+    expect(existsSync(recovery)).toBe(false);
+    expect((await call('inspect', { action: 'file', branch, oid, path: 'saved.txt' })).status).toBe(200);
+    expect((await call('restore', { expectedHead, branch, oid: '0'.repeat(40) })).status).toBe(409);
+    expect((await call('restore', { expectedHead, branch, oid })).status).toBe(200);
+    expect(await Bun.file(join(binding.workspace.path, 'saved.txt')).text()).toBe('saved value');
+    expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
+    git(binding.workspace.path, 'stash', 'push', '--include-untracked', '-m', 'second');
+    const secondOid = git(binding.workspace.path, 'rev-parse', 'refs/stash');
+    const ref = `refs/clowdy/stashes/${Buffer.from(branch).toString('hex')}/snapshot`;
+    git(binding.workspace.path, 'update-ref', ref, secondOid);
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const place = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, binding.projectId),
+        binding.folder.id,
+        binding.workspace.id
+    );
+    const holding = exclusive(f.a.store, writeLine(place), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const queued = f.api(f.bob.credential.token, 'POST', prefix.replace(session.id, granted.id) + 'stash-delete', {
+        expectedPlace,
+        expectedHead,
+        branch,
+        oid: secondOid,
+    });
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await queued).status).not.toBe(200);
+    expect(git(binding.workspace.path, 'rev-parse', ref)).toBe(secondOid);
+    const { ManagedStashes } = await import('../src/git/stash');
+    const snapshots = new ManagedStashes(async args => git(binding.workspace.path, ...args), { recoverOnRead: false });
+    await expect(
+        snapshots.restore(branch, secondOid, async () => {
+            git(binding.workspace.path, 'update-ref', '-d', ref);
+        })
+    ).rejects.toThrow();
+    expect(existsSync(join(binding.workspace.path, 'saved.txt'))).toBe(false);
+    git(binding.workspace.path, 'update-ref', ref, secondOid);
+
+    expect((await call('delete', { expectedHead, branch, oid: secondOid })).status).toBe(200);
+    expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
+});

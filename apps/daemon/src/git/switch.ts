@@ -9,7 +9,7 @@ import { CommandError, conflict, errorMessage, invalid, unavailable } from '../e
 import { disconnectedTransport } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { failureLine, printedLines, shownLine, writeLine } from './commit';
-import { ManagedStashes } from './stash';
+import { ManagedStashes, type ManagedStashOptions } from './stash';
 import {
     baseOf,
     commitOf,
@@ -185,7 +185,7 @@ export class GitSwitch {
         });
     }
 
-    #stashes(cwd: string, env: Record<string, string>): ManagedStashes {
+    #stashes(cwd: string, env: Record<string, string>, options?: ManagedStashOptions): ManagedStashes {
         return new ManagedStashes(async (args, extraEnv) => {
             if (args[0] === 'cat-file') {
                 const read = await gitRead(cwd, args, {
@@ -207,14 +207,65 @@ export class GitSwitch {
             if (run.error || run.timedOut || run.code !== 0) throw conflict(failureLine(run.stderr, run.stdout));
             if (run.stdout.length >= MAX_PRINTED_CHARS) throw unavailable('The saved changes are too large to display');
             return run.stdout;
-        });
+        }, options);
     }
 
-    async stash(project: Project, place: Place, request: GitStashRequest): Promise<GitStashResult> {
+    async stash(
+        project: Project,
+        place: Place,
+        request: GitStashRequest,
+        options?: {
+            readOnly?: boolean;
+            expectedHead?: string;
+            admit?: () => Promise<void | (() => void)>;
+        }
+    ): Promise<GitStashResult> {
         return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
             if (!(await workingTreeRoot(place.path))) throw invalid('The folder is not the root of a git repository');
             return exclusive(this.#store, await switchRepositoryKey(place.path), this.#stopper.signal, async () => {
-                const stashes = this.#stashes(place.path, await this.environment.of(place.path));
+                const inspect = ['list', 'file', 'diff', 'files'].includes(request.action);
+                if (options?.readOnly && !inspect) throw invalid('Only stash inspection is available');
+                let admitted = false;
+                let validate: (() => void) | undefined;
+                const guard = () => {
+                    if (!admitted) throw invalid('Stash mutation admission required');
+                    validate?.();
+                    if (request.action !== 'list') this.#refuseWorking(project, place);
+                };
+                const stashes = this.#stashes(
+                    place.path,
+                    await this.environment.of(place.path),
+                    options
+                        ? {
+                              recoverOnRead: false,
+                              beforeMutation: guard,
+                          }
+                        : undefined
+                );
+                if (options && !options.readOnly) {
+                    if (!options.expectedHead || !options.admit) throw invalid('Stash mutation context is incomplete');
+                    const check = async () => {
+                        if (
+                            (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
+                            options.expectedHead
+                        )
+                            throw conflict('The checkout changed');
+                        if (request.action !== 'list') await stashes.require(request.branch, request.oid);
+                        if (request.action === 'restore' && !(await this.#isOn(place.path, request.branch)))
+                            throw conflict('Switch to the saved branch before restoring');
+                        if (!inspect)
+                            await this.#refuseWhileUnsettled(project, place, undefined, request.action !== 'restore');
+                    };
+                    await check();
+                    validate = (await options.admit()) || undefined;
+                    await check();
+                    admitted = true;
+                    guard();
+                    await stashes.recover();
+                    await check();
+                    guard();
+                }
+
                 if (request.action === 'list') return { stashes: await stashes.list() };
                 await stashes.require(request.branch, request.oid);
                 if (request.action === 'file') return { sides: await stashes.fileSides(request.oid, request.path) };
@@ -248,9 +299,18 @@ export class GitSwitch {
                 if (request.action === 'restore') {
                     if (!(await this.#isOn(place.path, request.branch)))
                         throw conflict('Switch to the saved branch before restoring');
-                    await stashes.restore(request.branch, request.oid, () =>
-                        this.#refuseWhileUnsettled(project, place)
-                    );
+                    await stashes.restore(request.branch, request.oid, async () => {
+                        await this.#refuseWhileUnsettled(project, place);
+                        if (options) {
+                            if (
+                                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
+                                options.expectedHead
+                            )
+                                throw conflict('The checkout changed');
+                            if (!(await this.#isOn(place.path, request.branch)))
+                                throw conflict('Switch to the saved branch before restoring');
+                        }
+                    });
                 } else {
                     await this.#refuseWhileUnsettled(project, place, undefined, true);
                     await stashes.remove(request.branch, request.oid);
@@ -673,12 +733,7 @@ export class GitSwitch {
                 throw conflict('The checkout changed since the preview, review it again');
             await requireBranchTip(cwd, current, leaving.commit);
         }
-        const working = chatsWorkingIn(this.#store, project, cwd);
-
-        if (working > 0)
-            throw conflict(`${working} ${working === 1 ? 'chat is' : 'chats are'} working here`, {
-                hint: 'Stop them or wait until they finish',
-            } satisfies GitErrorDetails);
+        this.#refuseWorking(project, place);
 
         if (underWay !== undefined)
             throw conflict(`${underWay} is in progress`, {
@@ -695,6 +750,14 @@ export class GitSwitch {
 
         if (worktreeBlock) throw conflict(worktreeBlock);
         return changes;
+    }
+
+    #refuseWorking(project: Project, place: Place): void {
+        const working = chatsWorkingIn(this.#store, project, place.path);
+        if (working > 0)
+            throw conflict(`${working} ${working === 1 ? 'chat is' : 'chats are'} working here`, {
+                hint: 'Stop them or wait until they finish',
+            } satisfies GitErrorDetails);
     }
 
     /** Runs the switch and tells where HEAD is after it. */

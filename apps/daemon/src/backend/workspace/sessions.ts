@@ -309,6 +309,9 @@ export class WorkspaceSessions {
                     route.operation === 'chat-git-commit' ||
                     route.operation === 'chat-git-discard' ||
                     route.operation === 'chat-git-switch-local' ||
+                    route.operation === 'chat-git-stash-recover' ||
+                    route.operation === 'chat-git-stash-restore' ||
+                    route.operation === 'chat-git-stash-delete' ||
                     route.operation === 'chat-git-branch-create' ||
                     route.operation === 'chat-git-branch-delete' ||
                     route.operation === 'chat-server-start' ||

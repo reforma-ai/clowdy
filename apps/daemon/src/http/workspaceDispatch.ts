@@ -32,6 +32,10 @@ const write = (suffix: string, operation: BackendWorkspaceOperation, method: 'PO
 });
 /** Legacy aliases map to native semantics here; there is no destination or arbitrary native operation in a request. */
 const POLICY: Partial<Record<BackendWorkspaceOperation, Entry>> = {
+    'chat-git-stash-inspect': { ...write('stash', 'git-stash'), kind: 'read' },
+    'chat-git-stash-recover': write('stash', 'git-stash'),
+    'chat-git-stash-restore': write('stash', 'git-stash'),
+    'chat-git-stash-delete': write('stash', 'git-stash'),
     'chat-git-head': read('head', 'git-head'),
     'chat-git-status': read('status', 'git-status'),
     'chat-git-changes': read('changes', 'git-changes'),
@@ -102,6 +106,9 @@ export function nativeWorkspaceDispatcher(routes: readonly Route[]): NativeWorks
                 query.set('path', body.path as string);
             } else if (body) {
                 const { expectedPlace: _, expectedHead: _head, targetCommit: _target, ...fields } = body;
+                if (input.route.operation === 'chat-git-stash-recover') fields.action = 'list';
+                if (input.route.operation === 'chat-git-stash-restore') fields.action = 'restore';
+                if (input.route.operation === 'chat-git-stash-delete') fields.action = 'delete';
                 if (input.route.operation === 'chat-git-branch-delete-preview') fields.action = 'preview';
                 if (input.route.operation === 'chat-git-branch-delete') fields.action = 'delete';
                 nativeBody =
