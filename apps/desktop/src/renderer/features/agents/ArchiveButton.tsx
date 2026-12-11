@@ -16,7 +16,7 @@ import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popov
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
 import { Archive, ArrowDown, ArrowUp, More, Search, Trash } from '@clowdy/icons/14';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { formatElapsed } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -25,7 +25,6 @@ import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
 import { downloadChat } from '../chats/download';
 import { isSideChat } from '../sideChats/sideChatsStore';
-import agentListStyles from './AgentList.module.css';
 import styles from './ArchiveButton.module.css';
 import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
 import { ChatIcon } from './ChatIcon';
@@ -190,7 +189,7 @@ export function ArchiveList({
                                                 id={chat.id}
                                                 text={chat.title}
                                                 data-open={menuOpenId === chat.id || undefined}
-                                                className={agentListStyles.chatRow}
+                                                className={styles.row}
                                                 style={{ '--depth': depth } as CSSProperties}
                                                 icon={
                                                     hasChildren ? (
@@ -249,9 +248,7 @@ export function ArchiveList({
                                                 }
                                             >
                                                 <span className={styles.level}>{`Level ${depth + 1}`}</span>
-                                                <span className={styles.title} title={chat.title}>
-                                                    {chat.title}
-                                                </span>
+                                                <ArchivedChatTitle title={chat.title} />
                                             </GridListItem>
                                         );
                                     })}
@@ -261,6 +258,35 @@ export function ArchiveList({
                 </PopoverScroll>
             )}
         </>
+    );
+}
+
+function ArchivedChatTitle({ title }: { title: string }) {
+    const ref = useRef<HTMLSpanElement>(null);
+    const [overflows, setOverflows] = useState(false);
+
+    useLayoutEffect(() => {
+        const element = ref.current;
+
+        if (!element) return;
+
+        const measure = () => setOverflows(element.scrollWidth > element.clientWidth);
+
+        measure();
+
+        if (typeof ResizeObserver === 'undefined') return;
+
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(element);
+
+        return () => observer.disconnect();
+    }, [title]);
+
+    return (
+        <span ref={ref} className={styles.title} data-overflow={overflows || undefined} title={title}>
+            {title}
+        </span>
     );
 }
 

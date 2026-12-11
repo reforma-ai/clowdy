@@ -1769,6 +1769,59 @@ describe('the archive', () => {
         expect(popover.style.width).toBe('280px');
     });
 
+    it('keeps archived timestamps in flow and marks overflowing titles for fade', async () => {
+        const originalResizeObserver = globalThis.ResizeObserver;
+        const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+        let onResize: ResizeObserverCallback | undefined;
+        let width = 120;
+
+        globalThis.ResizeObserver = class {
+            constructor(callback: ResizeObserverCallback) {
+                onResize = callback;
+            }
+            observe() {}
+            disconnect() {}
+            unobserve() {}
+        } as unknown as typeof ResizeObserver;
+
+        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+            configurable: true,
+            get() {
+                return (this as HTMLElement).getAttribute('title') ? 240 : 0;
+            },
+        });
+        const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+            configurable: true,
+            get() {
+                return (this as HTMLElement).getAttribute('title') ? width : 0;
+            },
+        });
+
+        try {
+            await archive('c-2', true);
+            await openGlobalArchive();
+
+            const row = document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="c-2"]')!;
+            const title = row.querySelector<HTMLElement>('span[title]')!;
+
+            expect(row.className).not.toContain('chatRow');
+            expect(title.hasAttribute('data-overflow')).toBe(true);
+
+            width = 300;
+            await act(async () => {
+                onResize?.([], {} as ResizeObserver);
+            });
+            expect(title.hasAttribute('data-overflow')).toBe(false);
+        } finally {
+            globalThis.ResizeObserver = originalResizeObserver;
+            if (originalScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', originalScrollWidth);
+            else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+            if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+            else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+        }
+    });
+
     it('filters history by title and shows no matches', async () => {
         await archive('c-2', true);
         await archive('c-4', true);
