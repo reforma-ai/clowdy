@@ -202,7 +202,7 @@ describe('enrolled workspace connection', () => {
         expect([preflight.status, preflight.headers.get('access-control-allow-origin')]).toEqual([204, 'app://clowdy']);
         expect(
             (
-                await f.request('/v1/commands', {
+                await f.request('/v1/shutdown', {
                     method: 'OPTIONS',
                     headers: { 'access-control-request-method': 'POST' },
                 })
@@ -343,4 +343,13 @@ describe('enrolled workspace connection', () => {
         expect([refused.status, await refused.json()]).toEqual([501, { error: 'unsupported' }]);
         expect((await f.request('/v1/projects/project/fs/file?folderId=folder&path=a')).status).toBe(501);
     });
+});
+
+it('forwards native terminal management through the main-only authenticated session', async () => {
+    const f = await fixture();
+    const body = { projectId: 'project', folderId: 'folder', cols: 80, rows: 24 };
+    const response = await f.request('/v1/terminals', { method: 'POST', body: JSON.stringify(body) });
+    expect(response.status).toBe(201);
+    expect((await response.json()).body).toEqual(body);
+    expect((await f.request('/v1/terminals/terminal', { method: 'DELETE' })).status).toBe(200);
 });

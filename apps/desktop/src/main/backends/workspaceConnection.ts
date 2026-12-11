@@ -10,9 +10,14 @@ import {
     backendWorkspaceDeadlineMs,
     classifyBackendWorkspaceRoute,
     FS_VERSION_HEADER,
+    isTerminalSize,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    MAX_TERMINAL_INPUT_BYTES,
+    TERMINAL_SUBPROTOCOL,
+    tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
+import { WebSocket, WebSocketServer } from 'ws';
 
 import { type BackendTarget, callBackend } from './client';
 
@@ -48,6 +53,13 @@ const RESPONSE_HEADERS = new Set([
 export class WorkspaceConnection {
     readonly #selection: Readonly<WorkspaceSelection>;
     readonly #secret = randomBytes(32).toString('hex');
+    readonly #terminalServer = new WebSocketServer({
+        noServer: true,
+        clientTracking: false,
+        maxPayload: MAX_TERMINAL_INPUT_BYTES,
+        perMessageDeflate: false,
+        handleProtocols: protocols => (protocols.has(TERMINAL_SUBPROTOCOL) ? TERMINAL_SUBPROTOCOL : false),
+    });
     readonly #streams = new Set<AbortController>();
     readonly #closing = new Set<Promise<void>>();
     readonly #abort = new AbortController();
@@ -96,7 +108,9 @@ export class WorkspaceConnection {
                 else res.writeHead(502).end();
             });
         });
-        this.#server.on('upgrade', (_req, socket) => socket.destroy());
+        this.#server.on('upgrade', (req, socket, head) => {
+            this.#terminal(req, socket, head);
+        });
         await new Promise<void>((resolve, reject) => {
             this.#server!.once('error', reject);
             this.#server!.listen(0, '127.0.0.1', resolve);
@@ -428,6 +442,144 @@ export class WorkspaceConnection {
         req.on('aborted', abort);
         controller.signal.addEventListener('abort', () => capped.destroy(), { once: true });
         req.pipe(capped).pipe(upstream);
+    }
+
+    /** Only the native terminal protocol crosses this loopback upgrade; no destination comes from the client. */
+    #terminal(req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): void {
+        const token = req.headers.authorization?.startsWith('Bearer ')
+            ? req.headers.authorization.slice(7)
+            : tokenFromTerminalProtocols(req.headers['sec-websocket-protocol'] ?? null);
+        const supplied = Buffer.from(token ?? '');
+        const expected = Buffer.from(this.#secret);
+        const route = classifyBackendWorkspaceRoute(req.method, req.url ?? '', 'websocket');
+        const session = this.#session;
+        const target = this.#target;
+        if (
+            this.#stopped ||
+            !this.#address ||
+            req.headers.host !== new URL(this.#address.url).host ||
+            (req.headers.origin !== undefined && req.headers.origin !== 'app://clowdy') ||
+            supplied.length !== expected.length ||
+            !timingSafeEqual(supplied, expected) ||
+            route?.operation !== 'terminal-stream' ||
+            !this.#operations.has('terminal-stream') ||
+            !session ||
+            !target ||
+            session.expiresAt <= Date.now() ||
+            this.#streams.size >= 8
+        ) {
+            socket.destroy();
+            return;
+        }
+        const abort = new AbortController();
+        this.#streams.add(abort);
+        const upstream = new WebSocket(
+            new URL(`/v1/workspace-sessions/${session.id}/${route.target.slice(4)}`, target.url)
+                .toString()
+                .replace(/^http/, 'ws'),
+            {
+                headers: {
+                    authorization: `Bearer ${target.token}`,
+                    'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+                },
+                ca: target.ca ?? undefined,
+                maxPayload: 2 * 1024 * 1024,
+                perMessageDeflate: false,
+                handshakeTimeout: 15_000,
+            }
+        );
+        let local: WebSocket | undefined;
+        let ended = false;
+        const close = () => {
+            if (ended) return;
+            ended = true;
+            this.#streams.delete(abort);
+            abort.signal.removeEventListener('abort', close);
+            upstream.terminate();
+            local?.terminate();
+            socket.destroy();
+        };
+        abort.signal.addEventListener('abort', close, { once: true });
+        socket.once('close', close);
+        upstream.on('error', close);
+        upstream.on('close', close);
+        upstream.on('unexpected-response', (_request, response) => {
+            response.destroy();
+            close();
+            void this.#revalidate();
+        });
+        upstream.once('open', () => {
+            // Renewal may replace the session object; the immutable session ID and selection stay bound.
+            if (
+                ended ||
+                this.#session?.id !== session.id ||
+                !this.#operations.has('terminal-stream') ||
+                session.expiresAt <= Date.now()
+            ) {
+                close();
+                return;
+            }
+            try {
+                this.#terminalServer.handleUpgrade(req, socket, head, client => {
+                    local = client;
+                    client.on('error', close);
+                    client.on('close', close);
+                    client.on('message', (data, binary) => {
+                        try {
+                            const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+                            if (!binary) {
+                                if (bytes.length > 1024) throw new Error();
+                                const msg = JSON.parse(bytes.toString('utf8'));
+                                if (
+                                    msg.type !== 'resize' ||
+                                    Object.keys(msg).length !== 3 ||
+                                    !isTerminalSize(msg.cols, msg.rows)
+                                )
+                                    throw new Error();
+                            }
+                            if (
+                                bytes.length > MAX_TERMINAL_INPUT_BYTES ||
+                                upstream.readyState !== WebSocket.OPEN ||
+                                upstream.bufferedAmount > 256 * 1024
+                            )
+                                throw new Error();
+                            upstream.send(bytes, { binary }, error => {
+                                if (error) close();
+                            });
+                        } catch {
+                            close();
+                        }
+                    });
+                    upstream.on('message', (data, binary) => {
+                        try {
+                            const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+                            if (!binary) {
+                                const msg = JSON.parse(bytes.toString('utf8'));
+                                if (
+                                    !(
+                                        msg.type === 'screen' &&
+                                        typeof msg.screen === 'string' &&
+                                        isTerminalSize(msg.cols, msg.rows) &&
+                                        ['running', 'exited'].includes(msg.state)
+                                    ) &&
+                                    !(msg.type === 'exit' && Number.isInteger(msg.exitCode))
+                                )
+                                    throw new Error();
+                            }
+                            if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 256 * 1024)
+                                throw new Error();
+                            client.send(bytes, { binary }, error => {
+                                if (error) close();
+                            });
+                        } catch {
+                            close();
+                        }
+                    });
+                });
+            } catch {
+                close();
+            }
+        });
     }
 
     async #closeSession(target: BackendTarget, session: BackendWorkspaceSession): Promise<void> {
