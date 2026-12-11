@@ -141,6 +141,21 @@ export class Store {
             throw new Error('emit() called outside a transaction');
         }
 
+        if (data.type === 'stream.item' || data.type === 'stream.truncated') {
+            const runId = data.type === 'stream.item' ? data.item.runId : data.runId;
+            this.db
+                .query('INSERT OR IGNORE INTO history_state (run_id, epoch) VALUES (?, ?)')
+                .run(runId, crypto.randomUUID());
+            const { revision } = this.db
+                .query('UPDATE history_state SET revision = revision + 1 WHERE run_id = ? RETURNING revision')
+                .get(runId) as { revision: number };
+            const change = data.type === 'stream.item' ? { itemId: data.item.id } : { fromSeq: data.fromSeq };
+            this.db.query('INSERT INTO history_changes VALUES (?, ?, ?)').run(runId, revision, JSON.stringify(change));
+            this.db
+                .query('DELETE FROM history_changes WHERE run_id = ? AND revision <= ?')
+                .run(runId, revision - 10000);
+        }
+
         const at = Date.now();
         const row = this.db
             .query('INSERT INTO events (at, project_id, type, data) VALUES (?, ?, ?, ?) RETURNING cursor')

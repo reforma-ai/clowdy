@@ -490,6 +490,11 @@ export interface Transport {
      */
     command: (command: CommandInput) => Promise<CommandResult>;
     getPromptSuggestion: (runId: string) => Promise<RunPromptSuggestion | null>;
+    getHistoryChanges?: (
+        runId: string,
+        cursor?: string,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HistoryChanges>;
     getHistory?: (
         runId: string,
         before?: number,

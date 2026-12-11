@@ -920,11 +920,13 @@ describe('HttpTransport event feed', () => {
     });
 });
 
-describe('history page compatibility', () => {
-    it('accepts a legacy complete array without hiding earlier history', async () => {
-        const { fetchImpl } = scriptedFetch([json([{ id: 'old', seq: 1 }])]);
+describe('history recovery', () => {
+    it('passes the opaque history cursor and preserves journal reset responses', async () => {
+        const result = { changes: [], cursor: 'epoch:5', more: false, reset: [] };
+        const { fetchImpl, calls } = scriptedFetch([json(result)]);
         const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
-        expect(await transport.getHistory('run')).toEqual({ items: [{ id: 'old', seq: 1 }] });
+        expect(await transport.getHistoryChanges('run', 'epoch:4')).toEqual(result);
+        expect(calls[0].url).toBe('http://daemon/v1/runs/run/items?history=changes&cursor=epoch%3A4');
     });
 
     it('passes the exclusive older boundary and preserves the server page', async () => {

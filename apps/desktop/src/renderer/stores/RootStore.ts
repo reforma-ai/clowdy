@@ -797,9 +797,9 @@ export class RootStore {
         } else if (data.type === 'project.deleted') {
             this.#dropProject(event.projectId);
         } else if (data.type === 'stream.item') {
-            this.streams.applyItem(data.item);
+            this.streams.applyItem(data.item, event.cursor);
         } else if (data.type === 'stream.truncated') {
-            this.streams.applyTruncation(data.runId, data.fromSeq);
+            this.streams.applyTruncation(data.runId, data.fromSeq, event.cursor);
             // The sub-agent runs the dropped part started are gone; `ProjectState` drops their rows.
             this.streams.forget(data.removedRunIds);
         } else if (data.type === 'chat.deleted') {

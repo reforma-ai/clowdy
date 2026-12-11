@@ -17,13 +17,26 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
-/** A history snapshot page, not a change cursor. Missing before means the beginning was reached.
+/** A consistent history snapshot page with an independent change cursor. Missing before means the beginning was reached.
  * Latest pages also carry older decision cards so unresolved interactions stay accessible.
- * Older daemons may ignore history=page and return the complete StreamItem[] instead.
+ * The cursor is independent of item sequence numbers and survives daemon restart.
  */
 export interface HistoryPage {
     items: StreamItem[];
     before?: number;
+    cursor?: string;
+    eventCursor?: number;
+}
+
+/** One atomic recovery snapshot, coalesced and bounded to 8 MiB for retained cursors.
+ * A successful daemon response always has more=false; overload is an explicit error. */
+export interface HistoryChanges {
+    changes: Array<{ item: StreamItem } | { fromSeq: number }>;
+    cursor: string;
+    eventCursor?: number;
+    more: boolean;
+    /** Present only when the cursor is unavailable; replaces the cached history. */
+    reset?: StreamItem[];
 }
 
 export type AnnotationDraftState = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
@@ -64,6 +77,7 @@ export interface RunPromptSuggestion {
  *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
+ * GET  /v1/runs/:id/items?history=changes&cursor=CURSOR -> HistoryChanges
  * GET  /v1/runs/:id/items?history=page&before=SEQ -> HistoryPage (before optional, latest by default)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
  * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)

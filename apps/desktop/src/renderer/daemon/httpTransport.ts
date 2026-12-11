@@ -1011,13 +1011,23 @@ export class HttpTransport implements Transport {
         before?: number,
         signal?: AbortSignal
     ): Promise<import('@clowdy/protocol').HistoryPage> {
-        const result = await this.#get<StreamItem[] | import('@clowdy/protocol').HistoryPage>(
+        return this.#get<import('@clowdy/protocol').HistoryPage>(
             `${ROUTES.runItems(runId)}?history=page${before === undefined ? '' : `&before=${before}`}`,
             this.#headers,
             signal
         );
-        // Older daemons ignore the query and return the complete array.
-        return Array.isArray(result) ? { items: result } : result;
+    }
+
+    getHistoryChanges(
+        runId: string,
+        cursor?: string,
+        signal?: AbortSignal
+    ): Promise<import('@clowdy/protocol').HistoryChanges> {
+        return this.#get(
+            `${ROUTES.runItems(runId)}?history=changes${cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
+            this.#headers,
+            signal
+        );
     }
 
     getItems(target: StreamTarget, afterSeq = 0, signal?: AbortSignal): Promise<StreamItem[]> {
