@@ -106,6 +106,7 @@ const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
                         base={githubBaseName(status.base)}
                     />
                 )}
+                {branch && <BranchStashEntry workspace={workspace} facts={model.facts} branch={branch} />}
                 <CommitBox workspace={workspace} model={model} place={place} />
             </Scrollable>
         </Panel>

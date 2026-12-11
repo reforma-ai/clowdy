@@ -182,6 +182,17 @@ export interface Transport {
      */
     getFolderGit: (projectId: ProjectId, folderId: FolderId) => Promise<FolderGit>;
     /** Finite read-only Git adapter addressed by backend chat, never by a local project route */
+    chatStashInspect?: (
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatStashInspect
+    ) => Promise<GitStashResult>;
+    chatStashMutate?: (
+        spaceId: string,
+        chatId: string,
+        action: 'restore' | 'delete',
+        request: import('@clowdy/protocol').BackendChatStashMutation
+    ) => Promise<void>;
     chatSwitchLocal?: (
         spaceId: string,
         chatId: string,

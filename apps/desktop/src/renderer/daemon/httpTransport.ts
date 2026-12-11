@@ -637,6 +637,39 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
+    async chatStashInspect(
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatStashInspect
+    ): Promise<GitStashResult> {
+        return this.#chatStash(spaceId, chatId, 'inspect', request);
+    }
+
+    async chatStashMutate(
+        spaceId: string,
+        chatId: string,
+        action: 'restore' | 'delete',
+        request: import('@clowdy/protocol').BackendChatStashMutation
+    ): Promise<void> {
+        await this.#chatStash(spaceId, chatId, action, request);
+    }
+
+    async #chatStash(
+        spaceId: string,
+        chatId: string,
+        action: 'inspect' | 'restore' | 'delete',
+        request: unknown
+    ): Promise<GitStashResult> {
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/stash-${action}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as GitStashResult;
+    }
+
     async chatSwitchLocal(
         spaceId: string,
         chatId: string,

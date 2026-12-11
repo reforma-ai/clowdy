@@ -3,6 +3,9 @@ import { TransportError } from './transport';
 import type { ChatWorkspaceScope } from '../features/sidePanel/workspaceTarget';
 import type { PlaceRef, Transport } from './transport';
 
+type WithoutPlace<T> = T extends unknown ? Omit<T, 'expectedPlace'> : never;
+type StashInspection = WithoutPlace<import('@clowdy/protocol').BackendChatStashInspect>;
+
 const facades = new WeakMap<ChatWorkspaceScope, Transport>();
 
 /** Native-shaped selected-place operations; unsupported methods never reach a window transport */
@@ -112,6 +115,46 @@ export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport
         if (!result?.isRepository || result.head.kind === 'unborn') throw new Error('A committed HEAD is required');
         return result;
     };
+    const inspectStash = async (request: StashInspection) => {
+        if (!source.chatStashInspect) throw new Error('Stash inspection unavailable');
+        return source.chatStashInspect(target.spaceId, target.chatId, {
+            expectedPlace,
+            ...request,
+        } as import('@clowdy/protocol').BackendChatStashInspect);
+    };
+    register('listGitStashes', 'chat-git-stash-inspect', async () => {
+        const result = await inspectStash({ action: 'list' });
+        if (!('stashes' in result)) throw new TransportError('The daemon answered no stashes', 502);
+        return result.stashes;
+    });
+    register('getGitStashDiff', 'chat-git-stash-inspect', async (_project, _place, stash) => {
+        const result = await inspectStash({ action: 'files', branch: stash.branch, oid: stash.oid });
+        if (!('diff' in result)) throw new TransportError('The daemon answered no diff', 502);
+        return result;
+    });
+    register('getGitStashFile', 'chat-git-stash-inspect', async (_project, _place, stash, path) => {
+        const result = await inspectStash({ action: 'file', branch: stash.branch, oid: stash.oid, path });
+        if (!('sides' in result)) throw new TransportError('The daemon answered no file', 502);
+        return result.sides;
+    });
+    for (const action of ['restore', 'delete'] as const)
+        register(
+            action === 'restore' ? 'restoreGitStash' : 'deleteGitStash',
+            `chat-git-stash-${action}`,
+            async (_project, _place, stash) => {
+                const current = await status();
+                if (current.head.kind === 'unborn' || !source.chatStashMutate)
+                    throw new Error('Stash mutation unavailable');
+                allowed(`chat-git-stash-${action}`);
+                return source.chatStashMutate(target.spaceId, target.chatId, action, {
+                    expectedPlace,
+                    expectedHead: current.head.commit,
+                    branch: stash.branch,
+                    oid: stash.oid,
+                });
+            },
+            true
+        );
     register(
         'createGitBranch',
         'chat-git-branch-create',

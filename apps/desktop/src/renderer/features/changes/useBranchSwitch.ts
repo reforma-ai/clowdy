@@ -26,9 +26,13 @@ export function useBranchSwitch(facts: PlaceFacts, workspace?: ChatWorkspaceScop
 }
 
 /** The managed stashes of a place of the Changes sidebar. A restore or a delete reads the place's facts and the folder's branch again, as a switch does. */
-export function useBranchStashes(facts: PlaceFacts): BranchStashes {
+export function useBranchStashes(facts: PlaceFacts, workspace?: ChatWorkspaceScope): BranchStashes {
     const context = useChatWorkspace();
-    const transport = useWorkspaceTransport();
+    const transport = useWorkspaceTransport(workspace);
 
-    return branchStashesOf(facts, transport, refreshPlace(transport, facts, context === undefined));
+    return branchStashesOf(
+        facts,
+        transport,
+        refreshPlace(transport, facts, context === undefined && workspace === undefined)
+    );
 }
