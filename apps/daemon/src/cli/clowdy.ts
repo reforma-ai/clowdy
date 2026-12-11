@@ -409,21 +409,31 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     const receipt = json ? undefined : actionResultText(tool.name, result);
     if (receipt === '') return EXIT.done;
 
-    let imagePath: string | undefined;
+    const imagePaths: string[] = [];
     if (tool.name === 'computer_js') {
-        const image = answer.content?.find(item => item.type === 'image');
-        if (
-            image &&
-            (image.mimeType === 'image/png' || image.mimeType === 'image/jpeg') &&
-            typeof image.data === 'string'
-        ) {
-            imagePath = await saveComputerCapture({ mimeType: image.mimeType, data: image.data });
+        for (const item of answer.content ?? []) {
+            if (
+                item.type === 'image' &&
+                (item.mimeType === 'image/png' || item.mimeType === 'image/jpeg') &&
+                typeof item.data === 'string'
+            ) {
+                imagePaths.push(await saveComputerCapture({ mimeType: item.mimeType, data: item.data }));
+            }
         }
     }
+    const imageNotes = imagePaths.map(
+        path =>
+            `\nScreenshot saved to ${path}; read it with an image tool and run clowdy computer cleanup --path <path> when finished`
+    );
     await io.stdout(
         json
-            ? JSON.stringify({ ok: true, result, ...(imagePath && { imagePath }) })
-            : `${receipt ?? taskFilesText(tool.name, result) ?? answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
+            ? JSON.stringify({
+                  ok: true,
+                  result,
+                  ...(imagePaths.length > 0 && { imagePath: imagePaths[0] }),
+                  ...(imagePaths.length > 1 && { imagePaths }),
+              })
+            : `${receipt ?? taskFilesText(tool.name, result) ?? answer.text}${imageNotes.join('')}`
     );
 
     return EXIT.done;

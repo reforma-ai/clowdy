@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BROWSER_ERROR } from '@clowdy/protocol';
 import {
     clipboard,
     dialog,
@@ -68,6 +69,19 @@ interface Tab {
 function withoutFragment(url: string): string {
     const hash = url.indexOf('#');
     return hash === -1 ? url : url.slice(0, hash);
+}
+
+/** A selected tab URL that an agent can attach to (either a local file or a web page). */
+function attachableUrl(address: string): string | null {
+    if (localFileUrl(address) !== null) return address;
+    const url = URL.parse(address);
+    return url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : null;
 }
 
 /**
@@ -152,12 +166,14 @@ export class BrowserViews {
                   item =>
                       item.id === this.#selected &&
                       item.space === space &&
-                      localFileUrl(item.view.webContents.getURL()) !== null
+                      !item.view.webContents.isDestroyed() &&
+                      item.error === null &&
+                      attachableUrl(item.view.webContents.getURL()) !== null
               )
             : existing
               ? this.#tabs.find(item => item.id === existing && item.space === space)
               : undefined;
-        if (attachSelected && !tab) throw new Error('No local page is selected');
+        if (attachSelected && !tab) throw new Error(BROWSER_ERROR.noSelectedPage);
         if (mustExist && !tab) throw new Error('The previous browser page is unavailable');
         if (!tab) tab = this.#create(undefined, this.#space !== space || activate, space);
         else if (activate && this.#space === space) this.#selected = tab.id;
@@ -1109,7 +1125,9 @@ export class BrowserViews {
                     const contents = closing.view.webContents;
                     const url = browserUserUrl(contents.getURL() || closing.savedUrl || 'about:blank');
                     if (closing.space && url) this.#userClosing.set(contents.id, { space: closing.space, url });
-                    contents.close({ waitForBeforeUnload: true });
+                    closing.emulation.release();
+                    if (this.agentState?.(closing.id)?.phase === 'isolated') contents.close();
+                    else contents.close({ waitForBeforeUnload: true });
                 }
                 break;
             }

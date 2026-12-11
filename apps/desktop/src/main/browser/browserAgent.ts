@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BROWSER_ERROR, browserCallTitleSchema } from '@clowdy/protocol';
 import { ClipboardItem, clipboard } from 'electron';
 
+import { localFileUrl } from '../../shared/browser';
 import { observeLeaseEvents } from './browserAgentEvents';
 import { BrowserCursor } from './browserCursor';
 import { resolveBrowserElement, visiblePoint } from './browserElement';
@@ -881,6 +882,7 @@ export class BrowserAgent {
                     : undefined;
             const requestedTitle =
                 request.callTitle === undefined ? undefined : browserCallTitleSchema.safeParse(request.callTitle);
+            const attachLocal = !!request.action.attachSelected && localFileUrl(tab.contents.getURL()) !== null;
             lease = {
                 id: request.leaseId,
                 run: request.runId,
@@ -909,8 +911,8 @@ export class BrowserAgent {
                 dismissing: false,
                 answering: false,
                 contextGeneration: randomUUID(),
-                localAttached: !!request.action.attachSelected || !!resumedLocal,
-                ...(request.action.attachSelected
+                localAttached: attachLocal || !!resumedLocal,
+                ...(attachLocal
                     ? {
                           selectedFileUrl: tab.contents.getURL(),
                           selectedFrameIdentity: selectedFrameIdentity(tab.contents),

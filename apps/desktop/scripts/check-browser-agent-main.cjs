@@ -184,7 +184,7 @@ app.whenReady().then(async () => {
         otherSpaceError = error instanceof Error ? error.message : '';
     }
     assert(
-        otherSpaceError === 'No local page is selected' && views.state().selectedId === fileTab,
+        otherSpaceError === 'No browser page is selected' && views.state().selectedId === fileTab,
         'another space took the selected page'
     );
     views.execute({ type: 'space', space: 'q' });
@@ -212,24 +212,36 @@ app.whenReady().then(async () => {
     await agent.execute(hidden, views);
     assert(views.state().selectedId === hiddenTab, 'agent did not resume on the space tab');
     agent.endAll();
-    let webPageError = '';
+    const webAttach = {
+        ...hidden,
+        leaseId: 'web-attach',
+        chatId: 'web-user',
+        action: { type: 'open', url: 'about:blank', attachSelected: true },
+    };
+    let foreignWebError = '';
     try {
-        await agent.execute(
-            {
-                ...hidden,
-                leaseId: 'web-attach',
-                chatId: 'web-user',
-                action: { type: 'open', url: 'about:blank', attachSelected: true },
-            },
-            views
-        );
+        await agent.execute(webAttach, views);
     } catch (error) {
-        webPageError = error instanceof Error ? error.message : '';
+        foreignWebError = error instanceof Error ? error.message : '';
     }
     assert(
-        webPageError === 'No local page is selected' && views.state().selectedId === hiddenTab,
-        'a web page was attached as a local file'
+        foreignWebError === 'This browser tab belongs to another chat' && views.state().selectedId === hiddenTab,
+        'another chat attached an owned web page'
     );
+    views.execute({ type: 'new', url: address });
+    const userWebTab = views.state().selectedId;
+    const userWeb = views.agentTab('q', userWebTab);
+    if (userWeb.contents.getURL() !== address)
+        await new Promise(resolve => userWeb.contents.once('did-finish-load', resolve));
+    const attachedWeb = await agent.execute(webAttach, views);
+    const attachedWebContext = await agent.execute({ ...webAttach, action: { type: 'context' } }, views);
+    assert(
+        attachedWeb.url === address &&
+            views.state().selectedId === userWebTab &&
+            attachedWebContext.top.kind === 'site',
+        'selected web page was not attached as a site'
+    );
+    agent.endAll();
     views.execute({ type: 'space', space: 'p' });
     const sameSpace = { ...request('same-space', { type: 'open', url: address }), chatId: 'third' };
     refusal = '';

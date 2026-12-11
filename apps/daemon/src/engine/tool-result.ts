@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
 
 import { prepareToolImages } from '../db/toolImages';
 import { safeImageDimensions } from '../imageDimensions';
@@ -7,8 +8,9 @@ import type { ToolImageData } from '@clowdy/protocol';
 import type { AgentFile } from '../attachments/message';
 
 const FILES = Symbol('tool-result-files');
-const IMAGE = Symbol('tool-result-image');
+const IMAGES = Symbol('tool-result-images');
 const MAX_RESULT_IMAGE_BYTES = 3 * 1024 * 1024;
+const MAX_RESULT_IMAGES_TOTAL = 8 * 1024 * 1024;
 
 /** Associate files without changing the tool's JSON result or exposing paths as new fields. */
 export function withResultFiles<T extends object>(result: T, files: AgentFile[]): T {
@@ -21,24 +23,39 @@ export function resultFiles(result: unknown): AgentFile[] {
     return (result as { [FILES]?: AgentFile[] })[FILES] ?? [];
 }
 
-/** Attach one validated capture without embedding it in the tool's JSON text or using a temporary file. */
-export function withResultImage<T extends object>(result: T, image: ToolImageData): T {
-    const validated = prepareToolImages([image])?.[0];
-    if (
-        !validated ||
-        validated.bytes.length > MAX_RESULT_IMAGE_BYTES ||
-        !safeImageDimensions(validated.bytes, validated.mimeType, 8000)
-    )
-        throw new Error('Invalid or oversized tool result image');
-    Object.defineProperty(result, IMAGE, {
-        value: Object.freeze({ mimeType: validated.mimeType, data: validated.bytes.toString('base64') }),
-    });
+/** Attach validated captures without embedding them in the tool's JSON text or using temporary files. */
+export function withResultImages<T extends object>(result: T, images: readonly ToolImageData[]): T {
+    const validated: ToolImageData[] = [];
+    let total = 0;
+    for (const image of images) {
+        const item = prepareToolImages([image])?.[0];
+        if (
+            !item ||
+            item.bytes.length > MAX_RESULT_IMAGE_BYTES ||
+            !safeImageDimensions(item.bytes, item.mimeType, 8000)
+        )
+            throw new Error('Invalid or oversized tool result image');
+        total += item.bytes.length;
+        if (validated.length >= MAX_ATTACHMENTS_PER_MESSAGE || total > MAX_RESULT_IMAGES_TOTAL)
+            throw new Error('Too many or oversized tool result images');
+        validated.push(Object.freeze({ mimeType: item.mimeType, data: item.bytes.toString('base64') }));
+    }
+    Object.defineProperty(result, IMAGES, { value: Object.freeze(validated) });
     return result;
 }
 
+/** Attach one validated capture without embedding it in the tool's JSON text or using a temporary file. */
+export function withResultImage<T extends object>(result: T, image: ToolImageData): T {
+    return withResultImages(result, [image]);
+}
+
+export function resultImages(result: unknown): readonly ToolImageData[] {
+    if (typeof result !== 'object' || result === null) return [];
+    return (result as { [IMAGES]?: readonly ToolImageData[] })[IMAGES] ?? [];
+}
+
 export function resultImage(result: unknown): ToolImageData | undefined {
-    if (typeof result !== 'object' || result === null) return undefined;
-    return (result as { [IMAGE]?: ToolImageData })[IMAGE];
+    return resultImages(result)[0];
 }
 
 /** Elicitation carries only text, so the MCP bridge exchanges this short session-bound ticket for the real result. */
