@@ -1,7 +1,7 @@
 import { TransportError } from './transport';
 
-import type { PlaceRef, Transport } from './transport';
 import type { ChatWorkspaceScope } from '../features/sidePanel/workspaceTarget';
+import type { PlaceRef, Transport } from './transport';
 
 const facades = new WeakMap<ChatWorkspaceScope, Transport>();
 
@@ -36,7 +36,7 @@ export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport
     };
     const methods: Partial<Transport> = {};
     let busy = false;
-    // biome-ignore lint/suspicious/noExplicitAny: The dispatcher erases heterogeneous Transport call tuples after each method is explicitly registered
+    // The dispatcher erases heterogeneous call tuples after each method is explicitly registered.
     const register = (name: keyof Transport, operation: string, action: (...args: any[]) => any, mutation = false) => {
         (methods as Record<string, unknown>)[name] = async (...args: unknown[]) => {
             allowed(operation);
