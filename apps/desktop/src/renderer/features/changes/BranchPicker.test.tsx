@@ -207,7 +207,7 @@ describe('deleting a branch from the branch picker', () => {
         [...document.querySelectorAll('[data-modal-window]')].find(panel =>
             panel.textContent?.includes('Delete branch')
         );
-    const originTick = () => confirmation()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const originSwitch = () => confirmation()?.querySelector<HTMLInputElement>('input[role="switch"]');
     const checkout = { folderId: CHECKOUT.folderId };
 
     it('cancels without deleting, then deletes a local branch while retaining origin by default', async () => {
@@ -218,7 +218,8 @@ describe('deleting a branch from the branch picker', () => {
         await ask('dev');
         expect(confirmation()?.textContent).toContain('Delete dev?');
         expect(confirmation()?.textContent).toContain('not merged');
-        expect(originTick()?.checked).toBe(false);
+        expect(confirmation()?.textContent).not.toContain('Delete the local branch');
+        expect(originSwitch()?.checked).toBe(false);
         await press(buttonOf('Cancel')!);
         await settle();
         expect(remove.mock.calls.map(call => call[2].action)).toEqual(['preview']);
@@ -242,7 +243,7 @@ describe('deleting a branch from the branch picker', () => {
         });
     });
 
-    it('switches from the current branch and deletes its origin branch only when the checkbox was ticked', async () => {
+    it('combines warnings and includes origin in deletion when the switch is on', async () => {
         await start({ branches: ['remote', 'idle'], clean: true });
         await open();
         await press(row('dev'));
@@ -253,9 +254,13 @@ describe('deleting a branch from the branch picker', () => {
         await open();
         await ask('dev');
         expect(confirmation()?.textContent).toContain('Switch to main');
-        expect(originTick()?.checked).toBe(false);
-        await press(originTick()!);
-        expect(originTick()?.checked).toBe(true);
+        expect(originSwitch()?.checked).toBe(false);
+        expect(confirmation()?.querySelector('[role="status"]')?.textContent).not.toContain('origin');
+        await press(originSwitch()!);
+        expect(originSwitch()?.checked).toBe(true);
+        const warnings = confirmation()?.querySelectorAll('[role="status"]');
+        expect(warnings).toHaveLength(1);
+        expect(warnings?.[0]?.textContent).toContain('The local branch and the branch on origin');
         await press(buttonOf('Delete branch')!);
         await settle();
 
@@ -281,7 +286,7 @@ describe('deleting a branch from the branch picker', () => {
         await open();
         await ask('feature/search');
         expect(confirmation()?.textContent).toContain('Delete origin/feature/search?');
-        expect(originTick()).toBeNull();
+        expect(originSwitch()).toBeNull();
         await press(buttonOf('Delete branch')!);
         await settle();
         expect(remove.mock.calls.at(-1)?.[2]).toEqual({

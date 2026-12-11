@@ -1,7 +1,7 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { openConfirmModal } from '@clowdy/components/modals';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { AttentionCircle } from '@clowdy/icons/14';
@@ -21,30 +21,27 @@ interface DeleteChoice {
 function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; choice: DeleteChoice }) {
     const [origin, setOrigin] = useState(choice.origin);
     const { localCommit, localUnmerged, originCommit, originUnmerged, switchTo } = preview;
+    const warnAboutOrigin = origin && originUnmerged;
+    const unmergedBranches = localUnmerged
+        ? warnAboutOrigin
+            ? 'The local branch and the branch on origin have'
+            : 'The local branch has'
+        : 'The branch on origin has';
 
     return (
         <Box gap="lg">
-            {localCommit ? (
+            {localCommit && switchTo && (
                 <Text color="secondary" variant="md">
-                    {switchTo ? `Switch to ${switchTo} and delete the local branch` : 'Delete the local branch'}
+                    Switch to {switchTo} and delete the local branch
                 </Text>
-            ) : (
+            )}
+            {!localCommit && (
                 <Text color="secondary" variant="md">
                     This deletes the branch on origin for everyone using the repository
                 </Text>
             )}
-            {localUnmerged && (
-                <Alert color="warning" role="status">
-                    <AlertIcon>
-                        <AttentionCircle />
-                    </AlertIcon>
-                    <AlertDescription>
-                        The local branch has commits that are not merged into the base branch
-                    </AlertDescription>
-                </Alert>
-            )}
             {localCommit && originCommit && (
-                <Checkbox
+                <Switch
                     size="sm"
                     isSelected={origin}
                     onChange={value => {
@@ -53,15 +50,15 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
                     }}
                 >
                     Delete on origin
-                </Checkbox>
+                </Switch>
             )}
-            {origin && originUnmerged && (
+            {(localUnmerged || warnAboutOrigin) && (
                 <Alert color="warning" role="status">
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
                     <AlertDescription>
-                        The branch on origin has commits that are not merged into the base branch
+                        {unmergedBranches} commits that are not merged into the base branch
                     </AlertDescription>
                 </Alert>
             )}
