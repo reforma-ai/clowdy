@@ -82,7 +82,7 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
             operation
         ) ||
         typeof phase !== 'string' ||
-        !['headers', 'body', 'bridge'].includes(phase) ||
+        !['headers', 'body', 'bridge', 'admission', 'server-queue', 'client-queue'].includes(phase) ||
         typeof elapsedMs !== 'number' ||
         !Number.isSafeInteger(elapsedMs) ||
         elapsedMs < 0 ||
@@ -266,7 +266,7 @@ export function registerIpc(
         const added = [...categories.entries()].filter(([key]) => !previous.categories.has(key));
         if (added.length > 0) {
             console.warn(
-                `[clowdy] Daemon communication delayed: ${added.map(([, description]) => description).join('; ')}. Operations may still complete; check results before retrying`
+                `[clowdy] Daemon request delayed: ${added.map(([, description]) => description).join('; ')}. Headers can include server execution; server-queue means admitted but waiting to start. Operations may still complete; check results before retrying`
             );
         }
         previous.categories = new Set(categories.keys());

@@ -69,6 +69,33 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('warns until admission, distinguishes a server queue and clears on execution without replay', async () => {
+        vi.useFakeTimers();
+        const { open, sockets } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: CommunicationStatus[] = [];
+        transport.subscribeCommunication(status => statuses.push(status));
+        try {
+            const pending = transport.pushGit('prj_fixture', { folderId: 'fld_fixture' });
+            const socket = sockets[0];
+            socket.ready();
+            const request = socket.sent.find(frame => frame.type === 'request')!;
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests[0]?.phase).toBe('admission');
+            socket.reply({ type: 'request-state', id: request.id, state: 'queued' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests[0]?.phase).toBe('server-queue');
+            socket.reply({ type: 'request-state', id: request.id, state: 'started' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 1);
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            socket.reply({ type: 'response', id: request.id, status: 200, body: { ok: true } });
+            await pending;
+            expect(socket.sent.filter(frame => frame.type === 'request')).toHaveLength(1);
+        } finally {
+            transport.close();
+            vi.useRealTimers();
+        }
+    });
     it('identifies a delayed tool image as a background download without exposing its identifiers', async () => {
         vi.useFakeTimers();
         try {
@@ -259,7 +286,7 @@ describe('HttpTransport requests', () => {
                         kind: 'git',
                         method: 'GET',
                         operation: 'git-status',
-                        phase: 'headers',
+                        phase: 'admission',
                         elapsedMs: 10000,
                         background: false,
                     },
@@ -273,7 +300,7 @@ describe('HttpTransport requests', () => {
             pending.get('/v1/projects/private-project/attachments')!(json({ id: 'attachment' }));
             await first;
             expect(statuses.at(-1)).toMatchObject({
-                requests: [{ kind: 'git', method: 'GET', phase: 'headers' }],
+                requests: [{ kind: 'git', method: 'GET', phase: 'admission' }],
                 unavailableWatches: 0,
                 resolved: [{ outcome: 'progress', operation: 'upload' }],
             });
@@ -390,7 +417,7 @@ describe('HttpTransport requests', () => {
                     method: 'POST',
                     operation: 'command',
                     // A socket answer arrives whole: until it does, the command waits for its answer, not for a body.
-                    phase: 'headers',
+                    phase: 'admission',
                     elapsedMs: 10000,
                 }),
             ]);
@@ -508,7 +535,7 @@ describe('HttpTransport requests', () => {
                     kind: 'other',
                     method: 'GET',
                     operation: 'other',
-                    phase: 'headers',
+                    phase: 'admission',
                     elapsedMs: 10000,
                 }),
             ]);

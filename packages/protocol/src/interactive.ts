@@ -16,6 +16,9 @@ import { z } from 'zod';
  * transport could not give that answer. Every request ends with exactly one of the two, correlated by `id`. Routes that stream, upload or download
  * stay on HTTP and are refused with `unsupported_route`.
  *
+ * Admission. Before the final answer, `request-state` reports `queued` after admission and `started` immediately before dispatch.
+ * Neither acknowledges a successful mutation. Socket liveness probes and request deadlines still apply during execution
+ *
  * Outcomes. An `error` says whether the route ran (`outcome`): `not_started` (the server never invoked it, so sending it again is safe),
  * `unknown` (it may have run, so a mutation is reconciled by reading the authoritative state, never replayed blindly) or `completed` (it ran
  * to the end, but its answer could not be delivered). A socket that closes leaves every request without an answer `unknown`, except one the
@@ -254,6 +257,7 @@ export interface InteractiveUnsubscribed {
 
 export type InteractiveServerFrame<Event = unknown> =
     | InteractiveReady
+    | { v: typeof INTERACTIVE_VERSION; type: 'request-state'; id: string; state: 'queued' | 'started' }
     | InteractiveResponse
     | InteractiveError
     | InteractiveSubscribed
