@@ -54,6 +54,8 @@ export interface BackendMembershipInput {
 /** Who made an administrative change: the server's administrative credential, an Organization administrator or the backend itself. */
 export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: BackendUserId } | { kind: 'system' };
 export type BackendAuditAction =
+    | 'machine.workspace-session-opened'
+    | 'machine.workspace-session-closed'
     | 'invitation.issued'
     | 'invitation.accepted'
     | 'invitation.revoked'

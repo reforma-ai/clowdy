@@ -515,6 +515,29 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 version: pkg.version,
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
+                workspaceRead: async (operation, signal) => {
+                    const response = await fetch(`http://127.0.0.1:${info.port}/v1/${operation}`, {
+                        headers: { authorization: `Bearer ${config.token}` },
+                        redirect: 'error',
+                        signal,
+                    });
+                    if (!response.ok) throw new Error('Workspace read failed');
+                    const reader = response.body!.getReader();
+                    const chunks: Uint8Array[] = [];
+                    let size = 0;
+                    try {
+                        for (;;) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            size += value.length;
+                            if (size > 900_000) throw new Error('Workspace read too large');
+                            chunks.push(value);
+                        }
+                    } finally {
+                        await reader.cancel();
+                    }
+                    return JSON.parse(Buffer.concat(chunks).toString());
+                },
                 githubResolve: workerGitResolver(
                     services,
                     workerStore,

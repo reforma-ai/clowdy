@@ -16,6 +16,7 @@ import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
+import { WorkspacePilot } from './workspacePilot';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
@@ -79,6 +80,7 @@ export interface BackendNetworkListener {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
+    workspaceToken?: string;
     interactive?: InteractiveSession;
     machineId: string;
     ready: boolean;
@@ -217,6 +219,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
+    const workspace = new WorkspacePilot(store, machines);
     const chats = new BackendChats(store, machines, tasks);
     const hub = new WorkerHub(machines, chats);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
@@ -881,6 +884,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 idleTimeout: 60,
                 sendPings: true,
                 open: socket => {
+                    if (socket.data.workspaceToken) return workspace.open(socket);
                     if (socket.data.interactive) {
                         pendingInteractive.get(socket.data.interactive)?.(socket);
                         pendingInteractive.delete(socket.data.interactive);
@@ -890,6 +894,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     } else hub.open(socket);
                 },
                 close: socket => {
+                    if (socket.data.workspaceToken) return workspace.close(socket);
                     if (socket.data.interactive) {
                         interactiveSockets.delete(socket);
                         interactiveCount--;
@@ -898,6 +903,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 },
                 drain: socket => socket.data.interactive?.drain(),
                 message: (socket, raw) => {
+                    if (socket.data.workspaceToken) return workspace.message(socket, raw);
                     if (socket.data.interactive) return socket.data.interactive.message(raw);
                     try {
                         hub.message(socket, store.backendId, raw);
@@ -955,6 +961,28 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
+                    if (url.pathname === '/v1/workspace-worker/connect') {
+                        if (actor.kind !== 'worker' || request.method !== 'GET') throw new BackendError('forbidden');
+                        if (
+                            server.upgrade(request, {
+                                data: { machineId: actor.machineId, ready: false, workspaceToken: token },
+                            })
+                        )
+                            return;
+                        throw new BackendError('invalid');
+                    }
+                    const workspaceOpen = /^\/v1\/machines\/([^/]+)\/workspace-sessions$/.exec(url.pathname);
+                    if (workspaceOpen && request.method === 'POST')
+                        return Response.json(workspace.create(token, workspaceOpen[1]!));
+                    const workspaceClose = /^\/v1\/workspace-sessions\/([^/]+)$/.exec(url.pathname);
+                    if (workspaceClose && request.method === 'DELETE') {
+                        workspace.remove(token, workspaceClose[1]!);
+                        return Response.json({ ok: true });
+                    }
+                    const workspaceRead = /^\/v1\/workspace-sessions\/([^/]+)\/(health|snapshot)$/.exec(url.pathname);
+                    if (workspaceRead && request.method === 'GET')
+                        return Response.json(await workspace.read(token, workspaceRead[1]!, workspaceRead[2]!));
+
                     if (url.pathname === '/v1/interactive') {
                         if (actor.kind !== 'client') throw new BackendError('forbidden');
                         if (
@@ -1082,6 +1110,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             workers: hub,
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
+                workspace.stop();
                 for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
                 await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
             },

@@ -32,3 +32,18 @@ export const MACHINE_WORKSPACE_SCHEMA = `
         grantedAt INTEGER NOT NULL, confirmation TEXT NOT NULL, PRIMARY KEY(machineId, userId));
     CREATE INDEX machine_workspace_grants_user ON machine_workspace_grants(userId);
 `;
+
+/** Transactional epochs invalidate live sessions even when access is restored between checks. */
+export const MACHINE_WORKSPACE_EPOCH_SCHEMA = `
+    CREATE TABLE workspace_grant_epochs (machineId TEXT NOT NULL, userId TEXT NOT NULL, epoch INTEGER NOT NULL, PRIMARY KEY(machineId,userId));
+    CREATE TABLE workspace_user_epochs (userId TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
+    CREATE TRIGGER workspace_grant_deleted AFTER DELETE ON machine_workspace_grants BEGIN
+        INSERT INTO workspace_grant_epochs VALUES (OLD.machineId, OLD.userId, 1)
+        ON CONFLICT(machineId,userId) DO UPDATE SET epoch=epoch+1;
+    END;
+    CREATE TRIGGER workspace_user_disabled AFTER UPDATE OF disabledAt ON users
+    WHEN OLD.disabledAt IS NULL AND NEW.disabledAt IS NOT NULL BEGIN
+        INSERT INTO workspace_user_epochs VALUES (NEW.id, 1)
+        ON CONFLICT(userId) DO UPDATE SET epoch=epoch+1;
+    END;
+`;

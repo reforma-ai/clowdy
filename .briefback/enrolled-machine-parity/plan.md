@@ -26,10 +26,10 @@
 **Depends on:** None.
 **Tasks:** `CLO-758`
 
-- [ ] Complete
-  - [ ] Model active owner access and explicit per-member grants, with stable identities and migration preserving existing scoped access
-  - [ ] Owner-only authorization, audit and grant lifecycle; no escalation via scoped sharing
-  - [ ] Test revocation, persistence, unavailable members, re-grant and existing scoped chat behavior
+- [x] Complete
+  - [x] Model active owner access and explicit per-member grants, with stable identities and migration preserving existing scoped access
+  - [x] Owner-only authorization, audit and grant lifecycle; no escalation via scoped sharing
+  - [x] Test revocation, persistence, unavailable members, re-grant and existing scoped chat behavior
 
 **Read:** `apps/daemon/src/backend/README.md`, `apps/daemon/src/backend/access.ts`, `apps/daemon/src/backend/machineSchema.ts`, `apps/daemon/src/backend/store.ts`, `apps/daemon/src/backend/machines.ts`, `packages/protocol/src/backend.ts`.
 
@@ -37,7 +37,7 @@
 
 **Done when:** prior scoped shares grant no new authority; owner and explicitly granted active members are correctly distinguished, and access removal does not silently restore full grants.
 **Verify:** focused backend machine/access/auth and schema migration suites, daemon and protocol typecheck, scoped lint.
-**Commits:** None yet.
+**Commits:** `3927a1bcf` — explicit workspace grants; independent review found no in-scope defect. Workspace and migration tests passed; protocol typecheck and scoped lint passed. Known pre-existing invitation fixture and daemon typecheck failures remain. No live workspace transport yet.
 
 ## Stage 2 — Workspace connection
 

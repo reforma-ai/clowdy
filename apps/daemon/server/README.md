@@ -56,7 +56,7 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 15 upgrade to schema 16 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 21 upgrade to schema 22 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
@@ -131,6 +131,7 @@ The backend's schema is `PRAGMA user_version` of `backend.sqlite`. Release by re
 | Schema 14 → 15 | Adds verified email, email links and self-service Organization records. |
 | Schema 15 → 16 | Adds provider identities and social sign-in records. |
 | Schema 20 → 21 | Writes a compatible `backend.v20-<time>-<id>.sqlite` copy, then adds an empty table of full machine workspace grants in one transaction. Existing machine shares, restrictions and Space grants keep their meaning and give nobody workspace access. A failure leaves the schema 20 database as it was |
+| Schema 21 → 22 | Writes a private compatible backup, then adds workspace session invalidation counters in a transaction. Grants and scoped access retain their meaning |
 | Any unsupported schema, older or newer | Refuses it and does not start. Older releases cannot open a newer schema or widen what Selected Spaces allow |
 
 With the backend role, `upgrade` (and `install` over another version) does this with the backend:

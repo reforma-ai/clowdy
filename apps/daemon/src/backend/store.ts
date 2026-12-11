@@ -13,7 +13,7 @@ import {
 } from './authSchema';
 import { CHAT_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
-import { MACHINE_SCHEMA, MACHINE_WORKSPACE_SCHEMA } from './machineSchema';
+import { MACHINE_SCHEMA, MACHINE_WORKSPACE_EPOCH_SCHEMA, MACHINE_WORKSPACE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
 import type {
@@ -32,7 +32,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -209,6 +209,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 21 &&
             version !== 20 &&
             version !== 19 &&
             version !== 18 &&
@@ -427,6 +428,26 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 21) {
+            const backup = join(directory, `backend.v21-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 21)
+                        return;
+                    this.db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 21, to: 22, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=22');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -440,7 +461,10 @@ export class BackendStore {
             this.db.exec(PROFILE_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
-        if (!existing) this.db.exec(MACHINE_WORKSPACE_SCHEMA);
+        if (!existing) {
+            this.db.exec(MACHINE_WORKSPACE_SCHEMA);
+            this.db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
+        }
         this.db.exec(TASK_SCHEMA);
         const taskColumns = this.db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
         if (!taskColumns.some(column => column.name === 'priority'))
