@@ -7,7 +7,7 @@ import {
 } from '@clowdy/protocol';
 
 import { HttpFileSystem } from './httpFileSystem';
-import { interactiveLane } from './interactiveRoutes';
+import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
 import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
 import { scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
@@ -281,10 +281,10 @@ function browserSettings(value: unknown): BrowserSettings {
 }
 
 /**
- * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over two persistent interactive sockets
- * (`interactiveSocket.ts`): one for `control` and `interactive` requests, one for `background` reads and the feed, so neither's queue or TCP
- * buffer holds up the other. Streams, uploads, downloads and the few routes `interactiveRoutes.ts` lists stay on HTTP; terminals and folder
- * watches keep their own sockets.
+ * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over three lazy persistent sockets
+ * (`interactiveSocket.ts`): one for control and general interactive requests, one for background metadata and the feed, and one for
+ * Source Control reads. Local Git and remote provider lookups have separate execution permits on the Git socket. Streams, uploads,
+ * downloads and the routes `interactiveRoutes.ts` lists stay on HTTP; terminals and folder watches keep their own sockets.
  */
 export class HttpTransport implements Transport {
     #base: string;
@@ -304,6 +304,7 @@ export class HttpTransport implements Transport {
     readonly #underWay = new Map<string, Promise<string>>();
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
+    readonly #git: InteractiveSocket;
 
     constructor({
         url,
@@ -334,6 +335,13 @@ export class HttpTransport implements Transport {
         this.#background = new InteractiveSocket({
             name: 'bg',
             lanes: ['background'],
+            address,
+            diagnose,
+            ...(openSocket && { open: openSocket }),
+        });
+        this.#git = new InteractiveSocket({
+            name: 'git',
+            lanes: ['interactive', 'background'],
             address,
             diagnose,
             ...(openSocket && { open: openSocket }),
@@ -434,7 +442,8 @@ export class HttpTransport implements Transport {
         const url = new URL(String(input));
         const method = (init?.method ?? 'GET') as InteractiveMethod;
         const lane = interactiveLane(method, url.pathname) as InteractiveLane;
-        const socket = lane === 'background' ? this.#background : this.#foreground;
+        const gitRead = isGitPlaceRead(method, url.pathname);
+        const socket = gitRead ? this.#git : lane === 'background' ? this.#background : this.#foreground;
         let body: unknown;
         if (init?.body !== undefined && init.body !== null) {
             const json = new Headers(init.headers).get('content-type')?.startsWith('application/json');
@@ -456,7 +465,7 @@ export class HttpTransport implements Transport {
                     method,
                     path: url.pathname + url.search,
                     ...(body !== undefined && { body }),
-                    timeoutMs: lane === 'background' ? BACKGROUND_TIMEOUT_MS : MAX_INTERACTIVE_TIMEOUT_MS,
+                    timeoutMs: gitRead || lane === 'background' ? BACKGROUND_TIMEOUT_MS : MAX_INTERACTIVE_TIMEOUT_MS,
                     ...(init?.signal && { signal: init.signal }),
                 })
             );
@@ -583,14 +592,18 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        // A refresh must never share a read that belonged to the previous daemon address.
+        this.#underWay.clear();
         this.#foreground.reset();
         this.#background.reset();
+        this.#git.reset();
     }
 
-    /** Closes both sockets for good: the window or the target goes away. */
+    /** Closes all sockets for good: the window or the target goes away. */
     close(): void {
         this.#foreground.close();
         this.#background.close();
+        this.#git.close();
     }
 
     getRootSnapshot(): Promise<RootSnapshot> {

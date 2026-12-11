@@ -4,15 +4,10 @@ import { HttpTransport } from '../../desktop/src/renderer/daemon/httpTransport';
 import { InteractiveSession } from '../src/http/interactive-session';
 
 import type { CommunicationStatus } from '../../desktop/src/renderer/daemon/transport';
+import type { InteractiveHost } from '../src/http/interactive-session';
 
-// A controlled route delay isolates execution from network delay, without Git credentials or user data
-test('a held Git route is executing while other foreground requests remain responsive', async () => {
-    let finish!: () => void;
-    const held = new Promise<void>(resolve => {
-        finish = resolve;
-    });
-    let writes = 0;
-    const server = Bun.serve<{ session: InteractiveSession }>({
+function controlledServer(host: Pick<InteractiveHost, 'dispatch' | 'limits'>) {
+    return Bun.serve<{ session: InteractiveSession }>({
         port: 0,
         fetch(request, server) {
             if (new URL(request.url).pathname === '/health') return Response.json({ ok: true });
@@ -30,20 +25,31 @@ test('a held Git route is executing while other foreground requests remain respo
                     {
                         protocol: 2,
                         admit: () => ['control', 'interactive', 'background'],
-                        dispatch: async request => {
-                            if (request.method === 'POST') {
-                                writes++;
-                                await held;
-                                return Response.json({ ok: true });
-                            }
-                            return Response.json({ ok: true });
-                        },
+                        ...host,
                     }
                 );
                 ws.data.session.open();
             },
             message: (ws, message) => ws.data.session.message(message),
             close: ws => ws.data.session.closedBySocket(),
+        },
+    });
+}
+
+// A controlled route delay isolates execution from network delay, without Git credentials or user data
+test('a held Git route is executing while other foreground requests remain responsive', async () => {
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => {
+        finish = resolve;
+    });
+    let writes = 0;
+    const server = controlledServer({
+        dispatch: async request => {
+            if (request.method === 'POST') {
+                writes++;
+                await held;
+            }
+            return Response.json({ ok: true });
         },
     });
     const transport = new HttpTransport({ url: `http://127.0.0.1:${server.port}`, token: 'fixture' });
@@ -87,3 +93,63 @@ test('a held Git route is executing while other foreground requests remain respo
         server.stop(true);
     }
 }, 20_000);
+
+test('a full metadata lane cannot delay source control, and a full provider lane cannot delay local Git', async () => {
+    const metadata = Promise.withResolvers<void>();
+    const metadataEntered = Promise.withResolvers<void>();
+    const provider = Promise.withResolvers<void>();
+    const providerEntered = Promise.withResolvers<void>();
+    const server = controlledServer({
+        limits: { maxBackground: 1 },
+        dispatch: async request => {
+            const path = new URL(request.url).pathname;
+            if (path === '/v1/projects/info') {
+                metadataEntered.resolve();
+                await metadata.promise;
+                return Response.json([]);
+            }
+            if (path.endsWith('/git/pull-request')) {
+                providerEntered.resolve();
+                await provider.promise;
+                return Response.json({ isRepository: false });
+            }
+            if (path.endsWith('/git/github-access')) return Response.json({ state: 'granted' });
+            if (path.includes('/git/')) return Response.json({ isRepository: true, files: [] });
+            return Response.json({ cursor: 1, projects: [] });
+        },
+    });
+    const transport = new HttpTransport({ url: `http://127.0.0.1:${server.port}`, token: 'fixture' });
+    const place = { folderId: 'fld_fixture', workspaceId: 'wks_fixture' };
+    const pending: Promise<unknown>[] = [];
+    const promptly = <T>(read: Promise<T>) => {
+        pending.push(read);
+        return Promise.race([read, Bun.sleep(2000).then(() => 'timed out')]);
+    };
+    try {
+        pending.push(transport.getProjectsInfo());
+        expect(await promptly(metadataEntered.promise)).toBeUndefined();
+        expect(await promptly(transport.getGitHubRepositoryAccess('prj_fixture', place))).toEqual({ state: 'granted' });
+
+        pending.push(transport.getGitPullRequest('prj_fixture', place));
+        expect(await promptly(providerEntered.promise)).toBeUndefined();
+        const answers = await promptly(
+            Promise.all([
+                transport.getGitChanges('prj_fixture', place, 'all'),
+                transport.getGitStatus('prj_fixture', place),
+                transport.getRootSnapshot(),
+            ])
+        );
+        expect(answers).toEqual([
+            { isRepository: true, files: [] },
+            { isRepository: true, files: [] },
+            { cursor: 1, projects: [] },
+        ]);
+    } finally {
+        metadata.resolve();
+        provider.resolve();
+        const settled = Promise.allSettled(pending);
+        transport.close();
+        server.stop(true);
+        await settled;
+    }
+}, 10_000);

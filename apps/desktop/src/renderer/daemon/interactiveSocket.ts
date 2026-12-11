@@ -60,9 +60,9 @@ export interface InteractiveAnswer {
 
 export interface InteractiveSocketOptions {
     address: () => InteractiveAddress;
-    /** Lanes this session sends; the other socket of the target takes the rest. */
+    /** Lanes this session sends; other sockets of the target may carry these or other lanes. */
     lanes: readonly InteractiveLane[];
-    /** A short name in ids and logs: `fg`, `bg`. */
+    /** A short name in ids and logs: `fg`, `bg`, `git`. */
     name: string;
     open?: OpenSocket;
     /**
@@ -94,7 +94,7 @@ export const DRAIN_POLL_MS = 25;
 /**
  * The daemon ends every request by its time limit, so a sent request without any answer this long past it means the session is broken, however
  * much other traffic it still carries. The socket is retired: the overdue request and everything else it carried fail `unknown`, nothing is sent
- * again, and what waited goes out on a new socket. Only this socket goes; the target's other socket is untouched.
+ * again, and what waited goes out on a new socket. Only this socket goes; the target's other sockets are untouched.
  */
 export const SENT_GRACE_MS = 10_000;
 const OPEN = 1;

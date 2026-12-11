@@ -19,11 +19,25 @@ const HTTP_ONLY: readonly RegExp[] = [
     /^\/v1\/projects\/[^/]+\/fs\/(?:file|watch|watch-socket)$/,
 ];
 
+/** Place-scoped Source Control reads use their own socket, not the general metadata or chat queues. */
+export function isGitPlaceRead(method: string, pathname: string): boolean {
+    return (
+        method === 'GET' &&
+        /^\/v1\/projects\/[^/]+\/git\/(?:status|changes|file|viewed|branches|pull-request|github-access)$/.test(
+            pathname
+        )
+    );
+}
+
+/** Remote provider reads must not occupy the local Git execution permits. */
+const REMOTE_GIT_READ = /\/(?:pull-request|github-access)$/;
+
 const METHODS: readonly string[] = ['GET', 'POST', 'PUT', 'DELETE'] satisfies InteractiveMethod[];
 
 /**
  * The socket lane a request runs on, or `undefined` for one that stays on HTTP. `control` for commands, `background` for the metadata reads
- * `classifyRequest` names (prefetch, git facts, lists), `interactive` for the rest of what a person waits for.
+ * `classifyRequest` names (prefetch and lists), `interactive` for the rest of what a person waits for. On the Git socket,
+ * local reads use interactive permits and remote provider reads use background permits.
  */
 export function interactiveLane(
     method: string,
@@ -34,5 +48,6 @@ export function interactiveLane(
     if (HTTP_ONLY.some(pattern => pattern.test(pathname))) return undefined;
     const kind = classifyRequest(pathname, method, accept);
     if (kind === 'event' || kind === 'bulk') return undefined;
+    if (isGitPlaceRead(method, pathname)) return REMOTE_GIT_READ.test(pathname) ? 'background' : 'interactive';
     return kind === 'control' ? 'control' : kind === 'metadata' ? 'background' : 'interactive';
 }

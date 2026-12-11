@@ -544,12 +544,24 @@ describe('interactiveLane', () => {
         ['POST', '/v1/commands', 'control'],
         ['GET', '/v1/snapshot', 'interactive'],
         ['POST', '/v1/projects/p/git/commit', 'interactive'],
-        ['GET', '/v1/projects/p/git/status', 'background'],
+        ['GET', '/v1/projects/p/git/status', 'interactive'],
+        ['GET', '/v1/projects/p/git/changes', 'interactive'],
+        ['GET', '/v1/projects/p/git/file', 'interactive'],
+        ['GET', '/v1/projects/p/git/viewed', 'interactive'],
+        ['GET', '/v1/projects/p/git/branches', 'interactive'],
+        ['GET', '/v1/projects/p/git/pull-request', 'background'],
+        ['GET', '/v1/projects/p/git/github-access', 'background'],
+        ['GET', '/v1/projects/p/git/pull-requests', 'background'],
+        ['GET', '/v1/projects/p/git', 'background'],
         ['GET', '/v1/projects/p/fs/list', 'background'],
         ['POST', '/v1/projects/p/fs/move', 'interactive'],
         ['DELETE', '/v1/projects/p/attachments/a', 'interactive'],
     ] as const)('runs %s %s on the %s lane', (method, path, lane) => {
         expect(interactiveLane(method, path)).toBe(lane);
+    });
+
+    it('keeps an event-stream request on HTTP even on a Git read route', () => {
+        expect(interactiveLane('GET', '/v1/projects/p/git/status', 'text/event-stream')).toBeUndefined();
     });
 
     it.each([

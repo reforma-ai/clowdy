@@ -58,7 +58,7 @@ A route missing from the allowlist is the daemon's change: add it to `INTERACTIV
 - Map lanes from today's `classifyRequest`: `control` for commands and health, `interactive` for foreground, `background` for metadata. The daemon refuses writes on `background`.
 - Replace `/v1/events` with `subscribe` from the snapshot cursor; on `resync` take a new snapshot. Resume after reconnect from the last applied cursor. Retain full reload after feed loss (no change journal yet).
 - Treat `unknown` honestly in the UI; resend only `not_started`, and commands only with their original `requestId`.
-- One or two sockets per target is the client's choice; each is an independent session with its own limits. Stage 4 compares both.
+- Each socket is an independent session with its own limits. The desktop uses separate foreground and background/feed sockets, plus a lazy Source Control socket for place-scoped local Git (`interactive`) and pull request/GitHub access (`background`) reads. These Git reads retain their 30 s deadlines. Broad folder discovery and other metadata remain in the general background session.
 
 ## For stage 3 (backend desktop transport)
 
