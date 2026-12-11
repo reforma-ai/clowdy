@@ -32,6 +32,15 @@ Interactive list rows must use the shared `@clowdy/components/List` components: 
 
 `apps/daemon`, `packages/protocol`, and the rest of the spec's structure appear when their stage starts.
 
+## Find code
+
+Use CodeGraph before searching or reading to locate symbols, call paths, and callers. The index is `.codegraph/`, built by `./clowdy index`.
+
+- MCP: discover `codegraph_explore`; name a symbol, file, or question for source and call paths, including dynamic dispatch.
+- Shell fallback: `codegraph explore "<symbols or question>"`.
+- Failure or missing index: run `./clowdy index`, then retry. Never run `codegraph init` directly.
+- Exact strings, imports, env keys, comments, or TODOs → `rg`; filenames → glob or `rg --files`; docs, config, or graph-skipped files → search, then read.
+
 ## Tooling
 
 - **Bun only**, never npm/pnpm. Node >=22.12. TypeScript 7 (`typescript` package). Build orchestration: Turborepo.
