@@ -611,22 +611,20 @@ export async function createStandaloneWorktree(
             return undefined;
         });
 
-        if (folder.settings?.setup) {
-            try {
-                await runSetup({
-                    root,
-                    workspace: path,
-                    branch,
-                    setup: folder.settings.setup,
-                    timeoutMs: config.timings.setupMs,
-                    log,
-                });
-            } catch (error) {
-                // Keep the checkout and the pending row so the next chat turn can retry the setup.
-                const warning = [gitWarning, errorMessage(error)].filter(Boolean).join('. ');
+        try {
+            await runSetup({
+                root,
+                workspace: path,
+                branch,
+                setup: folder.settings?.setup,
+                timeoutMs: config.timings.setupMs,
+                log,
+            });
+        } catch (error) {
+            // Keep the checkout and the pending row so the next chat turn can retry the setup.
+            const warning = [gitWarning, errorMessage(error)].filter(Boolean).join('. ');
 
-                return { ...layout, warning };
-            }
+            return { ...layout, warning };
         }
 
         markReady(store, id);
@@ -1608,7 +1606,7 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
             // that fails is run again by the next turn and not forgotten.
             const again = record.ready && made === 'made';
 
-            if (record.managed && folder.settings?.setup && (!record.ready || again)) {
+            if (record.managed && (!record.ready || again)) {
                 if (again) {
                     markReady(store, record.id, false);
                 }
@@ -1617,7 +1615,7 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                     root: folder.path,
                     workspace: record.path,
                     branch: record.branch,
-                    setup: folder.settings.setup,
+                    setup: folder.settings?.setup,
                     log: line => item.log(line),
                     signal: options.signal,
                     timeoutMs: options.setupTimeoutMs,

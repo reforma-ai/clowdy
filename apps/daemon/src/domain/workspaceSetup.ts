@@ -1,11 +1,13 @@
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { STOPPED_TOOL } from '@clowdy/protocol';
+import { MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { DEFAULT_TIMINGS } from '../config';
-import { isBelow, isGitName } from '../fs/paths';
+import { CommandError, errorMessage } from '../errors';
+import { isBelow, isGitName, locate } from '../fs/paths';
 import { inheritedEnv } from '../process/env';
+import { setupFileProblem } from './folderSettings';
 import { runLines } from './lines';
 
 import type { WorkspaceSetup } from '@clowdy/protocol';
@@ -26,7 +28,7 @@ export interface SetupRun {
     workspace: string;
     /** The worktree's branch, `CLOWDY_BRANCH`; empty when it has none. */
     branch?: string;
-    setup: WorkspaceSetup;
+    setup?: WorkspaceSetup;
     /** Where the step writes what it does and what the command prints, line by line. */
     log(line: string): void;
     /** A Stop: the command is killed with everything it started, and the step ends as stopped. */
@@ -358,11 +360,167 @@ function lasting(ms: number): string {
     return seconds === 1 ? '1 second' : `${seconds} seconds`;
 }
 
-async function runCommand(run: SetupRun, command: string): Promise<void> {
+const WORKTREE_CONFIG_FILE = '.clowdy/config.json';
+const MAX_WORKTREE_CONFIG_BYTES = 256 * 1024;
+const MAX_INIT_COMMANDS = 50;
+
+interface WorktreeConfig {
+    files: string[];
+    initCommands: string[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+async function readConfigText(base: string): Promise<string | undefined> {
+    const root = await realpath(base).catch(() => undefined);
+    if (!root) return undefined;
+
+    let target;
+    try {
+        target = await locate(root, WORKTREE_CONFIG_FILE, true);
+    } catch (error) {
+        if (error instanceof CommandError) {
+            throw new SetupError(`Couldn't read ${WORKTREE_CONFIG_FILE}: ${error.message}`);
+        }
+        throw error;
+    }
+
+    if (target.blockedBy) {
+        throw new SetupError(`Couldn't read ${WORKTREE_CONFIG_FILE}: ${target.blockedBy} is not a folder`);
+    }
+
+    if (!target.stat) return undefined;
+
+    if (!target.stat.isFile()) {
+        throw new SetupError(`Couldn't read ${WORKTREE_CONFIG_FILE}: it is not a file`);
+    }
+
+    if (Number(target.stat.size) > MAX_WORKTREE_CONFIG_BYTES) {
+        throw new SetupError(`Couldn't read ${WORKTREE_CONFIG_FILE}: the file is too large`);
+    }
+
+    try {
+        return await readFile(target.real, 'utf8');
+    } catch (error) {
+        throw new SetupError(`Couldn't read ${WORKTREE_CONFIG_FILE}: ${errorMessage(error)}`);
+    }
+}
+
+function parseInitCommands(raw: unknown): string[] {
+    if (raw === undefined) return [];
+
+    const items = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : undefined;
+    if (!items) {
+        throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: worktree.init must be a string or list of strings`);
+    }
+
+    if (items.length > MAX_INIT_COMMANDS) {
+        throw new SetupError(
+            `Invalid ${WORKTREE_CONFIG_FILE}: worktree.init lists at most ${MAX_INIT_COMMANDS} commands`
+        );
+    }
+
+    const commands: string[] = [];
+
+    for (const item of items) {
+        if (typeof item !== 'string') {
+            throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: worktree.init entries must be strings`);
+        }
+
+        const command = item.trim();
+        if (!command) continue;
+
+        if (command.length > MAX_SETUP_COMMAND_LENGTH) {
+            throw new SetupError(
+                `Invalid ${WORKTREE_CONFIG_FILE}: a worktree.init command is longer than ${MAX_SETUP_COMMAND_LENGTH} characters`
+            );
+        }
+
+        if (command.includes('\0')) {
+            throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: a worktree.init command has a NUL character`);
+        }
+
+        commands.push(command);
+    }
+
+    return commands;
+}
+
+function parseConfigFiles(raw: unknown): string[] {
+    if (raw === undefined) return [];
+
+    if (!Array.isArray(raw)) {
+        throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: worktree.files must be a list of strings`);
+    }
+
+    const files: string[] = [];
+
+    for (const entry of raw) {
+        if (typeof entry !== 'string') {
+            throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: worktree.files entries must be strings`);
+        }
+
+        const file = entry.trim();
+        const problem = file === '' ? 'is empty' : setupFileProblem(file);
+
+        if (problem) {
+            throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: the file ${JSON.stringify(entry)} ${problem}`);
+        }
+
+        if (!files.includes(file)) files.push(file);
+    }
+
+    if (files.length > MAX_SETUP_FILES) {
+        throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: worktree.files lists at most ${MAX_SETUP_FILES} files`);
+    }
+
+    return files;
+}
+
+/**
+ * Reads `.clowdy/config.json` from the worktree, falling back to the main checkout when absent there.
+ * Supports JSONC (comments and trailing commas) and refuses symlinks leaving the folder.
+ */
+async function readWorktreeConfig(root: string, workspace: string): Promise<WorktreeConfig | undefined> {
+    const text = (await readConfigText(workspace)) ?? (await readConfigText(root));
+    if (text === undefined) return undefined;
+
+    let document: unknown;
+    try {
+        document = Bun.JSONC.parse(text);
+    } catch (error) {
+        throw new SetupError(
+            `Invalid ${WORKTREE_CONFIG_FILE}: ${errorMessage(error).replace(/^JSONC Parse error:\s*/, '')}`
+        );
+    }
+
+    if (!isRecord(document)) {
+        throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: expected a JSON object`);
+    }
+
+    if (document.worktree === undefined) return undefined;
+
+    if (!isRecord(document.worktree)) {
+        throw new SetupError(`Invalid ${WORKTREE_CONFIG_FILE}: worktree must be an object`);
+    }
+
+    const files = parseConfigFiles(document.worktree.files);
+    const initCommands = parseInitCommands(document.worktree.init);
+
+    return files.length > 0 || initCommands.length > 0 ? { files, initCommands } : undefined;
+}
+
+async function runCommand(
+    run: SetupRun,
+    command: string,
+    logHeading = 'Running the setup command',
+    subject = 'setup command'
+): Promise<void> {
     const shell = setupShell(command);
     const timeoutMs = run.timeoutMs ?? DEFAULT_TIMINGS.setupMs;
 
-    run.log('Running the setup command');
+    run.log(logHeading);
 
     let result;
 
@@ -382,9 +540,7 @@ async function runCommand(run: SetupRun, command: string): Promise<void> {
     } catch (error) {
         // A shell that is not there; anything else (the stream's own write failing, say) is thrown as it is.
         if ((error as { code?: unknown } | undefined)?.code === 'ENOENT') {
-            throw new SetupError(
-                `Couldn't run the setup command: ${shell.argv[0]} is not installed or not on the PATH`
-            );
+            throw new SetupError(`Couldn't run the ${subject}: ${shell.argv[0]} is not installed or not on the PATH`);
         }
 
         throw error;
@@ -395,31 +551,48 @@ async function runCommand(run: SetupRun, command: string): Promise<void> {
     }
 
     if (result.timedOut) {
-        throw new SetupError(`The setup command was stopped after ${lasting(timeoutMs)}`);
+        throw new SetupError(`The ${subject} was stopped after ${lasting(timeoutMs)}`);
     }
 
     if (result.code !== 0) {
         throw new SetupError(
-            result.code === null
-                ? 'The setup command was killed'
-                : `The setup command failed with exit code ${result.code}`
+            result.code === null ? `The ${subject} was killed` : `The ${subject} failed with exit code ${result.code}`
         );
     }
 }
 
 /**
  * The setup of a new worktree, after its checkout: first the listed files are copied from the folder's main checkout (`copySetupFiles`, each copy a line of the
- * log), then the command runs in the worktree through the system's shell with its output in the log, `CLOWDY_ROOT_PATH` (the main checkout),
- * `CLOWDY_WORKSPACE_PATH` (the worktree) and `CLOWDY_BRANCH` in its environment, and is stopped, with everything it started, after `timeoutMs` (ten minutes) or on a
- * Stop. A command that fails, that is stopped by the time or that cannot be started is a `SetupError` with the reason, and a Stop is one that says `STOPPED_TOOL`.
- * Nothing in the worktree is changed beyond the files that were not there and what the command itself does.
+ * log), then the folder setup command runs, then any `.clowdy/config.json` `worktree.init` command(s) run in the worktree through the system's shell with their
+ * output in the log, `CLOWDY_ROOT_PATH` (the main checkout), `CLOWDY_WORKSPACE_PATH` (the worktree) and `CLOWDY_BRANCH` in their environment, and each is stopped,
+ * with everything it started, after `timeoutMs` (ten minutes) or on a Stop. A command that fails, that is stopped by the time or that cannot be started is a
+ * `SetupError` with the reason, and a Stop is one that says `STOPPED_TOOL`. Nothing in the worktree is changed beyond the files that were not there and what the
+ * commands themselves do.
  */
 export async function runSetup(run: SetupRun): Promise<void> {
-    const command = run.setup.command?.trim();
+    const repoConfig = await readWorktreeConfig(run.root, run.workspace);
+    const files: string[] = [];
 
-    await copySetupFiles({ ...run, files: run.setup.files });
+    for (const file of [...(run.setup?.files ?? []), ...(repoConfig?.files ?? [])]) {
+        if (!files.includes(file)) files.push(file);
+    }
+
+    const command = run.setup?.command?.trim();
+    const initCommands = repoConfig?.initCommands ?? [];
+
+    if (files.length === 0 && !command && initCommands.length === 0) {
+        return;
+    }
+
+    if (files.length > 0) {
+        await copySetupFiles({ ...run, files });
+    }
 
     if (command) {
         await runCommand(run, command);
+    }
+
+    for (const initCommand of initCommands) {
+        await runCommand(run, initCommand, 'Running .clowdy/config.json worktree init', 'worktree init command');
     }
 }

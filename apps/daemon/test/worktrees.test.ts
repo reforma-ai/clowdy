@@ -153,6 +153,40 @@ test('standalone worktrees follow the checkout or Base branch preference', async
     expect(git(second.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
 });
 
+test('standalone worktrees run .clowdy/config.json worktree.init alongside folder setup', async () => {
+    const { h, repo, project, root } = await setup();
+    const folderId = project.folders[0].id;
+    const logFile = join(root, 'standalone.log');
+
+    mkdirSync(join(repo, '.clowdy'), { recursive: true });
+    writeFileSync(
+        join(repo, '.clowdy', 'config.json'),
+        JSON.stringify({ worktree: { init: `echo repo-init >> '${logFile}'` } })
+    );
+
+    const repoOnly = (await h.okAsync('workspace.create', {
+        projectId: project.id,
+        folderId,
+        branchName: 'repo-only',
+    })) as CreatedWorktree;
+    expect(repoOnly.warning).toBeUndefined();
+    expect(readFileSync(logFile, 'utf8')).toBe('repo-init\n');
+
+    h.ok('project.updateFolder', {
+        projectId: project.id,
+        folderId,
+        settings: { setup: { files: [], command: `echo folder-setup >> '${logFile}'` } },
+    });
+
+    const combined = (await h.okAsync('workspace.create', {
+        projectId: project.id,
+        folderId,
+        branchName: 'combined',
+    })) as CreatedWorktree;
+    expect(combined.warning).toBeUndefined();
+    expect(readFileSync(logFile, 'utf8').trim().split('\n')).toEqual(['repo-init', 'folder-setup', 'repo-init']);
+});
+
 test('creates a named checkout over HTTP, using the configured base and sharing it with a later chat', async () => {
     const { h, repo, project, at, rows, start } = await setup();
     const folderId = project.folders[0].id;

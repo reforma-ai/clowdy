@@ -23,7 +23,7 @@ const UNPRINTABLE = /[\p{Cc}\p{Zl}\p{Zp}‪-‮⁦-⁩]/u;
  * A name `.git` is refused wherever it stands (case and a trailing dot or space do not hide it from Windows): in a linked worktree it is a file that points at the
  * repository, not something to copy.
  */
-function setupFileProblem(file: string): string | undefined {
+export function setupFileProblem(file: string): string | undefined {
     if (file.length > MAX_SETUP_FILE_LENGTH) return `is longer than ${MAX_SETUP_FILE_LENGTH} characters`;
 
     if (UNPRINTABLE.test(file)) return 'has a control character';

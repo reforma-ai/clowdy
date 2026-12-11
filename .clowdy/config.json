@@ -1,0 +1,5 @@
+{
+    "worktree": {
+        "init": "bun run clowdy index --ensure"
+    }
+}
