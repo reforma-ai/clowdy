@@ -1,5 +1,5 @@
-import { readFile, rmdir, unlink } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
 import { gitAnswer, gitRead } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
@@ -7,7 +7,7 @@ import { conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport } from '../github/gitTransport';
 import { writeLine } from './commit';
 import { checkGitWrite, runGitWrite } from './remote';
-import { checkoutOf, countChanges, placeOf, workingTreeRoot } from './state';
+import { checkoutOf, countChanges, workingTreeRoot } from './state';
 import { parseCommits } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
 import { WriteEnvironment } from './writeEnv';
@@ -25,8 +25,6 @@ import type { GitWritesOptions } from './commit';
 const HEADS = 'refs/heads/';
 const ORIGIN = 'origin';
 const REMOTE_HEADS = `refs/remotes/${ORIGIN}/`;
-const CHECKOUT = 'checkout';
-const MERGE_OWNER = 'clowdy-merge';
 
 type MergeCheck = { state: 'clean'; tree: string } | { state: 'conflicts' | 'unchanged' };
 
@@ -290,19 +288,16 @@ export class GitBranchMerge {
     readonly #stopper = new AbortController();
     readonly #store: GitWritesOptions['store'];
     readonly #environment: WriteEnvironment;
-    readonly #directory: string;
     readonly #network: GitNetwork;
 
     constructor({
         store,
         environment = new WriteEnvironment(),
-        workspacesDir,
         network = disconnectedTransport(),
     }: GitWritesOptions & { workspacesDir: string; network?: GitNetwork }) {
         this.#store = store;
         this.#environment = environment;
         this.#network = network;
-        this.#directory = join(workspacesDir, 'merges');
     }
 
     stop(): void {
@@ -670,7 +665,6 @@ export class GitBranchMerge {
         const result = await runGitWrite(path, ['merge', '--abort'], env, this.#stopper.signal);
 
         checkGitWrite(result, this.#environment, 'abort', 'abort the merge');
-        await this.#removeLegacyTemporary(path, repo);
 
         return { state: 'aborted', target };
     }
@@ -685,42 +679,5 @@ export class GitBranchMerge {
         ]);
 
         if (head !== `${HEADS}${branch}` || tip !== commit) throw conflict(`The checkout of ${branch} changed`);
-    }
-
-    /** Clean up an old disposable checkout when its merge is explicitly aborted. Keep files left by hooks or conflict resolution. */
-    async #removeLegacyTemporary(path: string, repo: string): Promise<void> {
-        const dir = dirname(path);
-        const marker = join(dir, MERGE_OWNER);
-        const [root, parent, owner] = await Promise.all([
-            placeOf(this.#directory),
-            placeOf(dirname(dir)),
-            readFile(marker, 'utf8').catch(() => undefined),
-        ]);
-
-        if (!root || root !== parent || basename(path) !== CHECKOUT || owner !== repo) return;
-
-        const checkout = await placeOf(path);
-
-        if (checkout !== undefined) {
-            if ((await operationUnderWay(path).catch(() => 'Git is unavailable')) !== undefined) return;
-
-            const files = await gitRead(path, [
-                'status',
-                '--porcelain',
-                '--untracked-files=all',
-                '--ignored=matching',
-                '--ignore-submodules=none',
-            ]);
-
-            if (!files.ok || files.stdout.trim() !== '') return;
-
-            const env = await this.#environment.of(path);
-            const result = await runGitWrite(path, ['worktree', 'remove', '--', path], env, this.#stopper.signal);
-
-            if (result.code !== 0) return;
-        }
-
-        await unlink(marker).catch(() => undefined);
-        await rmdir(dir).catch(() => undefined);
     }
 }
