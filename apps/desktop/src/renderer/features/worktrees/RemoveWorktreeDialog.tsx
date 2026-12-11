@@ -75,7 +75,7 @@ interface RemoveMessageProps {
  * The worktree's path and removal consequences. Deleting chats or the branch is an explicit choice; a detached HEAD has no branch to offer, and when its commits are not in
  * the base the dialog warns that commits may be lost.
  */
-function RemoveMessage({
+export function RemoveMessage({
     worktree,
     plan,
     choice,

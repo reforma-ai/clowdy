@@ -388,3 +388,15 @@ it('refuses a mixed peer missing the required core capabilities', async () => {
     });
     expect([f.connection.status, (await f.request('/v1/health')).status]).toEqual(['revoked', 503]);
 });
+
+it('admits only finite backend-owned worktree confirmation and status paths through the adapter', async () => {
+    const { classifyWorkspaceAdapterRoute } = await import('./workspaceConnection');
+    expect(classifyWorkspaceAdapterRoute('POST', '/v1/spaces/s/chats/c/worktree/removals', 'http')?.operation).toBe(
+        'chat-worktree-removal-preview'
+    );
+    expect(classifyWorkspaceAdapterRoute('GET', '/v1/worktree-removals/op', 'http')?.operation).toBe(
+        'chat-worktree-removal-preview'
+    );
+    expect(classifyWorkspaceAdapterRoute('POST', '/v1/worktree-removals/op', 'http')).toBeNull();
+    expect(classifyWorkspaceAdapterRoute('GET', '/v1/worktree-removals/op?target=other', 'http')).toBeNull();
+});

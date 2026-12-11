@@ -14,6 +14,7 @@ import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
 import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
+import { openWorkspaceRemoval } from '../worktrees/WorkspaceRemoval';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
@@ -139,6 +140,11 @@ const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
                         </>
                     )}
                 {branch && <BranchStashEntry workspace={workspace} facts={model.facts} branch={branch} />}
+                {place.workspace && workspace.target.operations?.includes('chat-worktree-removal-preview') && (
+                    <Button variant="filling" color="danger" size="sm" onPress={() => openWorkspaceRemoval(workspace)}>
+                        Remove worktree…
+                    </Button>
+                )}
                 <CommitBox workspace={workspace} model={model} place={place} />
             </Scrollable>
         </Panel>

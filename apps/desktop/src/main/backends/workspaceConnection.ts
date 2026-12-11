@@ -52,6 +52,20 @@ const RESPONSE_HEADERS = new Set([
 ]);
 
 /** A dormant Stage 2 adapter. No IPC or environment selection activates this service yet. */
+/** Backend-owned confirmation/status are finite session routes gated by the preview capability */
+export function classifyWorkspaceAdapterRoute(method: unknown, target: unknown, transport: unknown) {
+    const native = classifyBackendWorkspaceRoute(method, target, transport);
+    if (native) return native;
+    if (transport !== 'http' || typeof target !== 'string') return null;
+    if (
+        (method === 'POST' &&
+            /^\/v1\/spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/removals$/.test(target)) ||
+        (method === 'GET' && /^\/v1\/worktree-removals\/[A-Za-z0-9_-]{1,200}$/.test(target))
+    )
+        return { operation: 'chat-worktree-removal-preview' as const, method, target, transport: 'http' as const };
+    return null;
+}
+
 export class WorkspaceConnection {
     readonly #selection: Readonly<WorkspaceSelection>;
     readonly #secret = randomBytes(32).toString('hex');
@@ -303,7 +317,7 @@ export class WorkspaceConnection {
             const path = req.url ?? '';
             const kind =
                 path.split('?')[0] === '/v1/events' || path.split('?')[0]?.endsWith('/fs/watch') ? 'sse' : 'http';
-            const route = classifyBackendWorkspaceRoute(method, path, kind);
+            const route = classifyWorkspaceAdapterRoute(method, path, kind);
             const requested = String(req.headers['access-control-request-headers'] ?? '')
                 .toLowerCase()
                 .split(',')
@@ -354,7 +368,7 @@ export class WorkspaceConnection {
         const raw = req.url ?? '';
         const transport =
             raw.split('?')[0] === '/v1/events' || raw.split('?')[0]?.endsWith('/fs/watch') ? 'sse' : 'http';
-        const route = classifyBackendWorkspaceRoute(req.method, raw, transport);
+        const route = classifyWorkspaceAdapterRoute(req.method, raw, transport);
         if (!route || !BACKEND_WORKSPACE_LIVE_OPERATIONS.some(op => op === route.operation)) {
             res.writeHead(400).end();
             return;

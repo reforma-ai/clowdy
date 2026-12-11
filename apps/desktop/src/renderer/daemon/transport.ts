@@ -193,6 +193,18 @@ export interface Transport {
         action: 'restore' | 'delete',
         request: import('@clowdy/protocol').BackendChatStashMutation
     ) => Promise<void>;
+    chatWorktreeRemoval?: (
+        spaceId: string,
+        chatId: string
+    ) => {
+        preview: (
+            expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
+        ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalPreview>;
+        confirm: (
+            request: import('@clowdy/protocol').BackendChatWorktreeRemovalConfirm
+        ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalStatus>;
+        status: (operationId: string) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalStatus>;
+    };
     chatComparisonBase?: (
         spaceId: string,
         chatId: string,

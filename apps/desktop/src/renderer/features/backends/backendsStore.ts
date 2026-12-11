@@ -44,6 +44,7 @@ const REFUSALS: Record<string, string> = {
  * The machines of each connected backend are read on demand: no push stream exists, so a page that shows them asks again every few seconds.
  */
 export class Backends {
+    chatListRevision = 0;
     bridge: BackendsBridge | undefined;
     transport: Transport | undefined;
     connections: BackendConnection[] = [];

@@ -53,7 +53,10 @@ interface HistoryProps {
 
 export const SharedHistory = observer(function SharedHistory(props: HistoryProps) {
     return isCurrent(props.choice) ? (
-        <History key={`${keyOf(props.choice)}:${props.start?.at ?? ''}:${props.selectedChatId ?? ''}`} {...props} />
+        <History
+            key={`${backends.chatListRevision}:${keyOf(props.choice)}:${props.start?.at ?? ''}:${props.selectedChatId ?? ''}`}
+            {...props}
+        />
     ) : null;
 });
 

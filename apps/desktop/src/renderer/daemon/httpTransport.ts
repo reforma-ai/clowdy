@@ -670,6 +670,24 @@ export class HttpTransport implements Transport {
         return (await this.#body(response).json()) as GitStashResult;
     }
 
+    chatWorktreeRemoval(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatWorktreeRemoval']>> {
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/worktree`;
+        const request = async <T>(method: 'GET' | 'POST', route: string, body?: unknown): Promise<T> => {
+            const response = await this.#fetch(this.#base + route, {
+                method,
+                headers: { ...this.#headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+                ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as T;
+        };
+        return {
+            preview: expectedPlace => request('POST', `${base}/removal-preview`, { expectedPlace }),
+            confirm: body => request('POST', `${base}/removals`, body),
+            status: operationId => request('GET', `/v1/worktree-removals/${encodeURIComponent(operationId)}`),
+        };
+    }
+
     async chatComparisonBase(
         spaceId: string,
         chatId: string,
