@@ -7,6 +7,7 @@ import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { resolveChatBinding } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
 import { workerGitResolver } from './backend/worker/github';
+import { readChatGit } from './backend/worker/gitReads';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { nativeTerminal } from './backend/workspace/terminal';
@@ -521,6 +522,27 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 workspaceFetch: (route, { headers, body, signal, membership, binding }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation.startsWith('chat-git-')) {
+                        if (!membership || !binding) throw new Error('Chat binding context required');
+                        return readChatGit(
+                            services.store,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            signal,
+                            nativeRoute =>
+                                fetch(`http://127.0.0.1:${info.port}${nativeRoute}`, {
+                                    headers: {
+                                        authorization: `Bearer ${config.token}`,
+                                        'x-clowdy-machine-workspace': '1',
+                                    },
+                                    redirect: 'error',
+                                    signal,
+                                })
+                        );
+                    }
                     if (route.operation === 'chat-binding') {
                         if (!membership || !binding) throw new Error('Chat binding context required');
                         return Promise.resolve(

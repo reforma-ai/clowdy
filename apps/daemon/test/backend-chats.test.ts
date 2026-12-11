@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1053,6 +1053,63 @@ test('full machine sessions resolve readable chats through exact worker links', 
     expect(resolved.body.chatId).toBe(f.localChat(f.a, id));
     expect(resolved.body.workspace.path).not.toBe(resolved.body.folder.path);
     expect(existsSync(resolved.body.workspace.path)).toBe(true);
+    const gitTarget = target.replace('/binding', '/git/status');
+    writeFileSync(join(resolved.body.workspace.path, 'only-first.txt'), 'first worktree');
+    for (const op of ['head', 'status', 'changes', 'branches', 'viewed']) {
+        expect(owner.operations).toContain(`chat-git-${op}`);
+        const routed = await read(f.alice.token, owner.id, target.replace('/binding', `/git/${op}`));
+        const native = await f.a.fetch(
+            `/v1/projects/${resolved.body.projectId}/git/${op}?folderId=${resolved.body.folder.id}&workspaceId=${resolved.body.workspace.id}`
+        );
+        expect(routed.status).toBe(native.status);
+        expect(routed.body).toEqual(await native.json());
+    }
+    const file = await read(f.alice.token, owner.id, target.replace('/binding', '/git/file?path=only-first.txt'));
+    expect(file.status).toBe(200);
+    expect(JSON.stringify(file.body)).toContain('first worktree');
+    const second = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'second-binding',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'second worktree',
+    });
+    await until(async () => f.gate.isStarted('second worktree'), 'second worktree');
+    const secondTarget = `spaces/${f.space.id}/chats/${second.body.chat.id}/binding`;
+    const secondBinding = (await read(f.alice.token, owner.id, secondTarget)).body;
+    expect(secondBinding.projectId).toBe(resolved.body.projectId);
+    expect(secondBinding.workspace.id).not.toBe(resolved.body.workspace.id);
+    writeFileSync(join(secondBinding.workspace.path, 'only-second.txt'), 'second');
+    expect(JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body)).toContain('only-first.txt');
+    expect(JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body)).not.toContain('only-second.txt');
+    const secondStatus = await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/git/status'));
+    expect(JSON.stringify(secondStatus.body)).toContain('only-second.txt');
+    expect(JSON.stringify(secondStatus.body)).not.toContain('only-first.txt');
+    const viewed = await f.api(
+        f.alice.token,
+        'POST',
+        `workspace-sessions/${owner.id}/projects/${resolved.body.projectId}/git/viewed`,
+        {
+            folderId: resolved.body.folder.id,
+            workspaceId: resolved.body.workspace.id,
+            scope: 'all',
+            path: 'only-first.txt',
+            revision: 'x',
+        }
+    );
+    expect(viewed.status).toBe(403);
+    expect(
+        (
+            await f.api(
+                f.alice.token,
+                'POST',
+                `workspace-sessions/${owner.id}/${target.replace('/binding', '/git/viewed')}`,
+                { expectedPlace: { projectId: 'stale' } }
+            )
+        ).status
+    ).toBe(400);
+    expect((await read(f.alice.token, owner.id, gitTarget + '?folderId=claimed')).status).toBe(400);
+    f.gate.release('second worktree');
+
     expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/binding`)).status).toBe(404);
     const worker = workerStoreFor(f.a.config.dataDir);
     f.store.db.run("UPDATE chat_commands SET kind='send' WHERE chatId=? AND kind='create'", [id]);
@@ -1063,6 +1120,7 @@ test('full machine sessions resolve readable chats through exact worker links', 
     const link = worker.chatLink(f.store.backendId, id)!;
     worker.db.run('DELETE FROM chat_links WHERE backendId=? AND chatId=?', [f.store.backendId, id]);
     expect((await read()).body).toEqual({ state: 'missing' });
+    expect((await read(f.alice.token, owner.id, gitTarget)).status).toBe(409);
     worker.linkChat(link);
     const nativeWorkspace = resolved.body.workspace.id;
     f.a.store.db.run('UPDATE workspaces SET ready=0 WHERE id=?', [nativeWorkspace]);
@@ -1077,9 +1135,11 @@ test('full machine sessions resolve readable chats through exact worker links', 
     });
     worker.db.run('UPDATE project_links SET backendId=? WHERE projectId=?', ['other-backend', link.projectId]);
     expect((await read()).body).toEqual({ state: 'missing' });
+    expect((await read(f.alice.token, owner.id, gitTarget)).status).toBe(409);
     worker.db.run('UPDATE project_links SET backendId=? WHERE projectId=?', [f.store.backendId, link.projectId]);
     worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', ['stale', f.store.backendId, id]);
     expect((await read()).body).toEqual({ state: 'missing' });
+    expect((await read(f.alice.token, owner.id, gitTarget)).status).toBe(409);
     worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
         f.folder.id,
         f.store.backendId,
@@ -1094,6 +1154,7 @@ test('full machine sessions resolve readable chats through exact worker links', 
     ).toBe(200);
     const granted = (await open(f.bob.credential.token)).body;
     expect((await read(f.bob.credential.token, granted.id)).body).toEqual(resolved.body);
+    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(200);
     const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
         commandId: 'private-binding',
         machineId: f.machineA.id,
@@ -1110,9 +1171,21 @@ test('full machine sessions resolve readable chats through exact worker links', 
             )
         ).status
     ).toBe(404);
+    expect(
+        (
+            await read(
+                f.bob.credential.token,
+                granted.id,
+                `spaces/${f.space.id}/chats/${privateChat.body.chat.id}/git/status`
+            )
+        ).status
+    ).toBe(404);
+    expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/git/status`)).status).toBe(404);
     const other = (await open(f.bob.credential.token, f.machineB.id)).body;
     expect((await read(f.bob.credential.token, other.id)).status).toBe(404);
+    expect((await read(f.bob.credential.token, other.id, gitTarget)).status).toBe(404);
     await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
     expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
+    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(404);
     f.gate.release('binding worktree');
 });

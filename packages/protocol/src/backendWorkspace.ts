@@ -11,6 +11,12 @@ import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
 export type BackendWorkspaceOperation =
     | 'workspace-command'
     | 'projects-info'
+    | 'chat-git-head'
+    | 'chat-git-status'
+    | 'chat-git-changes'
+    | 'chat-git-branches'
+    | 'chat-git-file'
+    | 'chat-git-viewed'
     | 'chat-binding'
     | 'chat-workspace'
     | 'agent-inventory'
@@ -93,6 +99,13 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'projects-info',
     'chat-workspace',
     'chat-binding',
+    'chat-git-head',
+    'chat-git-status',
+    'chat-git-changes',
+    'chat-git-branches',
+    'chat-git-file',
+    'chat-git-viewed',
+
     'agent-inventory',
     'agent-models',
 
@@ -184,6 +197,13 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'chat-git-head',
+    'chat-git-status',
+    'chat-git-changes',
+    'chat-git-branches',
+    'chat-git-file',
+    'chat-git-viewed',
+
     'agent-models',
     'fs-search',
     'fs-find',
@@ -319,6 +339,19 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    ...(['head', 'status', 'changes', 'branches', 'file', 'viewed'] as const).map(name =>
+        shape(
+            `chat-git-${name}`,
+            'GET',
+            `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/${name}`,
+            name === 'file'
+                ? { scope, path: namedPath, oldPath: namedPath, from: hash }
+                : name === 'changes' || name === 'viewed'
+                  ? { scope }
+                  : {},
+            name === 'file' ? ['path'] : []
+        )
+    ),
     shape('chat-binding', 'GET', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/binding`),
     shape('workspace-command', 'POST', '/v1/commands'),
     shape('projects-info', 'GET', '/v1/projects/info', { project: id }),

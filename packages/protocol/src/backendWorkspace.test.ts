@@ -447,3 +447,15 @@ test('binding rejects local claims and streams and stays outside legacy negotiat
     expect(classifyBackendWorkspaceRoute('GET', target, 'sse')).toBeNull();
     expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-binding');
 });
+
+test('chat Git read shapes reject local claims, writes and legacy negotiation', () => {
+    for (const op of ['head', 'status', 'changes', 'branches', 'viewed', 'file']) {
+        const target = `/v1/spaces/s/chats/c/git/${op}` + (op === 'file' ? '?path=a.txt' : '');
+        expect(classifyBackendWorkspaceRoute('GET', target, 'http')?.operation).toBe(`chat-git-${op}`);
+        expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toBeNull();
+        expect(
+            classifyBackendWorkspaceRoute('GET', target + (op === 'file' ? '&' : '?') + 'workspaceId=claimed', 'http')
+        ).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(`chat-git-${op}`);
+    }
+});

@@ -227,7 +227,7 @@ export class WorkspaceSessions {
             throw new BackendError('invalid', 'This machine does not support this workspace request');
         let authorize: (() => void) | undefined;
         let binding: { folderId: string; mode: 'root' | 'worktree' } | undefined;
-        if (route.operation === 'chat-binding') {
+        if (route.operation === 'chat-binding' || route.operation.startsWith('chat-git-')) {
             const [, , , spaceId, , chatId] = route.target.split('/');
             const { chat } = this.chats.get(this.store.authenticate(token), spaceId!, chatId!);
             if (chat.machineId !== s.machineId) throw new BackendError('not_found');

@@ -183,7 +183,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 };
             }
             active.set(id, next);
-            if (route.operation === 'chat-binding') {
+            if (route.operation === 'chat-binding' || route.operation.startsWith('chat-git-')) {
                 const b = msg.binding as { folderId?: unknown; mode?: unknown } | undefined;
                 if (!b || typeof b.folderId !== 'string' || !['root', 'worktree'].includes(String(b.mode)))
                     throw new Error();
