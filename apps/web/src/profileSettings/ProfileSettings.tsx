@@ -1,6 +1,8 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Dialog, Modal, useModalContext } from '@clowdy/components/Modal';
+import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Close, Devices, Settings, UserSettings } from '@clowdy/icons/16';
@@ -9,7 +11,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Policy } from '../administration/Policy';
 import { UserAvatar } from '../administration/UserAvatar';
 import { AccountSecurity, SignOut } from './AccountSecurity';
-import { type Appearance, readAppearance, setAppearance } from './appearance';
+import { AppearancePicker } from './AppearancePicker';
+import { readAppearance, setAppearance } from './appearance';
 import styles from './ProfileSettings.module.css';
 import { loadProfile, type Profile, type ProfilePatch, prepareAvatar, saveProfile } from './profile';
 import { Field } from './SettingsField';
@@ -40,8 +43,8 @@ export function ProfileSettingsModal(
             overlay
             clickOut
             closeOnEscape
-            width={960}
-            height="min(720px, 92dvh)"
+            width={920}
+            height="min(650px, 92dvh)"
             padding={0}
             scrollable={false}
             closeButton={false}
@@ -100,6 +103,7 @@ function Body(props: ProfileSettingsProps & { close: () => void }) {
                     <Button
                         ref={closeRef}
                         variant="transparent"
+                        className={styles.close}
                         iconOnly
                         aria-label="Close settings"
                         onPress={props.close}
@@ -197,29 +201,44 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
             {notice && <Text role="status">{notice}</Text>}
             {!profile && !error && <Text role="status">Loading profile…</Text>}
             <Field label="Avatar" description="Upload an image to represent your profile">
-                <div className={styles.actions}>
-                    {src && failedSrc !== src ? (
-                        <img
-                            className={styles.avatar}
-                            src={src}
-                            alt="Your avatar"
-                            referrerPolicy="no-referrer"
-                            onError={() => setFailedSrc(src)}
-                        />
-                    ) : (
-                        <UserAvatar userId={session.userId} size="md" />
-                    )}
-                    <Button size="sm" isDisabled={!profile || pending} onPress={() => upload.current?.click()}>
-                        Upload image
-                    </Button>
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        isDisabled={!profile || pending}
-                        onPress={() => setAvatar({ kind: 'gaze' })}
-                    >
-                        Remove
-                    </Button>
+                <div className={styles.avatarControl}>
+                    <MenuTrigger>
+                        <Button
+                            size="md"
+                            variant="transparent"
+                            iconOnly
+                            aria-label="Change avatar"
+                            isDisabled={!profile || pending}
+                        >
+                            {src && failedSrc !== src ? (
+                                <img
+                                    className={styles.avatar}
+                                    src={src}
+                                    alt="Your avatar"
+                                    referrerPolicy="no-referrer"
+                                    onError={() => setFailedSrc(src)}
+                                />
+                            ) : (
+                                <UserAvatar userId={session.userId} size="sm" />
+                            )}
+                        </Button>
+                        <Popover placement="bottom end">
+                            <Menu aria-label="Avatar options">
+                                <MenuItem id="upload" text="Upload image" onAction={() => upload.current?.click()} />
+                                {profile?.email && (
+                                    <MenuItem
+                                        id="gravatar"
+                                        text="Use Gravatar"
+                                        description="Shares a hash of your verified email when saved"
+                                        onAction={() => setAvatar({ kind: 'gravatar' })}
+                                    />
+                                )}
+                                {shown?.kind !== 'gaze' && (
+                                    <MenuItem id="remove" text="Remove" onAction={() => setAvatar({ kind: 'gaze' })} />
+                                )}
+                            </Menu>
+                        </Popover>
+                    </MenuTrigger>
                 </div>
                 <input
                     ref={upload}
@@ -234,17 +253,11 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                             void run(async () => setAvatar({ kind: 'upload', dataUrl: await prepareAvatar(file) }));
                     }}
                 />
-                <Button
-                    size="sm"
-                    variant="inline"
-                    isDisabled={!profile?.email || pending}
-                    onPress={() => setAvatar({ kind: 'gravatar' })}
-                >
-                    Use Gravatar
-                </Button>
-                <Text variant="xs" color="secondary">
-                    Gravatar receives a hash of your verified email only after you choose it and save
-                </Text>
+                {avatar?.kind === 'gravatar' && (
+                    <Text variant="xs" color="secondary">
+                        Gravatar selected
+                    </Text>
+                )}
             </Field>
             <Field label="Name" description="Your name as it will appear to others">
                 <Input
@@ -258,39 +271,29 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                 />
             </Field>
             <Field label="Appearance" description="Choose your preferred color theme">
-                <div className={styles.appearance} role="group" aria-label="Appearance">
-                    {(['light', 'dark', 'system'] as Appearance[]).map(value => (
-                        <Button
-                            key={value}
-                            variant="transparent"
-                            className={styles.themeOption}
-                            aria-pressed={appearance === value}
-                            onPress={() => {
-                                try {
-                                    setAppearance(value);
-                                    updateAppearance(value);
-                                } catch {
-                                    setError('Couldn’t save appearance on this browser');
-                                }
-                            }}
-                        >
-                            <span className={styles.themePreview} data-mode={value}>
-                                <span />
-                            </span>
-                            {value[0]!.toUpperCase() + value.slice(1)}
-                        </Button>
-                    ))}
-                </div>
+                <AppearancePicker
+                    theme={appearance}
+                    setTheme={value => {
+                        try {
+                            setAppearance(value);
+                            updateAppearance(value);
+                        } catch {
+                            setError('Couldn’t save appearance on this browser');
+                        }
+                    }}
+                />
             </Field>
-            <div className={styles.save}>
-                <Button
-                    type="submit"
-                    isPending={pending}
-                    isDisabled={!profile || !name.trim() || (name === profile.name && !avatar)}
-                >
-                    Save changes
-                </Button>
-            </div>
+            {profile && (name !== profile.name || avatar) && (
+                <div className={styles.save}>
+                    <Button
+                        type="submit"
+                        isPending={pending}
+                        isDisabled={!profile || !name.trim() || (name === profile.name && !avatar)}
+                    >
+                        Save changes
+                    </Button>
+                </div>
+            )}
         </form>
     );
 }

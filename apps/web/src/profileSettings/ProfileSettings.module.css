@@ -6,7 +6,7 @@
 .page {
     display: flex;
     flex-direction: column;
-    gap: 32px;
+    gap: 0;
     padding: 8px 0 24px;
 }
 .control {
@@ -23,8 +23,8 @@
     flex-wrap: wrap;
 }
 .avatar {
-    width: 48px;
-    height: 48px;
+    width: 30px;
+    height: 30px;
     border-radius: var(--radius-md);
     object-fit: cover;
 }
@@ -56,7 +56,7 @@
         padding: 12px;
     }
     .page {
-        gap: 24px;
+        gap: 0;
     }
 }
 
@@ -64,83 +64,63 @@
     padding: 12px;
 }
 
+/* SettingsField density matches Reforma. FormField supplies the horizontal grid. */
 .field {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
-    align-items: center;
-    gap: 24px;
+    padding-block: var(--spacing-lg);
 }
-
-.fieldLabel {
+.field:first-child {
+    padding-top: 0;
+}
+.field:last-child {
+    padding-bottom: 0;
+}
+.field[data-layout='horizontal'] {
+    column-gap: var(--spacing-xl);
+    row-gap: var(--spacing-xs);
+}
+.fieldControl {
+    width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    align-items: flex-end;
+    gap: var(--spacing-md);
     min-width: 0;
-}
-
-.control {
     overflow-wrap: anywhere;
 }
-
-.appearance {
-    gap: 12px;
-    flex-wrap: nowrap;
+.fieldControl > :is(form, [role='grid']) {
+    width: 100%;
 }
-
-.themeOption {
-    flex: 1;
-    height: auto;
-    padding: 0;
+.fieldControl > [data-slot='input'],
+.fieldControl > :has(> input) {
+    width: 100%;
 }
-
-.themeOption > span {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-}
-
-.themePreview {
-    position: relative;
-    width: 72px;
-    height: 48px;
+.avatarControl {
     display: flex;
     align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-md);
-    background: var(--color-surface);
-    padding: 5px;
+    justify-content: flex-end;
+    gap: var(--spacing-xs);
 }
-
-.themeOption[aria-pressed='true'] .themePreview {
-    border-color: var(--color-primary);
+.close {
+    position: absolute;
+    right: var(--spacing-lg);
+    top: var(--spacing-lg);
+    z-index: 2;
 }
-
-.themePreview > span {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border-radius: var(--radius-sm);
-    background: var(--color-secondary);
-    border-top: 6px solid var(--color-secondary-muted-border);
-}
-
-.themePreview[data-mode='dark'] > span {
-    background: var(--color-secondary-muted-text);
-    border-color: var(--color-text);
-}
-
-.themePreview[data-mode='system'] > span {
-    background: linear-gradient(90deg, var(--color-secondary) 50%, var(--color-secondary-muted-text) 50%);
-}
-
 @media (max-width: 700px) {
-    .field {
+    .field[data-layout='horizontal'] {
         grid-template-columns: 1fr;
-        gap: 10px;
+        grid-template-areas: 'copy' 'control';
+        row-gap: var(--spacing-md);
     }
-
-    .appearance {
-        flex-wrap: wrap;
-        max-width: 240px;
+    .field[data-layout='horizontal'] > [data-slot='control'] {
+        width: 100%;
+    }
+    .fieldControl {
+        align-items: flex-start;
+    }
+    .close {
+        top: var(--spacing-xs);
+        right: var(--spacing-xs);
     }
 }
 

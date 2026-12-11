@@ -2,7 +2,8 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
-import { GridList, GridListItem } from '@clowdy/components/List';
+import { GridList, GridListItem, Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Devices, Laptop, Logout } from '@clowdy/icons/16';
@@ -102,14 +103,17 @@ function Email({ session, emailVerification, passwordRecovery }: ProfileSettings
             {notice && <Text role="status">{notice}</Text>}
             <Field label="Email" description="Your verified email is used for account recovery">
                 <div className={styles.actions}>
-                    <Text>{account?.email ?? 'No verified email'}</Text>
+                    <Text variant="sm" color="secondary">
+                        {account?.email ?? 'No verified email'}
+                    </Text>
                     {emailVerification && (
                         <Button
                             size="sm"
                             isDisabled={!account || account.login === null}
+                            aria-label="Change email"
                             onPress={() => setEditing(!editing)}
                         >
-                            Change email
+                            Change
                         </Button>
                     )}
                 </div>
@@ -135,6 +139,7 @@ function Email({ session, emailVerification, passwordRecovery }: ProfileSettings
                     >
                         <Input
                             type="email"
+                            id="profile-change-email"
                             aria-label="New email address"
                             value={email}
                             onChange={setEmail}
@@ -144,6 +149,7 @@ function Email({ session, emailVerification, passwordRecovery }: ProfileSettings
                         />
                         <Input
                             type="password"
+                            id="profile-current-password"
                             aria-label="Current password"
                             autoComplete="current-password"
                             value={password}
@@ -185,7 +191,7 @@ function Providers({ session, providers }: ProfileSettingsProps) {
         void run(refresh);
     }, [session.userId]);
     return (
-        <Field label="Connected accounts" description="Choose how you sign in to Clowdy">
+        <Field label="Linked accounts" description="Choose how you sign in to Clowdy">
             {feedback}
             {!data && <Text role="status">Loading sign-in methods…</Text>}
             {data && (
@@ -228,29 +234,37 @@ function Providers({ session, providers }: ProfileSettingsProps) {
                     ))}
                 </GridList>
             )}
-            {data &&
-                providers
-                    .filter(provider => !data.identities.some(identity => identity.provider === provider))
-                    .map(provider => (
-                        <Button
-                            key={provider}
-                            size="sm"
-                            isDisabled={pending}
-                            onPress={() =>
-                                void run(async () => {
-                                    const result = await auth<{ url: string }>(
-                                        'social/start',
-                                        { provider, intent: 'link' },
-                                        session.csrf
-                                    );
-                                    window.sessionStorage.setItem('clowdy-auth-return', '/account');
-                                    window.location.assign(result.url);
-                                })
-                            }
-                        >
-                            Connect {names[provider]}
-                        </Button>
-                    ))}
+            {data && providers.some(provider => !data.identities.some(identity => identity.provider === provider)) && (
+                <MenuTrigger>
+                    <Button size="sm" isDisabled={pending}>
+                        Add account
+                    </Button>
+                    <Popover placement="bottom end">
+                        <Menu aria-label="Add account">
+                            {providers
+                                .filter(provider => !data.identities.some(identity => identity.provider === provider))
+                                .map(provider => (
+                                    <MenuItem
+                                        key={provider}
+                                        id={provider}
+                                        text={names[provider]}
+                                        onAction={() =>
+                                            void run(async () => {
+                                                const result = await auth<{ url: string }>(
+                                                    'social/start',
+                                                    { provider, intent: 'link' },
+                                                    session.csrf
+                                                );
+                                                window.sessionStorage.setItem('clowdy-auth-return', '/account');
+                                                window.location.assign(result.url);
+                                            })
+                                        }
+                                    />
+                                ))}
+                        </Menu>
+                    </Popover>
+                </MenuTrigger>
+            )}
         </Field>
     );
 }
