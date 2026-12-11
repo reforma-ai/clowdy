@@ -177,6 +177,22 @@ describe('browser command boundary', () => {
         expect(() => parseBrowserCommand({ type: 'bounds', bounds: null, preview: true }, 1000, 800)).toThrow();
         for (const preview of [false, 'true', 1, null])
             expect(() => parseBrowserCommand({ type: 'bounds', bounds, preview }, 1000, 800)).toThrow();
+        expect(
+            parseBrowserCommand({ type: 'bounds', bounds, preview: true, previewFillWidth: true }, 1000, 800)
+        ).toEqual({
+            type: 'bounds',
+            bounds,
+            preview: true,
+            previewFillWidth: true,
+        });
+        expect(() => parseBrowserCommand({ type: 'bounds', bounds, previewFillWidth: true }, 1000, 800)).toThrow();
+        expect(() =>
+            parseBrowserCommand({ type: 'bounds', bounds: null, preview: true, previewFillWidth: true }, 1000, 800)
+        ).toThrow();
+        for (const previewFillWidth of [false, 'true', 1, null])
+            expect(() =>
+                parseBrowserCommand({ type: 'bounds', bounds, preview: true, previewFillWidth }, 1000, 800)
+            ).toThrow();
     });
 
     it('refuses unrecognized commands', () => {

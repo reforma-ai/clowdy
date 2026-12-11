@@ -262,6 +262,7 @@ export const delegationSettingsSchema = z
                 'Role IDs must be unique'
             )
             .optional(),
+        preferParentProvider: z.boolean().optional(),
         reduceUsageAt: z.number().int().min(0).max(100).optional(),
         stopUsageAt: z.number().int().min(0).max(100).optional(),
     })
@@ -567,6 +568,21 @@ export const commandSchema = z.discriminatedUnion('type', [
             .optional(),
         chatDisposition: z.enum(['archive', 'delete']).optional(),
         expectedChatIds: z.array(z.string().min(1)).optional(),
+        expectedContentPin: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+        expectedOrigin: z
+            .strictObject({
+                branch: z.string().min(1).max(200),
+                commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+                url: z
+                    .string()
+                    .min(1)
+                    .max(2048)
+                    .refine(value => !/[\r\n\0]/.test(value)),
+            })
+            .optional(),
         tidy: z.boolean().optional(),
         /** Finish the confirmed chat disposition when Git no longer lists the worktree; leaves files and branch untouched. */
         forgetMissing: z.boolean().optional(),
@@ -608,6 +624,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         engine: engine.optional(),
         model: model.optional(),
         effort: effort.optional(),
+        fast: z.boolean().optional(),
         folderId: z.string().min(1).optional(),
         workspace: chatWorkspaceChoice.optional(),
     }),
@@ -626,6 +643,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         engine: engine.optional(),
         model: model.nullable().optional(),
         effort: effort.nullable().optional(),
+        fast: z.boolean().optional(),
     }),
     /**
      * Asks the chat's agent to compact its context (its own `/compact`) as a turn of the orchestrator, which the stream shows. An orchestrator that works

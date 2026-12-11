@@ -1,15 +1,20 @@
+import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { Globe, Version } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
-import { useCallback, useEffect, useRef } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
 import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
+import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
+import { openWorkspaceRemoval } from '../worktrees/WorkspaceRemoval';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
@@ -17,8 +22,10 @@ import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequest
 import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
+import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
-import { createRepositoryButton, trackingOf } from './changesActions';
+import { changeComparisonBase } from './changeComparisonBase';
+import { createRepositoryButton, githubBaseName, trackingOf } from './changesActions';
 import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubGateNote } from './GitHubGateNote';
 import { GitHubIdentityPicker } from './GitHubIdentityPicker';
@@ -29,6 +36,7 @@ import { gitHubLookupBlock } from './gitHubIdentityGate';
 import { TEAM_PR_STATUS, TEAM_UPSTREAM } from './gitHubIdentityRules';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
+import { RoutedTeamGitControls } from './RoutedTeamGitControls';
 import { TeamPullRequest } from './TeamPullRequest';
 import { useActionGate } from './useChatGitHubIdentity';
 
@@ -52,20 +60,104 @@ export function headName(status: GitStatus | undefined): string | undefined {
  * of Fetch, Pull and Push or Publish (`RemoteMenu`), and the pull request as the shared chip, or, while there is none, Create PR (`CreatePullRequest`), which creates a described pull request
  * once the branch is on origin. `toggle` is the button that hides the sidebar, at the end of its header.
  */
-export function ChangesSidebar({
+type ChangesSidebarProps = {
+    model: PlaceChanges;
+    place: Place;
+    projectId: string;
+    toggle: ReactNode;
+    gitHubIdentity?: GitHubIdentity;
+    workspace?: ChatWorkspaceScope;
+};
+
+export function ChangesSidebar(props: ChangesSidebarProps) {
+    const context = useChatWorkspace();
+    const workspace = props.workspace ?? context;
+    if (workspace === null) return <Text>Workspace unavailable</Text>;
+    return workspace ? (
+        <WorkspaceSidebarActions {...props} workspace={workspace} />
+    ) : (
+        <NativeChangesSidebar {...props} />
+    );
+}
+
+const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
+    model,
+    place,
+    toggle,
+    workspace,
+}: ChangesSidebarProps & { workspace: ChatWorkspaceScope }) {
+    const transport = useWorkspaceTransport(workspace);
+    const [baseAnchor, setBaseAnchor] = useState<Element | null>(null);
+    const refresh = useCallback(() => {
+        if (workspace.isAvailable()) gitFactsOf(transport).refresh(model.facts.key);
+    }, [workspace, transport, model]);
+    const status = model.facts.status.value;
+    const branch = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
+    return (
+        <Panel side="right" className={styles.sidebar} aria-label="Changes sidebar">
+            <PanelHeader className={viewStyles.pickerHeader}>
+                <BranchPicker workspace={workspace} facts={model.facts} label={headName(status) ?? 'Changes'} />
+                <PanelHeader.Actions>{toggle}</PanelHeader.Actions>
+            </PanelHeader>
+            <Scrollable className={styles.body} contentClass={styles.bodyContent}>
+                <Text variant="xs" color="secondary">
+                    Machine {workspace.target.machineId}, worktree {place.workspace?.path ?? place.folder.path}
+                </Text>
+                {status?.isRepository && status.origin && (
+                    <RoutedTeamGitControls
+                        workspace={workspace}
+                        refresh={refresh}
+                        head={branch}
+                        base={githubBaseName(status.base)}
+                    />
+                )}
+                {workspace.target.place.workspace &&
+                    workspace.target.operations?.includes('chat-worktree-comparison-base') &&
+                    workspace.target.operations.includes('chat-git-branches') && (
+                        <>
+                            <Button
+                                variant="filling"
+                                color="secondary"
+                                size="sm"
+                                isDisabled={model.facts.changingBase || model.facts.switching}
+                                onPress={event => setBaseAnchor(event.target)}
+                            >
+                                Change comparison base
+                            </Button>
+                            {baseAnchor && (
+                                <ComparisonBasePicker
+                                    workspace={workspace}
+                                    facts={model.facts}
+                                    selected={model.base && 'name' in model.base ? model.base.name : undefined}
+                                    anchor={baseAnchor}
+                                    onClose={() => setBaseAnchor(null)}
+                                    onPick={base => {
+                                        setBaseAnchor(null);
+                                        void changeComparisonBase(transport, model.facts, base);
+                                    }}
+                                />
+                            )}
+                        </>
+                    )}
+                {branch && <BranchStashEntry workspace={workspace} facts={model.facts} branch={branch} />}
+                {place.workspace && workspace.target.operations?.includes('chat-worktree-removal-preview') && (
+                    <Button variant="filling" color="danger" size="sm" onPress={() => openWorkspaceRemoval(workspace)}>
+                        Remove worktree…
+                    </Button>
+                )}
+                <CommitBox workspace={workspace} model={model} place={place} />
+            </Scrollable>
+        </Panel>
+    );
+});
+
+const NativeChangesSidebar = observer(function NativeChangesSidebar({
     model,
     place,
     projectId,
     toggle,
     gitHubIdentity,
-}: {
-    model: PlaceChanges;
-    place: Place;
-    projectId: string;
-    toggle: ReactNode;
-    /** The GitHub identity of the open chat, when it is a chat of a Space on a GitHub repository. */
-    gitHubIdentity?: GitHubIdentity;
-}) {
+}: ChangesSidebarProps) {
     const { facts } = model;
     const git = useFolderGit(projectId, place.folder.id, place.workspace);
     const { transport } = useRootStore();
@@ -239,4 +331,4 @@ export function ChangesSidebar({
             </Scrollable>
         </Panel>
     );
-}
+});

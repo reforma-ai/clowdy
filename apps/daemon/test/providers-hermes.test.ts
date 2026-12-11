@@ -314,6 +314,9 @@ describe('Hermes Agent provider', () => {
             { id: 'week-sonnet', label: 'week (Sonnet)', kind: 'scoped', usedPercent: 10 },
         ]);
         expect(readHermesUsage("No account usage available for provider 'auto'.\n")).toEqual([]);
+        expect(
+            readHermesUsage('Current week: 75% remaining\nCurrent session: 38% remaining\n').map(window => window.id)
+        ).toEqual(['session', 'weekly']);
     });
 
     test('shows the limits in the read when a provider is there, and none when it is not or Hermes has none to show', async () => {

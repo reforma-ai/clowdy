@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { remoteEnvironments } from '../remote/remoteStore';
 import { buttonNamed, press, settle, watching } from '../remote/testing';
 import { Backends } from './backendsStore';
 import { MachinesPage, useMachinesPolling } from './MachinesPage';
@@ -167,6 +168,68 @@ describe('Machines page', () => {
         await settle();
         expect(document.body.querySelector('[aria-label="Share Build box with"]')).not.toBeNull();
         expect(buttonNamed(document.body, 'Unpair Build box')).toBeDefined();
+    });
+
+    it('requires explicit trust and keeps unavailable grants revocable', async () => {
+        const box = {
+            ...SHARED,
+            workspace: {
+                access: 'owner' as const,
+                grants: [
+                    {
+                        userId: 'missing',
+                        teamId: 't1',
+                        grantedByUserId: SHARED.ownerUserId,
+                        grantedAt: 1,
+                        confirmation: 'machine-workspace-os-account-v1' as const,
+                    },
+                ],
+            },
+        };
+        await draw([TEAM_BACKEND], [box]);
+        const request = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async input => {
+            if (input.path === '/v1/users?teamId=t1') return ok([{ id: 'ana', name: 'Ana' }]);
+            if (input.method === 'DELETE' && input.path.endsWith('/workspace-grants/missing')) {
+                box.workspace.grants = [];
+                return ok({ ok: true });
+            }
+            return request(input);
+        });
+        await press(buttonNamed(group('Build box'), 'Settings for Build box'));
+        await settle();
+        await press(buttonNamed(document.body, 'Grant workspace access for Ana'));
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+        expect(options.message).toMatch(/files.*terminals.*processes.*credentials/);
+        expect(options.message).toContain('no OS isolation');
+        expect(bridge.request.mock.calls.some(([input]) => input.method === 'PUT')).toBe(false);
+        await press(buttonNamed(document.body, 'Revoke workspace access for Unavailable member (missing)'));
+        await settle();
+        expect(buttonNamed(document.body, 'Revoke workspace access for Unavailable member (missing)')).toBeUndefined();
+    });
+
+    it('offers workspace activation only for explicit authority and reports bridge failure', async () => {
+        const connectEnrolled = vi.fn(async () => {
+            throw new Error('Peer does not support workspaces');
+        });
+        const previous = remoteEnvironments.bridge;
+        remoteEnvironments.bridge = { connectEnrolled } as unknown as NonNullable<typeof previous>;
+        try {
+            await draw(
+                [TEAM_BACKEND],
+                [
+                    { ...SHARED, online: true, workspace: { access: 'owner' } },
+                    { ...THEIRS, workspace: { access: 'none' } },
+                ]
+            );
+            expect(buttonNamed(group('Ana laptop'), 'Open workspace')).toBeUndefined();
+            await press(buttonNamed(group('Build box'), 'Open workspace'));
+            await settle();
+            expect(connectEnrolled).toHaveBeenCalledExactlyOnceWith(TEAM_BACKEND.id, SHARED.id);
+            expect(toasts.error).toHaveBeenCalledWith({ message: 'Peer does not support workspaces' });
+        } finally {
+            remoteEnvironments.bridge = previous;
+        }
     });
 
     it('does not offer unpair for this computer on its local backend', async () => {

@@ -5,6 +5,7 @@ export * from './backend';
 export * from './backendGithub';
 export * from './backendSettings';
 export * from './backendWorker';
+export * from './backendWorkspace';
 export * from './browser';
 export * from './browserAnnotations';
 export * from './browserSettings';

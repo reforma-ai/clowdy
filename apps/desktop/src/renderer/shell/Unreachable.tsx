@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 
 import { CopyField } from '../features/remote/CopyField';
+import { EnrolledSelection } from '../features/remote/EnrolledSelection';
 import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { thisComputerInSentence, thisComputerName, unreachableTextOf } from '../features/remote/remoteView';
@@ -30,6 +31,8 @@ export function Unreachable({ message, onRetry }: UnreachableProps) {
     const known = environment ? unreachableTextOf(environment, status) : undefined;
     const run = (call: Promise<void>) => void call.catch((error: unknown) => toast.error({ message: reasonOf(error) }));
     const openEnvironments = () => root.ui.openSettings('machines');
+
+    if (remoteEnvironments.enrolled) return <EnrolledSelection onOpen={openEnvironments} />;
 
     if (environment && known) {
         return (

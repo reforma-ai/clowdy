@@ -1176,7 +1176,7 @@ return { greetings, count: greetings.length };`
         const runId = started.runId as string;
 
         expect(runId).toMatch(/^wfr_/);
-        expect(started.note).toContain('one message');
+        expect(started).toEqual({ runId, state: expect.stringMatching(/^(queued|running)$/) });
         await waitFor(() => stateOf(runId) === 'succeeded', 'the run to succeed');
 
         const status = await json(`clowdy workflow status ${runId}`);

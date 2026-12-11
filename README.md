@@ -22,7 +22,7 @@
 
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
-- **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work.
+- **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats (awaiting integration).
 - **Control the process:** Define how agents plan, review and deliver. Decide when they need your input.
 - **Control your code:** Organize repositories and worktrees, review changes and merge them when ready.
 - **Control your workspace:** Make the layout, notifications and behavior your own.
@@ -54,7 +54,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 Give one agent a goal and let it assemble a cross-provider team. Imagine Codex implementing a feature, Claude reviewing the architecture and a third agent independently checking the result.
 
 - **Specialized roles:** Configure researchers, developers, reviewers, designers or your own specialist roles, with model pools, instructions and tool access.
-- **Make the most of your subscriptions:** Balance delegation across providers based on available usage limits and reset windows. When supported agents hit a recognized quota limit, Clowdy can wait for it to reset and resume their work automatically.
+- **Make the most of your subscriptions:** Balance delegation across providers based on available usage limits and reset windows, with an optional preference for the parent chat’s provider (awaiting integration). When supported agents hit a recognized quota limit, Clowdy can wait for it to reset and resume their work automatically.
 - **Agents that actually talk to each other:** Agents can discover other chats, read relevant conversations and exchange messages when authorized. A temporary shared coordination board helps them share findings, track activity and avoid overlapping changes.
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
@@ -96,7 +96,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
 - **Folders:** Add or clone multiple repositories, wherever they live on disk, and manage each one's branches and worktrees independently.
-- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together.
+- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. Automatic cleanup of merged, clean worktrees belonging to long-archived chats is awaiting integration.
 
 #### Git, without the busywork
 
@@ -151,7 +151,9 @@ Clowdy brings the developer tools and the conversation together:
 
 Connect Clowdy to a remote Linux machine over managed SSH, or pair execution machines with your self-hosted collaboration backend. Agents, worktrees and terminals can run on the server while you close your laptop; reconnect later to continue. Share Spaces and tasks with your team.
 
-Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections and incremental chat recovery are implemented on the development branch, awaiting integration. See the [Linux server guide](./apps/daemon/server/README.md).
+On the development branch, choose an enrolled machine when starting a chat. Files, Docs, Terminal, Changes and server commands follow the selected chat's worktree in the same window. Machine workspace access is private by default. An explicit grant gives another member access as the machine's OS account. Open a configured development link directly in your browser when its address is reachable from your computer. Some Git and worktree operations are still unavailable remotely.
+
+Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and browser profile settings cover names, avatars, appearance and account security (implemented, awaiting integration). Remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections and incremental chat recovery are implemented on the development branch, awaiting integration. See the [Linux server guide](./apps/daemon/server/README.md).
 
 ### No tracking. Your agents, your accounts.
 

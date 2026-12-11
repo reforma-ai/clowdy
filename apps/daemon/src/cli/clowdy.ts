@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 
+import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
@@ -171,6 +172,7 @@ function overview(tools: readonly CliTool[], group?: string): string {
         ...(examples.length > 0 ? ['', 'The common flow:', ...examples.map(example => `  ${example}`)] : []),
         '',
         'Run clowdy <group> <command> --help for its arguments and options. A text option also takes --<name>-file <path>; a path of - reads stdin.',
+        'Writes are silent or return a short receipt. Use --json for the full result.',
         '--json prints one JSON object: {"ok":true,"result":...}, or {"ok":false,"error":{"code":"...","message":"..."}} when it fails.',
         'Exit codes: 0 done; 1 the daemon refused (its message says why); 2 a command line it cannot understand; 4 the daemon cannot be reached, or your session has ended.',
     ].join('\n');
@@ -403,21 +405,35 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return fail('refused', answer.text);
     }
 
-    let imagePath: string | undefined;
+    const result = parseResult(answer.text);
+    const receipt = json ? undefined : actionResultText(tool.name, result);
+    if (receipt === '') return EXIT.done;
+
+    const imagePaths: string[] = [];
     if (tool.name === 'computer_js') {
-        const image = answer.content?.find(item => item.type === 'image');
-        if (
-            image &&
-            (image.mimeType === 'image/png' || image.mimeType === 'image/jpeg') &&
-            typeof image.data === 'string'
-        ) {
-            imagePath = await saveComputerCapture({ mimeType: image.mimeType, data: image.data });
+        for (const item of answer.content ?? []) {
+            if (
+                item.type === 'image' &&
+                (item.mimeType === 'image/png' || item.mimeType === 'image/jpeg') &&
+                typeof item.data === 'string'
+            ) {
+                imagePaths.push(await saveComputerCapture({ mimeType: item.mimeType, data: item.data }));
+            }
         }
     }
+    const imageNotes = imagePaths.map(
+        path =>
+            `\nScreenshot saved to ${path}; read it with an image tool and run clowdy computer cleanup --path <path> when finished`
+    );
     await io.stdout(
         json
-            ? JSON.stringify({ ok: true, result: parseResult(answer.text), ...(imagePath && { imagePath }) })
-            : `${taskFilesText(tool.name, parseResult(answer.text)) ?? answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
+            ? JSON.stringify({
+                  ok: true,
+                  result,
+                  ...(imagePaths.length > 0 && { imagePath: imagePaths[0] }),
+                  ...(imagePaths.length > 1 && { imagePaths }),
+              })
+            : `${receipt ?? taskFilesText(tool.name, result) ?? answer.text}${imageNotes.join('')}`
     );
 
     return EXIT.done;

@@ -83,3 +83,16 @@ describe('parseRemoteState', () => {
         expect(parseRemoteState(value)).toBeUndefined();
     });
 });
+
+test('preserves validated enrolled identities without foreign fields', () => {
+    const enrolled = { connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' };
+    const state = {
+        environments: [],
+        activeId: null,
+        status: { state: 'idle' },
+        enrolled: { ...enrolled, token: 'discard' },
+    };
+    expect(parseRemoteState(state)?.enrolled).toEqual(enrolled);
+    expect(parseRemoteState({ ...state, activeId: 'env_one' })).toBeUndefined();
+    expect(parseRemoteState({ ...state, enrolled: { ...enrolled, machineId: '../other' } })).toBeUndefined();
+});

@@ -121,7 +121,9 @@ describe('auth', () => {
         const before = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
         await h.stop();
         const db = new Database(join(h.config.dataDir, 'clowdy.db'));
-        db.run('DROP TABLE history_changes; DROP TABLE history_state; PRAGMA user_version = 59');
+        db.run(
+            'DROP TABLE history_changes; DROP TABLE history_state; ALTER TABLE chats DROP COLUMN fast; ALTER TABLE runs DROP COLUMN fast; PRAGMA user_version = 59'
+        );
         db.close();
         h = await restartHarness(h);
         expect(await (await h.fetch(`/v1/runs/${runId}/items`)).json()).toEqual(before);

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BROWSER_ERROR } from '@clowdy/protocol';
 import {
     clipboard,
     dialog,
@@ -26,6 +27,7 @@ import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
+import { blocksPreviewRequest, onPreviewOriginRetired, previewOrigin } from './previewOrigin';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
@@ -54,6 +56,7 @@ interface Tab {
     lazy?: boolean;
     /** A tab opened for an agent of a remote environment may not reach loopback addresses. Nothing opens one while remote control is refused. */
     remoteRestricted?: boolean;
+    previewOrigin?: string;
     /** The space (project) the tab belongs to. Null for a tab of a saved session that did not keep one, which the first space shown takes. */
     space: string | null;
     /** The search of the page while its find bar is open; `requestId` is the one of the last `findInPage`, whose results are the only ones that count. */
@@ -70,6 +73,19 @@ function withoutFragment(url: string): string {
     return hash === -1 ? url : url.slice(0, hash);
 }
 
+/** A selected tab URL that an agent can attach to (either a local file or a web page). */
+function attachableUrl(address: string): string | null {
+    if (localFileUrl(address) !== null) return address;
+    const url = URL.parse(address);
+    return url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : null;
+}
+
 /**
  * How long a held key waits for its first auto-repeat, with room for the event to arrive. macOS keeps the
  * delay in 15 ms ticks; an unset value counts as the slower end of its range, and other systems allow up to 1 s.
@@ -83,10 +99,32 @@ const BROWSER_RADIUS = 12;
 /** What a preview draws a page at when the panel has not been on show in this window yet. */
 const PREVIEW_FALLBACK_AREA = { width: 1280, height: 800 };
 
+/**
+ * Fits an un-emulated panel preview across the full dock width, keeping its aspect ratio vertically and cropping excess height below the mask instead of narrowing the page.
+ */
+function fitPreviewWidth(
+    viewport: Pick<BrowserViewport, 'width' | 'height'>,
+    area: { width: number; height: number }
+): { x: number; y: number; width: number; height: number; viewHeight: number; scale: number } {
+    const scale = viewport.width > 0 ? area.width / viewport.width : 1;
+    const width = Math.min(area.width, Math.max(1, Math.round(viewport.width * scale)));
+    const viewHeight = Math.max(1, Math.floor(viewport.height * scale));
+    const height = Math.min(area.height, viewHeight);
+    return {
+        x: Math.floor((area.width - width) / 2),
+        y: Math.floor((area.height - height) / 2),
+        width,
+        height,
+        viewHeight,
+        scale,
+    };
+}
+
 /** Native browser views belong to one app window and never receive its preload. */
 export class BrowserViews {
     readonly #window: BrowserWindow;
     readonly #session: Session;
+    readonly #stopPreviewRetirement: () => void;
     readonly #notify: (state: BrowserState) => void;
     readonly #tabs: Tab[] = [];
     readonly #popups = new Map<number, BaseWindow>();
@@ -105,6 +143,8 @@ export class BrowserViews {
     #bounds: BrowserBounds | null = null;
     /** The page is on show as the compact preview: drawn into `#bounds` at the size of the panel's page area, scaled down. */
     #preview = false;
+    /** Whether an un-emulated preview stretches across the dock width and crops excess height at the bottom. */
+    #previewFillWidth = false;
     /** The size of the panel's page area when it was last on show, which a preview keeps the page at. */
     #panelArea: { width: number; height: number } | null = null;
     readonly #annotations: BrowserAnnotationController;
@@ -129,12 +169,14 @@ export class BrowserViews {
                   item =>
                       item.id === this.#selected &&
                       item.space === space &&
-                      localFileUrl(item.view.webContents.getURL()) !== null
+                      !item.view.webContents.isDestroyed() &&
+                      item.error === null &&
+                      attachableUrl(item.view.webContents.getURL()) !== null
               )
             : existing
               ? this.#tabs.find(item => item.id === existing && item.space === space)
               : undefined;
-        if (attachSelected && !tab) throw new Error('No local page is selected');
+        if (attachSelected && !tab) throw new Error(BROWSER_ERROR.noSelectedPage);
         if (mustExist && !tab) throw new Error('The previous browser page is unavailable');
         if (!tab) tab = this.#create(undefined, this.#space !== space || activate, space);
         else if (activate && this.#space === space) this.#selected = tab.id;
@@ -269,7 +311,18 @@ export class BrowserViews {
     agentInputScale(id: string): number {
         const tab = this.#tabs.find(item => item.id === id);
         const viewport = tab && this.#drawnAt(tab);
-        return viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1;
+        return (tab && this.#bounds && this.#fitDrawn(viewport, this.#bounds, !!tab.emulation.viewport)?.scale) ?? 1;
+    }
+
+    #fitDrawn(
+        viewport: BrowserViewport | undefined,
+        area: { width: number; height: number },
+        emulated: boolean
+    ): { x: number; y: number; width: number; height: number; viewHeight: number; scale: number } | undefined {
+        if (!viewport) return undefined;
+        if (this.#preview && this.#previewFillWidth && !emulated) return fitPreviewWidth(viewport, area);
+        const fit = fitViewport(viewport, area);
+        return { ...fit, viewHeight: fit.height };
     }
 
     /** The preview is on show: the selected page is drawn small, at the panel's size. */
@@ -306,6 +359,15 @@ export class BrowserViews {
             () => nativeTheme.shouldUseDarkColors
         );
         this.#session = session;
+        this.#stopPreviewRetirement = onPreviewOriginRetired(origin => {
+            for (const tab of [...this.#tabs]) {
+                if ((tab.previewOrigin ?? previewOrigin(tab.savedUrl ?? '')) !== origin) continue;
+                const contents = tab.view.webContents;
+                this.#userClosing.delete(contents.id);
+                // This is invalidated transport disposal, not a user close that a page may veto or reopen.
+                if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
+            }
+        });
         this.#notify = notify;
         window.once('closed', () => this.dispose());
     }
@@ -353,15 +415,21 @@ export class BrowserViews {
 
     /** Every tab of every space, and the tab each space has selected (by its index in `tabs`), for the saved session. */
     snapshot(): BrowserSnapshot {
+        const tabs = this.#tabs.filter(
+            tab =>
+                !tab.previewOrigin &&
+                !previewOrigin(tab.savedUrl ?? '') &&
+                !previewOrigin(tab.view.webContents.getURL())
+        );
         const chosen = new Map(this.#selection);
         if (this.#selected !== null) chosen.set(this.#space, this.#selected);
         const selected: Array<{ space: string | null; index: number }> = [];
         for (const [space, id] of chosen) {
-            const index = this.#tabs.findIndex(tab => tab.id === id);
+            const index = tabs.findIndex(tab => tab.id === id);
             if (index >= 0) selected.push({ space, index });
         }
         return {
-            tabs: this.#tabs.map(tab => ({
+            tabs: tabs.map(tab => ({
                 url: tab.view.webContents.getURL() || tab.savedUrl || '',
                 title: tab.view.webContents.getTitle() || tab.savedTitle || '',
                 space: tab.space,
@@ -410,8 +478,12 @@ export class BrowserViews {
     /** Restore background tabs without contacting their sites until selected. */
     restore(saved: SavedBrowserSession): void {
         if (this.#tabs.length || this.#closingAll) return;
-        const created: Tab[] = [];
+        const created: (Tab | undefined)[] = [];
         for (const item of saved.tabs) {
+            if (previewOrigin(item.url)) {
+                created.push(undefined);
+                continue;
+            }
             const tab = this.#create(undefined, false, item.space ?? null);
             tab.savedUrl = item.url;
             tab.savedTitle = item.title;
@@ -448,15 +520,15 @@ export class BrowserViews {
                 const { x, y, width, height } = this.#bounds;
                 // A page at a chosen size is drawn at that size in the middle of the area, scaled down when it is larger; one with none fills the area.
                 const viewport = this.#drawnAt(tab);
-                const fit = viewport ? fitViewport(viewport, { width, height }) : undefined;
-                const rect = fit ?? { x: 0, y: 0, width, height, scale: 1 };
+                const fit = this.#fitDrawn(viewport, { width, height }, !!tab.emulation.viewport);
+                const rect = fit ?? { x: 0, y: 0, width, height, viewHeight: height, scale: 1 };
                 // Emulated pages have square corners; the compact preview stays rounded, and the normal page meets the toolbar with square top corners.
                 const radius = tab.emulation.viewport && !this.#preview ? 0 : BROWSER_RADIUS;
                 const above = rect.y === 0 && !this.#preview ? radius : 0;
                 tab.mask.setBorderRadius(radius);
                 tab.container.setBounds({ x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height });
                 tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
-                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.height });
+                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, viewport);
             } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
                 // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
@@ -513,7 +585,7 @@ export class BrowserViews {
         contents.once('destroyed', () => {
             const closed = this.#userClosing.get(contents.id);
             this.#userClosing.delete(contents.id);
-            if (closed && !this.#closingAll) {
+            if (closed && !this.#closingAll && !tab.previewOrigin && !previewOrigin(closed.url)) {
                 this.#closedTabs.push(closed);
                 if (this.#closedTabs.length > 20) this.#closedTabs.shift();
             }
@@ -851,7 +923,9 @@ export class BrowserViews {
                 }
                 return { action: 'deny' };
             }
-            if (this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted) return { action: 'deny' };
+            const sourceTab = this.#tabs.find(tab => tab.view.webContents === contents);
+            if (sourceTab?.remoteRestricted || sourceTab?.previewOrigin || previewOrigin(sourceTab?.savedUrl ?? ''))
+                return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
             // A page that is a file may open another file in a tab (a link with `target="_blank"` in a folder of pages), though not in a window; a web page may open no file.
@@ -887,13 +961,20 @@ export class BrowserViews {
     }
 
     #remoteBlocked(contents: WebContents, url: string): boolean {
-        return !!this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted && isRemoteLoopback(url);
+        const tab = this.#tabs.find(tab => tab.view.webContents === contents);
+        return (
+            blocksPreviewRequest(tab?.previewOrigin ?? previewOrigin(tab?.savedUrl ?? ''), url) ||
+            (!!tab?.remoteRestricted && isRemoteLoopback(url))
+        );
     }
 
     /** The session request guard uses the actual web contents id, never an agent-supplied id. */
     blocksRemoteRequest(contentsId: number, url: string): boolean {
         const tab = this.#tabs.find(item => item.view.webContents.id === contentsId);
-        return !!tab?.remoteRestricted && isRemoteLoopback(url);
+        return (
+            blocksPreviewRequest(tab?.previewOrigin ?? previewOrigin(tab?.savedUrl ?? ''), url) ||
+            (!!tab?.remoteRestricted && isRemoteLoopback(url))
+        );
     }
 
     get controlVisible(): boolean {
@@ -952,16 +1033,23 @@ export class BrowserViews {
     #setViewport(tab: Tab, viewport: BrowserViewport | undefined): void {
         // A size given back while the page is a preview leaves it at the panel's size: the page is not laid out for the preview's few pixels even for a moment.
         const drawn = this.#drawnFor(viewport);
-        tab.emulation.set(viewport, drawn && this.#bounds ? fitViewport(drawn, this.#bounds).scale : 1, drawn);
+        tab.emulation.set(
+            viewport,
+            (this.#bounds && this.#fitDrawn(drawn, this.#bounds, !!viewport)?.scale) ?? 1,
+            drawn
+        );
     }
 
     #new(url = 'about:blank'): void {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
         if (!safe) throw new Error('Invalid browser address');
+        const protectedOrigin = previewOrigin(safe);
+        if (protectedOrigin && blocksPreviewRequest(protectedOrigin, safe)) throw new Error('Preview is unavailable');
         if (this.#space === null) throw new Error('No space is open');
         const tab = this.#create(undefined, true, this.#space);
         tab.savedUrl = safe;
+        tab.previewOrigin = previewOrigin(safe);
         void tab.view.webContents.loadURL(safe).catch(() => undefined);
     }
 
@@ -1071,7 +1159,9 @@ export class BrowserViews {
                     const contents = closing.view.webContents;
                     const url = browserUserUrl(contents.getURL() || closing.savedUrl || 'about:blank');
                     if (closing.space && url) this.#userClosing.set(contents.id, { space: closing.space, url });
-                    contents.close({ waitForBeforeUnload: true });
+                    closing.emulation.release();
+                    if (this.agentState?.(closing.id)?.phase === 'isolated') contents.close();
+                    else contents.close({ waitForBeforeUnload: true });
                 }
                 break;
             }
@@ -1094,6 +1184,7 @@ export class BrowserViews {
                 const url = browserUserUrl(command.url);
                 if (!url) throw new Error('Invalid browser address');
                 if (tab) {
+                    tab.previewOrigin ??= previewOrigin(url);
                     void tab.view.webContents.loadURL(url).catch(() => undefined);
                 } else this.#new(url);
                 break;
@@ -1144,6 +1235,7 @@ export class BrowserViews {
             case 'bounds':
                 this.#bounds = command.bounds;
                 this.#preview = command.bounds !== null && command.preview === true;
+                this.#previewFillWidth = this.#preview && command.previewFillWidth === true;
                 if (command.bounds && !this.#preview)
                     this.#panelArea = { width: command.bounds.width, height: command.bounds.height };
                 break;
@@ -1262,10 +1354,12 @@ export class BrowserViews {
         this.#annotations.stop();
         this.#bounds = null;
         this.#preview = false;
+        this.#previewFillWidth = false;
         this.#show();
     }
 
     dispose(): void {
+        this.#stopPreviewRetirement();
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();

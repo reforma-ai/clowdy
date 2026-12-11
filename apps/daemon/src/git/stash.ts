@@ -8,6 +8,11 @@ import { parseDiff } from './changes';
 
 import type { GitFileSides, GitManagedStash } from '@clowdy/protocol';
 
+export interface ManagedStashOptions {
+    recoverOnRead?: boolean;
+    beforeMutation?: () => void;
+}
+
 export type StashGit = (args: string[], env?: Record<string, string>) => Promise<string>;
 const prefix = 'refs/clowdy/stashes/';
 const key = (branch: string) =>
@@ -21,7 +26,10 @@ const directoryKey = (branch: string) => createHash('sha256').update(branch).dig
 
 /** Private refs are shared by linked worktrees and keep snapshots alive across daemon restarts. */
 export class ManagedStashes {
-    constructor(readonly git: StashGit) {}
+    constructor(
+        readonly git: StashGit,
+        private readonly options: ManagedStashOptions = {}
+    ) {}
 
     /** Read object IDs from the saved trees, including the old path of a rename, then return their full text. */
     async fileSides(oid: string, path: string): Promise<GitFileSides> {
@@ -100,14 +108,18 @@ export class ManagedStashes {
             const existing = (await this.git(['for-each-ref', '--format=%(objectname)', key(branch)])).trim();
             if (existing && existing !== oid)
                 throw conflict('The saved changes need manual recovery', { reason: 'stash_recovery_required', branch });
-            if (!existing) await this.git(['update-ref', key(branch), oid, '0'.repeat(40)]);
+            if (!existing) {
+                this.options.beforeMutation?.();
+                await this.git(['update-ref', key(branch), oid, '0'.repeat(40)]);
+            }
             // The public ref now keeps every object reachable; removing the private repository is safe.
+            this.options.beforeMutation?.();
             await rm(join(root, directory), { recursive: true, force: true });
         }
     }
 
     async list(): Promise<GitManagedStash[]> {
-        await this.recover();
+        if (this.options.recoverOnRead !== false) await this.recover();
         const lines = await this.git(['for-each-ref', '--format=%(refname) %(objectname)', prefix]);
         return lines
             .trim()
@@ -133,6 +145,7 @@ export class ManagedStashes {
         if (await this.find(branch))
             throw conflict('This branch already has saved changes', { reason: 'stash_occupied', branch });
         const root = await this.directory();
+        this.options.beforeMutation?.();
         await mkdir(root, { recursive: true });
         const directory = join(root, directoryKey(branch));
         try {
@@ -168,6 +181,7 @@ export class ManagedStashes {
             // Git anchors refs/stash before clearing the actual index/worktree. Its private ref survives
             // interruption, is visible to recovery, and never shares the user's ordinary stash reflog.
             await beforeMutation?.();
+            this.options.beforeMutation?.();
             await this.git(['stash', 'push', '--include-untracked', '-m', `Clowdy managed changes: ${branch}`], env);
         } catch (error) {
             // Keep a partially completed snapshot. Before Git created its ref it has not cleared anything.
@@ -202,12 +216,16 @@ export class ManagedStashes {
 
     async remove(branch: string, oid: string): Promise<void> {
         await this.require(branch, oid);
+        this.options.beforeMutation?.();
         await this.git(['update-ref', '-d', key(branch), oid]);
     }
 
     async restore(branch: string, oid: string, beforeMutation?: () => Promise<unknown>): Promise<void> {
         await this.require(branch, oid);
         await beforeMutation?.();
+        // Validation may wait: refuse an OID that no longer belongs to the confirmed branch before applying it.
+        await this.require(branch, oid);
+        this.options.beforeMutation?.();
         try {
             await this.git(['stash', 'apply', '--index', oid]);
         } catch {

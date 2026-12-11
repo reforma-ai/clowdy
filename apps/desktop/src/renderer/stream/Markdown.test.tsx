@@ -202,6 +202,29 @@ describe('Markdown', () => {
             expect(out).toContain('src/booking/price.ts (12-20)');
             expect(out).toContain('aria-label="Copy code"');
         });
+
+        it('normalizes file:// links into file chips instead of blocking them', () => {
+            const out = html(
+                'See [antigravity.ts](file:///Users/dev/clowdy/antigravity.ts), [range](file:///Users/dev/clowdy/antigravity.ts#L10-L20), [spaced](file:///Users/dev/Application%20Support/Clowdy%20Dev/SKILL.md), [win](file:///C:/Users/dev/notes.md#L5), and [root](file:///).'
+            );
+
+            expect(out).not.toContain('[blocked]');
+            expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(4);
+            expect(out).toContain('aria-label="Open /Users/dev/clowdy/antigravity.ts"');
+            expect(out).toContain('/Users/dev/clowdy/antigravity.ts (10-20)');
+            expect(out).toContain('aria-label="Open /Users/dev/Application Support/Clowdy Dev/SKILL.md"');
+            expect(out).toContain('C:/Users/dev/notes.md (5)');
+            expect(out).toContain('root');
+
+            const person = html(
+                'See [antigravity.ts](file:///Users/dev/clowdy/antigravity.ts).',
+                {},
+                { fromPerson: true }
+            );
+
+            expect(person).not.toContain('[blocked]');
+            expect(person).toContain('data-streamdown="inline-code-chip"');
+        });
     });
 
     describe("a person's text", () => {

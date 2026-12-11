@@ -3349,6 +3349,7 @@ export class FixtureTransport implements Transport {
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
                     ...(command.effort && { effort: command.effort }),
+                    ...(command.fast && { fast: true }),
                     ...(command.folderId && { folderId: command.folderId }),
                     ...(workspace && { workspace }),
                     createdAt: now,
@@ -3440,14 +3441,23 @@ export class FixtureTransport implements Transport {
                 const model = named(command.model, switched ? undefined : chat.model);
                 const effort = named(command.effort, switched || model !== chat.model ? undefined : chat.effort);
 
+                const fast = command.fast ?? (!switched && model === chat.model && chat.fast);
+
                 // Nothing changes silently: a call that changes nothing announces nothing and does not move the chat up the list.
-                if (switched || model !== chat.model || effort !== chat.effort) {
+                if (
+                    switched ||
+                    model !== chat.model ||
+                    effort !== chat.effort ||
+                    Boolean(fast) !== Boolean(chat.fast)
+                ) {
                     delete chat.model;
                     delete chat.effort;
+                    delete chat.fast;
 
                     if (command.engine) chat.engine = command.engine;
                     if (model) chat.model = model;
                     if (effort) chat.effort = effort;
+                    if (fast) chat.fast = true;
 
                     chat.updatedAt = Date.now();
                     this.#emit(chat.projectId, { type: 'chat.upserted', chat });
@@ -3456,12 +3466,14 @@ export class FixtureTransport implements Transport {
                 // The orchestrator's next turn reads its own row.
                 const run = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
 
-                if (run && (run.model !== chat.model || run.effort !== chat.effort)) {
+                if (run && (run.model !== chat.model || run.effort !== chat.effort || run.fast !== chat.fast)) {
                     delete run.model;
                     delete run.effort;
+                    delete run.fast;
 
                     if (chat.model) run.model = chat.model;
                     if (chat.effort) run.effort = chat.effort;
+                    if (chat.fast) run.fast = true;
 
                     this.#saveRun(run);
                 }
@@ -4132,6 +4144,7 @@ export class FixtureTransport implements Transport {
                 engine: chat.engine ?? 'fake',
                 ...(chat.model && { model: chat.model }),
                 ...(chat.effort && { effort: chat.effort }),
+                ...(chat.fast && { fast: true }),
                 createdAt: Date.now(),
                 startedAt: Date.now(),
             };
@@ -4192,6 +4205,7 @@ export class FixtureTransport implements Transport {
             engine: source.engine,
             ...(source.model && { model: source.model }),
             ...(source.effort && { effort: source.effort }),
+            ...(source.fast && { fast: true }),
             sessionId: this.#id('fork-session'),
             ...(answer.body.kind === 'assistant' && { result: answer.body.text }),
             createdAt: now,
@@ -4230,6 +4244,7 @@ export class FixtureTransport implements Transport {
             ...(source.engine && { engine: source.engine }),
             ...(source.model && { model: source.model }),
             ...(source.effort && { effort: source.effort }),
+            ...(source.fast && { fast: true }),
             // The copy works where its source does: the same folder and the same worktree.
             ...(chat.folderId && { folderId: chat.folderId }),
             ...(chat.workspace && { workspace: structuredClone(chat.workspace) }),

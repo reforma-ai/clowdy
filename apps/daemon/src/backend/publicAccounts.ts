@@ -3,9 +3,9 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { hashPassword, normalizeEmail, validPassword } from './auth';
 import { renderLetterHtml } from './mailLetter';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
-import { BackendError, digest, nameOf } from './store';
+import { allocateOrganizationRoute, BackendError, digest, nameOf } from './store';
 
-import type { BackendAuthCapabilities, BackendBrowserAccount, BackendTeam } from '@clowdy/protocol';
+import type { BackendAuthCapabilities, BackendBrowserAccount, BackendBrowserOrganization } from '@clowdy/protocol';
 import type { BackendAuth } from './auth';
 import type { BackendMailer, BackendMailMessage } from './mail';
 import type { BackendLetter } from './mailLetter';
@@ -272,6 +272,7 @@ export class BackendPublicAccounts {
                 this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, pending.email, Date.now()]);
                 this.db.run('DELETE FROM pending_signups WHERE email=?', [pending.email]);
                 this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [pending.email]);
+                this.auth.store.ensurePersonalOrganization(userId);
                 this.auth.store.audit(this.actor(userId), 'user.created', null, userId);
                 this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
                 return this.auth.openSession(userId, origin);
@@ -348,6 +349,7 @@ export class BackendPublicAccounts {
                 this.db.run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, link.email, hash]);
                 this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, link.email, Date.now()]);
                 this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [link.email]);
+                this.auth.store.ensurePersonalOrganization(userId);
                 this.auth.store.audit(this.actor(userId), 'user.created', null, userId);
                 this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
                 return { ok: true as const, userId };
@@ -407,6 +409,11 @@ export class BackendPublicAccounts {
             })
             .immediate();
         return { ok: true };
+    }
+    personalOrganization(userId: string): string | undefined {
+        if (backendAuthMode(this.config) !== 'public' || !this.auth.store.isActiveUser(userId)) return undefined;
+        if (!this.db.query('SELECT 1 FROM account_emails WHERE userId=?').get(userId)) return undefined;
+        return this.auth.store.ensurePersonalOrganization(userId);
     }
     account(userId: string): BackendBrowserAccount {
         return this.db
@@ -495,7 +502,7 @@ export class BackendPublicAccounts {
         return { ok: true };
     }
     /** A new Organization with its creator as the only administrator; it reaches nobody else's Organizations or Spaces. */
-    createOrganization(origin: string, userId: string, name: unknown): BackendTeam {
+    createOrganization(origin: string, userId: string, name: unknown): BackendBrowserOrganization {
         this.require(origin, 'organizations');
         const display = nameOf(name as string);
         return this.db
@@ -510,6 +517,7 @@ export class BackendPublicAccounts {
                     throw new BackendError('conflict', "You've reached the limit of organizations you can create");
                 const team = { id: crypto.randomUUID(), name: display };
                 this.db.run('INSERT INTO teams VALUES (?,?)', [team.id, team.name]);
+                allocateOrganizationRoute(this.db, team.id);
                 this.db.run('INSERT INTO organization_creators VALUES (?,?,?)', [team.id, userId, Date.now()]);
                 this.auth.store.audit(this.actor(userId), 'organization.created', team.id, null, { name: team.name });
                 // The same write path an accepted invitation uses; only this account, only this new Organization.
@@ -519,7 +527,7 @@ export class BackendPublicAccounts {
                     userId,
                     { role: 'admin' }
                 );
-                return team;
+                return this.auth.store.browserOrganization(team);
             })
             .immediate();
     }

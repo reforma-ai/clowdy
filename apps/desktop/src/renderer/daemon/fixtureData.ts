@@ -317,6 +317,7 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
                     isDefault: true,
                     efforts: CODEX_EFFORTS,
                     defaultEffort: 'low',
+                    supportsFast: true,
                 },
                 {
                     id: 'gpt-6-sol',

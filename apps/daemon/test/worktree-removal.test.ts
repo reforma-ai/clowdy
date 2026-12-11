@@ -20,6 +20,8 @@ import { createChat } from '../src/domain/chats';
 import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
 import { isBeingRemoved } from '../src/domain/workspaceRemoval';
 import { exclusive, pathKey } from '../src/domain/workspaces';
+import { WorktreeCleanup } from '../src/maintenance/worktreeCleanup';
+import { TerminalService } from '../src/terminals/service';
 import {
     cleanTempDirs,
     git,
@@ -79,10 +81,15 @@ function commit(path: string, file = 'work.txt', message = 'Work'): string {
  * script engine that finishes at once, so a chat on a new worktree has made it once `start` has run. `remove` is `workspace.remove` as the app sends it.
  */
 async function setup(
-    options: { folders?: (root: string, repo: string) => string[]; script?: Script; config?: Partial<Config> } = {}
+    options: {
+        folders?: (root: string, repo: string) => string[];
+        script?: Script;
+        config?: Partial<Config>;
+        terminals?: TerminalService;
+    } = {}
 ) {
     const engine = new ScriptEngine(options.script ?? finishing);
-    const h = await startHarness(options.config, { engines: scriptEngines(engine) });
+    const h = await startHarness(options.config, { engines: scriptEngines(engine), terminals: options.terminals });
 
     harnesses.push(h);
 
@@ -1822,5 +1829,136 @@ describe('tidy removal', () => {
         rmSync(missing, { recursive: true });
         expect(await remove(missing, { tidy: true })).toMatchObject({ ok: false, error: { code: 'conflict' } });
         expect(existsSync(path)).toBe(true);
+    });
+});
+
+describe('automatic worktree cleanup', () => {
+    const twelveHours = 12 * 60 * 60_000;
+
+    test('removes a merged archived worktree only after twelve idle hours and recreates it on the next turn', async () => {
+        const { h, repo, start, send, chatOf, hasBranch } = await setup();
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+        const tip = commit(path);
+        git(repo, 'merge', '--ff-only', branch!);
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        const archivedAt = chatOf(chat.id).archivedAt!;
+        let now = archivedAt + twelveHours - 1;
+        const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => now });
+        await cleanup.sweep();
+        expect(existsSync(path)).toBe(true);
+        now++;
+        await cleanup.sweep();
+        expect([
+            existsSync(path),
+            hasBranch(branch!),
+            chatOf(chat.id).archivedAt,
+            chatOf(chat.id).workspace?.ready,
+        ]).toEqual([false, true, archivedAt, false]);
+        h.ok('chat.setArchived', { chatId: chat.id, archived: false });
+        await send(chat, 'Resume');
+        expect([existsSync(path), git(path, 'rev-parse', 'HEAD'), chatOf(chat.id).workspace?.ready]).toEqual([
+            true,
+            tip,
+            true,
+        ]);
+    });
+
+    test.each([
+        'dirty',
+        'unmerged',
+        'locked',
+        'unarchived',
+        'shared',
+        'external',
+        'different branch',
+        'missing base',
+    ] as const)('leaves %s worktrees and chat history untouched', async kind => {
+        const { h, repo, store, start, make, found, chatOf } = await setup();
+        const chat =
+            kind === 'external' ? await make({ mode: 'existing', path: found('external-idle') }) : await start();
+        const { path, branch } = chat.workspace!;
+        if (kind === 'dirty') writeFileSync(join(path, 'unsaved.txt'), 'unsaved');
+        if (kind === 'unmerged') commit(path);
+        if (kind === 'locked') git(repo, 'worktree', 'lock', path);
+        if (kind === 'different branch') git(path, 'switch', '-c', 'another-branch');
+        if (kind === 'missing base')
+            store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('deleted-parent', chat.workspace!.id);
+        if (kind !== 'unarchived') h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        const before = chatOf(chat.id);
+        if (kind === 'shared') await make({ mode: 'existing', path });
+        const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours });
+        await cleanup.sweep();
+        expect([existsSync(path), git(repo, 'branch', '--list', branch!).length > 0, chatOf(chat.id)]).toEqual([
+            true,
+            true,
+            before,
+        ]);
+    });
+
+    test('leaves an archived worktree with a running terminal until the terminal closes', async () => {
+        const terminals = new TerminalService({
+            shell: () => ({ file: '/bin/sh', args: [], name: 'sh' }),
+            spawn: () => ({ pid: 1, write: () => undefined, resize: () => undefined, kill: () => undefined }),
+        });
+        const { h, project, folder, start, chatOf } = await setup({ terminals });
+        const chat = await start();
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        const before = chatOf(chat.id);
+        const { path, id } = chat.workspace!;
+        const response = await h.fetch('/v1/terminals', {
+            method: 'POST',
+            body: JSON.stringify({ projectId: project.id, folderId: folder.id, workspaceId: id, cols: 40, rows: 10 }),
+        });
+        expect(response.status).toBe(200);
+        const terminal = (await response.json()) as { id: string };
+        const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours });
+        await cleanup.sweep();
+        expect([existsSync(path), chatOf(chat.id)]).toEqual([true, before]);
+        expect((await h.fetch(`/v1/terminals/${terminal.id}`, { method: 'DELETE' })).status).toBe(200);
+        await cleanup.sweep();
+        expect([existsSync(path), chatOf(chat.id).archivedAt]).toEqual([false, before.archivedAt]);
+    });
+
+    test('stops a cleanup waiting for a busy worktree without removing it after shutdown', async () => {
+        const { h, store, start, chatOf } = await setup();
+        const chat = await start();
+        const { id, path } = chat.workspace!;
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        const before = chatOf(chat.id);
+        const gate = latch();
+        const holding = exclusive(store, pathKey(path), undefined, () => gate.wait());
+        const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours });
+        const sweeping = cleanup.sweep();
+        try {
+            await waitFor(() => isBeingRemoved(store, id), 'cleanup to reach the worktree lock');
+            await cleanup.stop();
+            expect(isBeingRemoved(store, id)).toBe(false);
+        } finally {
+            gate.release();
+            await holding;
+            await sweeping;
+        }
+        expect([existsSync(path), chatOf(chat.id)]).toEqual([true, before]);
+    });
+
+    test('refuses to remove a chat restored while the sweep waits for the worktree lock', async () => {
+        const { h, store, start, chatOf } = await setup();
+        const chat = await start();
+        const { id, path } = chat.workspace!;
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        const gate = latch();
+        const holding = exclusive(store, pathKey(path), undefined, () => gate.wait());
+        const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours });
+        const sweeping = cleanup.sweep();
+        try {
+            await waitFor(() => isBeingRemoved(store, id), 'cleanup to reach the worktree lock');
+            h.ok('chat.setArchived', { chatId: chat.id, archived: false });
+        } finally {
+            gate.release();
+            await holding;
+            await sweeping;
+        }
+        expect([existsSync(path), chatOf(chat.id).archivedAt]).toEqual([true, undefined]);
     });
 });

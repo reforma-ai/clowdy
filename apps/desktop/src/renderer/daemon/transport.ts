@@ -131,7 +131,7 @@ export interface CommunicationRequest {
         | 'file-read'
         | 'file-write'
         | 'other';
-    phase?: 'headers' | 'body' | 'bridge';
+    phase?: 'headers' | 'body' | 'bridge' | 'admission' | 'server-queue' | 'client-queue';
     elapsedMs?: number;
     background?: boolean;
 }
@@ -181,6 +181,74 @@ export interface Transport {
      * pushed: a folder's branches and worktrees change in a terminal or by an agent. `unavailable` for a folder gone from the disk.
      */
     getFolderGit: (projectId: ProjectId, folderId: FolderId) => Promise<FolderGit>;
+    /** Finite read-only Git adapter addressed by backend chat, never by a local project route */
+    chatStashInspect?: (
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatStashInspect
+    ) => Promise<GitStashResult>;
+    chatStashMutate?: (
+        spaceId: string,
+        chatId: string,
+        action: 'restore' | 'delete',
+        request: import('@clowdy/protocol').BackendChatStashMutation
+    ) => Promise<void>;
+    chatWorktreeRemoval?: (
+        spaceId: string,
+        chatId: string
+    ) => {
+        preview: (
+            expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace,
+            mode?: 'options' | 'origin' | 'personal-origin'
+        ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalPreview>;
+        confirm: (
+            request: import('@clowdy/protocol').BackendChatWorktreeRemovalConfirm
+        ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalStatus>;
+        status: (operationId: string) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalStatus>;
+    };
+    chatComparisonBase?: (
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatComparisonBase
+    ) => Promise<CommandResult>;
+    chatSwitchDirty?: (
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatSwitchDirty
+    ) => Promise<import('@clowdy/protocol').GitSwitchResult>;
+    chatSwitchLocal?: (
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatSwitchLocal
+    ) => Promise<import('@clowdy/protocol').GitSwitchResult>;
+    chatBranchWrites?: (
+        spaceId: string,
+        chatId: string,
+        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace,
+        expectedHead: string
+    ) => Pick<Transport, 'createGitBranch' | 'deleteGitBranch'>;
+    chatServers?: (
+        spaceId: string,
+        chatId: string,
+        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
+    ) => Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>;
+    chatGitSelectedWrites?: (
+        spaceId: string,
+        chatId: string,
+        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
+    ) => Pick<Transport, 'commitGit' | 'discardGit'>;
+    chatGitViewedWrites?: (
+        spaceId: string,
+        chatId: string,
+        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
+    ) => Pick<Transport, 'setGitViewed' | 'clearGitViewed'>;
+    chatGitReads?: (
+        spaceId: string,
+        chatId: string
+    ) => Pick<
+        Transport,
+        'getGitHead' | 'getGitStatus' | 'getGitChanges' | 'getGitBranches' | 'getGitFile' | 'getGitViewed'
+    >;
     getGitHead: (projectId: ProjectId, place: PlaceRef) => Promise<{ branch?: string; detached?: boolean }>;
     /**
      * What git says of a place: its branch (or detached or unborn HEAD), its upstream, the files that are not committed and how far the branch is from its base
@@ -455,6 +523,24 @@ export interface Transport {
      * in a terminal or by an agent. The daemon keeps what it read of each tree for a few seconds; `fresh` bypasses cached tree state; folderId and path narrow the inspection to a single target, optionally located by workspaceId. Rejects with a
      * `TransportError` of status 404 for a project the daemon does not have.
      */
+    getWorktreeRemovalStatus?: (projectId: ProjectId, operationId: string) => Promise<unknown>;
+    getWorktreeRemovalOptions?: (
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspaceId: string,
+        tidy?: boolean
+    ) => Promise<{
+        removable: boolean;
+        path: string;
+        folderId: FolderId;
+        workspaceId: string;
+        confirmation?: {
+            dirty: boolean;
+            contentPin: string;
+            branch?: { name: string; commit: string };
+            origin?: { branch: string; commit: string; url: string };
+        };
+    }>;
     getProjectWorktrees: (
         projectId: ProjectId,
         options?: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string }

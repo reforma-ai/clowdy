@@ -4,6 +4,8 @@ import type { BackendMachineOp, BackendRequestEnvelope } from '@clowdy/protocol'
 
 /** What an operation knows of its request. An operation that uses personal credentials or files checks `actor.owner`. */
 export interface WorkerOpContext {
+    /** Backend machine request identity, supplied by the authenticated envelope dispatcher. */
+    requestId?: string;
     actor: BackendRequestEnvelope['actor'];
     scope: BackendRequestEnvelope['scope'];
 }

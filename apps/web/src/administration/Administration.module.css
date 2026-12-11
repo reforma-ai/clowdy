@@ -286,12 +286,8 @@
     width: 100%;
 }
 
-.account {
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
-    width: 100%;
-    min-width: 0;
+.compactField {
+    max-width: 320px;
 }
 
 @media (min-width: 640px) and (max-width: 960px) {
@@ -375,4 +371,29 @@
         grid-column: 1 / -1;
         padding-bottom: 0;
     }
+}
+
+.organization {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+}
+.organizationContent > div {
+    min-width: 0;
+}
+.organization svg {
+    flex-shrink: 0;
+}
+
+.organizationContent > div > div {
+    flex: 1;
+    min-width: 0;
+}
+
+.organizationContent {
+    width: 100%;
+    min-width: 0;
 }

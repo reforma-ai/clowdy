@@ -1,6 +1,10 @@
+import { PanelEmptyState } from '@clowdy/components/Panel';
+import { observer } from 'mobx-react-lite';
+
 import { useProjectState, useProjectUi } from '../../stores';
 import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
+import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { ChangesView } from './ChangesView';
 
 /**
@@ -10,8 +14,25 @@ import { ChangesView } from './ChangesView';
  * note in place of the view.
  */
 export default function ChangesTab() {
+    const workspace = useChatWorkspace();
+    if (workspace !== undefined)
+        return workspace ? (
+            <ChangesView
+                key={workspace.target.chatId}
+                workspace={workspace}
+                projectId={workspace.target.projectId}
+                place={workspace.target.place}
+            />
+        ) : (
+            <PanelEmptyState title="Workspace unavailable for this chat" />
+        );
+    return <LocalChangesTab />;
+}
+
+const LocalChangesTab = observer(function LocalChangesTab() {
     const project = useProjectState();
     const ui = useProjectUi();
+    if (ui.routedChat) return <PanelEmptyState title="Workspace unavailable for this chat" />;
     const place = currentPlace(project, ui);
     // The chat whose last run the tab offers: the open one, and none while the new-chat page is shown (its place is the page's, not the chat's).
     const chat = ui.draft || !ui.chatId ? undefined : project.chats.get(ui.chatId);
@@ -27,4 +48,4 @@ export default function ChangesTab() {
     ) : (
         <PlaceWaiting />
     );
-}
+});

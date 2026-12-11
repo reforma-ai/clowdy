@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { BackendAuth } from './auth';
 import { BackendInvitations } from './invitations';
+import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
 import { backendAuthMode } from './publicAuthConfig';
 import { BackendSettingsService } from './settings';
@@ -142,7 +143,7 @@ export class BackendAuthHttp {
                     const next = await reader.read();
                     if (next.done) break;
                     bytes += next.value.byteLength;
-                    if (bytes > (url.pathname === '/auth/ai-members' ? 100_000 : 4096)) {
+                    if (bytes > (['/auth/ai-members', '/auth/profile'].includes(url.pathname) ? 100_000 : 4096)) {
                         await reader.cancel();
                         throw new BackendError('invalid');
                     }
@@ -297,11 +298,20 @@ export class BackendAuthHttp {
         if (request.method === 'GET') {
             if (path === '/auth/ai-members')
                 return reply(new BackendTasks(this.auth.store).aiMembers(actor, url.searchParams.get('spaceId') ?? ''));
+            if (path === '/auth/profile') return reply(new BackendProfiles(this.auth.store).get(session.userId));
             if (path === '/auth/directory') {
-                const account = this.auth.store.db.query('SELECT id, name FROM users WHERE id=?').get(session.userId);
+                const account = new BackendProfiles(this.auth.store).get(session.userId);
+                const personalOrganizationId = this.accounts.personalOrganization(session.userId);
+                const organizations = this.auth.store
+                    .teams(actor)
+                    .map(team => this.auth.store.browserOrganization(team));
+                organizations.sort(
+                    (a, b) => Number(b.id === personalOrganizationId) - Number(a.id === personalOrganizationId)
+                );
                 return reply({
                     account,
-                    organizations: this.auth.store.teams(actor),
+                    personalOrganizationId,
+                    organizations,
                     spaces: this.auth.store.spaces(actor, true),
                 });
             }
@@ -320,7 +330,12 @@ export class BackendAuthHttp {
             if (path === '/auth/members') {
                 const teamId = url.searchParams.get('teamId') ?? '';
                 const memberships = this.auth.store.memberships(actor, teamId);
-                return reply({ memberships, users: this.auth.store.users(actor, teamId) });
+                return reply({
+                    memberships,
+                    users: this.auth.store
+                        .users(actor, teamId)
+                        .map(user => ({ ...user, avatar: new BackendProfiles(this.auth.store).avatar(user.id) })),
+                });
             }
             if (path === '/auth/session') {
                 const csrf = randomBytes(32).toString('base64url');
@@ -346,6 +361,10 @@ export class BackendAuthHttp {
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
+            if (path === '/auth/profile') {
+                only('name', 'avatar');
+                return reply(new BackendProfiles(this.auth.store).update(session.userId, body));
+            }
             if (path === '/auth/ai-members') {
                 if (Object.keys(body).some(key => !['spaceId', 'profile'].includes(key)))
                     throw new BackendError('invalid');

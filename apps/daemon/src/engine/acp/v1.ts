@@ -7,6 +7,7 @@ import { answeredInTime, Channel, ProcessEnded, toWebReadable, watchEnd } from '
 import {
     advertisesSteering,
     applyChoices,
+    booleanSpeedOption,
     isResumeWarning,
     keepTitle,
     prefaceOf,
@@ -82,7 +83,9 @@ function selectsOf(options: SessionConfigOption[] | null | undefined): SelectOpt
                       choices: option.options.flatMap(choice => ('group' in choice ? choice.options : [choice])),
                   },
               ]
-            : []
+            : option.type === 'boolean'
+              ? booleanSpeedOption(option.id, option.category, option.currentValue)
+              : []
     );
 }
 
@@ -436,14 +439,15 @@ export class V1Layer implements ProtocolLayer {
                 model: options.model,
                 strictModel,
                 effort: options.effort,
+                fast: options.fast,
                 mode: agent.permission.mode,
                 strictMode: agent.permission.strictMode,
-                set: async ({ configId, value }) => {
+                set: async ({ configId, value, boolean }) => {
                     const answer = await request(
                         connection.agent.request(methods.agent.session.setConfigOption, {
                             sessionId: id,
                             configId,
-                            value,
+                            ...(boolean ? { type: 'boolean' as const, value: value === 'true' } : { value }),
                         })
                     );
 

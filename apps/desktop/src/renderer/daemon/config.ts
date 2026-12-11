@@ -3,8 +3,10 @@ import { FileSystemError } from '@clowdy/file-manager/provider';
 import { HttpTransport } from './httpTransport';
 import { type ProjectFileSystem, type Transport, TransportError } from './transport';
 
+import type { DesktopBridge } from '../../shared/bridge';
+
 export type DaemonConfig =
-    | { kind: 'daemon'; url: string; token: string }
+    | ({ kind: 'daemon' } & NonNullable<DesktopBridge['daemon']>)
     /** The page's address, whose switches `fixtureOptions` (`./fixtures`) reads. */
     | { kind: 'fixtures'; search: string }
     | { kind: 'none' };
@@ -16,7 +18,7 @@ export type DaemonConfig =
  * 3. in development only, `?fixtures`: scripted data in memory, with the switches `fixtureOptions` (`./fixtures`) reads;
  * 4. nothing: the UI shows that it cannot reach a daemon.
  */
-export function resolveDaemonConfig(search: string, bridge?: { url: string; token: string }): DaemonConfig {
+export function resolveDaemonConfig(search: string, bridge?: NonNullable<DesktopBridge['daemon']>): DaemonConfig {
     if (bridge) return { kind: 'daemon', ...bridge };
 
     const params = new URLSearchParams(search);

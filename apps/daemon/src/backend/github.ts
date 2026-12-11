@@ -19,9 +19,16 @@ interface Lease {
     machineId: string;
     spaceId: string;
     repository: string;
-    operation: BackendGitHubOperation;
+    operation: BackendGitHubOperation | 'delete_branch';
     revision: number;
     expiresAt: number;
+    removal?: RemovalGitScope;
+}
+export interface RemovalGitScope {
+    operationId: string;
+    journalId: string;
+    fingerprint: string;
+    origin: { branch: string; commit: string; url: string };
 }
 /**
  * Backend-only adapter. Verify the configured installation belongs to this backend/team and the repository ID resolves
@@ -144,7 +151,7 @@ export class BackendGitHub {
         );
         if (
             !grant ||
-            !grant.operations.includes(lease.operation) ||
+            !grant.operations.includes(lease.operation === 'delete_branch' ? 'push' : lease.operation) ||
             (lease.revision !== 0 && grant.revision !== lease.revision)
         )
             throw new BackendError('forbidden');
@@ -185,12 +192,61 @@ export class BackendGitHub {
             operation: lease.operation,
         };
     }
+    /** Read-only authority check for an opaque removal preview; no credential or executable lease is returned. */
+    removalOriginAuthority(actor: BackendPrincipal, spaceId: string, machineId: string, repository: string): number {
+        return this.allowed({
+            actor,
+            spaceId,
+            machineId,
+            repository: repositoryOf(repository),
+            operation: 'delete_branch',
+            revision: 0,
+            expiresAt: this.now() + 60_000,
+        }).revision;
+    }
+
+    /** Internal removal-only lease. The public authorizer deliberately cannot mint delete_branch. */
+    authorizeRemovalOrigin(
+        actor: BackendPrincipal,
+        spaceId: string,
+        machineId: string,
+        repository: string,
+        revision: number,
+        removal: RemovalGitScope
+    ) {
+        const authorization = this.authorize(actor, spaceId, {
+            identity: 'team',
+            machineId,
+            repository,
+            operation: 'push',
+        });
+        const row = this.store.db
+            .query('SELECT value FROM github_authorizations WHERE hash=?')
+            .get(digest(authorization.authorization)) as { value: string };
+        const lease: Lease = { ...JSON.parse(row.value), operation: 'delete_branch', removal };
+        if (lease.revision !== revision) {
+            this.store.db.run('DELETE FROM github_authorizations WHERE hash=?', [digest(authorization.authorization)]);
+            throw new BackendError('forbidden');
+        }
+        this.store.db.run('UPDATE github_authorizations SET value=? WHERE hash=?', [
+            JSON.stringify(lease),
+            digest(authorization.authorization),
+        ]);
+        return authorization.authorization;
+    }
     /** Trusted executor only: the callback must perform exactly the lease's operation against its repository. Never expose it as a generic token API. */
     async execute<T>(
         worker: BackendPrincipal,
         authorization: string,
         issuer: TeamGitHubIssuer,
-        use: (token: string, context: { repository: string; operation: BackendGitHubOperation }) => Promise<T>
+        use: (
+            token: string,
+            context: {
+                repository: string;
+                operation: BackendGitHubOperation | 'delete_branch';
+                removal?: RemovalGitScope;
+            }
+        ) => Promise<T>
     ): Promise<T> {
         const lease = this.store.db
             .transaction(() => {
@@ -215,7 +271,12 @@ export class BackendGitHub {
         const permissions =
             lease.operation === 'create_pull_request'
                 ? { pull_requests: 'write' as const }
-                : { contents: lease.operation === 'push' ? ('write' as const) : ('read' as const) };
+                : {
+                      contents:
+                          lease.operation === 'push' || lease.operation === 'delete_branch'
+                              ? ('write' as const)
+                              : ('read' as const),
+                  };
         try {
             return await issuer.withToken(
                 {
@@ -230,7 +291,11 @@ export class BackendGitHub {
                 async token => {
                     this.allowed(lease);
                     if (lease.expiresAt <= this.now()) throw new BackendError('forbidden');
-                    return use(token, { repository: lease.repository, operation: lease.operation });
+                    return use(token, {
+                        repository: lease.repository,
+                        operation: lease.operation,
+                        ...(lease.removal && { removal: lease.removal }),
+                    });
                 }
             );
         } catch {

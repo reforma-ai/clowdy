@@ -208,6 +208,7 @@ export function sendMessage(
             engine: chat.engine,
             model: chat.model,
             effort: chat.effort,
+            fast: chat.fast,
             cwd: input.start?.cwd,
             assigned: input.start?.assigned ?? bound,
             // A workflow worker is not told to follow the orchestrator skill: its system prompt is its own frame (`workerIntro`).

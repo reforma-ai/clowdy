@@ -1,0 +1,19 @@
+# Chat-scoped composition review
+
+Reviewed the uncommitted renderer composition at base `ec5400a2f`, alongside concurrent changes in the shared checkout. The routed workspace hook correlates replies and status events to an active request, withdraws its target on offline or revocation, and retries offline, pending and not-ready states with a fresh request. The side panel shows unavailable states rather than mounting local panels for a routed chat. The shell keeps the rail and expanded layout and disables local browser and floating side-chat surfaces for routed selections. No scoped code changes were made in this review.
+
+Checks on macOS, 2026-12-11: desktop `bun run typecheck` passed; scoped `bunx biome check` passed for the 12 assigned composition files; `clowdy with-lock tests -- bunx vitest run src/renderer/features/backends/useRoutedWorkspace.test.tsx src/renderer/features/sidePanel/SidePanel.test.tsx` passed 45 tests. These checks reflect the uncommitted shared checkout at execution time; concurrent changes can make them stale.
+
+Limits: this was not a complete independent trace of account and machine revocation, draft purge across all transitions, selected-machine chat creation, every shortcut, or native-device guards. No real offline/reconnect or revoke flow, live Electron UI, full suite, or integrated backend was exercised. The other agent's workspace target and draft changes require integration review, including whether their final purge API still matches the shell. Do not treat these focused checks as an end-to-end pass.
+
+## Follow-up, 2026-12-11
+
+Main validates saved connection, backend and account before selecting a machine, and emits correlated revoked status on invalidation, including while open is pending. Fixed a race in which React could skip the shell's revocation effect during a rapid chat switch: the hook now purges the selected machine synchronously upon its active request's revoked status. Account removal, sign-out, unauthorized status and identity change still purge through the shell's connection reaction. Late responses and events from retired requests remain ignored. A focused regression covers revocation before open completes followed by a switch; the existing test covers offline retry with a fresh transport and no silent revocation retry.
+
+The composer defaults a preselected machine to a new worktree for Git folders, submits the selected machine and opens the returned chat in the unified project list. Routed panels deny local fallback; browser and floating side-chat shell actions are guarded. Device guards and draft-cache internals belong to the separate review and were not independently exercised here. Account transition and machine revocation across every cached inactive selection are not covered by an integration test; acceptance should exercise these against the actual backend. No live Electron or full suite was run.
+
+After the fix, desktop `bun run typecheck` exited 0, scoped Biome on all 12 assigned files exited 0, and the locked two-file Vitest command above exited 0 (46 tests). The new regression uses a purge spy to verify the hook's boundary; draft disposal behavior is covered separately. Concurrent edits after these checks may invalidate them.
+
+## Parent integration
+
+Integrated the reviewed renderer selection controller and existing panel layout with the independently reviewed Files/Docs/Terminal scope and its final draft retention fix. A new routed chat returned by the existing machine-selected creation flow is selected in the unified list; Git folders default to a worktree when a machine was explicitly chosen. Other remote panels display unavailable instead of using local services. Confirmed revocation purges matching drafts; temporary directory failures now report offline in main (`fd5f79b62`). Final combined focused desktop gate: 210 tests passed; file-manager 20 passed; both typechecks passed. The live chat-selected Electron flow remains unverified.

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
+import { couldBeQuotaBannerPrefix, parseQuotaBanner } from './failure';
+
 import type { CacheUsage, ToolImageData } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 
@@ -465,6 +467,10 @@ export class Message {
     /** `ids`: the event that closes a message says the agent's id of it (`EngineEvent` `text`, `messageId`), for a session whose agent can be cut at one. */
     constructor(private ids = false) {}
 
+    get isOpen(): boolean {
+        return this.open;
+    }
+
     /** The text of the last message so far: what `done` reports. */
     result(): string | undefined {
         return (this.open ? this.text : this.last).trim() || undefined;
@@ -558,6 +564,80 @@ export class Message {
                 ...(this.ids && messageId !== undefined && { messageId }),
             },
         ];
+    }
+}
+
+/** Holds a short leading message fragment while checking whether it is an inline quota banner (`⚠ Individual quota reached...`). */
+export class QuotaBannerFilter {
+    private pending = '';
+    private messageId?: string;
+    private detected = false;
+
+    push(delta: string, messageId: string | undefined, message: Message, thought: Thought): EngineEvent[] {
+        if (this.detected) {
+            return [];
+        }
+
+        if (!message.isOpen) {
+            const events: EngineEvent[] = [];
+
+            if (
+                this.pending &&
+                messageId !== undefined &&
+                this.messageId !== undefined &&
+                messageId !== this.messageId
+            ) {
+                events.push(...this.flush(message, thought));
+            }
+
+            if (!this.detected && (this.pending !== '' || couldBeQuotaBannerPrefix(delta))) {
+                const candidate = `${this.pending}${delta}`;
+
+                if (couldBeQuotaBannerPrefix(candidate)) {
+                    this.pending = candidate;
+                    this.messageId ??= messageId;
+
+                    return events;
+                }
+
+                this.pending = '';
+                const flushedId = this.messageId ?? messageId;
+
+                this.messageId = undefined;
+
+                return [...events, ...thought.close(), ...message.append(candidate, flushedId)];
+            }
+        }
+
+        return [...thought.close(), ...message.append(delta, messageId)];
+    }
+
+    flush(message: Message, thought: Thought): EngineEvent[] {
+        if (!this.pending) {
+            return [];
+        }
+
+        const text = this.pending;
+        const messageId = this.messageId;
+
+        this.pending = '';
+        this.messageId = undefined;
+
+        const quota = parseQuotaBanner(text);
+
+        if (quota) {
+            this.detected = true;
+
+            return [
+                {
+                    type: 'limit',
+                    status: 'rejected',
+                    ...(quota.resetsAt !== undefined && { resetsAt: quota.resetsAt }),
+                },
+            ];
+        }
+
+        return [...thought.close(), ...message.append(text, messageId)];
     }
 }
 

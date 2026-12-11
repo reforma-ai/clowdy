@@ -17,8 +17,9 @@ import {
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
 import { parseNativeActivityTarget } from '../shared/nativeActivity';
-import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
+import { isEnrolledEnvironment, REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
+import { ROUTED_WORKSPACE_CHANNELS, type RoutedWorkspaceBridge } from '../shared/routedWorkspace';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
 
 // Synchronous, so the field exists before the page's first script runs. The main process answers only the app's own top frame.
@@ -34,6 +35,8 @@ const remote: RemoteBridge = {
     },
     save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
     remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
+    connectEnrolled: (connectionId, machineId) =>
+        ipcRenderer.invoke(REMOTE_CHANNELS.connectEnrolled, connectionId, machineId),
     connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
     disconnect: () => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
@@ -51,6 +54,17 @@ const remote: RemoteBridge = {
         ipcRenderer.on(REMOTE_CHANNELS.changed, handler);
 
         return () => void ipcRenderer.removeListener(REMOTE_CHANNELS.changed, handler);
+    },
+};
+
+const routedWorkspace: RoutedWorkspaceBridge = {
+    check: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.check, requestId),
+    open: (requestId, selection) => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.open, requestId, selection),
+    close: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.close, requestId),
+    onStatus: listener => {
+        const handler = (_event: unknown, result: Parameters<typeof listener>[0]) => listener(result);
+        ipcRenderer.on(ROUTED_WORKSPACE_CHANNELS.status, handler);
+        return () => void ipcRenderer.removeListener(ROUTED_WORKSPACE_CHANNELS.status, handler);
     },
 };
 
@@ -295,6 +309,7 @@ const desktop: DesktopBridge = {
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     backends,
+    routedWorkspace,
     speech,
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
@@ -304,7 +319,27 @@ const desktop: DesktopBridge = {
                 typeof (address as { url?: unknown }).url === 'string' &&
                 typeof (address as { token?: unknown }).token === 'string'
             ) {
-                listener({ url: (address as { url: string }).url, token: (address as { token: string }).token });
+                const value = address as { url: string; token: string; mode?: unknown; selection?: unknown };
+                if (
+                    value.mode !== undefined &&
+                    (value.mode !== 'enrolled-http-sse' || !isEnrolledEnvironment(value.selection))
+                )
+                    return;
+                const selected = isEnrolledEnvironment(value.selection) ? value.selection : undefined;
+                listener({
+                    url: value.url,
+                    token: value.token,
+                    ...(value.mode === 'enrolled-http-sse' &&
+                        selected && {
+                            mode: value.mode,
+                            selection: {
+                                connectionId: selected.connectionId,
+                                backendId: selected.backendId,
+                                userId: selected.userId,
+                                machineId: selected.machineId,
+                            },
+                        }),
+                });
             }
         };
 

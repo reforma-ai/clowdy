@@ -21,6 +21,7 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    avatar?: BackendProfileAvatar;
     /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
     disabled?: boolean;
 }
@@ -53,6 +54,8 @@ export interface BackendMembershipInput {
 /** Who made an administrative change: the server's administrative credential, an Organization administrator or the backend itself. */
 export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: BackendUserId } | { kind: 'system' };
 export type BackendAuditAction =
+    | 'machine.workspace-session-opened'
+    | 'machine.workspace-session-closed'
     | 'invitation.issued'
     | 'invitation.accepted'
     | 'invitation.revoked'
@@ -82,7 +85,9 @@ export type BackendAuditAction =
     | 'account.email-verified'
     | 'account.password-reset'
     | 'account.identity-linked'
-    | 'account.identity-unlinked';
+    | 'account.identity-unlinked'
+    | 'machine.workspace-granted'
+    | 'machine.workspace-revoked';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -146,6 +151,35 @@ export interface BackendMachineView extends BackendMachine {
     /** Owner only: users allowed on a restricted team machine, and the Spaces the worker may act in. */
     allowedUserIds?: BackendUserId[];
     spaceIds?: BackendSpaceId[];
+    /** Full workspace authority on this machine; absent from backends that predate it. */
+    workspace?: BackendMachineWorkspace;
+}
+
+/**
+ * Version of the warning a machine's owner confirms before trusting a member with its full workspace: interactive work runs as
+ * the machine's OS account and may read its files and credentials, so only a dedicated environment should be shared this way.
+ * A grant records the version it was confirmed with; a changed warning gets a new version.
+ */
+export const BACKEND_WORKSPACE_CONFIRMATION = 'machine-workspace-os-account-v1';
+/**
+ * The caller's authority over a machine's full workspace (files, terminals, Git), separate from the scoped team share and Space
+ * grants, which never confer it. `owner`: an active owner of their own machine. `granted`: a member the owner explicitly trusted,
+ * while still an active member allowed on the shared machine. `none`: everyone else. Authority only: whether the machine offers
+ * a workspace connection at all is reported separately, and none does yet.
+ */
+export type BackendMachineWorkspaceAccess = 'owner' | 'granted' | 'none';
+/** An owner's explicit full-workspace grant to one member, bound to the Organization the machine was shared with at the time. */
+export interface BackendMachineWorkspaceGrant {
+    userId: BackendUserId;
+    teamId: BackendTeamId;
+    grantedByUserId: BackendUserId;
+    grantedAt: number;
+    confirmation: string;
+}
+export interface BackendMachineWorkspace {
+    access: BackendMachineWorkspaceAccess;
+    /** Owner (and the server administrator, read-only): current grants, by user ID. */
+    grants?: BackendMachineWorkspaceGrant[];
 }
 /** A one-time code a member gives a worker to pair it; it expires and works once. */
 export interface BackendPairing {
@@ -159,7 +193,14 @@ export interface BackendPairing {
  */
 export const BACKEND_MACHINE_OPS: Readonly<
     Record<
-        'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.edit' | 'chat.fork' | 'chat.respond',
+        | 'machine.ping'
+        | 'chat.create'
+        | 'chat.send'
+        | 'chat.send.uploads'
+        | 'chat.cancel'
+        | 'chat.edit'
+        | 'chat.fork'
+        | 'chat.respond',
         { access: 'user' | 'owner' | 'chat' }
     >
 > = {
@@ -171,6 +212,7 @@ export const BACKEND_MACHINE_OPS: Readonly<
      */
     'chat.create': { access: 'chat' },
     'chat.send': { access: 'chat' },
+    'chat.send.uploads': { access: 'chat' },
     'chat.cancel': { access: 'chat' },
     'chat.edit': { access: 'chat' },
     'chat.fork': { access: 'chat' },
@@ -254,6 +296,8 @@ export type BackendChatWorkspace = { mode: 'root' } | { mode: 'worktree'; base?:
  * team reads it, and those allowed on its machine continue it. Reading never grants anything on the machine.
  */
 export interface BackendChat {
+    /** Archived by an explicitly finalized worktree disposition; history remains readable. */
+    archivedAt?: number;
     id: string;
     spaceId: BackendSpaceId;
     machineId: BackendMachineId;
@@ -297,6 +341,18 @@ export interface BackendChatAttachmentUpload {
     /** The bytes, base64. */
     data: string;
 }
+/** Opaque binary-upload reference; the backend binds it to one author/chat/machine request. */
+export interface BackendChatUploadRef {
+    id: string;
+    name: string;
+    mediaType: string;
+    size: number;
+    sha256: string;
+}
+export interface BackendChatUpload extends BackendChatUploadRef {
+    expiresAt: number;
+}
+export const BACKEND_CHAT_UPLOAD_TTL_MS = 60 * 60_000;
 /** One transcript row: the item as the machine last reported it, or a tombstone (`item: null`) after an edit removed it. */
 export interface BackendChatItem {
     seq: number;
@@ -344,7 +400,7 @@ export interface BackendChatRoutes {
      * accepted; one never delivered (expired, or its sender lost the machine) fails every later pending command of the chat with
      * `An earlier message of this chat was not delivered`, so no turn is skipped silently. `mode: 'steer'` hands the message to a
      * running turn when the agent can take one. `attachments` carry small files inline (`BACKEND_CHAT_ATTACHMENT_BYTES` in total,
-     * base64); larger files are refused as unsupported.
+     * base64). `uploadIds` reference bounded binary uploads; larger message bytes never enter command JSON.
      */
     'POST /v1/spaces/:space/chats/:chat/messages': {
         body: {
@@ -352,9 +408,19 @@ export interface BackendChatRoutes {
             text: string;
             mode?: 'queue' | 'steer';
             attachments?: BackendChatAttachmentUpload[];
+            /** Binary uploads from this actor/chat; mutually exclusive with inline attachments. */
+            uploadIds?: string[];
         };
         response: BackendChatCommand;
     };
+    /** Stream one file with a positive Content-Length, bounded by MAX_ATTACHMENT_BYTES. */
+    'POST /v1/spaces/:space/chats/:chat/uploads': {
+        query: { name: string };
+        body: Uint8Array;
+        response: BackendChatUpload;
+    };
+    'GET /v1/spaces/:space/chats/:chat/uploads/:upload': { response: BackendChatUpload };
+    'DELETE /v1/spaces/:space/chats/:chat/uploads/:upload': { response: { ok: true } };
     /**
      * Answers an open `question` item (`answer`) or decides an open `approval` item (`decision`, one the item offers) of the chat,
      * as the daemon's `run.answer` and `run.decide`. Any reader allowed on the chat's machine may respond, recorded as the
@@ -691,6 +757,18 @@ export interface BackendRoutes {
     'DELETE /v1/machines/:id': { response: { ok: true } };
     /** Owner (a member of the Space's team) or admin: let the worker act in a Space for its owner, or stop it. */
     'POST /v1/machines/:id/spaces': { body: { spaceId: BackendSpaceId; granted: boolean }; response: { ok: true } };
+    /**
+     * Owner only (the server administrator is refused): trust one member with the machine's full workspace. The machine must be
+     * shared with an Organization and the member allowed on it; `confirmation` must be `BACKEND_WORKSPACE_CONFIRMATION`. Granting
+     * again returns the existing grant. Unsharing, a changed restriction that excludes the member, the member's or the owner's
+     * removal from the Organization, disabling either account and unpairing delete the grant; restoring access does not bring it back.
+     */
+    'PUT /v1/machines/:id/workspace-grants/:userId': {
+        body: { confirmation: typeof BACKEND_WORKSPACE_CONFIRMATION };
+        response: BackendMachineWorkspaceGrant;
+    };
+    /** Owner only: withdraw a member's full workspace grant; withdrawing a grant that does not exist changes nothing. */
+    'DELETE /v1/machines/:id/workspace-grants/:userId': { response: { ok: true } };
     /** A user allowed on the machine; a request in a Space also needs the Space's team membership and the machine's grant. */
     'POST /v1/machines/:id/requests': {
         body: {
@@ -740,10 +818,17 @@ export type BackendDesktopPoll =
           expiresAt: number;
       };
 
+/** An Organization with its stable browser route identifier. */
+export interface BackendBrowserOrganization extends BackendTeam {
+    /** Stable browser route identifier: exactly six lowercase alphanumeric characters, unique on this backend */
+    shortId: string;
+}
+
 /** Only the signed-in account and its currently permitted Organizations and Spaces. */
 export interface BackendBrowserDirectory {
-    account: BackendUser;
-    organizations: BackendTeam[];
+    personalOrganizationId?: string;
+    account: BackendUser & { email?: string | null };
+    organizations: BackendBrowserOrganization[];
     spaces: BackendSpace[];
 }
 /**
@@ -861,7 +946,7 @@ export interface BackendAuthRoutes {
     'POST /auth/email': { body: { email: string; password: string }; response: { ok: true } };
     /** Needs a session of the account that asked. */
     'POST /auth/email/confirm': { body: { token: string }; response: { ok: true } };
-    'POST /auth/organizations': { body: { name: string }; response: BackendTeam };
+    'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
     'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
@@ -876,6 +961,11 @@ export interface BackendAuthRoutes {
     };
     'GET /auth/preferences': { response: BackendSettingsDocument };
     'POST /auth/preferences': { body: BackendSettingsDocument; response: BackendSettingsDocument };
+    'GET /auth/profile': { response: BackendBrowserProfile };
+    'POST /auth/profile': {
+        body: { name?: string; avatar?: BackendProfileAvatarUpdate };
+        response: BackendBrowserProfile;
+    };
     'GET /auth/directory': { response: BackendBrowserDirectory };
     'GET /auth/policy': { query: { teamId: string }; response: BackendSettingsDocument };
     'POST /auth/policy': {
@@ -955,4 +1045,16 @@ export interface BackendInvitation extends Omit<BackendInvitationInput, 'expires
     expiresAt: number;
     state: 'pending' | 'accepted' | 'revoked' | 'expired';
     acceptedUserId: string | null;
+}
+
+export type BackendProfileAvatar =
+    | { kind: 'gaze' }
+    | { kind: 'gravatar'; url: string }
+    | { kind: 'upload'; dataUrl: string };
+export type BackendProfileAvatarUpdate = { kind: 'gaze' | 'gravatar' } | { kind: 'upload'; dataUrl: string };
+export interface BackendBrowserProfile {
+    id: BackendUserId;
+    name: string;
+    email: string | null;
+    avatar: BackendProfileAvatar;
 }

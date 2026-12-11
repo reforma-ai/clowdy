@@ -96,6 +96,7 @@ function parseRequest(value: unknown): BackendRequest {
         method: input.method as BackendRequest['method'],
         path: input.path,
         ...(input.body !== undefined && { body: input.body }),
+        ...(input.binary !== undefined && { binary: input.binary as BackendRequest['binary'] }),
     };
 }
 

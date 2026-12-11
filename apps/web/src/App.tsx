@@ -1,25 +1,17 @@
-import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
-import { GridList, GridListItem } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-import { AccountEmail } from './AccountEmail';
-import { AuthCard, AuthField, authStyles } from './AuthCard';
+import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { Administration } from './administration/Administration';
-import adminStyles from './administration/Administration.module.css';
-import { SettingsLayout } from './administration/AdminSettings';
-import { Policy } from './administration/Policy';
-import { type Access, AuthError, auth, readEntry, type Session } from './auth';
+import { AuthError, auth, readEntry, type Session } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
 import { administrationTarget } from './navigation';
 import { Router } from './Router';
 import { Signup } from './Signup';
-import { AccountSocial, SocialButtons, socialErrorMessage } from './SocialAuth';
-import { formatTime } from './time';
+import { SocialButtons, socialErrorMessage } from './SocialAuth';
 
 import type { BackendAuthCapabilities, BackendBrowserDirectory } from '@clowdy/protocol';
 
@@ -59,7 +51,9 @@ export function AppContent() {
     const previousLocation = useRef(location.pathname);
     useEffect(() => {
         if (previousLocation.current === location.pathname) return;
+        const wasAccount = previousLocation.current === '/account';
         previousLocation.current = location.pathname;
+        if (wasAccount && (location.pathname === '/organizations' || location.pathname.startsWith('/o/'))) return;
         setEmailFlow(null);
         setFinished(null);
         setError('');
@@ -72,8 +66,6 @@ export function AppContent() {
     const [token, setToken] = useState(entry.token);
     const [desktop, setDesktop] = useState(entry.desktop);
     const [session, setSession] = useState<Session | null>(null);
-    const [sessions, setSessions] = useState<Access[]>([]);
-    const [credentials, setCredentials] = useState<Access[]>([]);
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
     const [pending, setPending] = useState(true);
@@ -93,22 +85,14 @@ export function AppContent() {
     async function refresh() {
         const generation = ++epoch.current;
         setSession(null);
-        setSessions([]);
-        setCredentials([]);
         try {
             const current = await auth<Session>('session');
             if (generation !== epoch.current) return;
-            const [browser, native] = await Promise.all([auth<Access[]>('sessions'), auth<Access[]>('credentials')]);
-            if (generation !== epoch.current) return;
             setSession(current);
-            setSessions(browser);
-            setCredentials(native);
         } catch (cause) {
             if (generation !== epoch.current) return;
             if (cause instanceof AuthError && cause.status === 401) {
                 setSession(null);
-                setSessions([]);
-                setCredentials([]);
             } else throw cause;
         }
     }
@@ -136,8 +120,6 @@ export function AppContent() {
     const accountChanged = useCallback(() => {
         ++epoch.current;
         setSession(null);
-        setSessions([]);
-        setCredentials([]);
         if (busy.current) recheck.current = true;
         else void run(refresh);
     }, []);
@@ -543,7 +525,7 @@ export function AppContent() {
                         <Button type="submit" color="primary" fullWidth isDisabled={pending || !code.trim()}>
                             Authorize desktop
                         </Button>
-                        <Button fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                        <Button variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
                             Cancel desktop request
                         </Button>
                     </div>
@@ -555,152 +537,17 @@ export function AppContent() {
             key={`${session.backendId}:${session.userId}`}
             session={session}
             canCreateOrganization={capabilities?.organizationCreation === true}
-            account={(name, reload) => (
-                <SettingsLayout.Page className={adminStyles.account}>
-                    {feedback}
-                    {capabilities?.emailVerification && (
-                        <SettingsLayout.Section title="Email">
-                            <AccountEmail session={session} />
-                        </SettingsLayout.Section>
-                    )}
-                    <AccountSocial session={session} providers={providers} />
-                    <SettingsLayout.Section title="Account">
-                        <SettingsLayout.Card divided>
-                            <SettingsLayout.Row title={name} description={`Signed in to ${window.location.host}`}>
-                                <Button
-                                    variant="bordered"
-                                    size="sm"
-                                    isDisabled={pending}
-                                    onPress={() =>
-                                        void run(async () => {
-                                            await write('logout');
-                                            setSession(null);
-                                        })
-                                    }
-                                >
-                                    Sign out
-                                </Button>
-                            </SettingsLayout.Row>
-                            <SettingsLayout.Row
-                                title="All browsers and desktops"
-                                description="Ends every browser session and desktop sign-in, including this one"
-                            >
-                                <ConfirmButton
-                                    variant="bordered"
-                                    size="sm"
-                                    confirmVariant="filled"
-                                    confirmColor="danger"
-                                    confirmLabel="Confirm"
-                                    isDisabled={pending}
-                                    onConfirm={() =>
-                                        run(async () => {
-                                            await write('revoke-all');
-                                            setSession(null);
-                                        })
-                                    }
-                                >
-                                    Sign out everywhere
-                                </ConfirmButton>
-                            </SettingsLayout.Row>
-                        </SettingsLayout.Card>
-                    </SettingsLayout.Section>
-                    <SettingsLayout.Section title="Browser sessions" description="Browsers signed in to this account">
-                        <AccessList
-                            items={sessions}
-                            kind="Browser session"
-                            empty="No browser sessions"
-                            pending={pending}
-                            revoke={id =>
-                                void run(async () => {
-                                    await write('revoke', { id });
-                                    await refresh();
-                                })
-                            }
-                        />
-                    </SettingsLayout.Section>
-                    <SettingsLayout.Section
-                        title="Desktop sign-ins"
-                        description="Clowdy desktop apps signed in to this account"
-                    >
-                        <AccessList
-                            items={credentials}
-                            kind="Desktop sign-in"
-                            empty="No desktop sign-ins"
-                            pending={pending}
-                            revoke={id =>
-                                void run(async () => {
-                                    await write('credential-revoke', { id });
-                                    await refresh();
-                                })
-                            }
-                        />
-                    </SettingsLayout.Section>
-                    <Policy personal admin session={session} unavailable={reload} />
-                </SettingsLayout.Page>
-            )}
-            signOutPending={pending}
-            onSignOut={() =>
-                void run(async () => {
-                    await write('logout');
+            settings={{
+                providers,
+                emailVerification: capabilities?.emailVerification === true,
+                passwordRecovery: capabilities?.passwordRecovery === true,
+                feedback,
+                onSignedOut: () => {
                     setSession(null);
-                })
-            }
+                    void run(refresh);
+                },
+            }}
             onAccountChange={accountChanged}
         />
-    );
-}
-function AccessList({
-    items,
-    kind,
-    empty,
-    pending,
-    revoke,
-}: {
-    items: Access[];
-    kind: string;
-    empty: string;
-    pending: boolean;
-    revoke: (id: string) => void;
-}) {
-    // This browser first, then the rest by when they end, latest first. IDs are never shown or read out:
-    // the end time is what tells the other entries apart.
-    const ends = (item: Access) => item.expiresAt ?? Number.MAX_SAFE_INTEGER;
-    const sorted = [...items].sort((a, b) => Number(!!b.current) - Number(!!a.current) || ends(b) - ends(a));
-    return (
-        <SettingsLayout.Card>
-            <div className={adminStyles.list}>
-                <GridList aria-label={kind} keyboardNavigationBehavior="tab" renderEmptyState={() => empty}>
-                    {sorted.map(item => {
-                        const name = item.current ? 'This browser' : kind;
-                        const until = item.expiresAt ? formatTime(item.expiresAt) : null;
-                        return (
-                            <GridListItem
-                                key={item.id}
-                                id={item.id}
-                                textValue={name}
-                                text={name}
-                                stacked
-                                description={until ? `Until ${until}` : 'No expiry'}
-                                endAffix={
-                                    <Button
-                                        variant="bordered"
-                                        size="sm"
-                                        isDisabled={pending}
-                                        aria-label={
-                                            item.current
-                                                ? 'Revoke this browser'
-                                                : `Revoke ${kind.toLowerCase()} ${until ? `until ${until}` : 'with no expiry'}`
-                                        }
-                                        onPress={() => revoke(item.id)}
-                                    >
-                                        Revoke
-                                    </Button>
-                                }
-                            />
-                        );
-                    })}
-                </GridList>
-            </div>
-        </SettingsLayout.Card>
     );
 }

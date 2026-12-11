@@ -15,3 +15,5 @@ Create a task when someone must track, coordinate or resume the work. Chat start
 Use the project's actual statuses. Move tracked work to In progress when started, Review when ready for review, Done after required checks and review. Failed verification: back to In progress. Cancel dropped work with a reason; record blockers and useful findings on the task. Update plan and dependencies when the work changes.
 
 `clowdy task --help` lists commands; `clowdy task <command> --help` lists options. Search existing tasks before starting tracked work when overlap is possible. Assign a task owner with `clowdy thread spawn --tasks <key>`; a reviewer may read the task for context without being assigned or changing its status.
+
+Use `clowdy task assignees` to find available assignees. Use `clowdy task attach <key> <path>` to add a file and `clowdy task detach <key> <file>` to remove one. Task writes return short receipts. Use the JSON option only when you need the full response.

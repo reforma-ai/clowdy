@@ -728,6 +728,36 @@ function start(): void {
             log: message => console.info(`[backends] ${message}`),
         });
 
+        remote.setEnrolledBackend({
+            select: (connectionId, machineId) => backends.selectWorkspace(connectionId, machineId),
+            resolve: async selection => {
+                const current = await backends.selectWorkspace(selection.connectionId, selection.machineId);
+                return current.backendId === selection.backendId && current.userId === selection.userId
+                    ? current
+                    : undefined;
+            },
+            open: (selection, status) =>
+                backends.openWorkspace(selection, status, [
+                    'health',
+                    'snapshot',
+                    'events',
+                    'project-snapshot',
+                    'chat-items',
+                    'run-items',
+                    'fs-list',
+                    'fs-read',
+                    'fs-write',
+                    'fs-watch',
+                    'workspace-command',
+                    'terminal-list',
+                    'terminal-create',
+                    'terminal-close',
+                    'terminal-stream',
+                ]),
+            stop: id => backends.stopWorkspace(id),
+        });
+        backends.onWorkspaceInvalidated(id => remote.enrolledInvalidated(id));
+
         // Only the app's own page hears the backends, and of a sign-in only its code: no poll secret, state or credential.
         const toAppWindows = (channel: string, value: unknown) =>
             BrowserWindow.getAllWindows()
@@ -831,7 +861,7 @@ function start(): void {
                 const address =
                     source === 'local'
                         ? await attachDaemon(context).then(info => info && daemonAddress(info))
-                        : source === 'tunnel'
+                        : source === 'tunnel' || source === 'enrolled'
                           ? remote.address()
                           : undefined;
                 if (source !== remote.source()) return;
@@ -867,7 +897,8 @@ function start(): void {
                 // a host key to trust): never to this machine's daemon, which keeps running untouched.
                 const source = remote.source();
 
-                if (source !== 'local') return source === 'tunnel' ? remote.address() : undefined;
+                if (source !== 'local')
+                    return source === 'tunnel' || source === 'enrolled' ? remote.windowAddress() : undefined;
 
                 const info = await attachDaemon(context);
 
@@ -884,6 +915,7 @@ function start(): void {
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
             backends,
+            routedWorkspace: backends,
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
         });
 
@@ -923,12 +955,23 @@ function start(): void {
             onFailed: () => void daemonDown(),
         });
         // The remote environment the app was left on connects while this machine's daemon is looked for.
-        const remoteSettled = remote.launch(REMOTE_LAUNCH_TIMEOUT_MS);
+        const backendStarted = backends.start();
+        const remoteSettled =
+            remote.state().enrolled?.connectionId === 'local'
+                ? // Bounded and never rejecting: a stuck or failed local backend must not hang or crash the launch;
+                  // the restore then fails closed on its own lookup.
+                  Promise.race([
+                      Promise.resolve()
+                          .then(() => backends.prepareLocalWorkspace())
+                          .catch(() => undefined),
+                      new Promise<void>(resolve => setTimeout(resolve, REMOTE_LAUNCH_TIMEOUT_MS).unref()),
+                  ]).then(() => remote.launch(REMOTE_LAUNCH_TIMEOUT_MS))
+                : remote.launch(REMOTE_LAUNCH_TIMEOUT_MS);
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
 
         // In the background: the window does not wait for the local backend, and a failure only shows in its connection.
-        void backends.start();
+        void backendStarted;
 
         if (
             !(await settleAtLaunch(remote, await remoteSettled, {

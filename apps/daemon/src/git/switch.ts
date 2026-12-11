@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { MAX_GIT_SIDE_BYTES } from '@clowdy/protocol';
 
+import { getProject } from '../db/projects';
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { gitAnswer, gitRead } from '../domain/git';
 import { chatsWorkingIn } from '../domain/places';
@@ -9,7 +10,7 @@ import { CommandError, conflict, errorMessage, invalid, unavailable } from '../e
 import { disconnectedTransport } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { failureLine, printedLines, shownLine, writeLine } from './commit';
-import { ManagedStashes } from './stash';
+import { ManagedStashes, type ManagedStashOptions } from './stash';
 import {
     baseOf,
     commitOf,
@@ -37,6 +38,7 @@ import type {
     Project,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { NativeWorktreeRemovalOrigin } from '../domain/workspaceRemoval';
 import type { GitNetwork } from '../github/gitTransport';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
@@ -75,6 +77,12 @@ interface Plan {
     branch: string;
     created: boolean;
     leaving?: string;
+}
+
+/** Additional authority for routed local branch mutations; local IDs are resolved by the caller. */
+export interface BranchAdmission {
+    expectedHead?: string;
+    admit: () => Promise<void | (() => void)>;
 }
 
 /**
@@ -147,7 +155,44 @@ export class GitSwitch {
         });
     }
 
-    #stashes(cwd: string, env: Record<string, string>): ManagedStashes {
+    /** Exact-place routed switch: existing local ref, with explicitly admitted native leave/carry when requested. */
+    async switchLocal(
+        project: Project,
+        place: Place,
+        request: { branch: string; expectedHead: string; targetCommit: string; dirtyPolicy?: 'leave' | 'carry' },
+        admit: () => Promise<void | (() => void)>
+    ): Promise<GitSwitchResult> {
+        const name = await this.#nameOf(place, request.branch);
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+            const cwd = place.path;
+            if (!(await workingTreeRoot(cwd))) throw invalid('The folder is not the root of a git repository');
+            return exclusive(this.#store, await switchRepositoryKey(cwd), this.#stopper.signal, async () => {
+                if (request.dirtyPolicy !== undefined)
+                    return this.#switchLocked(project, place, name, undefined, undefined, request.dirtyPolicy, {
+                        ...request,
+                        admit,
+                    });
+                const check = async () => {
+                    if ((await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== request.expectedHead)
+                        throw conflict('The checkout changed, refresh and try again');
+                    await requireBranchTip(cwd, `refs/heads/${name}`, request.targetCommit);
+                    const plan = await this.#plan(place, name, undefined, request.expectedHead);
+                    if (plan?.created) throw conflict('The local branch changed, refresh and try again');
+                    return plan;
+                };
+                await check();
+                const env = await this.environment.of(cwd);
+                await this.#refuseWhileUnsettled(project, place);
+                const validate = await admit();
+                const plan = await check();
+                await this.#refuseWhileUnsettled(project, place);
+                validate?.();
+                return plan === undefined ? this.#where(cwd) : this.#run(cwd, plan, env);
+            });
+        });
+    }
+
+    #stashes(cwd: string, env: Record<string, string>, options?: ManagedStashOptions): ManagedStashes {
         return new ManagedStashes(async (args, extraEnv) => {
             if (args[0] === 'cat-file') {
                 const read = await gitRead(cwd, args, {
@@ -169,14 +214,65 @@ export class GitSwitch {
             if (run.error || run.timedOut || run.code !== 0) throw conflict(failureLine(run.stderr, run.stdout));
             if (run.stdout.length >= MAX_PRINTED_CHARS) throw unavailable('The saved changes are too large to display');
             return run.stdout;
-        });
+        }, options);
     }
 
-    async stash(project: Project, place: Place, request: GitStashRequest): Promise<GitStashResult> {
+    async stash(
+        project: Project,
+        place: Place,
+        request: GitStashRequest,
+        options?: {
+            readOnly?: boolean;
+            expectedHead?: string;
+            admit?: () => Promise<void | (() => void)>;
+        }
+    ): Promise<GitStashResult> {
         return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
             if (!(await workingTreeRoot(place.path))) throw invalid('The folder is not the root of a git repository');
             return exclusive(this.#store, await switchRepositoryKey(place.path), this.#stopper.signal, async () => {
-                const stashes = this.#stashes(place.path, await this.environment.of(place.path));
+                const inspect = ['list', 'file', 'diff', 'files'].includes(request.action);
+                if (options?.readOnly && !inspect) throw invalid('Only stash inspection is available');
+                let admitted = false;
+                let validate: (() => void) | undefined;
+                const guard = () => {
+                    if (!admitted) throw invalid('Stash mutation admission required');
+                    validate?.();
+                    if (request.action !== 'list') this.#refuseWorking(project, place);
+                };
+                const stashes = this.#stashes(
+                    place.path,
+                    await this.environment.of(place.path),
+                    options
+                        ? {
+                              recoverOnRead: false,
+                              beforeMutation: guard,
+                          }
+                        : undefined
+                );
+                if (options && !options.readOnly) {
+                    if (!options.expectedHead || !options.admit) throw invalid('Stash mutation context is incomplete');
+                    const check = async () => {
+                        if (
+                            (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
+                            options.expectedHead
+                        )
+                            throw conflict('The checkout changed');
+                        if (request.action !== 'list') await stashes.require(request.branch, request.oid);
+                        if (request.action === 'restore' && !(await this.#isOn(place.path, request.branch)))
+                            throw conflict('Switch to the saved branch before restoring');
+                        if (!inspect)
+                            await this.#refuseWhileUnsettled(project, place, undefined, request.action !== 'restore');
+                    };
+                    await check();
+                    validate = (await options.admit()) || undefined;
+                    await check();
+                    admitted = true;
+                    guard();
+                    await stashes.recover();
+                    await check();
+                    guard();
+                }
+
                 if (request.action === 'list') return { stashes: await stashes.list() };
                 await stashes.require(request.branch, request.oid);
                 if (request.action === 'file') return { sides: await stashes.fileSides(request.oid, request.path) };
@@ -210,9 +306,18 @@ export class GitSwitch {
                 if (request.action === 'restore') {
                     if (!(await this.#isOn(place.path, request.branch)))
                         throw conflict('Switch to the saved branch before restoring');
-                    await stashes.restore(request.branch, request.oid, () =>
-                        this.#refuseWhileUnsettled(project, place)
-                    );
+                    await stashes.restore(request.branch, request.oid, async () => {
+                        await this.#refuseWhileUnsettled(project, place);
+                        if (options) {
+                            if (
+                                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
+                                options.expectedHead
+                            )
+                                throw conflict('The checkout changed');
+                            if (!(await this.#isOn(place.path, request.branch)))
+                                throw conflict('Switch to the saved branch before restoring');
+                        }
+                    });
                 } else {
                     await this.#refuseWhileUnsettled(project, place, undefined, true);
                     await stashes.remove(request.branch, request.oid);
@@ -223,7 +328,13 @@ export class GitSwitch {
     }
 
     /** Create a branch without changing any checkout. */
-    async createBranch(place: Place, branch: string, create: { start: string }): Promise<GitSwitchResult> {
+    async createBranch(
+        place: Place,
+        branch: string,
+        create: { start: string },
+        options?: BranchAdmission
+    ): Promise<GitSwitchResult> {
+        if (options && !options.expectedHead) throw invalid('The expected HEAD is required');
         const start = startOf(create);
         const name = await this.#nameOf(place, branch);
         return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
@@ -233,11 +344,22 @@ export class GitSwitch {
             return exclusive(this.#store, repo, this.#stopper.signal, async () => {
                 const head = await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
                 if (!head) throw invalid('The repository has no commits yet');
+                if (options && head !== options.expectedHead) throw conflict('The checkout changed');
                 if (await refExists(cwd, `refs/heads/${name}`)) throw invalid(`A branch called ${name} exists already`);
                 if (await refExists(cwd, `refs/remotes/${ORIGIN}/${name}`))
                     throw invalid(`${ORIGIN} has a branch called ${name} already`);
                 const commit = await startCommit(place, start, head);
                 const env = await this.environment.of(cwd);
+                if (options) {
+                    const validate = await options.admit();
+                    if ((await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== options.expectedHead)
+                        throw conflict('The checkout changed');
+                    if (await refExists(cwd, `refs/heads/${name}`)) throw conflict('The branch already exists');
+                    if (await refExists(cwd, `refs/remotes/${ORIGIN}/${name}`))
+                        throw conflict('The remote branch already exists');
+                    if ((await startCommit(place, start, head)) !== commit) throw conflict('The branch base changed');
+                    validate?.();
+                }
                 const run = await runProgram('git', ['branch', '--no-track', '--', name, commit], {
                     env,
                     cwd,
@@ -260,8 +382,18 @@ export class GitSwitch {
     async deleteBranch(
         project: Project,
         place: Place,
-        request: GitBranchDeleteRequest
+        request: GitBranchDeleteRequest,
+        options?: BranchAdmission
     ): Promise<GitBranchDeleteResult> {
+        if (
+            options &&
+            (request.action !== 'delete' ||
+                request.originCommit !== undefined ||
+                request.originUnmerged !== undefined ||
+                request.switchTo !== undefined ||
+                request.localCommit === undefined)
+        )
+            throw invalid('Only local branch deletion is available');
         const name = await this.#nameOf(place, request.branch);
 
         if (request.action === 'delete' && request.localCommit === undefined && request.originCommit === undefined)
@@ -275,7 +407,7 @@ export class GitSwitch {
             return exclusive(this.#store, repo, this.#stopper.signal, () =>
                 request.action === 'preview'
                     ? this.#deletionPreview(project, place, name, request.remote === true)
-                    : this.#deleteLocked(project, place, name, request)
+                    : this.#deleteLocked(project, place, name, request, options)
             );
         });
     }
@@ -354,11 +486,13 @@ export class GitSwitch {
         project: Project,
         place: Place,
         branch: string,
-        request: Extract<GitBranchDeleteRequest, { action: 'delete' }>
+        request: Extract<GitBranchDeleteRequest, { action: 'delete' }>,
+        options?: BranchAdmission
     ): Promise<GitBranchDeleteResult> {
         const cwd = place.path;
         const env = await this.environment.of(cwd);
         const plan = await this.#deletionPreview(project, place, branch, request.localCommit === undefined);
+        if (options && plan.switchTo !== undefined) throw conflict('Switch away from this branch before deleting it');
         requireDeletion(plan, request, request.switchTo);
 
         let switchedTo: string | undefined;
@@ -385,29 +519,20 @@ export class GitSwitch {
                 // Check the confirmed tip immediately before it runs. The daemon's repository lock serializes its
                 // own writes, but external git commands are not covered by that lock.
                 await requireBranchTip(cwd, `refs/heads/${branch}`, request.localCommit);
+                if (options) {
+                    const validate = await options.admit();
+                    const fresh = await this.#deletionPreview(project, place, branch, false);
+                    if (fresh.switchTo !== undefined) throw conflict('Switch away from this branch before deleting it');
+                    requireDeletion(fresh, request, undefined);
+                    await requireBranchTip(cwd, `refs/heads/${branch}`, request.localCommit);
+                    validate?.();
+                }
                 await this.#runDeletion(cwd, env, ['branch', '-D', '--', branch], `delete ${branch}`);
                 localDeleted = true;
             }
 
             if (request.originCommit !== undefined) {
-                await requireBranchTip(cwd, `refs/remotes/${ORIGIN}/${branch}`, request.originCommit);
-                const ref = `refs/heads/${branch}`;
-                await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, (config, scoped, remote) =>
-                    this.#runDeletion(
-                        cwd,
-                        scoped,
-                        [
-                            ...config,
-                            'push',
-                            '--no-follow-tags',
-                            '--no-recurse-submodules',
-                            `--force-with-lease=${ref}:${request.originCommit}`,
-                            remote,
-                            `:${ref}`,
-                        ],
-                        `delete ${branch} on ${ORIGIN}`
-                    )
-                );
+                await this.#deleteOriginPinned(cwd, branch, request.originCommit, env);
             }
         } catch (error) {
             if (localDeleted)
@@ -427,6 +552,106 @@ export class GitSwitch {
             ...(switchedTo && { switchedTo }),
             ...(warning && { warning }),
         };
+    }
+
+    /** Native queues and read-only policy only; the caller supplies its separately authorized network executor. */
+    async withConfirmedOriginBranch(
+        project: Project,
+        place: Place,
+        pin: NativeWorktreeRemovalOrigin,
+        use: (validate: () => Promise<void>) => Promise<void>
+    ): Promise<void> {
+        const branch = await this.#nameOf(place, pin.branch);
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+            const repo = await switchRepositoryKey(place.path);
+            return exclusive(this.#store, repo, this.#stopper.signal, async () => {
+                const validate = async () => {
+                    const current = getProject(this.#store.db, project.id);
+                    const folder = current?.folders.find(candidate => candidate.id === place.folder.id);
+                    if (!current || !folder || folder.path !== place.folder.path)
+                        throw conflict('The pinned origin folder changed');
+                    const preview = await this.#deletionPreview(current, { ...place, folder }, branch, true);
+                    if (preview.blocked) throw conflict(preview.blocked);
+                    if (preview.originCommit !== pin.commit)
+                        throw conflict('The origin branch changed. Preview the removal again');
+                    const read = await gitRead(place.path, ['remote', 'get-url', '--push', '--all', ORIGIN]);
+                    const urls = read.ok ? read.stdout.trim().split('\n').filter(Boolean) : [];
+                    if (urls.length !== 1 || urls[0] !== pin.url)
+                        throw conflict('The origin destination changed. Preview the removal again');
+                };
+                await validate();
+                await use(validate);
+            });
+        });
+    }
+
+    /** Native local credential path only. Routed workers supply a separate backend actor executor. */
+    async deleteConfirmedOriginBranch(
+        project: Project,
+        place: Place,
+        pin: NativeWorktreeRemovalOrigin,
+        beforeEffect: () => void,
+        admit?: () => Promise<() => void>
+    ): Promise<void> {
+        return this.withConfirmedOriginBranch(project, place, pin, async validate => {
+            const env = await this.environment.of(place.path);
+            await this.#deleteOriginPinned(
+                place.path,
+                pin.branch,
+                pin.commit,
+                env,
+                beforeEffect,
+                pin.url,
+                validate,
+                admit
+            );
+        });
+    }
+
+    /** Shared picker/removal lease. The remote address is selected by native GitNetwork, never by the pin. */
+    async #deleteOriginPinned(
+        cwd: string,
+        branch: string,
+        commit: string,
+        env: Record<string, string>,
+        beforeEffect?: () => void,
+        expectedUrl?: string,
+        validatePolicy?: () => Promise<void>,
+        admit?: () => Promise<() => void>
+    ): Promise<void> {
+        const validate = async () => {
+            await validatePolicy?.();
+            await requireBranchTip(cwd, `refs/remotes/${ORIGIN}/${branch}`, commit);
+            if (expectedUrl !== undefined) {
+                const read = await gitRead(cwd, ['remote', 'get-url', '--push', '--all', ORIGIN]);
+                const urls = read.ok ? read.stdout.trim().split('\n').filter(Boolean) : [];
+                if (urls.length !== 1 || urls[0] !== expectedUrl)
+                    throw conflict('The origin destination changed. Preview the removal again');
+            }
+        };
+        await validate();
+        const ref = `refs/heads/${branch}`;
+        await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, async (config, scoped, remote) => {
+            await validate();
+            const current = admit ? await admit() : undefined;
+            if (admit) await validate();
+            current?.();
+            beforeEffect?.();
+            await this.#runDeletion(
+                cwd,
+                scoped,
+                [
+                    ...config,
+                    'push',
+                    '--no-follow-tags',
+                    '--no-recurse-submodules',
+                    `--force-with-lease=${ref}:${commit}`,
+                    remote,
+                    `:${ref}`,
+                ],
+                `delete ${branch} on ${ORIGIN}`
+            );
+        });
     }
 
     async #runDeletion(cwd: string, env: Record<string, string>, args: string[], action: string): Promise<void> {
@@ -456,22 +681,50 @@ export class GitSwitch {
         name: string,
         start: GitSwitchStart | undefined,
         leaving?: { branch: string; commit: string },
-        dirtyPolicy?: 'leave' | 'carry'
+        dirtyPolicy?: 'leave' | 'carry',
+        routed?: { expectedHead: string; targetCommit: string; admit: () => Promise<void | (() => void)> }
     ): Promise<GitSwitchResult> {
         const cwd = place.path;
         const head = await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
 
         if (head === undefined) throw invalid('The repository has no commits yet');
 
-        const plan = await this.#plan(place, name, start, head, leaving !== undefined);
+        let plan = await this.#plan(place, name, start, head, leaving !== undefined);
 
-        if (plan === undefined) return await this.#where(cwd);
+        if (plan === undefined && !routed) return await this.#where(cwd);
 
         // Prepare the environment first so the final safety checks happen just before git runs.
         const env = await this.environment.of(cwd);
 
         const source = await gitAnswer(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-        const changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+        let validate: (() => void) | undefined;
+        const guard = () => {
+            validate?.();
+            this.#refuseWorking(project, place);
+        };
+        const checkRouted = async () => {
+            if (!routed) return;
+            if (
+                (await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== routed.expectedHead ||
+                (await gitAnswer(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) !== source
+            )
+                throw conflict('The checkout changed, refresh and try again');
+            await requireBranchTip(cwd, `refs/heads/${name}`, routed.targetCommit);
+            plan = await this.#plan(place, name, undefined, routed.expectedHead);
+            if (plan?.created) throw conflict('The local branch changed, refresh and try again');
+        };
+        await checkRouted();
+        let changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+        const stashes = this.#stashes(cwd, env, routed ? { recoverOnRead: false, beforeMutation: guard } : undefined);
+        if (routed) {
+            if (plan && changes > 0 && source && (await stashes.find(source)))
+                throw conflict('This branch already has saved changes', { reason: 'stash_occupied', branch: source });
+            validate = (await routed.admit()) || undefined;
+            await checkRouted();
+            changes = await this.#refuseWhileUnsettled(project, place, leaving, true);
+            guard();
+        }
+        if (plan === undefined) return await this.#where(cwd);
         if (changes === 0) return await this.#run(cwd, plan, env);
         if (!source) throw conflict('Save changes on a branch before switching', { reason: 'dirty_detached_head' });
         if (dirtyPolicy === undefined)
@@ -479,16 +732,34 @@ export class GitSwitch {
                 reason: 'dirty_choice_required',
                 hint: `${changes} ${changes === 1 ? 'file' : 'files'} changed`,
             });
-        const stashes = this.#stashes(cwd, env);
+        if (routed) {
+            await stashes.recover();
+            await checkRouted();
+            await this.#refuseWhileUnsettled(project, place, leaving, true);
+            guard();
+        }
         const saved = await stashes.save(source, async () => {
+            await checkRouted();
             if (!(await this.#isOn(cwd, source))) throw conflict('The checkout changed before saving');
             return this.#refuseWhileUnsettled(project, place, leaving, true);
         });
         try {
+            await checkRouted();
             await this.#refuseWhileUnsettled(project, place, leaving);
-            const result = await this.#run(cwd, plan, env);
+            if (routed) guard();
+            const result = await this.#run(cwd, plan!, env);
             if (dirtyPolicy === 'carry')
-                await stashes.restore(source, saved.oid, () => this.#refuseWhileUnsettled(project, place));
+                await stashes.restore(source, saved.oid, async () => {
+                    if (routed) {
+                        await requireBranchTip(cwd, `refs/heads/${name}`, routed.targetCommit);
+                        if (
+                            !(await this.#isOn(cwd, name)) ||
+                            (await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== routed.targetCommit
+                        )
+                            throw conflict('The target checkout changed before restoring');
+                    }
+                    return this.#refuseWhileUnsettled(project, place);
+                });
             return result;
         } catch (error) {
             throw conflict(errorMessage(error), { reason: 'stash_switch_failed', branch: source, oid: saved.oid });
@@ -598,12 +869,7 @@ export class GitSwitch {
                 throw conflict('The checkout changed since the preview, review it again');
             await requireBranchTip(cwd, current, leaving.commit);
         }
-        const working = chatsWorkingIn(this.#store, project, cwd);
-
-        if (working > 0)
-            throw conflict(`${working} ${working === 1 ? 'chat is' : 'chats are'} working here`, {
-                hint: 'Stop them or wait until they finish',
-            } satisfies GitErrorDetails);
+        this.#refuseWorking(project, place);
 
         if (underWay !== undefined)
             throw conflict(`${underWay} is in progress`, {
@@ -620,6 +886,14 @@ export class GitSwitch {
 
         if (worktreeBlock) throw conflict(worktreeBlock);
         return changes;
+    }
+
+    #refuseWorking(project: Project, place: Place): void {
+        const working = chatsWorkingIn(this.#store, project, place.path);
+        if (working > 0)
+            throw conflict(`${working} ${working === 1 ? 'chat is' : 'chats are'} working here`, {
+                hint: 'Stop them or wait until they finish',
+            } satisfies GitErrorDetails);
     }
 
     /** Runs the switch and tells where HEAD is after it. */

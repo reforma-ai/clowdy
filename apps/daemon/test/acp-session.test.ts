@@ -624,6 +624,27 @@ eachProtocol('a turn on an ACP agent', protocol => {
         });
     });
 
+    test.skipIf(protocol !== 'v2')(
+        'boolean speed toggles in ACP v2 are set natively on new and resumed sessions',
+        async () => {
+            const { session } = use({ agentEnv: { FAKE_ACP_FAST: 'off', FAKE_ACP_EFFORT: '1' } }).start('choice', {
+                model: 'smart',
+                effort: 'max',
+                fast: true,
+            });
+            const enabled = await collect(session);
+            await session.close();
+            expect(JSON.parse(textOf(enabled))).toEqual({ model: 'smart', effort: 'max', sets: 3, fastMode: true });
+
+            const resumed = use({ agentEnv: { FAKE_ACP_FAST: 'on' } }).start('choice', {
+                resumeSessionId: 'earlier-7',
+            }).session;
+            const disabled = await collect(resumed);
+            await resumed.close();
+            expect(JSON.parse(textOf(disabled))).toEqual({ model: 'fast', effort: 'high', sets: 1, fastMode: false });
+        }
+    );
+
     test('the warning of Codex about resuming a session recorded with another model is not shown as a message', async () => {
         const { session } = use({ agentEnv: { FAKE_ACP_RESUME_WARNING: '1' } }).start('say fresh', {
             resumeSessionId: 'earlier-7',
@@ -1276,6 +1297,23 @@ eachProtocol('failures', () => {
             retryable: true,
             message: expect.stringContaining('resets 3pm'),
         });
+    });
+
+    test('an inline quota banner emitted as assistant text becomes a limit rejection instead of text', async () => {
+        const before = Date.now();
+        const { session } = use().start(
+            'say ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 68h28m47s.'
+        );
+        const events = await collect(session);
+
+        await session.close();
+
+        expect(events.filter(event => event.type === 'text')).toEqual([]);
+        const limit = events.find(
+            (event): event is Extract<(typeof events)[number], { type: 'limit' }> => event.type === 'limit'
+        );
+        expect(limit).toMatchObject({ type: 'limit', status: 'rejected' });
+        expect(limit?.resetsAt).toBeGreaterThanOrEqual(before + (68 * 3600 + 28 * 60 + 47) * 1000);
     });
 
     test('a crash quotes the end of what the agent wrote to stderr', async () => {

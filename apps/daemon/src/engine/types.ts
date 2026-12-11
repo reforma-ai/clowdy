@@ -139,6 +139,7 @@ export interface EngineStartOptions {
     strictModel?: boolean;
     /** The reasoning level, in the agent's own spelling; applied after `model`, since a model decides which levels exist. */
     effort?: string;
+    fast?: boolean;
     /** What to do about the title the agent gives its session; absent leaves the agent to name it and the runtime to ignore the name. */
     title?: SessionTitle;
     /** Only chat turns request native next-message predictions. */
@@ -296,7 +297,7 @@ export type EngineEvent =
     | { type: 'background'; items: BackgroundItem[]; calls?: string[] }
     | { type: 'done'; result?: string; promptSuggestion?: string; latePromptSuggestion?: LatePromptSuggestion }
     /** A failure that ends the turn. `code` is a stable identifier of the cause (`not_logged_in`, `usage_limit`, ...). */
-    | { type: 'error'; message: string; retryable?: boolean; code?: string };
+    | { type: 'error'; message: string; retryable?: boolean; code?: string; resetsAt?: number };
 
 export type SubagentState = 'running' | 'done' | 'error' | 'cancelled';
 

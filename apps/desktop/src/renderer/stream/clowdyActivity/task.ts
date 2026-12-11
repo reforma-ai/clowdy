@@ -59,6 +59,13 @@ function formatTaskDetails(context: FormatContext): ClowdyActivity | undefined {
     if (operation === 'get' && task && taskKey) return result('Read task', undefined, taskKey);
     if (operation === 'list' && Array.isArray(value.tasks)) return formatList(context, 'tasks');
     if (operation === 'comments' && Array.isArray(value.comments)) return result('Read task comments', undefined, key);
+    if (
+        operation === 'comment' &&
+        isRecord(value.comment) &&
+        typeof value.comment.id === 'string' &&
+        typeof value.comment.body !== 'string'
+    )
+        return { before: 'Commented on task', task: key, standalone: true };
     if (operation === 'comment' && isRecord(value.comment) && typeof value.comment.body === 'string') {
         const body = value.comment.body;
         if (key && body.length <= 40 && !/[\r\n]/.test(body))

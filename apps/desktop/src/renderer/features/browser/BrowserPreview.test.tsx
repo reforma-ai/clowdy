@@ -358,4 +358,56 @@ describe('the compact browser preview', () => {
         // The room stays 144 by 90; the page sits in the middle of it.
         expect((card()!.firstElementChild as HTMLElement).style.width).toBe('144px');
     });
+
+    it('stretches the docked preview to 100% width for un-emulated pages and preserves aspect ratio for mobile viewports', async () => {
+        const dock = document.createElement('div');
+        dock.setAttribute('data-browser-preview-dock', '');
+        await act(async () => document.body.append(dock));
+        await settle();
+
+        const dockedCard = dock.querySelector<HTMLElement>('[data-browser-preview]')!;
+        const stage = dockedCard.firstElementChild as HTMLElement;
+        const pageEl = dockedCard.querySelector<HTMLElement>('[class*="page"]')!;
+        const bar = dockedCard.lastElementChild as HTMLElement;
+
+        // Tall panel area: stage clamps to 16:10 (1.6) and the page fills 100% width and height.
+        act(() => browserPreviewRoute.setPanelArea({ width: 596, height: 771 }));
+        await update({ ...state });
+        expect(stage.style.width).toBe('');
+        expect(parseFloat(stage.style.aspectRatio)).toBeCloseTo(1.6, 4);
+        expect(pageEl.style.width).toBe('100%');
+        expect(pageEl.style.height).toBe('100%');
+        expect(bar.style.width).toBe('');
+
+        await report({ x: 600, y: 500, width: 372, height: 220 });
+        expect(sent().at(-1)).toEqual({
+            type: 'bounds',
+            bounds: { x: 600, y: 500, width: 372, height: 220 },
+            preview: true,
+            previewFillWidth: true,
+        });
+
+        // Wide panel area: stage adopts the wider aspect ratio so there are no vertical bars.
+        act(() => browserPreviewRoute.setPanelArea({ width: 1600, height: 600 }));
+        await update({ ...state });
+        expect(parseFloat(stage.style.aspectRatio)).toBeCloseTo(1600 / 600, 4);
+
+        // Emulated mobile viewport keeps its device aspect ratio inside the wide stage.
+        await update({
+            selectedId: 'agent-tab',
+            tabs: [
+                {
+                    ...page({ phase: 'active' }),
+                    viewport: { width: 390, height: 844, mobile: true, deviceScaleFactor: 3 },
+                },
+            ],
+        });
+        expect(pageEl.style.height).toBe('100%');
+        expect(pageEl.style.maxWidth).toBe('100%');
+        expect(pageEl.style.maxHeight).toBe('844px');
+        expect(pageEl.style.aspectRatio).toBe('390 / 844');
+
+        await act(async () => dock.remove());
+        await settle();
+    });
 });

@@ -3,13 +3,15 @@ import { GridList, GridListItem } from '@clowdy/components/List';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Server, Settings } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
-import { useProjectState } from '../../stores';
+import { useOptionalProjectState } from '../../stores/hooks';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { type Place, placePath } from '../sidePanel/currentPlace';
+import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './TerminalCommands.module.css';
 
 /**
@@ -17,10 +19,17 @@ import styles from './TerminalCommands.module.css';
  * a row that opens the launch file. A link is no command, so none is listed. Mounted only while the popover is open, so the list is read only then. Play shows the command's terminal at once, in this
  * tab: that is where the person is looking. A server that runs can still be opened in the browser, as Info does.
  */
-export function TerminalCommandsContent({ place, close }: { place: Place; close: () => void }) {
-    const project = useProjectState();
-    const { explanation, servers, actions } = useServers(project.id, place);
-
+export const TerminalCommandsContent = observer(function TerminalCommandsContent({
+    place,
+    close,
+}: {
+    place: Place;
+    close: () => void;
+}) {
+    const project = useOptionalProjectState();
+    const scope = useChatWorkspace();
+    const selectedPlace = scope?.target.place ?? place;
+    const { explanation, servers, actions } = useServers(project?.id, selectedPlace);
     const handlers: ServerHandlers = {
         start: row => {
             close();
@@ -55,7 +64,7 @@ export function TerminalCommandsContent({ place, close }: { place: Place; close:
                     row={row}
                     handlers={handlers}
                     actions={actions}
-                    folder={placePath(place)}
+                    folder={placePath(selectedPlace)}
                     compact
                 />
             ))}
@@ -64,20 +73,22 @@ export function TerminalCommandsContent({ place, close }: { place: Place; close:
                     {SERVERS_STALE_NOTE}
                 </GridListItem>
             )}
-            <GridListItem
-                id="edit"
-                textValue="Edit commands and links"
-                icon={<Settings />}
-                onAction={() => {
-                    close();
-                    void actions.addServer('Couldn’t open the launch file');
-                }}
-            >
-                {rows.length === 0 ? 'Add a command or link' : 'Edit commands and links'}
-            </GridListItem>
+            {actions.canEdit !== false && (
+                <GridListItem
+                    id="edit"
+                    textValue="Edit commands and links"
+                    icon={<Settings />}
+                    onAction={() => {
+                        close();
+                        void actions.addServer('Couldn’t open the launch file');
+                    }}
+                >
+                    {rows.length === 0 ? 'Add a command or link' : 'Edit commands and links'}
+                </GridListItem>
+            )}
         </GridList>
     );
-}
+});
 
 /** The button at the end of the Terminal tab's strip, before the one that closes the panel, that opens the place's commands. */
 export function TerminalCommandsButton({ place }: { place: Place }) {

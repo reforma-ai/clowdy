@@ -1045,3 +1045,68 @@ test('caught input failure cannot trigger automatic recovery after successful in
         broker.disconnect(connection);
     }
 });
+
+test('attaching a selected web page requires site approval and releases the lease when denied', async () => {
+    const h = await startHarness({}, { engines: gateEngines(new GateEngine()) });
+    try {
+        const project = h.openRepo();
+        const chat = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Check the open page' });
+        await waitFor(() => h.run(runId).status === 'running', 'run');
+        const run = h.run(runId);
+        const owner = { runId, chatId: chat.id };
+        const broker = h.daemon.services.browser;
+        let leaseId = '';
+        let actionId = '';
+        const connection: BrowserConnection = {
+            send(message) {
+                if (message.type !== 'action') return;
+                leaseId = message.leaseId;
+                actionId = message.actionId;
+                queueMicrotask(() =>
+                    broker.reply(
+                        connection,
+                        leaseId,
+                        actionId,
+                        message.action.type === 'context'
+                            ? context('https://selected.test')
+                            : {
+                                  url: 'https://selected.test/',
+                                  title: 'Selected',
+                                  generation: 1,
+                                  text: 'SELECTED PAGE CONTENT',
+                              }
+                    )
+                );
+            },
+            close() {},
+        };
+        broker.connect(connection);
+        broker.hello(connection, {
+            type: 'hello',
+            version: BROWSER_CONTRACT_VERSION,
+            actions: [...BROWSER_ACTION_TYPES],
+        });
+        const repl = new BrowserRepl(broker, owner, (origin, signal) =>
+            h.daemon.services.runs.approveSite(run, origin, signal)
+        );
+        const pending = repl.execute(
+            'await tab.attachSelected(); return await tab.getAXState()',
+            new AbortController().signal
+        );
+        const approvals = () =>
+            listItems(h.store.db, runId, 0).filter(item => item.body.kind === 'approval' && item.body.state === 'open');
+        await waitFor(() => approvals().length > 0, 'site approval');
+        const approval = approvals()[0];
+        if (!approval || approval.body.kind !== 'approval') throw new Error('Missing approval');
+        expect(approval.body.subject).toEqual({ kind: 'site', origin: 'https://selected.test' });
+        h.daemon.services.runs.decide(runId, approval.body.approvalId, 'reject');
+        await expect(pending).rejects.toThrow('Site access was denied');
+        expect(broker.valid(owner, leaseId)).toBe(false);
+        expect(broker.publishApproved(owner, leaseId, actionId)).toBe(false);
+        expect(JSON.stringify(listItems(h.store.db, runId, 0))).not.toContain('SELECTED PAGE CONTENT');
+        broker.disconnect(connection);
+    } finally {
+        await h.stop();
+    }
+});

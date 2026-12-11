@@ -6,6 +6,7 @@ import {
 } from '@agentclientprotocol/sdk/experimental/v2/unstable';
 
 import { Children, textOf } from './children';
+import { parseQuotaBanner } from './failure';
 import { boundImageContent } from './images';
 import {
     boundedRawOutput,
@@ -14,6 +15,7 @@ import {
     isRecord,
     Message,
     patched,
+    QuotaBannerFilter,
     Thought,
     ToolLedger,
     usageEvent,
@@ -141,6 +143,7 @@ export class UpdateMapperV2 {
     private folding = false;
     /** The start of a message that may be that repeat, held back (Claude's adapter says it as one chunk) until it is clear whether it is. */
     private held?: { id: string; text: string };
+    private quota = new QuotaBannerFilter();
 
     constructor(options: MapperOptions) {
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
@@ -194,12 +197,26 @@ export class UpdateMapperV2 {
             const text = textOf(update.content);
             const settled = [...this.thought.close(), ...this.settle()];
 
-            return [
-                ...settled,
-                ...(this.folding && this.message.repeats(update.messageId, text)
-                    ? []
-                    : this.message.upsert(update.messageId, text)),
-            ];
+            if (this.folding && this.message.repeats(update.messageId, text)) {
+                return settled;
+            }
+
+            if (!this.message.isOpen) {
+                const quota = parseQuotaBanner(text);
+
+                if (quota) {
+                    return [
+                        ...settled,
+                        {
+                            type: 'limit',
+                            status: 'rejected',
+                            ...(quota.resetsAt !== undefined && { resetsAt: quota.resetsAt }),
+                        },
+                    ];
+                }
+            }
+
+            return [...settled, ...this.message.upsert(update.messageId, text)];
         }
 
         if (SessionUpdate.isToolCallUpdate(update)) {
@@ -246,6 +263,7 @@ export class UpdateMapperV2 {
     next(): void {
         this.message.forget();
         this.folding = false;
+        this.quota = new QuotaBannerFilter();
     }
 
     /** A steer landed in the turn that just ended: the turn that follows is its own, and says the answer again as a whole message under another id. */
@@ -479,7 +497,12 @@ export class UpdateMapperV2 {
             ];
         }
 
-        return [...this.thought.close(), ...this.settle(), ...this.message.close()];
+        return [
+            ...this.thought.close(),
+            ...this.settle(),
+            ...this.quota.flush(this.message, this.thought),
+            ...this.message.close(),
+        ];
     }
 
     /**
@@ -501,10 +524,10 @@ export class UpdateMapperV2 {
 
             this.held = undefined;
 
-            return [...settled, ...this.message.append(text, messageId)];
+            return [...settled, ...this.quota.push(text, messageId, this.message, this.thought)];
         }
 
-        return [...settled, ...this.message.append(delta, messageId)];
+        return [...settled, ...this.quota.push(delta, messageId, this.message, this.thought)];
     }
 
     /** What was held back is over: a repeat of the last message adds nothing, anything else is a message, shown now. */

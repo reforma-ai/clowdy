@@ -4,16 +4,23 @@ import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { BackendAccess, spaceAccessSql } from './access';
-import { ACCOUNT_EMAIL_SCHEMA, AUTH_SCHEMA, SIGNUP_SCHEMA, SOCIAL_SCHEMA } from './authSchema';
-import { CHAT_SCHEMA } from './chatSchema';
+import {
+    ACCOUNT_EMAIL_SCHEMA,
+    AUTH_SCHEMA,
+    PERSONAL_ORGANIZATION_SCHEMA,
+    SIGNUP_SCHEMA,
+    SOCIAL_SCHEMA,
+} from './authSchema';
+import { CHAT_SCHEMA, WORKTREE_REMOVAL_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
-import { MACHINE_SCHEMA } from './machineSchema';
+import { MACHINE_SCHEMA, MACHINE_WORKSPACE_EPOCH_SCHEMA, MACHINE_WORKSPACE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
 import type {
     BackendAuditAction,
     BackendAuditActor,
     BackendAuditEvent,
+    BackendBrowserOrganization,
     BackendCredential,
     BackendMembership,
     BackendPrincipal,
@@ -25,10 +32,17 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 23;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
+export type BackendErrorCode =
+    | 'unauthorized'
+    | 'forbidden'
+    | 'invalid'
+    | 'not_found'
+    | 'conflict'
+    | 'rate_limited'
+    | 'too_large';
 export class BackendError extends Error {
     constructor(
         public readonly code: BackendErrorCode,
@@ -50,6 +64,8 @@ export const nameOf = (name: string) => {
     return name.trim();
 };
 
+const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
+
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
 const CORE_SCHEMA = `
     CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY);
@@ -59,6 +75,33 @@ const CORE_SCHEMA = `
     CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL, archivedAt INTEGER);
     CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
 `;
+const ORGANIZATION_ROUTE_SCHEMA = `
+    CREATE TABLE organization_routes (
+        teamId TEXT PRIMARY KEY REFERENCES teams(id),
+        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')
+    );
+`;
+
+/** The unique index arbitrates collisions; rejection sampling keeps all 36 characters equally likely. */
+export function allocateOrganizationRoute(db: Database, teamId: string): void {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    for (let attempt = 0; attempt < 100; attempt++) {
+        let shortId = '';
+        while (shortId.length < 6) {
+            for (const byte of randomBytes(12)) {
+                if (byte < 252) shortId += alphabet[byte % 36];
+                if (shortId.length === 6) break;
+            }
+        }
+        const result = db.run(
+            'INSERT INTO organization_routes (teamId,shortId) VALUES (?,?) ON CONFLICT(shortId) DO NOTHING',
+            [teamId, shortId]
+        );
+        if (result.changes === 1) return;
+    }
+    throw new Error('Could not allocate a unique organization route');
+}
+
 /** Tables v10 added; the v9 upgrade creates them without IF NOT EXISTS, so a clash fails the upgrade instead of mixing layouts. */
 const V10_TABLES = `
     CREATE TABLE membership_spaces (teamId TEXT NOT NULL, userId TEXT NOT NULL, spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(teamId,userId,spaceId), FOREIGN KEY(teamId,userId) REFERENCES memberships(teamId,userId) ON DELETE CASCADE);
@@ -98,6 +141,15 @@ function upgradeFromV9(db: Database, directory: string): string | undefined {
     return undefined;
 }
 
+/** Why a full-workspace grant ended, as its audit row records it. */
+export type WorkspaceRevocationReason =
+    | 'owner'
+    | 'unshared'
+    | 'access-removed'
+    | 'membership-removed'
+    | 'account-disabled'
+    | 'machine-removed';
+
 type MembershipChange = { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
 
 /** A new database, deliberately unrelated to the execution daemon's database. */
@@ -107,6 +159,26 @@ export class BackendStore {
     readonly access: BackendAccess;
     /** The backup written by a v9 upgrade at this start, if one ran. */
     readonly upgradeBackup?: string;
+    /** Does not repair membership: a revoked membership must stay revoked. Safe inside signup transactions. */
+    ensurePersonalOrganization(userId: string): string {
+        return this.db
+            .transaction(() => {
+                const existing = this.db
+                    .query('SELECT teamId FROM personal_organizations WHERE userId=?')
+                    .get(userId) as { teamId: string } | null;
+                if (existing) return existing.teamId;
+                const teamId = id();
+                this.db.run('INSERT INTO teams VALUES (?,?)', [teamId, 'Personal']);
+                allocateOrganizationRoute(this.db, teamId);
+                this.db.run('INSERT INTO personal_organizations VALUES (?,?)', [userId, teamId]);
+                const actor = { kind: 'client' as const, backendId: this.backendId, userId };
+                this.audit(actor, 'organization.created', teamId, null, { name: 'Personal' });
+                this.setMembership({ kind: 'admin', backendId: this.backendId }, teamId, userId, { role: 'admin' });
+                return teamId;
+            })
+            .immediate();
+    }
+
     constructor(directory: string) {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         chmodSync(directory, 0o700);
@@ -144,12 +216,18 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 22 &&
+            version !== 21 &&
+            version !== 20 &&
+            version !== 19 &&
+            version !== 18 &&
             version !== 11 &&
             version !== 12 &&
             version !== 13 &&
             version !== 14 &&
             version !== 15 &&
-            version !== 16
+            version !== 16 &&
+            version !== 17
         )
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
@@ -277,16 +355,144 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 17) {
+            const backup = join(directory, `backend.v17-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    this.db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 17, to: 18, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=18');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 18) {
+            const backup = join(directory, `backend.v18-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    this.db.exec(PROFILE_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 18, to: 19, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=19');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 19) {
+            const backup = join(directory, `backend.v19-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 19)
+                        return;
+                    this.db.exec(ORGANIZATION_ROUTE_SCHEMA);
+                    for (const team of this.db.query('SELECT id FROM teams').all() as { id: string }[])
+                        allocateOrganizationRoute(this.db, team.id);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 19, to: 20, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=20');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 20) {
+            const backup = join(directory, `backend.v20-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 20)
+                        return;
+                    // Only a new, empty table: existing shares, restrictions and Space grants keep their scoped meaning, and
+                    // nobody gains full workspace access. Earlier binaries refuse v21, so none of them can bypass its revocations.
+                    this.db.exec(MACHINE_SCHEMA);
+                    this.db.exec(MACHINE_WORKSPACE_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 20, to: 21, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=21');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 21) {
+            const backup = join(directory, `backend.v21-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 21)
+                        return;
+                    this.db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 21, to: 22, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=22');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 22) {
+            const backup = join(directory, `backend.v22-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 22)
+                        return;
+                    this.db.exec(WORKTREE_REMOVAL_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 22, to: 23, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=23');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
+            this.db.exec(ORGANIZATION_ROUTE_SCHEMA);
             this.db.exec(AUTH_SCHEMA);
             this.db.exec(INVITATION_SCHEMA);
             this.db.exec(ACCOUNT_EMAIL_SCHEMA);
             this.db.exec(SOCIAL_SCHEMA);
             this.db.exec(SIGNUP_SCHEMA);
+            this.db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+            this.db.exec(PROFILE_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
+        if (!existing) {
+            this.db.exec(MACHINE_WORKSPACE_SCHEMA);
+            this.db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
+        }
         this.db.exec(TASK_SCHEMA);
         const taskColumns = this.db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
         if (!taskColumns.some(column => column.name === 'priority'))
@@ -296,6 +502,7 @@ export class BackendStore {
         if (!taskColumns.some(column => column.name === 'estimate'))
             this.db.exec("ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))");
         this.db.exec(CHAT_SCHEMA);
+        this.db.exec(WORKTREE_REMOVAL_SCHEMA);
         this.db.exec(
             'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
         );
@@ -408,12 +615,22 @@ export class BackendStore {
             .transaction(() => {
                 const team = { id: id(), name: nameOf(name) };
                 this.db.run('INSERT INTO teams VALUES (?,?)', [team.id, team.name]);
+                allocateOrganizationRoute(this.db, team.id);
                 this.audit(actor, 'organization.created', team.id, null, { name: team.name });
                 if (adminUserId !== undefined) this.setMembership(actor, team.id, adminUserId, { role: 'admin' });
                 return team;
             })
             .immediate();
     }
+    /** Enriches an already authorized team for browser routing; never resolves authorization IDs. */
+    browserOrganization(team: BackendTeam): BackendBrowserOrganization {
+        const route = this.db.query('SELECT shortId FROM organization_routes WHERE teamId=?').get(team.id) as {
+            shortId: string;
+        } | null;
+        if (!route) throw new Error('Organization route is missing');
+        return { ...team, shortId: route.shortId };
+    }
+
     private userRow(userId: string): { id: string; name: string; disabledAt: number | null } {
         const row = this.db.query('SELECT id, name, disabledAt FROM users WHERE id=?').get(userId) as {
             id: string;
@@ -468,6 +685,13 @@ export class BackendStore {
                 if (losesAdmin && this.access.isAdmin(teamId, userId) && this.access.activeAdmins(teamId) <= 1)
                     throw new BackendError('conflict', 'An Organization keeps at least one administrator');
                 if (change === null) {
+                    // Full trust in this Organization ends both ways: grants the user held, and grants on the user's machines.
+                    this.revokeWorkspaceGrants(
+                        actor,
+                        'membership-removed',
+                        'g.teamId=? AND (g.userId=? OR m.ownerUserId=?)',
+                        [teamId, userId, userId]
+                    );
                     this.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [teamId, userId]);
                     // The user's machines stop being shared with the Organization, and the user loses its machines.
                     this.db.run('UPDATE machines SET teamId=NULL, restricted=0 WHERE ownerUserId=? AND teamId=?', [
@@ -521,6 +745,35 @@ export class BackendStore {
             })
             .immediate();
     }
+    /**
+     * Deletes the full-workspace grants that `where` selects (an internal SQL condition over `machine_workspace_grants g` joined
+     * with `machines m`), with one audit row each. A deleted grant is gone for good: restoring the access that ended it restores no
+     * grant. Returns the affected machine IDs, so live workspace sessions there can be closed once they exist.
+     */
+    revokeWorkspaceGrants(
+        actor: BackendPrincipal,
+        reason: WorkspaceRevocationReason,
+        where: string,
+        params: string[]
+    ): string[] {
+        const grants = this.db
+            .query(
+                `SELECT g.machineId, g.userId, g.teamId FROM machine_workspace_grants g JOIN machines m ON m.id=g.machineId
+                WHERE ${where} ORDER BY g.machineId, g.userId`
+            )
+            .all(...params) as { machineId: string; userId: string; teamId: string }[];
+        for (const grant of grants) {
+            this.db.run('DELETE FROM machine_workspace_grants WHERE machineId=? AND userId=?', [
+                grant.machineId,
+                grant.userId,
+            ]);
+            this.audit(actor, 'machine.workspace-revoked', grant.teamId, grant.userId, {
+                machineId: grant.machineId,
+                reason,
+            });
+        }
+        return [...new Set(grants.map(grant => grant.machineId))];
+    }
     /** The user's machines stop acting in Spaces the user no longer reaches: live claims are released, grants removed. */
     private revokeSpaces(userId: string, spaceIds: string[], keepGrants = false): void {
         for (const spaceId of spaceIds) {
@@ -540,7 +793,8 @@ export class BackendStore {
     }
     /**
      * Server administrator: disables an account (its member credentials stop at once and it reaches no Organization; history and
-     * memberships stay) or enables it again. Machine grants are kept for a re-enabled account; live claims are released.
+     * memberships stay) or enables it again. Machine Space grants are kept for a re-enabled account; live claims are released.
+     * Full-workspace grants the account held, and those on its machines, are deleted and not restored by enabling it.
      */
     setUserDisabled(actor: BackendPrincipal, userId: string, disabled: unknown): BackendUser {
         this.assertAdmin(actor);
@@ -558,6 +812,11 @@ export class BackendStore {
                     const spaces = this.access.spacesOf(userId).map(space => space.id);
                     this.db.run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), userId]);
                     this.revokeSpaces(userId, spaces, true);
+                    // Unlike scoped grants, full workspace trust does not wait for the account to come back.
+                    this.revokeWorkspaceGrants(actor, 'account-disabled', 'g.userId=? OR m.ownerUserId=?', [
+                        userId,
+                        userId,
+                    ]);
                 } else {
                     this.db.run('UPDATE users SET disabledAt=NULL WHERE id=?', [userId]);
                     this.db.run(

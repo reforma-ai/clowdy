@@ -4,6 +4,7 @@
  *   ./clowdy dev [electron args]   Run the desktop app, rebuilding and reloading as you edit.
  *   ./clowdy build [mac|win]       Build the unpacked desktop app for an OS (default: this one).
  *   ./clowdy sync icons [...]      Pull the icon packs from Figma into `packages/icons`.
+ *   ./clowdy index [--ensure]      Build or refresh the local CodeGraph index.
  *   ./clowdy worktree add|remove   Extra checkout for work that should not share the working branch.
  *   ./clowdy licenses              Regenerate THIRD-PARTY-LICENSES.md from the production dependencies.
  *   ./clowdy server build|install  The Linux server package: build it, or install it on a host over ssh.
@@ -12,6 +13,7 @@
  */
 import path from 'node:path';
 
+import { indexCommand } from './index';
 import { licensesCommand } from './licenses';
 import { serverCommand } from './server';
 import { worktreeCommand } from './worktree';
@@ -25,6 +27,7 @@ Commands:
   dev [electron args]   Run the desktop app; the renderer is rebuilt and the window reloads as you edit, main and preload restart the app
   build [mac|win]       Build the unpacked desktop app into apps/desktop/release (default: this OS; mac needs a Mac)
   sync icons [pack ...]  Pull icon packs from Figma into packages/icons (--list, --json, auth, --help)
+  index [--ensure]      Build or refresh the local CodeGraph index (.codegraph/)
   worktree add <slug> [--from <ref>]  New checkout at ../clowdy-<slug> on <nickname>/<slug> from origin/main, fetched first (or from <ref>, such as next)
   worktree remove <slug>  Remove that checkout. Refuses uncommitted work
   licenses              Regenerate THIRD-PARTY-LICENSES.md: the npm packages that ship in the app, plus the hand-written entries of scripts/licenses-extra.md
@@ -38,6 +41,7 @@ Examples:
   ./clowdy build win
   ./clowdy sync icons
   ./clowdy sync icons 16
+  ./clowdy index
   ./clowdy worktree add auth-refresh
   ./clowdy licenses
   ./clowdy server build linux-arm64
@@ -53,6 +57,9 @@ switch (command) {
         break;
     case 'sync':
         await sync(args);
+        break;
+    case 'index':
+        await indexCommand(root, args);
         break;
     case 'worktree':
         await worktreeCommand(root, args);

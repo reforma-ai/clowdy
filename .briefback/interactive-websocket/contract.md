@@ -52,13 +52,15 @@ Close codes (`INTERACTIVE_CLOSE`): 1001 going away or a dropped frame, 1008 non-
 
 A route missing from the allowlist is the daemon's change: add it to `INTERACTIVE_ROUTES` and a case to `apps/daemon/test/interactive-socket.test.ts`. Do not add a desktop-side workaround.
 
+The daemon writes a single slow-route snapshot to `daemon.log` after 5 s, then the answer, timeout, cancellation or socket closure, and any late handler release. A queued snapshot lists the current routes holding the same pool of permits, including aborted handlers that have not returned, along with queue depths and buffered bytes. Route labels come from the admitted endpoint templates; identifiers, queries and bodies are omitted. Fast requests are silent.
+
 ## For stage 2 (desktop daemon transport)
 
 - Open from the renderer with the browser `WebSocket`, the same subprotocol pair as the terminal. Keep HTTP for the routes listed above as HTTP only and for bodies over 1 MiB.
 - Map lanes from today's `classifyRequest`: `control` for commands and health, `interactive` for foreground, `background` for metadata. The daemon refuses writes on `background`.
 - Replace `/v1/events` with `subscribe` from the snapshot cursor; on `resync` take a new snapshot. Resume after reconnect from the last applied cursor. Retain full reload after feed loss (no change journal yet).
 - Treat `unknown` honestly in the UI; resend only `not_started`, and commands only with their original `requestId`.
-- One or two sockets per target is the client's choice; each is an independent session with its own limits. Stage 4 compares both.
+- Each socket is an independent session with its own limits. The desktop uses separate foreground and background/feed sockets, plus a lazy Source Control socket for place-scoped local Git (`interactive`) and pull request/GitHub access (`background`) reads. These Git reads retain their 30 s deadlines. Broad folder discovery and other metadata remain in the general background session.
 
 ## For stage 3 (backend desktop transport)
 

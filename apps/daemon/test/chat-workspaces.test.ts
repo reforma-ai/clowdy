@@ -2184,6 +2184,135 @@ describe('the setup of a new worktree', () => {
             ['C:\\Windows\\System32\\cmd.exe', '/d', '/s', '/c', '"echo %CLOWDY_BRANCH%"']
         );
     });
+
+    test.skipIf(!posix)(
+        'runs .clowdy/config.json worktree.init alongside folder setup, supporting JSONC, file fallback, and list commands',
+        async () => {
+            const { engine, repo, root, make, send, stepOf, chatOf, configure } = await setup();
+            const orderLog = join(root, 'order.log');
+
+            mkdirSync(join(repo, '.clowdy'), { recursive: true });
+            writeFileSync(join(repo, '.env'), 'SECRET=1\n');
+            writeFileSync(join(repo, '.env.local'), 'LOCAL=1\n');
+            writeFileSync(
+                join(repo, '.clowdy', 'config.json'),
+                `{
+                    // repo-checked init hook
+                    "worktree": {
+                        "files": [".env", ".env.local",],
+                        "init": [
+                            "echo init1:$CLOWDY_BRANCH >> '${orderLog}'",
+                            "test -f .env && test -f .env.local && echo init2:$CLOWDY_WORKSPACE_PATH >> '${orderLog}'",
+                        ],
+                    },
+                }`
+            );
+            git(repo, 'add', '.clowdy/config.json');
+            git(repo, 'commit', '-q', '-m', 'add clowdy config');
+
+            configure({
+                setup: {
+                    files: ['.env'],
+                    command: `echo folder >> '${orderLog}'`,
+                },
+            });
+
+            const chat = await make({ mode: 'new' });
+            const { path, branch } = chat.workspace!;
+
+            await send(chat, 'Start');
+
+            expect(readFileSync(orderLog, 'utf8').trim().split('\n')).toEqual([
+                'folder',
+                `init1:${branch}`,
+                `init2:${path}`,
+            ]);
+            expect(readFileSync(join(path, '.env'), 'utf8')).toBe('SECRET=1\n');
+            expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe('LOCAL=1\n');
+
+            const log = logOf(stepOf(chat)[0]);
+            expect(log.match(/Copied \.env$/gm)).toHaveLength(1);
+            expect(log).toContain('Running the setup command');
+            expect(log).toContain('Running .clowdy/config.json worktree init');
+            expect(chatOf(chat.id).workspace?.ready).toBe(true);
+            expect(engine.turns).toHaveLength(1);
+        }
+    );
+
+    test.skipIf(!posix)(
+        'runs .clowdy/config.json when folder settings have no setup, prefers the worktree copy over main checkout, and falls back when absent',
+        async () => {
+            const { repo, root, make, send, chatOf } = await setup();
+            const runs = join(root, 'runs.log');
+
+            // Uncommitted in main checkout only: new worktree falls back to main checkout's copy.
+            mkdirSync(join(repo, '.clowdy'), { recursive: true });
+            writeFileSync(
+                join(repo, '.clowdy', 'config.json'),
+                JSON.stringify({ worktree: { init: `echo from-root >> '${runs}'` } })
+            );
+
+            const fallbackChat = await make({ mode: 'new' });
+            await send(fallbackChat, 'Fallback');
+            expect(readFileSync(runs, 'utf8')).toBe('from-root\n');
+            expect(chatOf(fallbackChat.id).workspace?.ready).toBe(true);
+
+            // Committed on the branch: worktree's own copy overrides main checkout's copy.
+            const worktreeChat = await make({ mode: 'new' });
+            writeFileSync(
+                join(repo, '.clowdy', 'config.json'),
+                JSON.stringify({ worktree: { init: `echo from-branch >> '${runs}'` } })
+            );
+            git(repo, 'add', '.clowdy/config.json');
+            git(repo, 'commit', '-q', '-m', 'commit branch config');
+            writeFileSync(
+                join(repo, '.clowdy', 'config.json'),
+                JSON.stringify({ worktree: { init: `echo root-edited >> '${runs}'` } })
+            );
+
+            const committedChat = await make({ mode: 'new' });
+            await send(committedChat, 'Branch');
+            expect(readFileSync(runs, 'utf8').trim().split('\n')).toEqual(['from-root', 'from-branch']);
+            expect(chatOf(worktreeChat.id).workspace?.ready).toBe(false);
+        }
+    );
+
+    test.skipIf(!posix)(
+        'fails setup cleanly when .clowdy/config.json is invalid or escapes via symlink, and retries on the next turn',
+        async () => {
+            const { engine, repo, root, make, send, chatOf } = await setup();
+            const outside = join(root, 'outside.json');
+
+            writeFileSync(outside, JSON.stringify({ worktree: { init: 'touch pwned' } }));
+            mkdirSync(join(repo, '.clowdy'), { recursive: true });
+            symlinkSync(outside, join(repo, '.clowdy', 'config.json'));
+
+            const symlinkChat = await make({ mode: 'new' });
+            const symlinkFailed = await send(symlinkChat, 'Start', 'failed');
+
+            expect(symlinkFailed.error).toContain("Couldn't read .clowdy/config.json");
+            expect(engine.turns).toHaveLength(0);
+            expect(chatOf(symlinkChat.id).workspace?.ready).toBe(false);
+            expect(existsSync(join(symlinkChat.workspace!.path, 'pwned'))).toBe(false);
+
+            // Replace with invalid JSON, verify error, then fix and verify retry succeeds.
+            rmSync(join(repo, '.clowdy', 'config.json'));
+            writeFileSync(join(repo, '.clowdy', 'config.json'), '{not json');
+
+            const badChat = await make({ mode: 'new' });
+            const badFailed = await send(badChat, 'Start', 'failed');
+            expect(badFailed.error).toContain('Invalid .clowdy/config.json');
+            expect(chatOf(badChat.id).workspace?.ready).toBe(false);
+
+            writeFileSync(
+                join(repo, '.clowdy', 'config.json'),
+                JSON.stringify({ worktree: { init: 'touch recovered' } })
+            );
+            await send(badChat, 'Retry');
+            expect(existsSync(join(badChat.workspace!.path, 'recovered'))).toBe(true);
+            expect(chatOf(badChat.id).workspace?.ready).toBe(true);
+        }
+    );
 });
 
 /** The messages of a conversation the tests hold: the agent's first turn is held by the gate while a thread is made, and the others end at once. */

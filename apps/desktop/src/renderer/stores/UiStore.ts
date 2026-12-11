@@ -1,6 +1,7 @@
-import { makeAutoObservable, observable, observableRef, reaction } from 'mobx';
+import { makeAutoObservable, type ObservableMap, observable, observableRef, reaction } from 'mobx';
 
 import { isDraftSending } from '../features/chats/draftSending';
+import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
 import { NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
@@ -70,7 +71,17 @@ const FULL_TABS: readonly SidePanelTab[] = [];
 const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
+export interface RoutedChatIdentity {
+    connectionId: string;
+    backendId: string;
+    accountId: string;
+    spaceId: string;
+    chatId: string;
+    machineId: string;
+}
+
 export interface ProjectView {
+    routedChat?: RoutedChatIdentity | null;
     chatId: ChatId | null;
     runId: RunId | null;
     /** Agents: the new-chat row is selected, and no chat exists yet. */
@@ -84,7 +95,26 @@ export interface ProjectView {
     draftEngine: string | null;
 }
 
+export interface SidePanelState {
+    open: boolean;
+    tab: SidePanelTab;
+    expandedTabs: Partial<Record<SidePanelTab, boolean>>;
+}
+
+interface StoredSidePanelState {
+    open?: boolean;
+    tab?: SidePanelTab;
+    expandedTabs?: Partial<Record<SidePanelTab, boolean>>;
+}
+
+export interface PanelScopeResolvers {
+    mode?: () => SidePanelMemoryMode;
+    placeKey?: (projectId: ProjectId, ui: ProjectUi) => string | null;
+    chatKey?: (projectId: ProjectId, ui: ProjectUi) => string | null;
+}
+
 interface StoredProjectUi {
+    routedChat?: RoutedChatIdentity | null;
     chatId: ChatId | null;
     taskId: TaskId | null;
     runId: RunId | null;
@@ -101,6 +131,8 @@ interface StoredProjectUi {
     sidePanelOpen: boolean;
     sidePanelTab: SidePanelTab;
     sidePanelExpandedTabs?: Partial<Record<SidePanelTab, boolean>>;
+    sidePanelByPlace?: Record<string, StoredSidePanelState>;
+    sidePanelByChat?: Record<string, StoredSidePanelState>;
     tasksView: TasksView;
     tasksScope: TaskId | null;
     tasksSubtasks: boolean;
@@ -122,10 +154,83 @@ export const COLLAPSED_TASKS_LIMIT = 200;
 /** The most tasks a project holds an unsent comment for: past it, the draft written longest ago goes. */
 export const COMMENT_DRAFTS_LIMIT = 20;
 
+/** The most folder/worktree and chat side-panel entries a project keeps in storage. */
+export const SIDE_PANEL_PLACES_LIMIT = 100;
+export const SIDE_PANEL_CHATS_LIMIT = 200;
+
+const GLOBAL_PANEL_KEY = 'clowdy:side-panel:global';
+
 const uiKey = (projectId: ProjectId) => `clowdy:ui:${projectId}`;
 const completionsKey = (projectId: ProjectId) => `${uiKey(projectId)}:chat-completions`;
 
 const idOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+/** Saved navigation is only a hint: the backend and the main process revalidate identity and access before use. */
+function storedRoutedChat(value: unknown): RoutedChatIdentity | null {
+    if (!value || typeof value !== 'object') return null;
+    const { connectionId, backendId, accountId, spaceId, chatId, machineId } = value as Record<string, unknown>;
+    if (
+        typeof connectionId !== 'string' ||
+        !connectionId ||
+        typeof backendId !== 'string' ||
+        !backendId ||
+        typeof accountId !== 'string' ||
+        !accountId ||
+        typeof spaceId !== 'string' ||
+        !spaceId ||
+        typeof chatId !== 'string' ||
+        !chatId ||
+        typeof machineId !== 'string' ||
+        !machineId
+    )
+        return null;
+    return { connectionId, backendId, accountId, spaceId, chatId, machineId };
+}
+
+function normalizeExpandedTabs(raw: unknown): Partial<Record<SidePanelTab, boolean>> {
+    const result: Partial<Record<SidePanelTab, boolean>> = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [tab, expanded] of Object.entries(raw)) {
+            const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
+            if (knownTab && typeof expanded === 'boolean') result[knownTab] = expanded;
+        }
+    }
+    return result;
+}
+
+function normalizeSidePanelState(
+    raw: unknown,
+    fallbackOpen = false,
+    fallbackTab: SidePanelTab = 'files'
+): SidePanelState {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { open: fallbackOpen, tab: fallbackTab, expandedTabs: {} };
+    }
+    const candidate = raw as StoredSidePanelState;
+    return {
+        open: typeof candidate.open === 'boolean' ? candidate.open : fallbackOpen,
+        tab: SIDE_PANEL_TABS.find(tab => tab === candidate.tab) ?? fallbackTab,
+        expandedTabs: normalizeExpandedTabs(candidate.expandedTabs),
+    };
+}
+
+function readSidePanelMap(raw: unknown, limit: number): ObservableMap<string, SidePanelState> {
+    const map = observable.map<string, SidePanelState>();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return map;
+    for (const [key, value] of Object.entries(raw).slice(-limit)) {
+        map.set(key, observable(normalizeSidePanelState(value)));
+    }
+    return map;
+}
+
+function serializeSidePanelMap(map: ReadonlyMap<string, SidePanelState>): Record<string, StoredSidePanelState> {
+    return Object.fromEntries(
+        [...map.entries()].map(([key, value]) => [
+            key,
+            { open: value.open, tab: value.tab, expandedTabs: { ...value.expandedTabs } },
+        ])
+    );
+}
 
 /** What a page URL may preselect in fixtures mode, for screenshots and demos: `?panel=open&panelTab=tasks&task=t-24&view=list`. */
 export type InitialProjectUi = Partial<
@@ -185,6 +290,7 @@ export class ProjectUi {
     navigationVersion = 0;
     sidePanelPlace: Place | null = null;
     sidePanelPlaceVersion = 0;
+    routedChat: RoutedChatIdentity | null = null;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
     runId: RunId | null = null;
@@ -228,34 +334,55 @@ export class ProjectUi {
     worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>> = {};
     worktreeMoves: readonly string[] = [];
     collapsedWorktrees: readonly string[] = [];
-    /** The side panel at the right of the window is open for this project. Closed until the person opens it, and kept for the project, whichever chat is on show. */
-    sidePanelOpen = false;
-    /** The tab the side panel was left on, as the project chose it. `sidePanelTab` is what the panel shows. */
-    private chosenSidePanelTab: SidePanelTab = 'files';
+
+    /** The side panel is open for the current scope (`global`, `space`, `place`, or `chat`). */
+    get sidePanelOpen(): boolean {
+        return this.#activePanel().open;
+    }
+
+    set sidePanelOpen(open: boolean) {
+        this.#updateActivePanel(panel => {
+            panel.open = open;
+        });
+    }
 
     /**
-     * The tab the side panel shows, kept for the project: the one it was left on. The Browser tab is not there while the built-in browser is turned off, and a project that was left on it,
-     * or a page address that names it, shows Info instead. The choice is kept, so turning the browser back on brings the tab back.
+     * The tab the side panel shows, kept for the active scope (`global`, `space`, `place`, or `chat`).
+     * The Browser tab is not there while the built-in browser is turned off, so reading it falls back to Info while preserving the stored choice.
      */
     get sidePanelTab(): SidePanelTab {
-        return this.chosenSidePanelTab === 'browser' && !this.#browserEnabled() ? 'info' : this.chosenSidePanelTab;
+        const chosen = this.#activePanel().tab;
+        return chosen === 'browser' && !this.#browserEnabled() ? 'info' : chosen;
     }
 
     set sidePanelTab(tab: SidePanelTab) {
-        this.chosenSidePanelTab = tab;
+        this.#updateActivePanel(panel => {
+            panel.tab = tab;
+        });
     }
+
     /**
-     * Each tab can take the place of the chat, leaving only the list of chats beside it. The choice is kept per project and tab, apart from whether the panel is open:
-     * a shut panel shows the chat in full and brings the panel back expanded. Choosing a chat while the panel covers it shuts the panel and leaves the choice (`showChat`).
+     * Each tab can take the place of the chat, leaving only the list of chats beside it. Kept with the active scope's side panel state.
      */
-    sidePanelExpandedTabs: Partial<Record<SidePanelTab, boolean>> = {};
+    get sidePanelExpandedTabs(): Partial<Record<SidePanelTab, boolean>> {
+        return this.#activePanel().expandedTabs;
+    }
+
+    set sidePanelExpandedTabs(tabs: Partial<Record<SidePanelTab, boolean>>) {
+        this.#updateActivePanel(panel => {
+            panel.expandedTabs = { ...tabs };
+        });
+    }
 
     get sidePanelExpanded(): boolean {
         return this.sidePanelExpandedTabs[this.sidePanelTab] ?? this.sidePanelTab === 'tasks';
     }
 
     set sidePanelExpanded(expanded: boolean) {
-        this.sidePanelExpandedTabs = { ...this.sidePanelExpandedTabs, [this.sidePanelTab]: expanded };
+        const tab = this.sidePanelTab;
+        this.#updateActivePanel(panel => {
+            panel.expandedTabs = { ...panel.expandedTabs, [tab]: expanded };
+        });
     }
     tasksView: TasksView = 'board';
     /**
@@ -291,6 +418,15 @@ export class ProjectUi {
     readonly #windowFitsHalf: () => boolean;
     /** The built-in browser is on (Settings > Browser). While it is off the Browser tab does not exist. */
     readonly #browserEnabled: () => boolean;
+    readonly #globalPanel: SidePanelState;
+    readonly #spacePanel: SidePanelState;
+    readonly #placePanels: ObservableMap<string, SidePanelState>;
+    readonly #chatPanels: ObservableMap<string, SidePanelState>;
+    readonly #panelMemoryMode: () => SidePanelMemoryMode;
+    readonly #placeKey: () => string | null;
+    readonly #chatKey: () => string | null;
+    readonly #initialPanelOpen: boolean | undefined;
+    readonly #initialPanelTab: SidePanelTab | undefined;
     /** Tasks: the comment each task's composer holds and has not sent, the one written last at the end. Not kept between sessions, and no place of the history. */
     readonly #commentDrafts = new Map<TaskId, string>();
     /** Chats: the running-agents strip starts folded and remembers only that chat's choice. */
@@ -308,7 +444,9 @@ export class ProjectUi {
         initial: InitialProjectUi = {},
         tasks?: () => RevealTasks | undefined,
         windowFitsHalf: () => boolean = () => true,
-        browserEnabled: () => boolean = () => true
+        browserEnabled: () => boolean = () => true,
+        globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
+        panelScope: PanelScopeResolvers = {}
     ) {
         this.newChatDrafts = new NewChatDrafts(projectId, storage);
         this.taskDraft = new TaskComposerDraft(projectId, storage);
@@ -318,11 +456,36 @@ export class ProjectUi {
         const since = completions?.since;
         const tracksCompletions = typeof since === 'number' && Number.isFinite(since);
 
-        const { agentsFolded, ...initialView } = initial;
+        const {
+            agentsFolded,
+            sidePanelOpen: initialSidePanelOpen,
+            sidePanelTab: initialSidePanelTab,
+            ...initialView
+        } = initial;
         this.#agentsFoldedByDefault = agentsFolded !== false;
         this.#tasks = tasks;
         this.#windowFitsHalf = windowFitsHalf;
         this.#browserEnabled = browserEnabled;
+        this.#globalPanel = globalPanel;
+        this.#panelMemoryMode = panelScope.mode ?? (() => panelMemory.mode);
+        this.#placeKey = panelScope.placeKey ? () => panelScope.placeKey!(projectId, this) : () => null;
+        this.#chatKey = panelScope.chatKey
+            ? () => panelScope.chatKey!(projectId, this)
+            : () =>
+                  this.draft
+                      ? this.draftId
+                          ? `draft:${this.draftId}`
+                          : 'draft'
+                      : this.chatId
+                        ? `chat:${this.chatId}`
+                        : null;
+        this.#initialPanelOpen = initialSidePanelOpen;
+        this.#initialPanelTab = initialSidePanelTab;
+        this.#spacePanel = observable({
+            open: initialSidePanelOpen ?? false,
+            tab: initialSidePanelTab ?? 'files',
+            expandedTabs: {},
+        });
         // On upgrade there is no read history. Start with the old completions already seen.
         this.#chatCompletionsSince = tracksCompletions ? since : Date.now();
         if (tracksCompletions && completions?.seen && typeof completions.seen === 'object') {
@@ -346,9 +509,10 @@ export class ProjectUi {
         const stored = readStored(storage, key) as Partial<Record<keyof StoredProjectUi, unknown>> | undefined;
 
         if (stored && typeof stored === 'object') {
-            this.chatId = idOrNull(stored.chatId);
+            this.routedChat = storedRoutedChat(stored.routedChat);
+            this.chatId = this.routedChat ? null : idOrNull(stored.chatId);
             this.taskId = idOrNull(stored.taskId);
-            this.runId = idOrNull(stored.runId);
+            this.runId = this.routedChat ? null : idOrNull(stored.runId);
             this.expandedChats = Array.isArray(stored.expandedChats)
                 ? stored.expandedChats.filter(id => typeof id === 'string')
                 : [];
@@ -396,14 +560,12 @@ export class ProjectUi {
                     if (typeof folded === 'boolean') this.#agentsFoldedByChat.set(chatId, folded);
                 }
             }
-            this.sidePanelOpen = stored.sidePanelOpen === true;
-            this.sidePanelTab = SIDE_PANEL_TABS.find(tab => tab === stored.sidePanelTab) ?? this.sidePanelTab;
-            if (stored.sidePanelExpandedTabs && typeof stored.sidePanelExpandedTabs === 'object') {
-                for (const [tab, expanded] of Object.entries(stored.sidePanelExpandedTabs)) {
-                    const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
-                    if (knownTab && typeof expanded === 'boolean') this.sidePanelExpandedTabs[knownTab] = expanded;
-                }
-            }
+            this.#spacePanel.open = initialSidePanelOpen ?? stored.sidePanelOpen === true;
+            this.#spacePanel.tab =
+                initialSidePanelTab ?? SIDE_PANEL_TABS.find(tab => tab === stored.sidePanelTab) ?? this.#spacePanel.tab;
+            this.#spacePanel.expandedTabs = normalizeExpandedTabs(stored.sidePanelExpandedTabs);
+            this.#placePanels = readSidePanelMap(stored.sidePanelByPlace, SIDE_PANEL_PLACES_LIMIT);
+            this.#chatPanels = readSidePanelMap(stored.sidePanelByChat, SIDE_PANEL_CHATS_LIMIT);
             this.tasksView = stored.tasksView === 'list' ? 'list' : 'board';
             this.tasksScope = idOrNull(stored.tasksScope);
             this.tasksSubtasks = stored.tasksSubtasks === true;
@@ -411,9 +573,13 @@ export class ProjectUi {
             this.tasksCollapsed = Array.isArray(stored.tasksCollapsed)
                 ? [...new Set(stored.tasksCollapsed.filter(id => typeof id === 'string'))].slice(-COLLAPSED_TASKS_LIMIT)
                 : [];
+        } else {
+            this.#placePanels = observable.map<string, SidePanelState>();
+            this.#chatPanels = observable.map<string, SidePanelState>();
         }
 
         Object.assign(this, initialView);
+        if (initialView.chatId !== undefined || initialView.runId !== undefined) this.routedChat = null;
         if (initialView.groupByFolder === false && initialView.groupByWorktree === undefined)
             this.groupByWorktree = false;
         if (this.groupByWorktree) this.groupByFolder = true;
@@ -434,6 +600,7 @@ export class ProjectUi {
         });
         reaction(
             (): StoredProjectUi => ({
+                routedChat: this.routedChat,
                 chatId: this.chatId,
                 taskId: this.taskId,
                 runId: this.runId,
@@ -447,9 +614,11 @@ export class ProjectUi {
                 worktreeMoves: [...this.worktreeMoves],
                 collapsedWorktrees: [...this.collapsedWorktrees],
                 agentsFoldedByChat: Object.fromEntries(this.#agentsFoldedByChat),
-                sidePanelOpen: this.sidePanelOpen,
-                sidePanelTab: this.sidePanelTab,
-                sidePanelExpandedTabs: { ...this.sidePanelExpandedTabs },
+                sidePanelOpen: this.#spacePanel.open,
+                sidePanelTab: this.#spacePanel.tab,
+                sidePanelExpandedTabs: { ...this.#spacePanel.expandedTabs },
+                sidePanelByPlace: serializeSidePanelMap(this.#placePanels),
+                sidePanelByChat: serializeSidePanelMap(this.#chatPanels),
                 tasksView: this.tasksView,
                 tasksScope: this.tasksScope,
                 tasksSubtasks: this.tasksSubtasks,
@@ -540,6 +709,7 @@ export class ProjectUi {
     /** The place the window shows, as a value that can be kept and shown again with `show`. */
     get view(): ProjectView {
         return {
+            routedChat: this.routedChat,
             chatId: this.chatId,
             runId: this.runId,
             draft: this.draft,
@@ -551,11 +721,13 @@ export class ProjectUi {
     }
 
     /** Shows a place kept from `view`, as one change. */
-    show({ chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
+    show({ routedChat, chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
+        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
-        if (chatId !== this.chatId || runId !== this.runId || draft !== this.draft) this.showChat();
+        const changed = chatId !== this.chatId || runId !== this.runId || draft !== this.draft;
 
+        this.routedChat = routedChat ?? null;
         this.chatId = chatId;
         this.runId = runId;
         this.draft = draft;
@@ -567,13 +739,19 @@ export class ProjectUi {
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
         // The row was the answer for the choice that was on show; the page asks again for the one it is given.
         this.draftWorkspaceRow = null;
+        if (changed) this.showChat();
     }
 
     /** Shows the chat; `null` leaves none selected. */
+    openRoutedChat(identity: RoutedChatIdentity): void {
+        this.openChat(null);
+        this.routedChat = identity;
+    }
+
     openChat(chatId: ChatId | null): void {
+        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
-        this.showChat();
         this.chatId = chatId;
         this.runId = null;
         this.draft = false;
@@ -582,6 +760,7 @@ export class ProjectUi {
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;
         this.draftEngine = null;
+        this.showChat();
     }
 
     /**
@@ -620,9 +799,9 @@ export class ProjectUi {
         engine: string | null,
         attach: readonly File[]
     ): void {
+        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
-        this.showChat();
         this.runId = null;
         this.draft = true;
         this.draftId = id;
@@ -633,6 +812,7 @@ export class ProjectUi {
         this.draftEngine = engine ?? this.newChatDrafts.get(id)?.engine ?? null;
 
         if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
+        this.showChat();
     }
 
     /**
@@ -738,9 +918,9 @@ export class ProjectUi {
 
     /** Shows the run, below its chat; a root run is its chat. */
     openRun(runId: RunId | null): void {
+        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
-        this.showChat();
         this.runId = runId;
         this.draft = false;
         this.draftId = null;
@@ -748,6 +928,7 @@ export class ProjectUi {
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;
         this.draftEngine = null;
+        this.showChat();
     }
 
     /** Opens or folds the threads of a chat in the list. */
@@ -859,6 +1040,112 @@ export class ProjectUi {
 
         if (folded === this.#agentsFoldedByDefault) this.#agentsFoldedByChat.delete(chatId);
         else this.#agentsFoldedByChat.set(chatId, folded);
+    }
+
+    /** Moves a draft's remembered per-chat side panel state onto the real chat once its first message starts it. */
+    promoteDraftSidePanel(draftId: string, chatId: ChatId): void {
+        const fromKey = `draft:${draftId}`;
+        const toKey = `chat:${chatId}`;
+        const saved = this.#chatPanels.get(fromKey);
+        if (!saved) return;
+        this.#chatPanels.delete(fromKey);
+        if (!this.#chatPanels.has(toKey)) {
+            this.#setBoundedPanel(
+                this.#chatPanels,
+                toKey,
+                { open: saved.open, tab: saved.tab, expandedTabs: { ...saved.expandedTabs } },
+                SIDE_PANEL_CHATS_LIMIT
+            );
+        }
+    }
+
+    #defaultPanelState(): SidePanelState {
+        return {
+            open: this.#initialPanelOpen ?? false,
+            tab: this.#initialPanelTab ?? 'files',
+            expandedTabs: {},
+        };
+    }
+
+    #activePanel(): SidePanelState {
+        switch (this.#panelMemoryMode()) {
+            case 'global':
+                return this.#globalPanel;
+            case 'space':
+                return this.#spacePanel;
+            case 'place': {
+                const key = this.#placeKey();
+                return key ? (this.#placePanels.get(key) ?? this.#defaultPanelState()) : this.#spacePanel;
+            }
+            case 'chat': {
+                const key = this.#chatKey();
+                return key ? (this.#chatPanels.get(key) ?? this.#defaultPanelState()) : this.#spacePanel;
+            }
+        }
+    }
+
+    #updateActivePanel(update: (panel: SidePanelState) => void): void {
+        switch (this.#panelMemoryMode()) {
+            case 'global':
+                update(this.#globalPanel);
+                return;
+            case 'space':
+                update(this.#spacePanel);
+                return;
+            case 'place': {
+                const key = this.#placeKey();
+                if (!key) update(this.#spacePanel);
+                else this.#mutateBoundedPanel(this.#placePanels, key, SIDE_PANEL_PLACES_LIMIT, update);
+                return;
+            }
+            case 'chat': {
+                const key = this.#chatKey();
+                if (!key) update(this.#spacePanel);
+                else this.#mutateBoundedPanel(this.#chatPanels, key, SIDE_PANEL_CHATS_LIMIT, update);
+                return;
+            }
+        }
+    }
+
+    #setBoundedPanel(
+        map: ObservableMap<string, SidePanelState>,
+        key: string,
+        state: SidePanelState,
+        limit: number
+    ): void {
+        map.delete(key);
+        map.set(key, observable(state));
+        this.#trimPanelMap(map, limit);
+    }
+
+    #mutateBoundedPanel(
+        map: ObservableMap<string, SidePanelState>,
+        key: string,
+        limit: number,
+        update: (panel: SidePanelState) => void
+    ): void {
+        let entry = map.get(key);
+        if (!entry) {
+            entry = observable(this.#defaultPanelState());
+            map.set(key, entry);
+        } else {
+            let lastKey: string | undefined;
+            for (const candidate of map.keys()) lastKey = candidate;
+            if (lastKey !== key) {
+                map.delete(key);
+                map.set(key, entry);
+            }
+        }
+        update(entry);
+        this.#trimPanelMap(map, limit);
+    }
+
+    #trimPanelMap(map: ObservableMap<string, SidePanelState>, limit: number): void {
+        while (map.size > limit) {
+            const oldest = map.keys().next().value;
+            if (oldest === undefined) break;
+            map.delete(oldest);
+        }
     }
 
     /** Opens the side panel at the right of the window, or shuts it. */
@@ -1072,6 +1359,7 @@ export class UiStore {
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
     readonly #projects = new Map<ProjectId, ProjectUi>();
+    readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
 
@@ -1081,14 +1369,33 @@ export class UiStore {
         private readonly initial?: InitialProjectUi,
         private readonly tasksOf?: (projectId: ProjectId) => RevealTasks | undefined,
         /** Whether the built-in browser is on: the root store hands over its setting, a test of the window state alone has the browser on. */
-        private readonly browserEnabled: () => boolean = () => true
+        private readonly browserEnabled: () => boolean = () => true,
+        private readonly panelScope: PanelScopeResolvers = {}
     ) {
-        makeAutoObservable<UiStore, 'storage' | 'initial' | 'tasksOf' | 'browserEnabled'>(this, {
+        this.#globalPanel = observable(
+            normalizeSidePanelState(
+                readStored(storage, GLOBAL_PANEL_KEY),
+                initial?.sidePanelOpen ?? false,
+                initial?.sidePanelTab ?? 'files'
+            )
+        );
+        if (initial?.sidePanelOpen !== undefined) this.#globalPanel.open = initial.sidePanelOpen;
+        if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
+        makeAutoObservable<UiStore, 'storage' | 'initial' | 'tasksOf' | 'browserEnabled' | 'panelScope'>(this, {
             storage: false,
             initial: false,
             tasksOf: false,
             browserEnabled: false,
+            panelScope: false,
         });
+        reaction(
+            (): StoredSidePanelState => ({
+                open: this.#globalPanel.open,
+                tab: this.#globalPanel.tab,
+                expandedTabs: { ...this.#globalPanel.expandedTabs },
+            }),
+            value => writeStored(storage, GLOBAL_PANEL_KEY, value)
+        );
     }
 
     forProject(projectId: ProjectId): ProjectUi {
@@ -1101,7 +1408,9 @@ export class UiStore {
                 this.initial,
                 () => this.tasksOf?.(projectId),
                 () => this.windowFitsHalf,
-                this.browserEnabled
+                this.browserEnabled,
+                this.#globalPanel,
+                this.panelScope
             );
             this.#projects.set(projectId, ui);
         }

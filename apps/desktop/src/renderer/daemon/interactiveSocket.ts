@@ -50,6 +50,7 @@ export interface InteractiveRequestInit {
     body?: unknown;
     timeoutMs?: number;
     signal?: AbortSignal;
+    onState?: (state: 'sent' | 'queued' | 'started') => void;
 }
 
 export interface InteractiveAnswer {
@@ -59,9 +60,9 @@ export interface InteractiveAnswer {
 
 export interface InteractiveSocketOptions {
     address: () => InteractiveAddress;
-    /** Lanes this session sends; the other socket of the target takes the rest. */
+    /** Lanes this session sends; other sockets of the target may carry these or other lanes. */
     lanes: readonly InteractiveLane[];
-    /** A short name in ids and logs: `fg`, `bg`. */
+    /** A short name in ids and logs: `fg`, `bg`, `git`. */
     name: string;
     open?: OpenSocket;
     /**
@@ -93,7 +94,7 @@ export const DRAIN_POLL_MS = 25;
 /**
  * The daemon ends every request by its time limit, so a sent request without any answer this long past it means the session is broken, however
  * much other traffic it still carries. The socket is retired: the overdue request and everything else it carried fail `unknown`, nothing is sent
- * again, and what waited goes out on a new socket. Only this socket goes; the target's other socket is untouched.
+ * again, and what waited goes out on a new socket. Only this socket goes; the target's other sockets are untouched.
  */
 export const SENT_GRACE_MS = 10_000;
 const OPEN = 1;
@@ -118,6 +119,7 @@ const ERROR_STATUS: Record<InteractiveErrorCode, number> = {
 };
 
 interface Pending {
+    onState?: InteractiveRequestInit['onState'];
     id: string;
     lane: InteractiveLane;
     text: string;
@@ -259,6 +261,7 @@ export class InteractiveSocket {
         return new Promise<InteractiveAnswer>((resolve, reject) => {
             const pending: Pending = {
                 id,
+                onState: init.onState,
                 lane: init.lane,
                 text,
                 bytes,
@@ -429,6 +432,11 @@ export class InteractiveSocket {
         switch (frame.type) {
             case 'ready':
                 return this.#onReady(frame.protocol, frame.limits);
+            case 'request-state': {
+                const pending = this.#inFlight.get(frame.id);
+                if (pending && !pending.settled) pending.onState?.(frame.state);
+                return;
+            }
             case 'response':
                 return this.#answer(frame.id, { answer: { status: frame.status, body: frame.body } });
             case 'error': {
@@ -531,6 +539,7 @@ export class InteractiveSocket {
             }
             this.#queue.shift();
             this.#queuedBytes -= pending.bytes;
+            pending.onState?.('sent');
             pending.sent = true;
             this.#inFlight.set(pending.id, pending);
             clearTimeout(pending.deadline);

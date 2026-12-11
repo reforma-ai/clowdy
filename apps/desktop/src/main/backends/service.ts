@@ -1,4 +1,9 @@
-import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    type BackendIdentity,
+    type BackendUser,
+    MAX_ATTACHMENT_BYTES,
+} from '@clowdy/protocol';
 
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { administrationAvailable } from './administration';
@@ -9,6 +14,7 @@ import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
 import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
 import { BackendTunnels, checkBackendSsh } from './ssh';
 import { type ConnectionStore, type StoredConnection } from './store';
+import { WorkspaceConnection, type WorkspaceConnectionOptions, type WorkspaceSelection } from './workspaceConnection';
 
 import type {
     BackendConnection,
@@ -152,6 +158,19 @@ interface SignInAttempt {
     finished: Promise<BackendConnection>;
 }
 
+/** Longest a credential change waits for a workspace's backend session to close. */
+const WORKSPACE_STOP_WAIT_MS = 3000;
+
+/** Main-only lifecycle handle. It isolates adapters, but grants no additional workspace authority or scope. */
+export interface WorkspaceContext {
+    open(
+        selection: WorkspaceSelection,
+        status?: WorkspaceConnectionOptions['status'],
+        requiredOperations?: readonly string[]
+    ): Promise<WorkspaceConnection>;
+    stop(): Promise<void>;
+}
+
 /**
  * The backends this app is connected to: the local one, and the self-hosted ones the person added. It owns every credential;
  * the page names a connection by its id and main adds the bearer (`request`). A status follows what the last request found.
@@ -159,6 +178,14 @@ interface SignInAttempt {
 export class BackendService implements BackendsBridge {
     readonly #tunnels?: BackendTunnels;
     readonly #blocked = new Set<string>();
+    readonly #workspaceInvalidations = new Set<(id: string) => void>();
+    readonly #workspaces = new Map<string | symbol, WorkspaceConnection>();
+    readonly #workspaceOwners = new Map<string | symbol, string>();
+    readonly #workspaceVersions = new Map<string | symbol, object>();
+    readonly #workspaceEpochs = new Map<string, number>();
+    readonly #workspaceStops = new Map<string, Set<Promise<void>>>();
+    readonly #contextStops = new Map<string | symbol, Set<Promise<void>>>();
+    readonly #workspaceMutations = new Map<string, number>();
     readonly #store: ConnectionStore;
     readonly #secrets: BackendSecrets;
     readonly #startLocal: () => Promise<LocalBackendResult>;
@@ -182,6 +209,7 @@ export class BackendService implements BackendsBridge {
     readonly #abort = new AbortController();
     #credentialQueue: Promise<unknown> = Promise.resolve();
     readonly #shared = new Set<Promise<void>>();
+    #uploads = 0;
     #local: Entry & { url: string; token: string | null; networkUrl?: string } = {
         status: 'starting',
         backendId: null,
@@ -224,6 +252,12 @@ export class BackendService implements BackendsBridge {
         this.#log = log;
     }
 
+    /** Local readiness only: selected local-backed workspaces must not wait for unrelated hosted/SSH checks. */
+    prepareLocalWorkspace(): Promise<void> {
+        this.#assertOpen();
+        return this.#runLocal();
+    }
+
     /** Starts the local backend and checks every saved connection, in the background. Never rejects. */
     start(): Promise<void> {
         return this.#concurrent(() => this.#start());
@@ -237,11 +271,302 @@ export class BackendService implements BackendsBridge {
 
     dispose(): void {
         this.#closed = true;
+        for (const id of new Set(this.#workspaceOwners.values())) void this.stopWorkspace(id);
         this.#revision++;
         this.#abort.abort();
         void this.#signIn?.flow.cancel();
         this.#tunnels?.dispose();
         this.#pool.dispose();
+    }
+
+    onWorkspaceInvalidated(listener: (connectionId: string) => void): () => void {
+        this.#workspaceInvalidations.add(listener);
+        return () => {
+            this.#workspaceInvalidations.delete(listener);
+        };
+    }
+
+    #invalidateWorkspace(id: string): void {
+        for (const listener of this.#workspaceInvalidations) {
+            try {
+                listener(id);
+            } catch {
+                this.#log('A workspace invalidation listener failed');
+            }
+        }
+    }
+
+    async selectWorkspace(connectionId: string, machineId: string): Promise<WorkspaceSelection> {
+        if (!/^[A-Za-z0-9_-]{1,200}$/.test(connectionId) || !/^[A-Za-z0-9_-]{1,200}$/.test(machineId))
+            throw new BackendInputError('Invalid machine selection');
+        return this.#concurrent(async () => {
+            const resolved = await this.#target(connectionId);
+            if ('failure' in resolved) {
+                if (resolved.failure.status === 0 || resolved.failure.status >= 500 || resolved.failure.status === 429)
+                    throw new BackendCheckError('unreachable', 'The workspace backend is unavailable');
+                throw new BackendInputError('Workspace access is unavailable');
+            }
+            const identity = await this.#identity(resolved.target, 'control');
+            const entry = connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local : this.#remote(connectionId);
+            const userId =
+                connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local.user?.id : this.#remote(connectionId).userId;
+            if (
+                identity.backendId !== entry.backendId ||
+                identity.principal.kind !== 'client' ||
+                identity.principal.userId !== userId
+            )
+                throw new BackendInputError('Backend or account identity changed');
+            const response = await this.#call(resolved.target, { method: 'GET', path: `/v1/machines/${machineId}` });
+            if (!response.ok && (response.status === 0 || response.status >= 500 || response.status === 429))
+                throw new BackendCheckError('unreachable', 'The machine directory is unavailable');
+            const machine = response.ok
+                ? (response.body as {
+                      id?: unknown;
+                      backendId?: unknown;
+                      ownerUserId?: unknown;
+                      workspace?: { access?: unknown };
+                  })
+                : undefined;
+            if (
+                !machine ||
+                machine.id !== machineId ||
+                (machine.workspace?.access !== 'owner' && machine.workspace?.access !== 'granted')
+            )
+                throw new BackendInputError('Workspace access is unavailable');
+            const selected = {
+                connectionId,
+                machineId,
+                backendId: identity.backendId,
+                userId: identity.principal.userId,
+            };
+            this.#assertWorkspace(selected, this.#workspaceEpochs.get(connectionId));
+            return selected;
+        });
+    }
+
+    /** Each main-owned consumer keeps its own handle; no caller-supplied scope or destination is accepted. */
+    createWorkspaceContext(): WorkspaceContext {
+        this.#assertOpen();
+        const key = Symbol('workspace context');
+        return Object.freeze({
+            open: (selection, status, requiredOperations) =>
+                this.#openWorkspace(key, selection, status, requiredOperations),
+            stop: () => this.#stopWorkspaceContext(key),
+        } satisfies WorkspaceContext);
+    }
+
+    /** Main-only composition seam; no bridge/IPC exposes this incomplete workspace transport. */
+    async openWorkspace(
+        selection: WorkspaceSelection,
+        status?: WorkspaceConnectionOptions['status'],
+        requiredOperations?: readonly string[]
+    ): Promise<WorkspaceConnection> {
+        return this.#openWorkspace(selection?.connectionId, selection, status, requiredOperations);
+    }
+
+    async #openWorkspace(
+        key: string | symbol,
+        selection: WorkspaceSelection,
+        status?: WorkspaceConnectionOptions['status'],
+        requiredOperations?: readonly string[]
+    ): Promise<WorkspaceConnection> {
+        if (
+            typeof selection !== 'object' ||
+            selection === null ||
+            ![selection.connectionId, selection.backendId, selection.userId, selection.machineId].every(
+                value => typeof value === 'string' && value !== ''
+            )
+        )
+            throw new BackendInputError('Select a saved connection and a machine');
+        const selected = Object.freeze({ ...selection });
+        const stopping = this.#stopWorkspaceContext(key);
+        const version = {};
+        this.#workspaceVersions.set(key, version);
+        this.#workspaceOwners.set(key, selected.connectionId);
+        const assertCurrent = () => {
+            this.#assertWorkspace(selected, epoch);
+            if (this.#workspaceVersions.get(key) !== version)
+                throw new BackendInputError('The workspace context changed');
+        };
+        const epoch = this.#workspaceEpochs.get(selected.connectionId);
+        await stopping;
+        return this.#concurrent(async () => {
+            assertCurrent();
+            const connection = new WorkspaceConnection({
+                selection: selected,
+                requiredOperations,
+                status: next => {
+                    if (
+                        this.#closed ||
+                        this.#workspaceEpochs.get(selected.connectionId) !== epoch ||
+                        this.#workspaces.get(key) !== connection
+                    )
+                        return;
+                    try {
+                        status?.(next);
+                    } catch {
+                        this.#log('A workspace status listener failed');
+                    }
+                },
+                resolve: async () => {
+                    assertCurrent();
+                    const local = selected.connectionId === LOCAL_BACKEND_CONNECTION_ID;
+                    const stored = local ? undefined : this.#remote(selected.connectionId);
+                    const localBinding = local ? { url: this.#local.url, token: this.#local.token } : undefined;
+                    const resolved = await this.#target(selected.connectionId);
+                    assertCurrent();
+                    if ('failure' in resolved) {
+                        if (resolved.failure.status === 401 || resolved.failure.status === 403) return undefined;
+                        throw new BackendInputError('The workspace backend is unavailable');
+                    }
+                    const identity = await this.#identity(resolved.target, 'control').catch(error => {
+                        if (error instanceof BackendCheckError && error.status === 'unauthorized') return undefined;
+                        throw error;
+                    });
+                    assertCurrent();
+                    if (!identity) return undefined;
+                    if (
+                        identity.backendId !== selected.backendId ||
+                        identity.principal.kind !== 'client' ||
+                        identity.principal.userId !== selected.userId
+                    ) {
+                        this.#blocked.add(selected.connectionId);
+                        this.#disconnect(selected.connectionId);
+                        throw new BackendInputError('Backend or account identity changed');
+                    }
+                    if (localBinding) {
+                        if (
+                            this.#local.url !== localBinding.url ||
+                            this.#local.token !== localBinding.token ||
+                            resolved.target.url !== localBinding.url ||
+                            resolved.target.token !== localBinding.token
+                        ) {
+                            throw new BackendInputError('The local workspace backend changed');
+                        }
+                    } else {
+                        const current = this.#remote(selected.connectionId);
+                        if (
+                            !stored ||
+                            !this.#sameTarget(current, stored.url, stored.ca, stored.ssh) ||
+                            (await this.#secrets.get(selected.connectionId)) !== resolved.target.token
+                        ) {
+                            throw new BackendInputError('The workspace connection changed');
+                        }
+                    }
+                    assertCurrent();
+                    return resolved.target;
+                },
+            });
+            this.#workspaces.set(key, connection);
+            try {
+                await connection.start();
+                assertCurrent();
+                return connection;
+            } catch (error) {
+                if (this.#workspaces.get(key) === connection) {
+                    await this.#stopWorkspaceContext(key);
+                }
+                throw error;
+            }
+        }).catch(error => {
+            if (this.#workspaceVersions.get(key) === version) {
+                this.#workspaceVersions.delete(key);
+                this.#workspaceOwners.delete(key);
+            }
+            throw error;
+        });
+    }
+
+    #assertWorkspace(selection: Readonly<WorkspaceSelection>, epoch: number | undefined): void {
+        this.#assertOpen();
+        if (
+            this.#workspaceEpochs.get(selection.connectionId) !== epoch ||
+            this.#workspaceMutations.has(selection.connectionId) ||
+            this.#blocked.has(selection.connectionId)
+        ) {
+            throw new BackendInputError('The workspace selection changed');
+        }
+        if (selection.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
+            if (
+                this.#localRun ||
+                this.#local.backendId !== selection.backendId ||
+                this.#local.user?.id !== selection.userId ||
+                !this.#local.token ||
+                !this.#local.url
+            )
+                throw new BackendInputError('The local workspace backend changed');
+            return;
+        }
+        const stored = this.#store.get(selection.connectionId);
+        if (
+            !stored ||
+            stored.identityRejected ||
+            stored.backendId !== selection.backendId ||
+            stored.userId !== selection.userId
+        )
+            throw new BackendInputError('The workspace selection changed');
+    }
+
+    /** Stops immediately, before queued credential mutations; resolves after session/listener cleanup. */
+    stopWorkspace(connectionId: string): Promise<void> {
+        this.#workspaceEpochs.set(connectionId, (this.#workspaceEpochs.get(connectionId) ?? 0) + 1);
+        const keys = [...this.#workspaceOwners].filter(([, owner]) => owner === connectionId).map(([key]) => key);
+        return Promise.all(keys.map(key => this.#stopWorkspaceContext(key)))
+            .then(() => Promise.all(this.#workspaceStops.get(connectionId) ?? []))
+            .then(() => undefined);
+    }
+
+    #stopWorkspaceContext(key: string | symbol): Promise<void> {
+        const connectionId = this.#workspaceOwners.get(key);
+        this.#workspaceOwners.delete(key);
+        this.#workspaceVersions.delete(key);
+        const connection = this.#workspaces.get(key);
+        this.#workspaces.delete(key);
+        const contextStops = this.#contextStops.get(key) ?? new Set<Promise<void>>();
+        if (!connectionId) return Promise.all(contextStops).then(() => undefined);
+        const stops = this.#workspaceStops.get(connectionId) ?? new Set<Promise<void>>();
+        if (connection) {
+            const stopping = connection.stop().finally(() => {
+                stops.delete(stopping);
+                contextStops.delete(stopping);
+                if (contextStops.size === 0) this.#contextStops.delete(key);
+                if (stops.size === 0) this.#workspaceStops.delete(connectionId);
+            });
+            stops.add(stopping);
+            contextStops.add(stopping);
+            this.#contextStops.set(key, contextStops);
+            this.#workspaceStops.set(connectionId, stops);
+        }
+        return Promise.all(contextStops).then(() => undefined);
+    }
+
+    /**
+     * Listener and streams close synchronously inside the stop; the wait only covers the backend session close and an
+     * in-flight resolution, so a hung backend must not hold up a sign-out, removal or credential replacement.
+     */
+    async #stopWorkspaceBounded(id: string): Promise<void> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<void>(resolve => {
+            timer = setTimeout(resolve, WORKSPACE_STOP_WAIT_MS);
+        });
+        try {
+            await Promise.race([this.stopWorkspace(id).catch(() => undefined), limit]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    #workspaceMutation<T>(id: string | undefined, operation: () => Promise<T>): Promise<T> {
+        if (!id) return operation();
+        this.#invalidateWorkspace(id);
+        this.#workspaceMutations.set(id, (this.#workspaceMutations.get(id) ?? 0) + 1);
+        return this.#stopWorkspaceBounded(id)
+            .then(operation)
+            .finally(() => {
+                const remaining = this.#workspaceMutations.get(id)! - 1;
+                if (remaining) this.#workspaceMutations.set(id, remaining);
+                else this.#workspaceMutations.delete(id);
+            });
     }
 
     list(): Promise<BackendConnection[]> {
@@ -255,10 +580,12 @@ export class BackendService implements BackendsBridge {
     }
 
     async addRemote(input: BackendRemoteInput): Promise<BackendConnection> {
-        return this.#exclusive(() => {
-            this.#revision++;
-            void this.#signIn?.flow.cancel();
-            return this.#addRemote(input);
+        return this.#workspaceMutation(input?.id, async () => {
+            return this.#exclusive(() => {
+                this.#revision++;
+                void this.#signIn?.flow.cancel();
+                return this.#addRemote(input);
+            });
         });
     }
 
@@ -409,10 +736,12 @@ export class BackendService implements BackendsBridge {
     }
 
     async remove(id: string): Promise<void> {
-        return this.#exclusive(() => {
-            this.#revision++;
-            void this.#signIn?.flow.cancel();
-            return this.#remove(id);
+        return this.#workspaceMutation(id, async () => {
+            return this.#exclusive(() => {
+                this.#revision++;
+                void this.#signIn?.flow.cancel();
+                return this.#remove(id);
+            });
         });
     }
 
@@ -502,7 +831,7 @@ export class BackendService implements BackendsBridge {
     async #request<T = unknown>(request: BackendRequest): Promise<BackendResponse<T>> {
         if (typeof request !== 'object' || request === null) throw new BackendInputError('The request is not valid');
 
-        const { connectionId, method, body } = request;
+        const { connectionId, method, body, binary } = request;
         const path = checkBackendPath(request.path);
         if (
             typeof connectionId === 'string' &&
@@ -515,21 +844,47 @@ export class BackendService implements BackendsBridge {
 
         if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
 
+        if (
+            binary !== undefined &&
+            (!binary ||
+                method !== 'POST' ||
+                !/^\/v1\/spaces\/[\w-]+\/chats\/[\w-]+\/uploads\?name=[^&]+$/.test(path) ||
+                body !== undefined ||
+                !(binary.bytes instanceof ArrayBuffer) ||
+                binary.bytes.byteLength === 0 ||
+                binary.bytes.byteLength > MAX_ATTACHMENT_BYTES ||
+                typeof binary.mediaType !== 'string' ||
+                binary.mediaType.length > 200 ||
+                !/^[\w.+-]+\/[\w.+-]+$/.test(binary.mediaType))
+        ) {
+            throw new BackendInputError('The attachment upload is not valid');
+        }
+
         if (body !== undefined && JSON.stringify(body)?.length > MAX_BODY_BYTES) {
             throw new BackendInputError('The request body is too large');
         }
 
         if (typeof connectionId !== 'string') throw new BackendInputError('The connection is not valid');
 
-        const resolved = await this.#target(connectionId);
+        if (binary && this.#uploads >= 2) throw new BackendInputError('Too many attachment uploads are running');
+        if (binary) this.#uploads++;
+        try {
+            const resolved = await this.#target(connectionId);
 
-        if ('failure' in resolved) return resolved.failure as BackendResponse<T>;
+            if ('failure' in resolved) return resolved.failure as BackendResponse<T>;
 
-        const response = await this.#call(resolved.target, { method, path, body });
+            const response = await this.#call(resolved.target, {
+                method,
+                path,
+                ...(binary ? { binary, timeoutMs: 70_000 } : { body }),
+            });
 
-        this.#observe(connectionId, response);
+            this.#observe(connectionId, response);
 
-        return response as BackendResponse<T>;
+            return response as BackendResponse<T>;
+        } finally {
+            if (binary) this.#uploads--;
+        }
     }
 
     // ---- browser sign-in
@@ -653,52 +1008,56 @@ export class BackendService implements BackendsBridge {
     }
 
     async signOut(id: string): Promise<BackendConnection> {
-        if (id === LOCAL_BACKEND_CONNECTION_ID)
-            throw new BackendInputError('The backend of this computer needs no sign-in');
+        return this.#workspaceMutation(id, async () => {
+            if (id === LOCAL_BACKEND_CONNECTION_ID)
+                throw new BackendInputError('The backend of this computer needs no sign-in');
 
-        this.#remote(id);
+            this.#remote(id);
 
-        if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
+            if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
 
-        return this.#exclusive(async () => {
-            this.#revision++;
-            const stored = this.#remote(id);
-            let token = this.#tokens.get(id);
+            return this.#exclusive(async () => {
+                this.#revision++;
+                const stored = this.#remote(id);
+                let token = this.#tokens.get(id);
 
-            if (!token) {
-                try {
-                    token = await this.#secrets.get(id);
-                } catch {
-                    // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
-                    this.#log(
-                        'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
-                    );
+                if (!token) {
+                    try {
+                        token = await this.#secrets.get(id);
+                    } catch {
+                        // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
+                        this.#log(
+                            'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
+                        );
+                    }
                 }
-            }
 
-            if (token) {
-                const resolved = await this.#target(id);
-                if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
-                const outcome = await revokeOwnCredential(this.#call, resolved.target);
+                if (token) {
+                    const resolved = await this.#target(id);
+                    if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
+                    const outcome = await revokeOwnCredential(this.#call, resolved.target);
 
-                // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
-                if (outcome === 'failed') {
-                    throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
+                    // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
+                    if (outcome === 'failed') {
+                        throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
+                    }
                 }
-            }
 
-            await this.#secrets.remove(id);
-            this.#tokens.delete(id);
-            this.#disconnect(id);
-            this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
-            this.#emit();
+                await this.#secrets.remove(id);
+                this.#tokens.delete(id);
+                this.#disconnect(id);
+                this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+                this.#emit();
 
-            return this.#connection(stored);
+                return this.#connection(stored);
+            });
         });
     }
 
     /** Ends a saved connection's transport: its SSH tunnel and its kept-alive sockets. */
     #disconnect(id: string): void {
+        this.#invalidateWorkspace(id);
+        void this.stopWorkspace(id);
         this.#tunnels?.close(id);
         this.#pool.close(id);
     }
@@ -829,6 +1188,8 @@ export class BackendService implements BackendsBridge {
         await this.#secrets.finishUpdate(stored.id);
         this.#tokens.set(stored.id, signed.token);
         // Sockets opened for the replaced credential end with it.
+        this.#invalidateWorkspace(stored.id);
+        await this.#stopWorkspaceBounded(stored.id);
         this.#pool.close(stored.id);
         this.#entries.set(stored.id, {
             status: 'connected',
@@ -1205,10 +1566,15 @@ export class BackendService implements BackendsBridge {
     // ---- checks
 
     #runLocal(): Promise<void> {
+        if (!this.#localRun) {
+            this.#invalidateWorkspace(LOCAL_BACKEND_CONNECTION_ID);
+            void this.stopWorkspace(LOCAL_BACKEND_CONNECTION_ID);
+        }
         this.#localRun ??= this.#startLocal()
             .then(result => {
                 if (result.kind === 'running') {
                     const { endpoint, credentials } = result;
+                    this.#blocked.delete(LOCAL_BACKEND_CONNECTION_ID);
 
                     this.#local = {
                         status: 'connected',
@@ -1320,6 +1686,11 @@ export class BackendService implements BackendsBridge {
 
             if (response.status === 401 || response.status === 403) {
                 throw new BackendCheckError('unauthorized', 'The backend refused the credential');
+            }
+
+            // A refused protocol header, or a backend too old for the interactive session the credential's calls go over.
+            if (response.error === 'protocol_mismatch') {
+                throw new BackendCheckError('unreachable', 'This backend runs another version of Clowdy');
             }
 
             throw new BackendCheckError('unreachable', 'The address does not answer as a Clowdy backend');

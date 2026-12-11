@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
-import { deferredAnswer, resultFiles, resultImage } from '../tool-result';
+import { deferredAnswer, resultFiles, resultImages } from '../tool-result';
 import { promptImages } from './prompt-images';
 
 import type { McpServerStdio } from '@agentclientprotocol/sdk/unstable';
@@ -40,15 +40,22 @@ function resultText(result: unknown): string {
     return typeof result === 'string' || result instanceof String ? String(result) : JSON.stringify(result);
 }
 
-/** Keep the prompt's aggregate limits when a result carries both a capture and uploaded files. */
+/** Keep the prompt's aggregate limits when a result carries captures and uploaded files. */
 async function resultContent(text: string, result: unknown, capable: boolean) {
     const blocks = await promptImages(text, resultFiles(result), capable);
-    const image = resultImage(result);
-    if (!capable || !image || Buffer.byteLength(JSON.stringify(text)) > 4 * 1024 * 1024) return blocks;
+    const images = resultImages(result);
+    if (!capable || !images.length || Buffer.byteLength(JSON.stringify(text)) > 4 * 1024 * 1024) return blocks;
 
-    const content = [blocks[0], { type: 'image' as const, ...image }];
-    let count = 1;
-    let total = Buffer.byteLength(image.data, 'base64');
+    const content: (typeof blocks)[number][] = [blocks[0]];
+    let count = 0;
+    let total = 0;
+    for (const image of images) {
+        const size = Buffer.byteLength(image.data, 'base64');
+        if (count >= MAX_ATTACHMENTS_PER_MESSAGE || total + size > 8 * 1024 * 1024) continue;
+        content.push({ type: 'image' as const, ...image });
+        total += size;
+        count++;
+    }
     for (let i = 1; i + 1 < blocks.length; i += 2) {
         const attachment = blocks[i + 1];
         if (attachment.type !== 'image') continue;
@@ -129,7 +136,7 @@ export class ToolBridge {
                 const registration = this.registrations.get(token);
                 if (
                     !registration?.imageCapable ||
-                    (!resultFiles(result).length && !resultImage(result)) ||
+                    (!resultFiles(result).length && !resultImages(result).length) ||
                     registration.signal.aborted
                 )
                     return undefined;

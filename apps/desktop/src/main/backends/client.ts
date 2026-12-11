@@ -65,6 +65,7 @@ export interface BackendCall {
     /** Starts with `/v1/` (may carry a query), or is one of the native `/auth/desktop/*` routes. */
     path: string;
     body?: unknown;
+    binary?: { bytes: ArrayBuffer; mediaType: string };
     /** The whole call, the wait for a socket included. */
     timeoutMs?: number;
     /** For a pooled call; by default `read` for GET and `control` for the rest. */
@@ -124,9 +125,10 @@ function exchange(
     target: URL,
     { token, ca }: BackendTarget,
     method: BackendMethod,
-    payload: string | undefined,
+    payload: string | Buffer | undefined,
     agent: HttpAgent | false,
-    signal: AbortSignal
+    signal: AbortSignal,
+    mediaType = 'application/json'
 ): Exchange {
     const secure = target.protocol === 'https:';
     let answered = false;
@@ -160,7 +162,7 @@ function exchange(
                 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                 accept: 'application/json',
                 ...(payload !== undefined && {
-                    'content-type': 'application/json',
+                    'content-type': mediaType,
                     'content-length': Buffer.byteLength(payload),
                 }),
             },
@@ -227,8 +229,12 @@ function exchange(
     return { result, released };
 }
 
-function payloadOf(call: BackendCall): string | undefined {
-    return call.body === undefined ? undefined : JSON.stringify(call.body);
+function payloadOf(call: BackendCall): string | Buffer | undefined {
+    return call.binary
+        ? Buffer.from(call.binary.bytes)
+        : call.body === undefined
+          ? undefined
+          : JSON.stringify(call.body);
 }
 
 /**
@@ -242,7 +248,8 @@ export async function callBackend(target: BackendTarget, call: BackendCall): Pro
 
     const signal = deadline(target.signal, call.timeoutMs ?? BACKEND_TIMEOUT_MS);
 
-    return (await exchange(url, target, call.method, payloadOf(call), false, signal).result).response;
+    return (await exchange(url, target, call.method, payloadOf(call), false, signal, call.binary?.mediaType).result)
+        .response;
 }
 
 interface Waiter {
@@ -295,7 +302,7 @@ class Lane {
 
         try {
             const payload = payloadOf(call);
-            let attempt = exchange(url, target, call.method, payload, this.#agent, signal);
+            let attempt = exchange(url, target, call.method, payload, this.#agent, signal, call.binary?.mediaType);
             let outcome = await attempt.result;
 
             held = attempt.released;
@@ -304,7 +311,7 @@ class Lane {
             // never sent again, whatever happened to it.
             if (outcome.stale && call.method === 'GET' && !signal.aborted) {
                 await attempt.released;
-                attempt = exchange(url, target, call.method, payload, this.#agent, signal);
+                attempt = exchange(url, target, call.method, payload, this.#agent, signal, call.binary?.mediaType);
                 outcome = await attempt.result;
                 held = attempt.released;
             }

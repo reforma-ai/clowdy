@@ -53,6 +53,7 @@ const keyOf = (projectId: ProjectId, folderId: FolderId, workspaceId?: Workspace
  * draws a session is kept with it.
  */
 export class TerminalsStore {
+    #disposed = false;
     sessions: TerminalSession[] = [];
     /** The terminal each place shows, by `projectId/folderId` or `projectId/workspaceId`; the last one made when a place has not chosen. */
     chosen = new Map<string, string>();
@@ -100,6 +101,7 @@ export class TerminalsStore {
 
     /** Reads the project's shells from the daemon, once; a second ask waits for the first. A failure is kept in `error` and the next ask tries again. */
     load(projectId: ProjectId): Promise<void> {
+        if (this.#disposed) return Promise.resolve();
         let loading = this.#loaded.get(projectId);
 
         if (!loading) {
@@ -162,6 +164,7 @@ export class TerminalsStore {
         path?: string,
         workspaceId?: WorkspaceId
     ): Promise<TerminalSession | undefined> {
+        if (this.#disposed) return undefined;
         try {
             const info = await this.transport.createTerminal({
                 projectId,
@@ -171,6 +174,7 @@ export class TerminalsStore {
                 ...FIRST_SIZE,
             });
 
+            if (this.#disposed) return undefined;
             return runInAction(() => {
                 this.error = '';
 
@@ -201,6 +205,7 @@ export class TerminalsStore {
         try {
             const info = await this.transport.createSignInTerminal(agentId, FIRST_SIZE);
 
+            if (this.#disposed) return undefined;
             return runInAction(() => {
                 this.error = '';
 
@@ -243,6 +248,7 @@ export class TerminalsStore {
 
     /** Ends every view and forgets everything. */
     dispose(): void {
+        this.#disposed = true;
         for (const session of this.sessions) session.view?.dispose();
 
         this.sessions = [];
@@ -253,7 +259,9 @@ export class TerminalsStore {
     }
 
     async #read(projectId: ProjectId): Promise<void> {
+        if (this.#disposed) return;
         const infos = await this.transport.listTerminals(projectId);
+        if (this.#disposed) return;
 
         runInAction(() => {
             this.error = '';

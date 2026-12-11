@@ -1954,6 +1954,18 @@ describe('FixtureTransport forks', () => {
         expect(events.map(event => event.data.type)).toEqual(['run.upserted', 'chat.upserted']);
     });
 
+    it('copies the fast mode selection into a fork and its run', async () => {
+        const { transport } = await connected();
+        await transport.command({ type: 'chat.setModel', chatId: 'c-2', fast: true });
+        const answer = (await transport.getItems({ chatId: 'c-2' }))[5];
+        const result = await transport.command({ type: 'chat.fork', chatId: 'c-2', itemId: answer.id });
+        expect(result).toMatchObject({ ok: true, data: { chat: { fast: true } } });
+        const made = (result as { ok: true; data: { chat: { orchestratorRunId: string } } }).data.chat;
+        expect((await snapshot(transport)).runs.find(run => run.id === made.orchestratorRunId)).toMatchObject({
+            fast: true,
+        });
+    });
+
     it("numbers the title of a fork of a fork, and every fork of one chat starts from that chat's own title", async () => {
         const { transport } = await connected();
         const forkedAt = async (chatId: string, seq: number) => {

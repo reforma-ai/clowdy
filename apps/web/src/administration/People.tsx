@@ -1,4 +1,3 @@
-import { Avatar } from '@clowdy/components/Avatar';
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { Chip } from '@clowdy/components/Chip';
@@ -15,6 +14,7 @@ import { auth, type Session } from '../auth';
 import { formatTime } from '../time';
 import styles from './Administration.module.css';
 import { SettingsLayout } from './AdminSettings';
+import { UserAvatar } from './UserAvatar';
 
 import type { BackendInvitation, BackendMembership, BackendSpace, BackendUser } from '@clowdy/protocol';
 
@@ -238,10 +238,11 @@ export function People({
                             return (
                                 <TableRow key={member.userId} id={member.userId}>
                                     <TableCell>
-                                        <Avatar
+                                        <UserAvatar
+                                            userId={member.userId}
+                                            avatar={user?.avatar}
                                             title={name}
                                             description={member.userId === session.userId ? 'You' : undefined}
-                                            fallback={name.slice(0, 1).toUpperCase()}
                                         />
                                     </TableCell>
                                     <TableCell>

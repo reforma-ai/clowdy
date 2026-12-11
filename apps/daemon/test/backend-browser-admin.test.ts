@@ -8,6 +8,8 @@ import { startBackend } from '../src/backend/server';
 import { BackendSettingsService } from '../src/backend/settings';
 import { BackendStore } from '../src/backend/store';
 
+import type { BackendBrowserDirectory } from '@clowdy/protocol';
+
 const cleanup: (() => unknown)[] = [];
 afterEach(() => {
     for (const close of cleanup.splice(0).reverse()) close();
@@ -55,16 +57,19 @@ test('browser directory reveals only the current account and permitted Spaces an
     const headers = await login(member.user.id, 'selected');
     const directory = await request('/auth/directory', headers);
     expect(directory.status).toBe(200);
-    expect(await directory.json()).toEqual({
-        account: member.user,
-        organizations: [{ ...local.team, role: 'member' }],
+    const listing = (await directory.json()) as BackendBrowserDirectory;
+    expect(listing).toEqual({
+        account: { ...member.user, email: null, avatar: { kind: 'gaze' } },
+        organizations: [{ ...local.team, role: 'member', shortId: expect.stringMatching(/^[a-z0-9]{6}$/) }],
         spaces: [allowed],
     });
+    expect((await request(`/auth/policy?teamId=${local.team.id}`, headers)).status).toBe(200);
+    expect((await request(`/auth/policy?teamId=${listing.organizations[0]!.shortId}`, headers)).status).toBe(403);
     expect((await request('/auth/directory', { cookie: headers.cookie })).status).toBe(401);
     expect((await request('/auth/directory', { ...headers, origin: 'http://hostile.invalid' })).status).toBe(403);
     store.setMembership(local.client.principal, local.team.id, member.user.id, null);
     expect(await (await request('/auth/directory', headers)).json()).toEqual({
-        account: member.user,
+        account: { ...member.user, email: null, avatar: { kind: 'gaze' } },
         organizations: [],
         spaces: [],
     });

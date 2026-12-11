@@ -112,6 +112,33 @@ describe('headlineWindow', () => {
         );
     });
 
+    it('picks the closest plan limit even when a longer window comes first in the list', () => {
+        const antigravity = agent({
+            id: 'antigravity',
+            usage: usage([meter('weekly', 1, 7 * 24 * 60_000), meter('five-hour', 2, 5 * 60_000)]),
+        });
+
+        expect(headlineWindow(antigravity)?.id).toBe('five-hour');
+        expect(
+            weeklyMark(
+                agent({
+                    id: 'antigravity',
+                    usage: usage([meter('weekly', 75, 7 * 24 * 60_000), meter('five-hour', 2, 5 * 60_000)]),
+                    signIn: { status: 'signed-in', checkedAt: 1 },
+                })
+            )?.id
+        ).toBe('weekly');
+
+        // Without durations or known ids, the earliest reset time wins.
+        expect(
+            headlineWindow(
+                agent({
+                    usage: usage([meter('longer-reset', 5, 5_000), meter('sooner-reset', 1, 1_000)]),
+                })
+            )?.id
+        ).toBe('sooner-reset');
+    });
+
     it('leaves out a scoped window, whatever its place and its percent', () => {
         expect(
             headlineWindow(

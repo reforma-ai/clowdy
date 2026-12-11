@@ -19,6 +19,8 @@
         "@clowdy/icons": "workspace:*",
         "@clowdy/protocol": "workspace:*",
         "@clowdy/styles": "workspace:*",
+        "@dicebear/core": "11.2.0",
+        "@dicebear/styles": "11.2.0",
         "react": "^19.2.8",
         "react-aria-components": "1.22.1",
         "react-dom": "^19.2.8",

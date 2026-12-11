@@ -1,4 +1,5 @@
 import { useRootStore } from '../../stores';
+import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { TerminalsStore } from './TerminalsStore';
 
 import type { Transport } from '../../daemon/transport';
@@ -19,5 +20,8 @@ export function terminalsStoreOf(transport: Transport): TerminalsStore {
 
 /** The terminals of the app's transport. */
 export function useTerminalsStore(): TerminalsStore {
-    return terminalsStoreOf(useRootStore().transport);
+    const root = useRootStore();
+    const scope = useChatWorkspace();
+    if (scope === null) throw new Error('Workspace unavailable');
+    return scope ? scope.terminals : terminalsStoreOf(root.transport);
 }

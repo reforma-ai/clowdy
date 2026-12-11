@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
-import { classifyFailure, classifyThrown, processEnded } from '../src/engine/acp/failure';
+import {
+    classifyFailure,
+    classifyThrown,
+    parseQuotaBanner,
+    parseResetDurationMs,
+    processEnded,
+} from '../src/engine/acp/failure';
 import { readableMessage } from '../src/engine/error-text';
 
 const agent = { agent: 'Codex', login: 'codex login' };
@@ -52,6 +58,21 @@ describe('classifyFailure', () => {
         expect(
             classifyFailure({ ...agent, text: 'You have reached your weekly limit. Resets Monday 9am' }).message
         ).toBe('Codex usage limit reached; it resets Monday 9am.');
+    });
+
+    test('parses Antigravity quota banners and relative reset durations', () => {
+        const banner =
+            '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 68h28m47s.';
+        const expectedMs = (68 * 3600 + 28 * 60 + 47) * 1000;
+
+        expect(parseResetDurationMs(banner)).toBe(expectedMs);
+        expect(parseQuotaBanner(banner, 1_000_000)).toEqual({ resetsAt: 1_000_000 + expectedMs });
+        expect(parseQuotaBanner('⚠ Be careful with that command', 1_000_000)).toBeUndefined();
+
+        const before = Date.now();
+        const failed = classifyFailure({ agent: 'Antigravity', text: banner });
+        expect(failed).toMatchObject({ code: 'usage_limit', retryable: true });
+        expect(failed.resetsAt).toBeGreaterThanOrEqual(before + expectedMs);
     });
 });
 

@@ -135,6 +135,7 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
             engine: plan.run.engine,
             ...(plan.run.model && { model: plan.run.model }),
             ...(plan.run.effort && { effort: plan.run.effort }),
+            ...(plan.run.fast && { fast: true }),
             sessionId,
             ...(answer.body.kind === 'assistant' && { result: answer.body.text }),
             createdAt: now,

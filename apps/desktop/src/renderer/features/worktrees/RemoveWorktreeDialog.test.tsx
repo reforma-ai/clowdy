@@ -1415,6 +1415,61 @@ describe('Remove in Manage worktrees', () => {
         expect(snapshot.chats.find(chat => chat.id === archived.id)?.archivedAt).toBe(archived.archivedAt);
     });
 
+    it('sends a pinned origin deletion only after the bulk removal switch is enabled', async () => {
+        const data = dataWithKinds();
+        const workspaceId = 'archived-only';
+        data.chats.find(chat => chat.id === 'c-10')!.workspace = {
+            id: workspaceId,
+            path: CLEAN_MERGED,
+            folderId: 'fld_car_rental',
+            ready: true,
+            managed: false,
+        };
+        data.worktrees!['/Users/dev/car-rental-api'] = [];
+        const branch = { name: 'feature/done', commit: 'aaa1111'.padEnd(40, '0') };
+        const origin = { branch: branch.name, commit: 'b'.repeat(40), url: 'https://example.test/org/repo.git' };
+        const getWorktreeRemovalOptions = vi.fn(async () => ({
+            removable: true,
+            path: CLEAN_MERGED,
+            workspaceId,
+            folderId: 'fld_car_rental',
+            confirmation: { dirty: false, contentPin: 'c'.repeat(64), branch, origin },
+        }));
+        const base = new FixtureTransport({ data });
+        const send = vi.fn<Transport['command']>(async input => {
+            if (input.type === 'workspace.remove') throw new Error('Lost removal response');
+            return base.command(input);
+        });
+        const getWorktreeRemovalStatus = vi.fn(async () => ({ originOutcome: 'deleted' }));
+        await open({ data, overrides: { getWorktreeRemovalOptions, getWorktreeRemovalStatus, command: send } });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        const originSwitch = [...confirmation().querySelectorAll<HTMLInputElement>('input[role="switch"]')].at(-1)!;
+        expect(originSwitch.checked).toBe(false);
+        expect(getWorktreeRemovalOptions).not.toHaveBeenCalled();
+        await click(originSwitch);
+        await settle();
+        expect(confirmation().textContent).toContain('origin/feature/done');
+        await confirm('Remove 1 worktree');
+        expect(send.mock.calls.filter(([input]) => input.type === 'workspace.remove')).toEqual([
+            [
+                expect.objectContaining({
+                    deleteBranch: true,
+                    expectedBranch: branch,
+                    expectedOrigin: origin,
+                    expectedContentPin: 'c'.repeat(64),
+                }),
+            ],
+        ]);
+        const requestId = send.mock.calls.find(([input]) => input.type === 'workspace.remove')?.[0].requestId;
+        expect(requestId).toBeTruthy();
+        expect(getWorktreeRemovalStatus).toHaveBeenCalledExactlyOnceWith(
+            FIXTURE_PROJECT_ID,
+            `native-worktree:${requestId}`
+        );
+    });
+
     it('closes both windows immediately and reports progress while cleanup is running', async () => {
         const data = dataWithKinds();
         const base = new FixtureTransport({ data });

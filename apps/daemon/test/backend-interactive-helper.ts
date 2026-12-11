@@ -12,7 +12,7 @@ export async function interactiveClient(url: string, token: string) {
         socket.onmessage = event => {
             const frame = JSON.parse(String(event.data));
             if (frame.type === 'ready') resolve();
-            else if (frame.id) {
+            else if (frame.id && (frame.type === 'response' || frame.type === 'error')) {
                 pending.get(frame.id)?.(frame);
                 pending.delete(frame.id);
             }

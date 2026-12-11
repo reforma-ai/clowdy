@@ -17,6 +17,7 @@ interface ChatRow extends EmbeddedWorkspaceRow {
     engine: string | null;
     model: string | null;
     effort: string | null;
+    fast: number | null;
     orchestrator_run_id: string | null;
     parent_chat_id: string | null;
     delegation_role: string | null;
@@ -46,6 +47,7 @@ const toChat = (row: ChatRow): Chat =>
         engine: row.engine,
         model: row.model,
         effort: row.effort,
+        fast: row.fast === 1 ? true : null,
         orchestratorRunId: row.orchestrator_run_id,
         parentChatId: row.parent_chat_id,
         delegationRole: parseJson<Chat['delegationRole']>(row.delegation_role),
@@ -121,10 +123,10 @@ export function searchChats(
  */
 export function upsertChat(db: Database, chat: Chat): void {
     db.query(`
-        INSERT INTO chats (id, project_id, side_chat, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
+        INSERT INTO chats (id, project_id, side_chat, title, mode, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
             archived_at, queue, queue_paused, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
     `).run(
@@ -136,6 +138,7 @@ export function upsertChat(db: Database, chat: Chat): void {
         chat.engine ?? null,
         chat.model ?? null,
         chat.effort ?? null,
+        chat.fast ? 1 : null,
         chat.orchestratorRunId ?? null,
         chat.parentChatId ?? null,
         chat.delegationRole ? toJson(chat.delegationRole) : null,

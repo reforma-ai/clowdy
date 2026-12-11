@@ -1,7 +1,7 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { openConfirmModal } from '@clowdy/components/modals';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { AttentionCircle } from '@clowdy/icons/14';
@@ -21,30 +21,27 @@ interface DeleteChoice {
 function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; choice: DeleteChoice }) {
     const [origin, setOrigin] = useState(choice.origin);
     const { localCommit, localUnmerged, originCommit, originUnmerged, switchTo } = preview;
+    const warnAboutOrigin = origin && originUnmerged;
+    const unmergedBranches = localUnmerged
+        ? warnAboutOrigin
+            ? 'The local branch and the branch on origin have'
+            : 'The local branch has'
+        : 'The branch on origin has';
 
     return (
         <Box gap="lg">
-            {localCommit ? (
+            {localCommit && switchTo && (
                 <Text color="secondary" variant="md">
-                    {switchTo ? `Switch to ${switchTo} and delete the local branch` : 'Delete the local branch'}
+                    Switch to {switchTo} and delete the local branch
                 </Text>
-            ) : (
+            )}
+            {!localCommit && (
                 <Text color="secondary" variant="md">
                     This deletes the branch on origin for everyone using the repository
                 </Text>
             )}
-            {localUnmerged && (
-                <Alert color="warning" role="status">
-                    <AlertIcon>
-                        <AttentionCircle />
-                    </AlertIcon>
-                    <AlertDescription>
-                        The local branch has commits that are not merged into the base branch
-                    </AlertDescription>
-                </Alert>
-            )}
             {localCommit && originCommit && (
-                <Checkbox
+                <Switch
                     size="sm"
                     isSelected={origin}
                     onChange={value => {
@@ -53,15 +50,15 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
                     }}
                 >
                     Delete on origin
-                </Checkbox>
+                </Switch>
             )}
-            {origin && originUnmerged && (
+            {(localUnmerged || warnAboutOrigin) && (
                 <Alert color="warning" role="status">
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
                     <AlertDescription>
-                        The branch on origin has commits that are not merged into the base branch
+                        {unmergedBranches} commits that are not merged into the base branch
                     </AlertDescription>
                 </Alert>
             )}
@@ -72,10 +69,11 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
 /** Confirm precisely the branch and tips that the daemon inspected. Reopen after any refusal to get a fresh preview. */
 export async function openDeleteBranch(
     model: BranchSwitch,
-    transport: Transport,
+    transport: Pick<Transport, 'deleteGitBranch'>,
     branch: string,
     remote: boolean,
-    isCurrent: () => boolean
+    isCurrent: () => boolean,
+    options?: { localOnly?: boolean; refresh?: () => void; canConfirm?: () => boolean; context?: string }
 ): Promise<void> {
     const { key } = model.facts;
     const place = placeRef(key);
@@ -88,6 +86,7 @@ export async function openDeleteBranch(
         });
 
     try {
+        if (options?.localOnly && remote) throw new Error('Remote deletion unavailable');
         const preview = await transport.deleteGitBranch(key.projectId, place, {
             action: 'preview',
             branch,
@@ -101,11 +100,22 @@ export async function openDeleteBranch(
             throw new Error("Couldn't inspect the branch");
         if (model.busy) throw new Error('A branch operation is running');
 
+        if (options?.localOnly && preview.switchTo) throw new Error('Cannot delete the checked-out branch');
         const choice = { origin: remote };
+        const shown = options?.localOnly ? { ...preview, originCommit: undefined, originUnmerged: undefined } : preview;
         openConfirmModal(
             {
                 title: `Delete ${display}?`,
-                message: <DeleteMessage preview={preview} choice={choice} />,
+                message: (
+                    <>
+                        <DeleteMessage preview={shown} choice={choice} />
+                        {options?.context && (
+                            <Text variant="sm" color="secondary">
+                                {options.context}
+                            </Text>
+                        )}
+                    </>
+                ),
                 confirmLabel: 'Delete branch',
                 cancelVariant: 'filled',
                 destructive: true,
@@ -124,6 +134,8 @@ export async function openDeleteBranch(
                     });
                     void (async () => {
                         try {
+                            if (options?.canConfirm && !options.canConfirm())
+                                throw new Error('Workspace changed; reopen the confirmation');
                             if (model.busy) throw new Error('A branch operation is running');
                             const result = await model.around(undefined, () =>
                                 transport.deleteGitBranch(key.projectId, place, {
@@ -147,7 +159,8 @@ export async function openDeleteBranch(
                         } catch (error) {
                             failure(error);
                         } finally {
-                            gitFactsOf(transport).refreshFolder(key);
+                            if (options?.refresh) options.refresh();
+                            else gitFactsOf(transport as Transport).refreshFolder(key);
                             void model.load();
                             progress.close();
                         }

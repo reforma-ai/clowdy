@@ -16,6 +16,7 @@ interface CodexModel {
     isDefault?: unknown;
     defaultReasoningEffort?: unknown;
     supportedReasoningEfforts?: Array<{ reasoningEffort?: unknown }> | null;
+    additionalSpeedTiers?: unknown;
     serviceTiers?: Array<{ id?: unknown }> | null;
 }
 
@@ -38,7 +39,10 @@ export function codexModel(row: CodexModel): AgentModel | undefined {
         ...(row.isDefault === true && { isDefault: true }),
         ...(efforts.length > 0 && { efforts }),
         ...(text(row.defaultReasoningEffort) && { defaultEffort: text(row.defaultReasoningEffort) }),
-        ...((row.serviceTiers ?? []).some(tier => tier.id === 'priority') && { supportsFast: true }),
+        ...(((row.serviceTiers ?? []).some(tier => tier.id === 'priority' || tier.id === 'fast') ||
+            (Array.isArray(row.additionalSpeedTiers) && row.additionalSpeedTiers.includes('fast'))) && {
+            supportsFast: true,
+        }),
     };
 }
 

@@ -1,14 +1,18 @@
 import { Loader } from '@clowdy/components/Loader';
 import { Text } from '@clowdy/components/Text';
 import { cn } from '@clowdy/lib';
+import { reaction } from 'mobx';
 import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { backends } from '../features/backends/backendsStore';
 import { linkedSharedChats, linkedSpaceChoice } from '../features/backends/linkedSharedChats';
+import { routedIdentity } from '../features/backends/routedChats';
 import { SharedHistory } from '../features/backends/SharedHistory';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
+import { RoutedWorkspaceStateContext, useRoutedWorkspace } from '../features/backends/useRoutedWorkspace';
 import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { BrowserPreview } from '../features/browser/BrowserPreview';
@@ -17,6 +21,7 @@ import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
+import { ChatWorkspaceProvider, purgeRemoteFileDrafts } from '../features/sidePanel/workspaceTarget';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { FindBar } from './FindBar';
@@ -53,45 +58,87 @@ export function Shell() {
     useCommands(
         'app',
         quickSearchCommands({
-            available: () => root.showsProjectScreen && !root.sharedChatsShown,
+            available: () =>
+                root.showsProjectScreen &&
+                !root.sharedChatsShown &&
+                !(root.selectedProject && root.ui.forProject(root.selectedProject.id).routedChat),
             open: tab => openQuickSearch(root, tab),
         })
     );
 
+    const routed = root.selectedProject && root.ui.forProject(root.selectedProject.id).routedChat;
+    const workspace = useRoutedWorkspace(routed);
+    const target = routed ? (workspace.status === 'connected' ? workspace.target : null) : undefined;
+    useEffect(
+        () =>
+            reaction(
+                () =>
+                    backends.connections.map(({ id, backendId, user, status }) => ({
+                        id,
+                        backendId,
+                        accountId: user?.id,
+                        status,
+                    })),
+                (current, previous) => {
+                    for (const before of previous) {
+                        if (!before.backendId || !before.accountId) continue;
+                        const after = current.find(connection => connection.id === before.id);
+                        if (
+                            !after ||
+                            after.status === 'signedOut' ||
+                            after.status === 'unauthorized' ||
+                            (after.backendId && after.backendId !== before.backendId) ||
+                            (after.accountId && after.accountId !== before.accountId)
+                        ) {
+                            purgeRemoteFileDrafts({
+                                connectionId: before.id,
+                                backendId: before.backendId,
+                                accountId: before.accountId,
+                            });
+                        }
+                    }
+                }
+            ),
+        []
+    );
     return (
-        <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
-            <div className={styles.window}>
-                <TitleBand />
-                <RemoteBanner />
-                <div
-                    className={styles.body}
-                    data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
-                >
-                    {root.phase === 'ready' && spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
-                    <SidePanelLayout>
-                        <main
-                            className={cn(
-                                styles.outlet,
-                                root.phase !== 'ready' && styles.bare,
-                                panel.open && styles.beside,
-                                panel.expanded && styles.covered
-                            )}
+        <RoutedWorkspaceStateContext.Provider value={routed ? workspace : undefined}>
+            <ChatWorkspaceProvider target={target}>
+                <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
+                    <div className={styles.window}>
+                        <TitleBand />
+                        <RemoteBanner />
+                        <div
+                            className={styles.body}
+                            data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
                         >
-                            <Outlet />
-                        </main>
-                    </SidePanelLayout>
+                            {root.phase === 'ready' && spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
+                            <SidePanelLayout>
+                                <main
+                                    className={cn(
+                                        styles.outlet,
+                                        root.phase !== 'ready' && styles.bare,
+                                        panel.open && styles.beside,
+                                        panel.expanded && styles.covered
+                                    )}
+                                >
+                                    <Outlet />
+                                </main>
+                            </SidePanelLayout>
+                        </div>
+                    </div>
+                    <SidePanelRail />
+                    {!routed && <BrowserLinks />}
+                    {!routed && <BrowserDownloads />}
+                    {!routed && <FloatingSideChats />}
+                    {!routed && <BrowserPreview />}
+                    <SyncBanner />
+                    <ChordHud />
+                    <FindBar />
+                    <SettingsDialog />
                 </div>
-            </div>
-            <SidePanelRail />
-            <BrowserLinks />
-            <BrowserDownloads />
-            <FloatingSideChats />
-            <BrowserPreview />
-            <SyncBanner />
-            <ChordHud />
-            <FindBar />
-            <SettingsDialog />
-        </div>
+            </ChatWorkspaceProvider>
+        </RoutedWorkspaceStateContext.Provider>
     );
 }
 
@@ -124,12 +171,23 @@ function Outlet() {
 }
 
 function ProjectScreen() {
-    const project = useRootStore().selectedProject;
+    const root = useRootStore();
+    const project = root.selectedProject;
     // A linked project's shared chats replace its local chats only while its backend account is signed in.
     const choice = project ? linkedSpaceChoice(project.id, project.project.name) : undefined;
     const shown = project ? linkedSharedChats.of(project.id, choice) : undefined;
     if (project && shown && choice)
-        return <SharedHistory choice={choice} start={shown} onLocalChats={() => linkedSharedChats.hide(project.id)} />;
+        return (
+            <SharedHistory
+                choice={choice}
+                start={shown}
+                onLocalChats={() => linkedSharedChats.hide(project.id)}
+                onCreated={chat => {
+                    root.ui.forProject(project.id).openRoutedChat(routedIdentity(choice, chat));
+                    linkedSharedChats.hide(project.id);
+                }}
+            />
+        );
     return <AgentsScreen />;
 }
 

@@ -1,0 +1,149 @@
+.window {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+.page {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 8px 0 24px;
+}
+.control {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+}
+.actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-md);
+    object-fit: cover;
+}
+.save {
+    display: flex;
+    justify-content: flex-end;
+}
+.divider {
+    height: 1px;
+    background: var(--color-secondary-muted-border);
+}
+.provider {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px;
+    flex-wrap: wrap;
+}
+@media (max-width: 700px) {
+    .window {
+        flex-direction: column;
+    }
+    .window > :first-child {
+        width: 100%;
+        min-width: 0;
+        max-height: 240px;
+        flex-shrink: 0;
+        padding: 12px;
+    }
+    .page {
+        gap: 0;
+    }
+}
+
+.sidebar {
+    padding: 12px;
+}
+
+/* SettingsField density matches Reforma. FormField supplies the horizontal grid. */
+.field {
+    padding-block: var(--spacing-lg);
+}
+.field:first-child {
+    padding-top: 0;
+}
+.field:last-child {
+    padding-bottom: 0;
+}
+.field[data-layout='horizontal'] {
+    column-gap: var(--spacing-xl);
+    row-gap: var(--spacing-xs);
+}
+.fieldControl {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--spacing-md);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.fieldControl > :is(form, [role='grid']) {
+    width: 100%;
+}
+.fieldControl > [data-slot='input'],
+.fieldControl > :has(> input) {
+    width: 100%;
+}
+.avatarControl {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-xs);
+}
+.close {
+    position: absolute;
+    right: var(--spacing-lg);
+    top: var(--spacing-lg);
+    z-index: 2;
+}
+@media (max-width: 700px) {
+    .field[data-layout='horizontal'] {
+        grid-template-columns: 1fr;
+        grid-template-areas: 'copy' 'control';
+        row-gap: var(--spacing-md);
+    }
+    .field[data-layout='horizontal'] > [data-slot='control'] {
+        width: 100%;
+    }
+    .fieldControl {
+        align-items: flex-start;
+    }
+    .close {
+        top: var(--spacing-xs);
+        right: var(--spacing-xs);
+    }
+}
+
+.sessionList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sessionRow {
+    background: var(--color-surface);
+    border-radius: var(--radius-lg);
+}
+
+.sessionRow .provider {
+    padding: 8px 12px;
+    flex-wrap: nowrap;
+}
+
+.sessionDetails {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}

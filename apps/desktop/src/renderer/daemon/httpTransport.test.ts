@@ -69,6 +69,207 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('addresses chat server list/start/stop with canonical preconditions only', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ servers: [] }),
+            json({ name: 'web' }),
+            json({ name: 'web' }),
+        ]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const expectedPlace = { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: null };
+            const servers = transport.chatServers('space', 'backend', expectedPlace);
+            await servers.listServers('wrong', { folderId: 'wrong' });
+            await servers.startServer('wrong', { folderId: 'wrong' }, 'web');
+            await servers.stopServer('wrong', { folderId: 'wrong' }, 'web');
+            expect(calls.map(call => call.url)).toEqual([
+                'http://daemon/v1/spaces/space/chats/backend/servers',
+                'http://daemon/v1/spaces/space/chats/backend/servers/start',
+                'http://daemon/v1/spaces/space/chats/backend/servers/stop',
+            ]);
+            expect(
+                calls.slice(1).map(call => ({ method: call.init.method, body: JSON.parse(String(call.init.body)) }))
+            ).toEqual([
+                { method: 'POST', body: { expectedPlace, name: 'web' } },
+                { method: 'POST', body: { expectedPlace, name: 'web' } },
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('sends only selected commit/discard bodies and refuses conclude without dispatch', async () => {
+        const { fetchImpl, calls } = scriptedFetch([json({ sha: 'abc' }), json({ ok: true })]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const expectedPlace = { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: null };
+            const writes = transport.chatGitSelectedWrites('space', 'chat', expectedPlace);
+            await writes.commitGit('wrong', { folderId: 'wrong' }, ['a'], 'message');
+            await writes.discardGit('wrong', { folderId: 'wrong' }, ['a']);
+            await expect(
+                writes.commitGit('wrong', { folderId: 'wrong' }, ['a'], 'message', { conclude: true })
+            ).rejects.toThrow();
+            expect(
+                calls.map(call => ({
+                    url: call.url,
+                    method: call.init.method,
+                    body: JSON.parse(String(call.init.body)),
+                }))
+            ).toEqual([
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/chat/git/commit',
+                    method: 'POST',
+                    body: { expectedPlace, paths: ['a'], message: 'message' },
+                },
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/chat/git/discard',
+                    method: 'POST',
+                    body: { expectedPlace, paths: ['a'] },
+                },
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('writes viewed marks once with a pinned native binding and JSON bodies', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ path: 'a', revision: 'abc' }),
+            json({ ok: true }),
+            json({ error: 'rebind-required' }, 409),
+        ]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const expectedPlace = {
+                projectId: 'project',
+                chatId: 'native-chat',
+                folderId: 'folder',
+                workspaceId: null,
+            };
+            const writes = transport.chatGitViewedWrites('space', 'backend-chat', expectedPlace);
+            expectedPlace.chatId = 'changed-after-binding';
+            const place = { folderId: 'wrong-local' };
+            await writes.setGitViewed('wrong', place, 'all', 'a', 'abc');
+            await writes.clearGitViewed('wrong', place, 'all', 'a');
+            await expect(writes.setGitViewed('wrong', place, 'all', 'a', 'abc')).rejects.toMatchObject({ status: 409 });
+            expect(
+                calls.map(call => ({
+                    url: call.url,
+                    method: call.init.method,
+                    body: JSON.parse(String(call.init.body)),
+                }))
+            ).toEqual([
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/backend-chat/git/viewed',
+                    method: 'POST',
+                    body: {
+                        expectedPlace: { ...expectedPlace, chatId: 'native-chat' },
+                        scope: 'all',
+                        path: 'a',
+                        revision: 'abc',
+                    },
+                },
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/backend-chat/git/viewed',
+                    method: 'DELETE',
+                    body: { expectedPlace: { ...expectedPlace, chatId: 'native-chat' }, scope: 'all', path: 'a' },
+                },
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/backend-chat/git/viewed',
+                    method: 'POST',
+                    body: {
+                        expectedPlace: { ...expectedPlace, chatId: 'native-chat' },
+                        scope: 'all',
+                        path: 'a',
+                        revision: 'abc',
+                    },
+                },
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('addresses all chat Git reads without local place parameters or write capabilities', async () => {
+        const { fetchImpl, calls } = scriptedFetch(Array.from({ length: 6 }, () => json({ ok: true })));
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const reads = transport.chatGitReads('space', 'chat');
+            const place = { folderId: 'wrong-local-folder', workspaceId: 'wrong-local-worktree' };
+            await reads.getGitHead('wrong-local-project', place);
+            await reads.getGitStatus('wrong-local-project', place);
+            await reads.getGitChanges('wrong-local-project', place, 'all');
+            await reads.getGitBranches('wrong-local-project', place);
+            await reads.getGitFile('wrong-local-project', place, 'all', 'src/a b.ts', 'old.ts', 'abc');
+            await reads.getGitViewed('wrong-local-project', place, 'all');
+            expect(calls.map(call => call.url)).toEqual([
+                'http://daemon/v1/spaces/space/chats/chat/git/head',
+                'http://daemon/v1/spaces/space/chats/chat/git/status',
+                'http://daemon/v1/spaces/space/chats/chat/git/changes?scope=all',
+                'http://daemon/v1/spaces/space/chats/chat/git/branches',
+                'http://daemon/v1/spaces/space/chats/chat/git/file?scope=all&path=src%2Fa+b.ts&oldPath=old.ts&from=abc',
+                'http://daemon/v1/spaces/space/chats/chat/git/viewed?scope=all',
+            ]);
+            expect(Object.keys(reads).sort()).toEqual([
+                'getGitBranches',
+                'getGitChanges',
+                'getGitFile',
+                'getGitHead',
+                'getGitStatus',
+                'getGitViewed',
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('warns until admission, distinguishes a server queue and clears on execution without replay', async () => {
+        vi.useFakeTimers();
+        const { open, sockets } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: CommunicationStatus[] = [];
+        transport.subscribeCommunication(status => statuses.push(status));
+        try {
+            const pending = transport.pushGit('prj_fixture', { folderId: 'fld_fixture' });
+            const socket = sockets[0];
+            socket.ready();
+            const request = socket.sent.find(frame => frame.type === 'request')!;
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests[0]?.phase).toBe('admission');
+            socket.reply({ type: 'request-state', id: request.id, state: 'queued' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests[0]?.phase).toBe('server-queue');
+            socket.reply({ type: 'request-state', id: request.id, state: 'started' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 1);
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            socket.reply({ type: 'response', id: request.id, status: 200, body: { ok: true } });
+            await pending;
+            expect(socket.sent.filter(frame => frame.type === 'request')).toHaveLength(1);
+        } finally {
+            transport.close();
+            vi.useRealTimers();
+        }
+    });
     it('identifies a delayed tool image as a background download without exposing its identifiers', async () => {
         vi.useFakeTimers();
         try {
@@ -259,7 +460,7 @@ describe('HttpTransport requests', () => {
                         kind: 'git',
                         method: 'GET',
                         operation: 'git-status',
-                        phase: 'headers',
+                        phase: 'admission',
                         elapsedMs: 10000,
                         background: false,
                     },
@@ -273,7 +474,7 @@ describe('HttpTransport requests', () => {
             pending.get('/v1/projects/private-project/attachments')!(json({ id: 'attachment' }));
             await first;
             expect(statuses.at(-1)).toMatchObject({
-                requests: [{ kind: 'git', method: 'GET', phase: 'headers' }],
+                requests: [{ kind: 'git', method: 'GET', phase: 'admission' }],
                 unavailableWatches: 0,
                 resolved: [{ outcome: 'progress', operation: 'upload' }],
             });
@@ -390,7 +591,7 @@ describe('HttpTransport requests', () => {
                     method: 'POST',
                     operation: 'command',
                     // A socket answer arrives whole: until it does, the command waits for its answer, not for a body.
-                    phase: 'headers',
+                    phase: 'admission',
                     elapsedMs: 10000,
                 }),
             ]);
@@ -508,7 +709,7 @@ describe('HttpTransport requests', () => {
                     kind: 'other',
                     method: 'GET',
                     operation: 'other',
-                    phase: 'headers',
+                    phase: 'admission',
                     elapsedMs: 10000,
                 }),
             ]);
@@ -887,36 +1088,86 @@ describe('HttpTransport event feed', () => {
         }
     });
 
-    it('keeps interactive requests and the feed on separate sockets', async () => {
+    it('reopens the Git socket at a replaced daemon and does not share a read from its previous address', async () => {
         const { open, sockets } = scriptedSockets();
         const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
+        const place = { folderId: 'f', workspaceId: 'w' };
+        const previous = transport.getGitStatus('p', place);
+        const previousRejected = expect(previous).rejects.toMatchObject({ outcome: 'unknown' });
+        try {
+            sockets[0]!.ready();
+            transport.setAddress({ url: 'http://new-daemon', token: 'new-secret' });
+            const refreshed = transport.getGitStatus('p', place);
+            expect(sockets[0]!.readyState).toBe(3);
+            expect(sockets).toHaveLength(2);
+            const git = sockets[1]!;
+            expect(git.url).toBe('ws://new-daemon/v1/interactive?protocol=2');
+            git.ready();
+            expect(git.sent[0]).toMatchObject({
+                lane: 'interactive',
+                path: '/v1/projects/p/git/status?folderId=f&workspaceId=w',
+            });
+            git.reply({ type: 'response', id: git.sent[0]!.id, status: 200, body: { isRepository: false } });
+            expect(await refreshed).toEqual({ isRepository: false });
+            await previousRejected;
+        } finally {
+            transport.close();
+        }
+        expect(sockets[1]!.readyState).toBe(3);
+    });
+
+    it('loads local Git while metadata and GitHub reads wait, without occupying the chat socket', async () => {
+        const { open, sockets } = scriptedSockets();
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
+        const place = { folderId: 'f', workspaceId: 'w' };
         transport.subscribe(
             0,
             () => undefined,
             () => undefined
         );
+        const metadata = transport.getProjectsInfo();
         const snapshot = transport.getRootSnapshot();
-        const status = transport.getGitStatus('p', { folderId: 'f' });
+        const access = transport.getGitHubRepositoryAccess('p', place);
+        const status = transport.getGitStatus('p', place);
+        const changes = transport.getGitChanges('p', place, 'all');
 
-        expect(sockets).toHaveLength(2);
-        for (const socket of sockets) socket.ready();
-        const [background, foreground] = sockets as [ScriptedSocket, ScriptedSocket];
-        expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
-            ['subscribe', undefined, undefined],
-            ['request', 'background', '/v1/projects/p/git/status?folderId=f'],
-        ]);
-        expect(foreground.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
-            ['request', 'interactive', '/v1/snapshot'],
-        ]);
-        foreground.reply({
-            type: 'response',
-            id: foreground.sent[0]!.id,
-            status: 200,
-            body: { cursor: 3, projects: [] },
-        });
-        background.reply({ type: 'response', id: background.sent[1]!.id, status: 200, body: { isRepository: false } });
-        expect(await snapshot).toEqual({ cursor: 3, projects: [] });
-        expect(await status).toEqual({ isRepository: false });
+        try {
+            expect(sockets).toHaveLength(3);
+            for (const socket of sockets) socket.ready();
+            const [background, foreground, git] = sockets as [ScriptedSocket, ScriptedSocket, ScriptedSocket];
+            expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+                ['subscribe', undefined, undefined],
+                ['request', 'background', '/v1/projects/info'],
+            ]);
+            expect(foreground.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+                ['request', 'interactive', '/v1/snapshot'],
+            ]);
+            expect(git.sent.map(frame => [frame.lane, frame.path, frame.timeoutMs])).toEqual([
+                ['interactive', '/v1/projects/p/git/status?folderId=f&workspaceId=w', 30000],
+                ['interactive', '/v1/projects/p/git/changes?folderId=f&workspaceId=w&scope=all', 30000],
+                ['background', '/v1/projects/p/git/github-access?folderId=f&workspaceId=w', 30000],
+            ]);
+            // The metadata and provider requests still have no answer; the current place and chat can load.
+            foreground.reply({
+                type: 'response',
+                id: foreground.sent[0]!.id,
+                status: 200,
+                body: { cursor: 3, projects: [] },
+            });
+            git.reply({ type: 'response', id: git.sent[0]!.id, status: 200, body: { isRepository: false } });
+            git.reply({ type: 'response', id: git.sent[1]!.id, status: 200, body: { isRepository: false } });
+            expect(await Promise.all([snapshot, status, changes])).toEqual([
+                { cursor: 3, projects: [] },
+                { isRepository: false },
+                { isRepository: false },
+            ]);
+            background.reply({ type: 'response', id: background.sent[1]!.id, status: 200, body: [] });
+            git.reply({ type: 'response', id: git.sent[2]!.id, status: 200, body: { state: 'not_github' } });
+            expect(await Promise.all([metadata, access])).toEqual([[], { state: 'not_github' }]);
+        } finally {
+            void Promise.allSettled([metadata, snapshot, access, status, changes]);
+            transport.close();
+        }
     });
 });
 

@@ -12,6 +12,7 @@ import { BackendError } from '../store';
 
 import type { Services } from '../../commands';
 import type { EphemeralGitScope } from '../githubChannel';
+import type { WorkerRemovalOrigins } from './removalOrigins';
 import type { WorkerStore } from './store';
 
 /** Socket authority is checked by BackendWorker; paths come exclusively from owner mappings and linked local chats. */
@@ -20,9 +21,38 @@ export function workerGitResolver(
     worker: WorkerStore,
     credentialDirectory: string,
     execute = runTeamGit,
-    managedRoot = join(credentialDirectory, 'managed')
+    managedRoot = join(credentialDirectory, 'managed'),
+    removalOrigins?: WorkerRemovalOrigins
 ) {
     return async (scope: EphemeralGitScope) => {
+        if (scope.operation === 'delete_branch') {
+            if (!removalOrigins) throw new BackendError('forbidden');
+            removalOrigins.resolve(scope);
+            return async (token: string, signal: AbortSignal) => {
+                signal.throwIfAborted();
+                const mapping = removalOrigins.resolve(scope);
+                const ids = removalOrigins.place(scope);
+                const project = requireProject(services.store, ids.projectId);
+                const place = resolvePlace(services.store, project, ids.folderId);
+                await services.gitSwitch.withConfirmedOriginBranch(project, place, scope.removal!.origin, validate =>
+                    execute({
+                        repository: scope.repository,
+                        operation: 'delete_branch',
+                        token,
+                        mapping: {
+                            ...mapping,
+                            validate: async () => {
+                                await validate();
+                                if (removalOrigins.resolve(scope).cwd !== mapping.cwd)
+                                    throw new BackendError('forbidden');
+                            },
+                        },
+                        credentialDirectory,
+                        signal,
+                    })
+                );
+            };
+        }
         if (scope.initial) {
             if (scope.initial !== true || scope.operation !== 'fetch') throw new BackendError('forbidden');
             const mappedInitial = () => {

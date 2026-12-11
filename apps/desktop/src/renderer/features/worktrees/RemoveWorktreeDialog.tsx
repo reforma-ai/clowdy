@@ -16,6 +16,7 @@ import { worktreeKey } from '../agents/worktreeCards';
 import {
     affectedChats,
     deleteSwitchLabel,
+    readOriginRemoval,
     readRemoval,
     refreshWorktreeTarget,
     removalConsequence,
@@ -25,7 +26,7 @@ import { branchWarning, deleteBranchByDefault, reconcileChoice, removalPlan, STR
 
 import type { Chat } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
-import type { RemovalRead, WorktreeTarget } from './worktreeActions';
+import type { OriginRemoval, RemovalRead, WorktreeTarget } from './worktreeActions';
 import type { RemovalPlan, RemoveChoice } from './worktreeView';
 
 type ShownWorktree = { path: string; branch?: string; head?: string };
@@ -75,7 +76,7 @@ interface RemoveMessageProps {
  * The worktree's path and removal consequences. Deleting chats or the branch is an explicit choice; a detached HEAD has no branch to offer, and when its commits are not in
  * the base the dialog warns that commits may be lost.
  */
-function RemoveMessage({
+export function RemoveMessage({
     worktree,
     plan,
     choice,
@@ -201,6 +202,8 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
     }));
     const [read, setRead] = useState<RemovalRead>();
     const [readFailure, setReadFailure] = useState<string>();
+    const [origin, setOrigin] = useState<OriginRemoval>();
+    const [deleteOrigin, setDeleteOrigin] = useState(false);
 
     useEffect(() => {
         let active = true;
@@ -225,6 +228,22 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         };
     }, [target, previewChats]);
 
+    useEffect(() => {
+        if (!read || read.forgotten || !choice.deleteBranch) return;
+        let active = true;
+        void readOriginRemoval(target, read.worktree).then(
+            result => {
+                if (active) setOrigin(result);
+            },
+            () => {
+                if (active) setOrigin(undefined);
+            }
+        );
+        return () => {
+            active = false;
+        };
+    }, [target, read, choice.deleteBranch]);
+
     const worktree: ShownWorktree = read?.forgotten
         ? (target.preview ?? { path: target.path, branch: target.previewLabel })
         : (read?.worktree ?? target.preview ?? { path: target.path, branch: target.previewLabel });
@@ -235,17 +254,30 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         <ConfirmModalContent
             title={removeTitle(worktree, plan)}
             message={
-                <RemoveMessage
-                    worktree={worktree}
-                    plan={plan}
-                    choice={choice}
-                    onChoice={setChoice}
-                    count={chats?.ids.size ?? 0}
-                    affected={chats?.affected ?? []}
-                    outsideUnarchived={chats?.outsideUnarchived ?? 0}
-                    locked={false}
-                    readFailure={readFailure}
-                />
+                <Box gap="md">
+                    <RemoveMessage
+                        worktree={worktree}
+                        plan={plan}
+                        choice={choice}
+                        onChoice={next => {
+                            if (!next.deleteBranch) {
+                                setDeleteOrigin(false);
+                                setOrigin(undefined);
+                            }
+                            setChoice(next);
+                        }}
+                        count={chats?.ids.size ?? 0}
+                        affected={chats?.affected ?? []}
+                        outsideUnarchived={chats?.outsideUnarchived ?? 0}
+                        locked={false}
+                        readFailure={readFailure}
+                    />
+                    {choice.deleteBranch && origin && (
+                        <Switch size="sm" isSelected={deleteOrigin} onChange={setDeleteOrigin}>
+                            Remove from origin ({origin.expectedOrigin.branch})
+                        </Switch>
+                    )}
+                </Box>
             }
             confirmLabel={!read && !readFailure ? 'Checking worktree…' : plan.confirmLabel}
             destructive
@@ -266,7 +298,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     initialValue: null,
                     format: () => `Removing worktree ${label}`,
                 });
-                void removeWorktree(target, read, choice)
+                void removeWorktree(target, read, choice, deleteOrigin ? origin : undefined)
                     .then(() =>
                         toast.success({
                             message: read.forgotten
@@ -277,7 +309,9 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     .catch(error =>
                         toast.error({
                             title: "Couldn't remove the worktree",
-                            message: `${errorMessage(error, 'Something went wrong')} — open removal again to try again`,
+                            message: deleteOrigin
+                                ? errorMessage(error, 'Check the worktree and origin branch before trying again')
+                                : `${errorMessage(error, 'Something went wrong')} — open removal again to try again`,
                             timeout: 0,
                         })
                     )

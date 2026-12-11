@@ -11,6 +11,7 @@ import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerName } from '../remote/remoteView';
 import { ComposerPill } from './ComposerPill';
 
+import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from '../backends/backendsStore';
 
@@ -25,11 +26,20 @@ const backendLabel = (connection: BackendConnection): string =>
  */
 export function MachinePicker({ store = backends, projectId }: { store?: Backends; projectId?: string }) {
     useMachinesPolling(store);
+    const isCurrent = (machine: BackendMachineView, connection: BackendConnection) =>
+        !store.workerFailed && isThisComputer(machine, connection.backendId, store.worker.memberships);
+    const connections = store.readFailed ? [] : store.connected;
+    const hasOtherMachine = connections.some(connection => {
+        const directory = store.directories.get(connection.id);
+        return directory && !directory.error && directory.machines.some(machine => !isCurrent(machine, connection));
+    });
+    if (!hasOtherMachine) return null;
+
     const active =
         remoteEnvironments.bridge && !remoteEnvironments.state
             ? 'Current machine'
             : remoteEnvironments.remote
-              ? (remoteEnvironments.active?.name ?? 'Current server')
+              ? (remoteEnvironments.environmentName ?? 'Current server')
               : thisComputerName();
     const linked = projectId ? linkedSpaceChoice(projectId, '', store) : undefined;
 
@@ -54,7 +64,7 @@ export function MachinePicker({ store = backends, projectId }: { store?: Backend
                         }}
                     >
                         <MenuItem id="active" text={active} />
-                        {(store.readFailed ? [] : store.connected).flatMap(connection => {
+                        {connections.flatMap(connection => {
                             const directory = store.directories.get(connection.id);
                             if (!directory || directory.error) return [];
                             return groupMachines(directory.machines, directory.teams).map(group => (
@@ -64,9 +74,7 @@ export function MachinePicker({ store = backends, projectId }: { store?: Backend
                                 >
                                     <MenuHeader>{`${group.title} on ${backendLabel(connection)}`}</MenuHeader>
                                     {group.machines.map(machine => {
-                                        const current =
-                                            !store.workerFailed &&
-                                            isThisComputer(machine, connection.backendId, store.worker.memberships);
+                                        const current = isCurrent(machine, connection);
                                         const ofSpace = linked?.connection.id === connection.id;
                                         const block =
                                             ofSpace && !current

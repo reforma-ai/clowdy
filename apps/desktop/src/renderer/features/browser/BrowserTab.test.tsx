@@ -8,6 +8,11 @@ import { siteIcons } from './siteIcons';
 
 import type { BrowserState } from '../../../shared/browser';
 
+const selectedWorkspace = vi.hoisted(() => ({
+    value: undefined as import('../sidePanel/workspaceTarget').ChatWorkspaceScope | undefined,
+}));
+vi.mock('../sidePanel/workspaceTarget', () => ({ useChatWorkspace: () => selectedWorkspace.value }));
+
 const closeSidePanel = vi.hoisted(() => vi.fn());
 const importOffer = vi.hoisted(() => ({ value: false }));
 const cardMounts = vi.hoisted(() => vi.fn());
@@ -52,6 +57,7 @@ afterEach(() => {
     setBrowserPage.mockClear();
     cardMounts.mockClear();
     importOffer.value = false;
+    selectedWorkspace.value = undefined;
 });
 
 it('shows agent control in the address bar and restores pause controls when paused', async () => {
@@ -214,7 +220,7 @@ it('lets a web page that is a file go to the system browser, and no other file',
     }
 });
 
-it('offers dismissal retry only for an isolated dialog and always permits closing the tab', async () => {
+it('hides cleanup isolation, keeps retry for dialogs without a duplicate close button, and closes via the tab button', async () => {
     const state: BrowserState = {
         selectedId: 'one',
         tabs: [
@@ -251,8 +257,25 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
     const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name);
     try {
         await act(async () => root.render(<BrowserTab />));
+        expect(container.textContent).not.toContain('Browser control could not finish safely');
         expect(button('Retry dismissal')).toBeUndefined();
-        expect(button('Close tab')).toBeDefined();
+        expect(button('Close tab')).toBeUndefined();
+        await act(async () =>
+            update({
+                ...state,
+                tabs: [
+                    {
+                        ...state.tabs[0],
+                        control: {
+                            phase: 'isolated',
+                            isolation: 'waiting',
+                        },
+                    },
+                ],
+            })
+        );
+        expect(container.textContent).toContain('This tab is isolated while browser control is ending');
+        expect(button('Close tab')).toBeUndefined();
         await act(async () =>
             update({
                 ...state,
@@ -269,6 +292,7 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
             })
         );
         expect(button('Retry dismissal')?.disabled).toBe(true);
+        expect(button('Close tab')).toBeUndefined();
         await act(async () =>
             update({
                 ...state,
@@ -287,8 +311,10 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
         expect(button('Retry dismissal')?.disabled).toBe(false);
         await act(async () => button('Retry dismissal')?.click());
         expect(command).toHaveBeenCalledWith({ type: 'agentRetry', id: 'one' });
-        await act(async () => button('Close tab')?.click());
-        expect(command).toHaveBeenCalledWith({ type: 'agentClose', id: 'one' });
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="Close Example"]')?.click()
+        );
+        expect(command).toHaveBeenCalledWith({ type: 'close', id: 'one' });
     } finally {
         await act(async () => root.unmount());
         container.remove();
@@ -939,6 +965,52 @@ it('hides the page for a menu when the shell cannot take a picture of it', async
         await act(async () => watcher.report(null, true));
         expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null });
         expect(container.querySelector('[data-frozen-page]')).toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('isolates preview tabs and local chat attribution when the selected workspace changes', async () => {
+    const origin = `http://clowdy-preview-${'a'.repeat(64)}.localhost:1234`;
+    const page = {
+        id: 'preview',
+        title: 'Preview',
+        url: `${origin}/`,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+    };
+    const state: BrowserState = {
+        selectedId: page.id,
+        tabs: [page, { ...page, id: 'local', url: 'http://localhost:3000' }],
+    };
+    const command = vi.fn().mockResolvedValue(state);
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: { browser: { command, onState: () => () => {}, onFocusAddress: () => () => {} } },
+    });
+    const scope = (activeOrigin?: string) =>
+        ({
+            subscribe: () => () => {},
+            previewOrigin: () => activeOrigin,
+            isAvailable: () => true,
+        }) as unknown as import('../sidePanel/workspaceTarget').ChatWorkspaceScope;
+    selectedWorkspace.value = scope(origin);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        expect(container.textContent).toContain('Preview');
+        expect(container.textContent).not.toContain('localhost:3000');
+        expect(setBrowserPage.mock.calls.every(([page]) => page === null)).toBe(true);
+        selectedWorkspace.value = scope();
+        await act(async () => root.render(<BrowserTab />));
+        expect(container.querySelector('[data-testid="servers-card"]')).not.toBeNull();
+        expect(command).toHaveBeenCalledWith({ type: 'bounds', bounds: null });
+        expect(container.textContent).not.toContain(origin);
     } finally {
         await act(async () => root.unmount());
         container.remove();

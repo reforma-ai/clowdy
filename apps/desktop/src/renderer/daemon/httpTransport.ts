@@ -7,10 +7,11 @@ import {
 } from '@clowdy/protocol';
 
 import { HttpFileSystem } from './httpFileSystem';
-import { interactiveLane } from './interactiveRoutes';
+import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
 import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
 import { scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
+import { SseFeed } from './sseFeed';
 import { TerminalSocket } from './terminalStream';
 import {
     type CommandInput,
@@ -132,7 +133,11 @@ import type {
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
+export type RendererTransportMode = 'interactive' | 'enrolled-http-sse';
+
 export interface HttpTransportOptions {
+    /** Selected only by trusted main configuration, never URL switches. */
+    mode?: RendererTransportMode;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
@@ -281,10 +286,10 @@ function browserSettings(value: unknown): BrowserSettings {
 }
 
 /**
- * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over two persistent interactive sockets
- * (`interactiveSocket.ts`): one for `control` and `interactive` requests, one for `background` reads and the feed, so neither's queue or TCP
- * buffer holds up the other. Streams, uploads, downloads and the few routes `interactiveRoutes.ts` lists stay on HTTP; terminals and folder
- * watches keep their own sockets.
+ * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over three lazy persistent sockets
+ * (`interactiveSocket.ts`): one for control and general interactive requests, one for background metadata and the feed, and one for
+ * Source Control reads. Local Git and remote provider lookups have separate execution permits on the Git socket. Streams, uploads,
+ * downloads and the routes `interactiveRoutes.ts` lists stay on HTTP; terminals and folder watches keep their own sockets.
  */
 export class HttpTransport implements Transport {
     #base: string;
@@ -302,8 +307,11 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, Promise<string>>();
+    readonly #mode: RendererTransportMode;
+    readonly #feed: SseFeed;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
+    readonly #git: InteractiveSocket;
 
     constructor({
         url,
@@ -311,7 +319,9 @@ export class HttpTransport implements Transport {
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
+        mode = 'interactive',
     }: HttpTransportOptions) {
+        this.#mode = mode;
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
@@ -338,11 +348,25 @@ export class HttpTransport implements Transport {
             diagnose,
             ...(openSocket && { open: openSocket }),
         });
+        this.#git = new InteractiveSocket({
+            name: 'git',
+            lanes: ['interactive', 'background'],
+            address,
+            diagnose,
+            ...(openSocket && { open: openSocket }),
+        });
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
         const http: typeof fetch = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
         const tracked =
-            (send: typeof fetch): typeof fetch =>
+            (
+                send: (
+                    input: RequestInfo | URL,
+                    init?: RequestInit,
+                    onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
+                ) => Promise<Response>,
+                native = false
+            ): typeof fetch =>
             (input, init) => {
                 const url = new URL(String(input));
                 const method = init?.method ?? 'GET';
@@ -378,10 +402,16 @@ export class HttpTransport implements Transport {
                     operation,
                     background: kind === 'attachment' && method === 'GET' && !!init?.signal,
                 });
-                tracker.begin('headers');
+                tracker.begin(native ? 'client-queue' : 'headers');
                 return (async () => {
                     try {
-                        const response = await send(input, init);
+                        const response = await send(input, init, state => {
+                            tracker.end('progress');
+                            if (state !== 'started')
+                                tracker.begin(
+                                    state === 'http' ? 'headers' : state === 'sent' ? 'admission' : 'server-queue'
+                                );
+                        });
                         tracker.end('progress');
                         this.#bodyTrackers.set(response, tracker);
                         return response;
@@ -393,7 +423,7 @@ export class HttpTransport implements Transport {
             };
         // Only HTTP requests are scheduled here now (downloads and uploads): the sockets bound their own requests.
         const overHttp = scheduleMetadataReads(tracked(http), 30_000, response => this.#body(response));
-        const overSocket = tracked((input, init) => this.#overSocket(input, init, http));
+        const overSocket = tracked((input, init, state) => this.#overSocket(input, init, http, state), true);
         this.#fetch = (input, init) => {
             const url = new URL(String(input));
             const method = init?.method ?? 'GET';
@@ -402,9 +432,12 @@ export class HttpTransport implements Transport {
             if (method !== 'GET') this.#underWay.clear();
             // Streams (clone and sync progress) are expected to stay open. Their connection status has its own indicator.
             if (accept === 'text/event-stream') return http(input, init);
-            return interactiveLane(method, url.pathname, accept) ? overSocket(input, init) : overHttp(input, init);
+            return this.#mode === 'interactive' && interactiveLane(method, url.pathname, accept)
+                ? overSocket(input, init)
+                : overHttp(input, init);
         };
         this.#sleep = sleep;
+        this.#feed = new SseFeed(() => ({ url: this.#base + ROUTES.events, headers: this.#headers }), http, sleep);
     }
 
     /**
@@ -412,11 +445,17 @@ export class HttpTransport implements Transport {
      * socket's frame goes over HTTP, as does the repeat of a read whose answer was too large for the socket (`completed`): both by the contract.
      * Every other socket failure is the caller's error, with its outcome; nothing is sent twice.
      */
-    async #overSocket(input: RequestInfo | URL, init: RequestInit | undefined, http: typeof fetch): Promise<Response> {
+    async #overSocket(
+        input: RequestInfo | URL,
+        init: RequestInit | undefined,
+        http: typeof fetch,
+        onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
+    ): Promise<Response> {
         const url = new URL(String(input));
         const method = (init?.method ?? 'GET') as InteractiveMethod;
         const lane = interactiveLane(method, url.pathname) as InteractiveLane;
-        const socket = lane === 'background' ? this.#background : this.#foreground;
+        const gitRead = isGitPlaceRead(method, url.pathname);
+        const socket = gitRead ? this.#git : lane === 'background' ? this.#background : this.#foreground;
         let body: unknown;
         if (init?.body !== undefined && init.body !== null) {
             const json = new Headers(init.headers).get('content-type')?.startsWith('application/json');
@@ -424,24 +463,29 @@ export class HttpTransport implements Transport {
                 typeof init.body !== 'string' ||
                 !json ||
                 byteLength(init.body) > socket.limits.maxRequestBytes - ENVELOPE_BYTES
-            )
+            ) {
+                onState?.('http');
                 return http(input, init);
+            }
             body = JSON.parse(init.body);
         }
         try {
             return socketResponse(
                 await socket.request({
                     lane,
+                    onState,
                     method,
                     path: url.pathname + url.search,
                     ...(body !== undefined && { body }),
-                    timeoutMs: lane === 'background' ? BACKGROUND_TIMEOUT_MS : MAX_INTERACTIVE_TIMEOUT_MS,
+                    timeoutMs: gitRead || lane === 'background' ? BACKGROUND_TIMEOUT_MS : MAX_INTERACTIVE_TIMEOUT_MS,
                     ...(init?.signal && { signal: init.signal }),
                 })
             );
         } catch (error) {
-            if (method === 'GET' && error instanceof TransportError && error.outcome === 'completed')
+            if (method === 'GET' && error instanceof TransportError && error.outcome === 'completed') {
+                onState?.('http');
                 return http(input, init);
+            }
             throw error;
         }
     }
@@ -453,13 +497,13 @@ export class HttpTransport implements Transport {
     }
 
     #tracker(request: CommunicationStatus['requests'][number]): {
-        begin: (phase?: 'headers' | 'body' | 'bridge') => void;
+        begin: (phase?: 'headers' | 'body' | 'bridge' | 'admission' | 'server-queue' | 'client-queue') => void;
         end: (outcome?: 'progress' | 'completed' | 'failed' | 'cancelled') => void;
     } {
         const id = Symbol();
         let timer: ReturnType<typeof setTimeout> | undefined;
         let started = 0;
-        let phase: 'headers' | 'body' | 'bridge' = 'body';
+        let phase: 'headers' | 'body' | 'bridge' | 'admission' | 'server-queue' | 'client-queue' = 'body';
         return {
             begin: (nextPhase = 'body') => {
                 if (timer !== undefined) return;
@@ -560,14 +604,20 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        this.#feed.reset();
+        // A refresh must never share a read that belonged to the previous daemon address.
+        this.#underWay.clear();
         this.#foreground.reset();
         this.#background.reset();
+        this.#git.reset();
     }
 
-    /** Closes both sockets for good: the window or the target goes away. */
+    /** Closes all sockets for good: the window or the target goes away. */
     close(): void {
+        this.#feed.close();
         this.#foreground.close();
         this.#background.close();
+        this.#git.close();
     }
 
     getRootSnapshot(): Promise<RootSnapshot> {
@@ -585,6 +635,256 @@ export class HttpTransport implements Transport {
     getFolderGit(projectId: ProjectId, folderId: FolderId): Promise<FolderGit> {
         // The daemon says why it cannot read a folder (git is not there, the folder is gone) and the new-chat page tells the person.
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
+    }
+
+    async chatStashInspect(
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatStashInspect
+    ): Promise<GitStashResult> {
+        return this.#chatStash(spaceId, chatId, 'inspect', request);
+    }
+
+    async chatStashMutate(
+        spaceId: string,
+        chatId: string,
+        action: 'restore' | 'delete',
+        request: import('@clowdy/protocol').BackendChatStashMutation
+    ): Promise<void> {
+        await this.#chatStash(spaceId, chatId, action, request);
+    }
+
+    async #chatStash(
+        spaceId: string,
+        chatId: string,
+        action: 'inspect' | 'restore' | 'delete',
+        request: unknown
+    ): Promise<GitStashResult> {
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/stash-${action}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as GitStashResult;
+    }
+
+    chatWorktreeRemoval(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatWorktreeRemoval']>> {
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/worktree`;
+        const request = async <T>(method: 'GET' | 'POST', route: string, body?: unknown): Promise<T> => {
+            const response = await this.#fetch(this.#base + route, {
+                method,
+                headers: { ...this.#headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+                ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as T;
+        };
+        return {
+            preview: (expectedPlace, mode) =>
+                request('POST', `${base}/removal-${mode ? `${mode}-` : ''}preview`, {
+                    expectedPlace,
+                }),
+            confirm: body => request('POST', `${base}/removals`, body),
+            status: operationId => request('GET', `/v1/worktree-removals/${encodeURIComponent(operationId)}`),
+        };
+    }
+
+    async chatComparisonBase(
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatComparisonBase
+    ): Promise<CommandResult> {
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/worktree/comparison-base`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as CommandResult;
+    }
+
+    async chatSwitchDirty(
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatSwitchDirty
+    ): Promise<import('@clowdy/protocol').GitSwitchResult> {
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/switch-dirty`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as import('@clowdy/protocol').GitSwitchResult;
+    }
+
+    async chatSwitchLocal(
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatSwitchLocal
+    ): Promise<import('@clowdy/protocol').GitSwitchResult> {
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/switch-local`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as import('@clowdy/protocol').GitSwitchResult;
+    }
+
+    chatBranchWrites(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace,
+        expectedHead: string
+    ): ReturnType<NonNullable<Transport['chatBranchWrites']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
+        const post = async <T>(name: string, body: unknown): Promise<T> => {
+            const route = `${base}/${name}`;
+            const response = await this.#fetch(this.#base + route, {
+                method: 'POST',
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as T;
+        };
+        return {
+            createGitBranch: (_project, _place, branch, create) =>
+                post('branch-create', { expectedPlace, expectedHead, branch, create }),
+            deleteGitBranch: (_project, _place, request) => {
+                if (
+                    ('remote' in request && request.remote) ||
+                    ('originCommit' in request && request.originCommit) ||
+                    ('switchTo' in request && request.switchTo) ||
+                    ('originUnmerged' in request && request.originUnmerged)
+                )
+                    return Promise.reject(new Error('Only local branch deletion is available'));
+                if (request.action === 'preview')
+                    return post('branch-delete-preview', { expectedPlace, branch: request.branch });
+                return post('branch-delete', {
+                    expectedPlace,
+                    branch: request.branch,
+                    localCommit: request.localCommit,
+                    ...(request.localUnmerged && { localUnmerged: true }),
+                });
+            },
+        };
+    }
+
+    chatServers(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace
+    ): ReturnType<NonNullable<Transport['chatServers']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/servers`;
+        const mutate = async (action: 'start' | 'stop', name: string): Promise<ServerInfo> => {
+            const route = `${base}/${action}`;
+            const response = await this.#fetch(this.#base + route, {
+                method: 'POST',
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify({ expectedPlace, name }),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as ServerInfo;
+        };
+        return {
+            listServers: () => this.#read(base),
+            startServer: (_project, _place, name) => mutate('start', name),
+            stopServer: (_project, _place, name) => mutate('stop', name),
+        };
+    }
+
+    chatGitSelectedWrites(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace
+    ): ReturnType<NonNullable<Transport['chatGitSelectedWrites']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
+        const write = async <T>(name: 'commit' | 'discard', body: unknown): Promise<T> => {
+            const route = `${base}/${name}`;
+            const response = await this.#fetch(this.#base + route, {
+                method: 'POST',
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as T;
+        };
+        return {
+            commitGit: (_project, _place, paths, message, options) => {
+                if (options?.conclude) return Promise.reject(new Error('Completing a merge is unavailable'));
+                return write('commit', { expectedPlace, paths: [...paths], message });
+            },
+            discardGit: (_project, _place, paths) => write('discard', { expectedPlace, paths: [...paths] }),
+        };
+    }
+
+    chatGitViewedWrites(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace
+    ): ReturnType<NonNullable<Transport['chatGitViewedWrites']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/viewed`;
+        const write = async <T>(method: 'POST' | 'DELETE', body: unknown): Promise<T> => {
+            const response = await this.#fetch(this.#base + route, {
+                method,
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (method === 'DELETE' ? undefined : await this.#body(response).json()) as T;
+        };
+        return {
+            setGitViewed: (_project, _place, scope, path, revision) =>
+                write('POST', { expectedPlace, scope, path, revision }),
+            clearGitViewed: (_project, _place, scope, path) => write('DELETE', { expectedPlace, scope, path }),
+        };
+    }
+
+    chatGitReads(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatGitReads']>> {
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
+        const read = <T>(suffix: string, values: Record<string, string | undefined> = {}): Promise<T> => {
+            const query = new URLSearchParams();
+            for (const [key, value] of Object.entries(values)) if (value !== undefined) query.set(key, value);
+            return this.#read(`${base}/${suffix}${query.size ? `?${query}` : ''}`);
+        };
+        return {
+            getGitHead: () => read('head'),
+            getGitStatus: () => read('status'),
+            getGitChanges: (_project, _place, scope) => read('changes', { scope }),
+            getGitBranches: () => read('branches'),
+            getGitFile: (_project, _place, scope, path, oldPath, from) => read('file', { scope, path, oldPath, from }),
+            getGitViewed: (_project, _place, scope) => read('viewed', { scope }),
+        };
     }
 
     getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
@@ -965,6 +1265,22 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitMerge(projectId), { ...place, ...request });
     }
 
+    getWorktreeRemovalStatus(projectId: ProjectId, operationId: string): Promise<unknown> {
+        return this.#get(
+            `/v1/projects/${encodeURIComponent(projectId)}/worktree-removal-operations/${encodeURIComponent(operationId)}`
+        );
+    }
+
+    getWorktreeRemovalOptions(
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspaceId: string,
+        tidy?: boolean
+    ): ReturnType<NonNullable<Transport['getWorktreeRemovalOptions']>> {
+        const query = new URLSearchParams({ folderId, workspaceId, ...(tidy && { tidy: 'true' }) });
+        return this.#get(`/v1/projects/${encodeURIComponent(projectId)}/worktree-removal-options?${query}`);
+    }
+
     getProjectWorktrees(
         projectId: ProjectId,
         options: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string } = {}
@@ -1090,6 +1406,7 @@ export class HttpTransport implements Transport {
             folderId,
             ...(workspaceId !== undefined && { workspaceId }),
             sleep: this.#sleep,
+            watchTransport: this.#mode === 'enrolled-http-sse' ? 'sse' : 'socket',
             watchStatus: (id, status) => this.#watchStatus(id, status),
             observeRead: run =>
                 this.#observeRequest({ kind: 'files', method: 'GET', operation: 'file-read', background: false }, run),
@@ -1448,7 +1765,8 @@ export class HttpTransport implements Transport {
         const body = JSON.stringify({ ...command, requestId: command.requestId ?? crypto.randomUUID() });
         let failure: unknown;
 
-        for (let attempt = 1; attempt <= COMMAND_ATTEMPTS; attempt++) {
+        const attempts = command.type === 'workspace.remove' && command.expectedOrigin ? 1 : COMMAND_ATTEMPTS;
+        for (let attempt = 1; attempt <= attempts; attempt++) {
             if (attempt > 1) await this.#sleep(COMMAND_RETRY_MS * (attempt - 1));
 
             try {
@@ -1478,7 +1796,9 @@ export class HttpTransport implements Transport {
         onEvent: (event: ClowdyEvent) => void,
         onStatus: (status: FeedStatus) => void
     ): () => void {
-        return this.#background.subscribe(cursor, onEvent, onStatus);
+        return this.#mode === 'enrolled-http-sse'
+            ? this.#feed.subscribe(cursor, onEvent, onStatus)
+            : this.#background.subscribe(cursor, onEvent, onStatus);
     }
 
     /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */

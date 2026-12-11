@@ -1,5 +1,6 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +14,10 @@ import { WorkerChats } from '../src/backend/worker/chats';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { runsOfChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { resolvePlace } from '../src/domain/places';
+import { requireProject } from '../src/domain/projects';
+import { exclusive, pathKey } from '../src/domain/workspaces';
+import { writeLine } from '../src/git/commit';
 import { interactiveClient } from './backend-interactive-helper';
 import {
     cleanTempDirs,
@@ -1021,4 +1026,1055 @@ test('transcript ingest drops entries after the machine Space grant is revoked',
     chats.ingest(f.machineA.id, chatId, { kind: 'status', runStatus: 'failed' });
     chats.ingest(f.machineA.id, chatId, { kind: 'truncate', runId: 'fixture', fromSeq: 0 });
     expect(await f.itemsOf(f.alice.token, chatId)).toEqual(before);
+});
+
+test('full machine sessions resolve readable chats through exact worker links', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION } = await import('@clowdy/protocol');
+    const open = (token: string, machine = f.machineA.id) =>
+        f.api(token, 'POST', `machines/${machine}/workspace-sessions`);
+    const owner = await until(async () => {
+        const r = await open(f.alice.token);
+        return r.status === 200 && r.body;
+    }, 'session');
+    expect(owner.operations).toContain('chat-binding');
+    expect((await open(f.bob.credential.token)).status).toBe(403);
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'binding',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'binding worktree',
+    });
+    expect(created.status).toBe(200);
+    const id = created.body.chat.id;
+    const target = `spaces/${f.space.id}/chats/${id}/binding`;
+    const read = (token = f.alice.token, session = owner.id, t = target) =>
+        f.api(token, 'GET', `workspace-sessions/${session}/${t}`);
+    await until(async () => f.gate.isStarted('binding worktree'), 'worktree prepared');
+    const resolved = await until(async () => {
+        const r = await read();
+        return r.body.state === 'ready' && r;
+    }, 'binding ready');
+    expect(resolved.body.chatId).toBe(f.localChat(f.a, id));
+    expect(resolved.body.workspace.path).not.toBe(resolved.body.folder.path);
+    expect(existsSync(resolved.body.workspace.path)).toBe(true);
+    const gitTarget = target.replace('/binding', '/git/status');
+    writeFileSync(join(resolved.body.workspace.path, 'only-first.txt'), 'first worktree');
+    for (const op of ['head', 'status', 'changes', 'branches', 'viewed']) {
+        expect(owner.operations).toContain(`chat-git-${op}`);
+        const routed = await read(f.alice.token, owner.id, target.replace('/binding', `/git/${op}`));
+        const native = await f.a.fetch(
+            `/v1/projects/${resolved.body.projectId}/git/${op}?folderId=${resolved.body.folder.id}&workspaceId=${resolved.body.workspace.id}`
+        );
+        expect(routed.status).toBe(native.status);
+        expect(routed.body).toEqual(await native.json());
+    }
+    const file = await read(f.alice.token, owner.id, target.replace('/binding', '/git/file?path=only-first.txt'));
+    expect(file.status).toBe(200);
+    expect(JSON.stringify(file.body)).toContain('first worktree');
+    const second = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'second-binding',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'second worktree',
+    });
+    await until(async () => f.gate.isStarted('second worktree'), 'second worktree');
+    const secondTarget = `spaces/${f.space.id}/chats/${second.body.chat.id}/binding`;
+    const secondBinding = (await read(f.alice.token, owner.id, secondTarget)).body;
+    expect(secondBinding.projectId).toBe(resolved.body.projectId);
+    expect(secondBinding.workspace.id).not.toBe(resolved.body.workspace.id);
+    writeFileSync(join(secondBinding.workspace.path, 'only-second.txt'), 'second');
+    expect(JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body)).toContain('only-first.txt');
+    expect(JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body)).not.toContain('only-second.txt');
+    const secondStatus = await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/git/status'));
+    expect(JSON.stringify(secondStatus.body)).toContain('only-second.txt');
+    expect(JSON.stringify(secondStatus.body)).not.toContain('only-first.txt');
+    const expectedPlace = {
+        projectId: resolved.body.projectId,
+        chatId: resolved.body.chatId,
+        folderId: resolved.body.folder.id,
+        workspaceId: resolved.body.workspace.id,
+    };
+    const markTarget = `workspace-sessions/${owner.id}/${target.replace('/binding', '/git/viewed')}`;
+    const markBody = { expectedPlace, scope: 'uncommitted', path: 'only-first.txt', revision: 'abc' };
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', markTarget, {
+                ...markBody,
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+            })
+        ).status
+    ).toBe(409);
+    expect((await f.api(f.alice.token, 'POST', markTarget, markBody)).status).toBe(200);
+    expect(
+        (await read(f.alice.token, owner.id, target.replace('/binding', '/git/viewed?scope=uncommitted'))).body
+    ).toEqual([{ path: 'only-first.txt', revision: 'abc' }]);
+    expect(
+        (await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/git/viewed?scope=uncommitted'))).body
+    ).toEqual([]);
+    expect(
+        (
+            await f.api(f.alice.token, 'DELETE', markTarget, {
+                expectedPlace,
+                scope: 'uncommitted',
+                path: 'only-first.txt',
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (await read(f.alice.token, owner.id, target.replace('/binding', '/git/viewed?scope=uncommitted'))).body
+    ).toEqual([]);
+    for (const folder of [resolved.body.workspace.path, secondBinding.workspace.path]) {
+        mkdirSync(join(folder, '.clowdy'), { recursive: true });
+        writeFileSync(
+            join(folder, '.clowdy/launch.json'),
+            JSON.stringify({
+                configurations: [
+                    {
+                        name: 'fixture-command',
+                        runtimeExecutable: process.execPath,
+                        runtimeArgs: ['-e', "console.log('managed output'); setInterval(() => {}, 1000)"],
+                    },
+                ],
+            })
+        );
+    }
+    const serverTarget = `workspace-sessions/${owner.id}/${target.replace('/binding', '/servers')}`;
+    const serverList = await f.api(f.alice.token, 'GET', serverTarget);
+    expect(serverList.status).toBe(200);
+    const nativeServers = await f.a.fetch(
+        `/v1/servers?projectId=${expectedPlace.projectId}&folderId=${expectedPlace.folderId}&workspaceId=${expectedPlace.workspaceId}`
+    );
+    expect(serverList.body).toEqual(await nativeServers.json());
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', serverTarget + '/start', {
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(409);
+    const startedServer = await f.api(f.alice.token, 'POST', serverTarget + '/start', {
+        expectedPlace,
+        name: 'fixture-command',
+    });
+    expect(startedServer.status).toBe(200);
+    expect(startedServer.body.terminalId).toBeTruthy();
+    const otherServers = await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/servers'));
+    expect(otherServers.body.servers[0].terminalId).toBeNull();
+    expect(
+        (await f.api(f.alice.token, 'POST', serverTarget + '/stop', { expectedPlace, name: 'fixture-command' })).status
+    ).toBe(200);
+    const actionTarget = (action: string) =>
+        `workspace-sessions/${owner.id}/${target.replace('/binding', `/git/${action}`)}`;
+    writeFileSync(join(resolved.body.workspace.path, 'leave-alone.txt'), 'unselected');
+    for (const action of ['commit', 'discard']) {
+        expect(
+            (
+                await f.api(
+                    f.alice.token,
+                    'POST',
+                    `workspace-sessions/${owner.id}/projects/${expectedPlace.projectId}/git/${action}`,
+                    {
+                        folderId: expectedPlace.folderId,
+                        workspaceId: expectedPlace.workspaceId,
+                        paths: ['only-first.txt'],
+                        ...(action === 'commit' && { message: 'Denied native' }),
+                    }
+                )
+            ).status
+        ).toBe(403);
+    }
+
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('commit'), {
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+                paths: ['only-first.txt'],
+                message: 'Selected routed commit',
+            })
+        ).status
+    ).toBe(409);
+    const committed = await f.api(f.alice.token, 'POST', actionTarget('commit'), {
+        expectedPlace,
+        paths: ['only-first.txt'],
+        message: 'Selected routed commit',
+    });
+    expect(committed.status).toBe(200);
+    expect(committed.body.subject).toBe('Selected routed commit');
+    const branchCreate = {
+        expectedPlace,
+        expectedHead: committed.body.sha,
+        branch: 'routed-local',
+        create: { start: 'current' },
+    };
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-create'), {
+                ...branchCreate,
+                expectedHead: '0'.repeat(40),
+            })
+        ).status
+    ).toBe(409);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-create'), {
+                ...branchCreate,
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+            })
+        ).status
+    ).toBe(409);
+    expect((await f.api(f.alice.token, 'POST', actionTarget('branch-create'), branchCreate)).status).toBe(200);
+    const deletion = await f.api(f.alice.token, 'POST', actionTarget('branch-delete-preview'), {
+        expectedPlace,
+        branch: 'routed-local',
+    });
+    expect(deletion.status).toBe(200);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-delete'), {
+                expectedPlace,
+                branch: 'routed-local',
+                localCommit: '0'.repeat(40),
+            })
+        ).status
+    ).toBe(409);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-delete'), {
+                expectedPlace,
+                branch: 'routed-local',
+                localCommit: committed.body.sha,
+                originCommit: committed.body.sha,
+            })
+        ).status
+    ).toBe(400);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-delete'), {
+                expectedPlace,
+                branch: 'routed-local',
+                localCommit: committed.body.sha,
+                localUnmerged: true,
+            })
+        ).status
+    ).toBe(200);
+
+    const remaining = JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body);
+    expect(remaining).toContain('leave-alone.txt');
+    expect(remaining).not.toContain('only-first.txt');
+    writeFileSync(join(resolved.body.workspace.path, 'only-first.txt'), 'discard this edit');
+    expect(
+        (await f.api(f.alice.token, 'POST', actionTarget('discard'), { expectedPlace, paths: ['only-first.txt'] }))
+            .status
+    ).toBe(200);
+    expect(await Bun.file(join(resolved.body.workspace.path, 'only-first.txt')).text()).toBe('first worktree');
+    expect(await Bun.file(join(secondBinding.workspace.path, 'only-second.txt')).text()).toBe('second');
+    expect(await Bun.file(join(resolved.body.workspace.path, 'leave-alone.txt')).text()).toBe('unselected');
+    const viewed = await f.api(
+        f.alice.token,
+        'POST',
+        `workspace-sessions/${owner.id}/projects/${resolved.body.projectId}/git/viewed`,
+        {
+            folderId: resolved.body.folder.id,
+            workspaceId: resolved.body.workspace.id,
+            scope: 'all',
+            path: 'only-first.txt',
+            revision: 'x',
+        }
+    );
+    expect(viewed.status).toBe(403);
+    expect(
+        (
+            await f.api(
+                f.alice.token,
+                'POST',
+                `workspace-sessions/${owner.id}/${target.replace('/binding', '/git/viewed')}`,
+                { expectedPlace: { projectId: 'stale' } }
+            )
+        ).status
+    ).toBe(400);
+    expect((await read(f.alice.token, owner.id, gitTarget + '?folderId=claimed')).status).toBe(400);
+    f.gate.release('second worktree');
+
+    expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/binding`)).status).toBe(404);
+    const worker = workerStoreFor(f.a.config.dataDir);
+    f.store.db.run("UPDATE chat_commands SET kind='send' WHERE chatId=? AND kind='create'", [id]);
+    f.store.db.run("UPDATE chats SET state='pending' WHERE id=?", [id]);
+    expect((await read()).body).toEqual({ state: 'pending' });
+    f.store.db.run("UPDATE chats SET state='ready' WHERE id=?", [id]);
+    f.store.db.run("UPDATE chat_commands SET kind='create' WHERE chatId=?", [id]);
+    const link = worker.chatLink(f.store.backendId, id)!;
+    worker.db.run('DELETE FROM chat_links WHERE backendId=? AND chatId=?', [f.store.backendId, id]);
+    expect((await read()).body).toEqual({ state: 'missing' });
+    expect((await read(f.alice.token, owner.id, gitTarget)).status).toBe(409);
+    worker.linkChat(link);
+    const nativeWorkspace = resolved.body.workspace.id;
+    f.a.store.db.run('UPDATE workspaces SET ready=0 WHERE id=?', [nativeWorkspace]);
+    expect((await read()).body).toEqual({ state: 'not_ready' });
+    f.a.store.db.run('UPDATE workspaces SET ready=1 WHERE id=?', [nativeWorkspace]);
+    worker.saveMembership({
+        backendId: 'other-backend',
+        machineId: 'other-machine',
+        url: f.url,
+        token: 'unused',
+        ca: null,
+    });
+    worker.db.run('UPDATE project_links SET backendId=? WHERE projectId=?', ['other-backend', link.projectId]);
+    expect((await read()).body).toEqual({ state: 'missing' });
+    expect((await read(f.alice.token, owner.id, gitTarget)).status).toBe(409);
+    worker.db.run('UPDATE project_links SET backendId=? WHERE projectId=?', [f.store.backendId, link.projectId]);
+    worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', ['stale', f.store.backendId, id]);
+    expect((await read()).body).toEqual({ state: 'missing' });
+    expect((await read(f.alice.token, owner.id, gitTarget)).status).toBe(409);
+    worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
+        f.folder.id,
+        f.store.backendId,
+        id,
+    ]);
+    expect(
+        (
+            await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+                confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+            })
+        ).status
+    ).toBe(200);
+    const granted = (await open(f.bob.credential.token)).body;
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', actionTarget('branch-create').replace(owner.id, granted.id), {
+                ...branchCreate,
+                branch: 'keep-after-revoke',
+            })
+        ).status
+    ).toBe(200);
+    expect((await read(f.bob.credential.token, granted.id)).body).toEqual(resolved.body);
+    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(200);
+    expect(
+        (await f.api(f.bob.credential.token, 'POST', markTarget.replace(owner.id, granted.id), markBody)).status
+    ).toBe(200);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', actionTarget('discard').replace(owner.id, granted.id), {
+                expectedPlace,
+                paths: ['leave-alone.txt'],
+            })
+        ).status
+    ).toBe(200);
+    expect(existsSync(join(resolved.body.workspace.path, 'leave-alone.txt'))).toBe(false);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/start', {
+                expectedPlace,
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/stop', {
+                expectedPlace,
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(200);
+    const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'private-binding',
+        machineId: f.machineA.id,
+        visibility: 'private',
+        text: 'private binding',
+    });
+    expect(privateChat.status).toBe(200);
+    expect(
+        (
+            await read(
+                f.bob.credential.token,
+                granted.id,
+                `spaces/${f.space.id}/chats/${privateChat.body.chat.id}/binding`
+            )
+        ).status
+    ).toBe(404);
+    expect(
+        (
+            await read(
+                f.bob.credential.token,
+                granted.id,
+                `spaces/${f.space.id}/chats/${privateChat.body.chat.id}/git/status`
+            )
+        ).status
+    ).toBe(404);
+    expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/git/status`)).status).toBe(404);
+    expect(
+        (
+            await f.api(
+                f.bob.credential.token,
+                'POST',
+                `workspace-sessions/${granted.id}/spaces/${f.space.id}/chats/${privateChat.body.chat.id}/git/commit`,
+                { expectedPlace, paths: ['only-first.txt'], message: 'Denied private' }
+            )
+        ).status
+    ).toBe(404);
+    expect(
+        (
+            await f.api(
+                f.bob.credential.token,
+                'POST',
+                `workspace-sessions/${granted.id}/spaces/${f.space.id}/chats/${privateChat.body.chat.id}/servers/start`,
+                { expectedPlace, name: 'fixture-command' }
+            )
+        ).status
+    ).toBe(404);
+    const other = (await open(f.bob.credential.token, f.machineB.id)).body;
+    expect((await read(f.bob.credential.token, other.id)).status).toBe(404);
+    expect((await read(f.bob.credential.token, other.id, gitTarget)).status).toBe(404);
+    const held = latch();
+    const entered = latch();
+    const localPlace = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, expectedPlace.projectId),
+        expectedPlace.folderId,
+        expectedPlace.workspaceId
+    );
+    const holding = exclusive(f.a.store, writeLine(localPlace), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    writeFileSync(join(resolved.body.workspace.path, 'queued.txt'), 'must survive');
+    const queuedDelete = f.api(
+        f.bob.credential.token,
+        'POST',
+        actionTarget('branch-delete').replace(owner.id, granted.id),
+        { expectedPlace, branch: 'keep-after-revoke', localCommit: committed.body.sha, localUnmerged: true }
+    );
+    const queuedBranch = f.api(
+        f.bob.credential.token,
+        'POST',
+        actionTarget('branch-create').replace(owner.id, granted.id),
+        { ...branchCreate, branch: 'must-not-create' }
+    );
+    const queuedCommit = f.api(f.bob.credential.token, 'POST', actionTarget('commit').replace(owner.id, granted.id), {
+        expectedPlace,
+        paths: ['queued.txt'],
+        message: 'Must not commit',
+    });
+    const queuedDiscard = f.api(f.bob.credential.token, 'POST', actionTarget('discard').replace(owner.id, granted.id), {
+        expectedPlace,
+        paths: ['queued.txt'],
+    });
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/start', {
+                expectedPlace,
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(404);
+    held.release();
+    await holding;
+    expect((await queuedCommit).status).not.toBe(200);
+    expect((await queuedBranch).status).not.toBe(200);
+    expect((await queuedDelete).status).not.toBe(200);
+    expect(
+        JSON.stringify((await read(f.alice.token, owner.id, target.replace('/binding', '/git/branches'))).body)
+    ).toContain('keep-after-revoke');
+    expect(
+        JSON.stringify((await read(f.alice.token, owner.id, target.replace('/binding', '/git/branches'))).body)
+    ).not.toContain('must-not-create');
+    expect((await queuedDiscard).status).not.toBe(200);
+    expect(await Bun.file(join(resolved.body.workspace.path, 'queued.txt')).text()).toBe('must survive');
+    expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
+    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(404);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'DELETE', markTarget.replace(owner.id, granted.id), {
+                expectedPlace,
+                scope: 'uncommitted',
+                path: 'only-first.txt',
+            })
+        ).status
+    ).toBe(404);
+    f.gate.release('binding worktree');
+});
+
+test('routed clean local switch pins refs, preserves push identity and refuses queued revocation', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION, TERMINAL_RUN_STATUSES } = await import('@clowdy/protocol');
+    const { checkTeamPush } = await import('../src/backend/githubOperations');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'switch',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'switch gate',
+    });
+    const id = created.body.chat.id;
+    await until(async () => f.gate.isStarted('switch gate'), 'running');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${id}`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    const head = (await f.api(f.alice.token, 'GET', prefix + '/git/status')).body.head;
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/branch-create', {
+                expectedPlace,
+                expectedHead: head.commit,
+                branch: 'local-target',
+                create: { start: 'current' },
+            })
+        ).status
+    ).toBe(200);
+    const body = { expectedPlace, branch: 'local-target', expectedHead: head.commit, targetCommit: head.commit };
+    const call = (extra: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', prefix + '/git/switch-local', { ...body, ...extra });
+    expect((await call()).status).toBe(409); // Native active-run guard
+    f.gate.release('switch gate');
+    await until(async () => {
+        const runs = f.a.store.db.query('SELECT status FROM runs WHERE chat_id=?').all(binding.chatId) as {
+            status: string;
+        }[];
+        return runs.length && runs.every(r => (TERMINAL_RUN_STATUSES as readonly string[]).includes(r.status));
+    }, 'run finished');
+    expect((await call({ expectedHead: '0'.repeat(40) })).status).toBe(409);
+    expect((await call({ targetCommit: '0'.repeat(40) })).status).toBe(409);
+    expect((await call({ dirtyPolicy: 'carry' })).status).toBe(400);
+    expect((await call({ branch: 'missing-local' })).status).toBe(409);
+    writeFileSync(join(binding.workspace.path, 'dirty.txt'), 'dirty');
+    expect((await call()).status).toBe(409);
+    rmSync(join(binding.workspace.path, 'dirty.txt'));
+    const switched = await call();
+    expect(switched.status).toBe(200);
+    expect(switched.body.head.name).toBe('local-target');
+    const after = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    expect(after.workspace.id).toBe(binding.workspace.id);
+    expect(after.workspace.branch).toBe(binding.workspace.branch); // Creation/push identity is not reassigned
+    await expect(checkTeamPush(binding.workspace.path, binding.workspace.branch)).rejects.toThrow();
+    expect(
+        (
+            await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+                confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+            })
+        ).status
+    ).toBe(200);
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const place = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, binding.projectId),
+        binding.folder.id,
+        binding.workspace.id
+    );
+    const holding = exclusive(f.a.store, writeLine(place), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const pending = f.api(
+        f.bob.credential.token,
+        'POST',
+        prefix.replace(session.id, granted.id) + '/git/switch-local',
+        { ...body, branch: binding.workspace.branch }
+    );
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await pending).status).not.toBe(200);
+    expect((await f.api(f.alice.token, 'GET', prefix + '/git/head')).body.branch).toBe('local-target');
+});
+
+test('configured routed preview allows external loopback and refuses other destinations and revoked access', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION } = await import('@clowdy/protocol');
+    const slow = latch();
+    const configSlow = latch();
+    const configEntered = latch();
+    const fingerprint = (url: string) => createHash('sha256').update(new URL(url).href, 'utf8').digest('hex');
+    let redirected = 0;
+    const other = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () => {
+            redirected++;
+            return new Response('other place');
+        },
+    });
+    const upstream = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(request) {
+            const path = new URL(request.url).pathname;
+            if (path === '/redirect') return Response.redirect(`http://127.0.0.1:${other.port}/`, 302);
+            if (path === '/slow') await slow.wait();
+            if (path === '/slow-config') {
+                configEntered.release();
+                await configSlow.wait();
+            }
+            return new Response(new Uint8Array([65, 0, 66]), {
+                headers: { 'content-type': 'application/octet-stream', 'set-cookie': 'secret=x' },
+            });
+        },
+    });
+    cleanup.push(() => {
+        slow.release();
+        configSlow.release();
+        upstream.stop(true);
+        other.stop(true);
+    });
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'preview',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'preview gate',
+    });
+    await until(async () => f.gate.isStarted('preview gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    mkdirSync(join(binding.workspace.path, '.clowdy'), { recursive: true });
+    const config = join(binding.workspace.path, '.clowdy/launch.json');
+    const configure = (url: string) =>
+        writeFileSync(config, JSON.stringify({ configurations: [{ name: 'web', url }] }));
+    configure(`http://127.0.0.1:${upstream.port}`);
+    const call = (token = f.alice.token, sid = session.id, extra: Record<string, unknown> = {}) =>
+        fetch(`${f.url}/v1/${prefix.replace(session.id, sid)}/preview`, {
+            method: 'POST',
+            headers: {
+                authorization: `Bearer ${token}`,
+                'x-clowdy-backend-protocol': '1',
+                'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+                expectedPlace,
+                expectedEndpoint: fingerprint(`http://127.0.0.1:${upstream.port}`),
+                name: 'web',
+                path: '/',
+                ...extra,
+            }),
+        });
+    expect(session.operations).toContain('chat-preview-http');
+    expect((await call(f.alice.token, session.id, { expectedEndpoint: undefined })).status).toBe(400);
+    expect((await call(f.alice.token, session.id, { expectedEndpoint: 'not-a-hash' })).status).toBe(400);
+    const response = await call();
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([65, 0, 66]));
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect((await call(f.alice.token, session.id, { path: '/redirect' })).status).toBe(503);
+    expect(redirected).toBe(0);
+    expect((await call(f.alice.token, session.id, { path: '//elsewhere/' })).status).toBe(400);
+    expect((await call(f.alice.token, session.id, { host: 'elsewhere' })).status).toBe(400);
+    expect(
+        (await call(f.alice.token, session.id, { expectedPlace: { ...expectedPlace, workspaceId: 'wrong' } })).status
+    ).toBe(409);
+    configure('https://127.0.0.1:443');
+    expect((await call()).status).toBe(400);
+    configure('http://example.com');
+    expect((await call()).status).toBe(400);
+    configure(`http://127.0.0.1:${other.port}`);
+    expect((await call()).status).toBe(409);
+    expect(redirected).toBe(0);
+    expect(
+        await (
+            await call(f.alice.token, session.id, { expectedEndpoint: fingerprint(`http://127.0.0.1:${other.port}`) })
+        ).text()
+    ).toBe('other place');
+    configure(`http://127.0.0.1:${upstream.port}`);
+    const changedDuringResponse = call(f.alice.token, session.id, { path: '/slow-config' });
+    await configEntered.wait();
+    configure(`http://127.0.0.1:${other.port}`);
+    configSlow.release();
+    expect((await changedDuringResponse).status).toBe(409);
+    configure(`http://127.0.0.1:${upstream.port}`);
+    expect((await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).status).toBe(
+        403
+    );
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    expect((await call(f.bob.credential.token, granted.id)).status).toBe(200);
+    const pending = call(f.bob.credential.token, granted.id, { path: '/slow' });
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    slow.release();
+    expect((await pending).status).not.toBe(200);
+    expect((await call(f.bob.credential.token, granted.id)).status).toBe(404);
+    f.gate.release('preview gate');
+});
+
+test('routed managed stash inspection is stable and recovery restore delete require exact queued admission', async () => {
+    const f = await fixture();
+    const { git } = await import('./helpers');
+    const { BACKEND_WORKSPACE_CONFIRMATION, TERMINAL_RUN_STATUSES } = await import('@clowdy/protocol');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'stash',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'stash gate',
+    });
+    await until(async () => f.gate.isStarted('stash gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}/git/`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix.replace('/git/', '/binding'))).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    const expectedHead = git(binding.workspace.path, 'rev-parse', 'HEAD');
+    const branch = binding.workspace.branch;
+    const call = (action: string, body: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', prefix + 'stash-' + action, { expectedPlace, ...body });
+    writeFileSync(join(binding.workspace.path, 'saved.txt'), 'saved value');
+    git(binding.workspace.path, 'stash', 'push', '--include-untracked', '-m', 'fixture');
+    const oid = git(binding.workspace.path, 'rev-parse', 'refs/stash');
+    git(binding.workspace.path, 'update-ref', '-d', 'refs/stash');
+    const common = git(binding.workspace.path, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const recovery = join(common, 'clowdy-stashes', createHash('sha256').update(branch).digest('hex'));
+    mkdirSync(join(recovery, 'refs'), { recursive: true });
+    writeFileSync(join(recovery, 'branch'), branch);
+    writeFileSync(join(recovery, 'refs/stash'), oid);
+    expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
+    expect(existsSync(recovery)).toBe(true);
+    expect((await call('recover', { expectedHead: '0'.repeat(40) })).status).toBe(409);
+    expect(existsSync(recovery)).toBe(true);
+    f.gate.release('stash gate');
+    await until(async () => {
+        const rows = f.a.store.db.query('SELECT status FROM runs WHERE chat_id=?').all(binding.chatId) as {
+            status: string;
+        }[];
+        return rows.every(r => (TERMINAL_RUN_STATUSES as readonly string[]).includes(r.status));
+    }, 'idle');
+    const recovered = await call('recover', { expectedHead });
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.stashes).toEqual([{ branch, oid }]);
+    expect(existsSync(recovery)).toBe(false);
+    expect((await call('inspect', { action: 'file', branch, oid, path: 'saved.txt' })).status).toBe(200);
+    expect((await call('restore', { expectedHead, branch, oid: '0'.repeat(40) })).status).toBe(409);
+    expect((await call('restore', { expectedHead, branch, oid })).status).toBe(200);
+    expect(await Bun.file(join(binding.workspace.path, 'saved.txt')).text()).toBe('saved value');
+    expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
+    git(binding.workspace.path, 'stash', 'push', '--include-untracked', '-m', 'second');
+    const secondOid = git(binding.workspace.path, 'rev-parse', 'refs/stash');
+    const ref = `refs/clowdy/stashes/${Buffer.from(branch).toString('hex')}/snapshot`;
+    git(binding.workspace.path, 'update-ref', ref, secondOid);
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const place = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, binding.projectId),
+        binding.folder.id,
+        binding.workspace.id
+    );
+    const holding = exclusive(f.a.store, writeLine(place), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const queued = f.api(f.bob.credential.token, 'POST', prefix.replace(session.id, granted.id) + 'stash-delete', {
+        expectedPlace,
+        expectedHead,
+        branch,
+        oid: secondOid,
+    });
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await queued).status).not.toBe(200);
+    expect(git(binding.workspace.path, 'rev-parse', ref)).toBe(secondOid);
+    const { ManagedStashes } = await import('../src/git/stash');
+    const snapshots = new ManagedStashes(async args => git(binding.workspace.path, ...args), { recoverOnRead: false });
+    await expect(
+        snapshots.restore(branch, secondOid, async () => {
+            git(binding.workspace.path, 'update-ref', '-d', ref);
+        })
+    ).rejects.toThrow();
+    expect(existsSync(join(binding.workspace.path, 'saved.txt'))).toBe(false);
+    git(binding.workspace.path, 'update-ref', ref, secondOid);
+
+    expect((await call('delete', { expectedHead, branch, oid: secondOid })).status).toBe(200);
+    expect((await call('inspect', { action: 'list' })).body).toEqual({ stashes: [] });
+});
+
+test('routed dirty switch reuses native leave carry and refuses revoked queued saves', async () => {
+    const f = await fixture();
+    const { git } = await import('./helpers');
+    const { BACKEND_WORKSPACE_CONFIRMATION, TERMINAL_RUN_STATUSES } = await import('@clowdy/protocol');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'dirty-switch',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'dirty switch gate',
+    });
+    await until(async () => f.gate.isStarted('dirty switch gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    const head = git(binding.workspace.path, 'rev-parse', 'HEAD');
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/branch-create', {
+                expectedPlace,
+                expectedHead: head,
+                branch: 'dirty-target',
+                create: { start: 'current' },
+            })
+        ).status
+    ).toBe(200);
+    const request = {
+        expectedPlace,
+        expectedHead: head,
+        targetCommit: head,
+        branch: 'dirty-target',
+        dirtyPolicy: 'leave',
+    };
+    const call = (body: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', prefix + '/git/switch-dirty', { ...request, ...body });
+    writeFileSync(join(binding.workspace.path, 'changes.txt'), 'keep my changes');
+    expect((await call()).status).toBe(409); // Native active-run guard before recovery/save
+    f.gate.release('dirty switch gate');
+    await until(async () => {
+        const rows = f.a.store.db.query('SELECT status FROM runs WHERE chat_id=?').all(binding.chatId) as {
+            status: string;
+        }[];
+        return rows.every(r => (TERMINAL_RUN_STATUSES as readonly string[]).includes(r.status));
+    }, 'idle');
+    expect((await call({ targetCommit: '0'.repeat(40) })).status).toBe(409);
+    const left = await call();
+    expect(left.status).toBe(200);
+    expect(left.body.head.name).toBe('dirty-target');
+    expect(existsSync(join(binding.workspace.path, 'changes.txt'))).toBe(false);
+    const inspect = () =>
+        f.api(f.alice.token, 'POST', prefix + '/git/stash-inspect', { expectedPlace, action: 'list' });
+    const saved = (await inspect()).body.stashes;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].branch).toBe(binding.workspace.branch);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/switch-local', {
+                expectedPlace,
+                expectedHead: head,
+                targetCommit: head,
+                branch: binding.workspace.branch,
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/stash-restore', {
+                expectedPlace,
+                expectedHead: head,
+                ...saved[0],
+            })
+        ).status
+    ).toBe(200);
+    const carried = await call({ dirtyPolicy: 'carry' });
+    expect(carried.status).toBe(200);
+    expect(await Bun.file(join(binding.workspace.path, 'changes.txt')).text()).toBe('keep my changes');
+    expect((await inspect()).body.stashes).toEqual([]);
+    expect((await f.api(f.alice.token, 'GET', prefix + '/binding')).body.workspace.branch).toBe(
+        binding.workspace.branch
+    );
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const place = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, binding.projectId),
+        binding.folder.id,
+        binding.workspace.id
+    );
+    const holding = exclusive(f.a.store, writeLine(place), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const pending = f.api(
+        f.bob.credential.token,
+        'POST',
+        prefix.replace(session.id, granted.id) + '/git/switch-dirty',
+        { ...request, branch: binding.workspace.branch }
+    );
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await pending).status).not.toBe(200);
+    expect(git(binding.workspace.path, 'symbolic-ref', '--short', 'HEAD')).toBe('dirty-target');
+    expect(await Bun.file(join(binding.workspace.path, 'changes.txt')).text()).toBe('keep my changes');
+    expect((await inspect()).body.stashes).toEqual([]);
+});
+
+test('routed worktree comparison management stays on the bound workspace and native lifecycle queue', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION } = await import('@clowdy/protocol');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const start = async (commandId: string) => {
+        const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+            commandId,
+            machineId: f.machineA.id,
+            workspace: { mode: 'worktree' },
+            text: commandId,
+        });
+        await until(async () => f.gate.isStarted(commandId), 'worktree');
+        const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}`;
+        return { prefix, binding: (await f.api(f.alice.token, 'GET', prefix + '/binding')).body };
+    };
+    const first = await start('comparison-first');
+    const second = await start('comparison-second');
+    const b = first.binding;
+    const expectedPlace = {
+        projectId: b.projectId,
+        chatId: b.chatId,
+        folderId: b.folder.id,
+        workspaceId: b.workspace.id,
+    };
+    const endpoint = first.prefix + '/worktree/comparison-base';
+    const call = (extra: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', endpoint, { expectedPlace, expectedBase: null, baseBranch: 'main', ...extra });
+    expect(session.operations).toContain('chat-worktree-comparison-base');
+    expect((await call({ expectedPlace: { ...expectedPlace, workspaceId: second.binding.workspace.id } })).status).toBe(
+        409
+    );
+    expect((await call({ expectedBase: 'stale' })).status).toBe(409);
+    expect((await call({ removeWorkspace: true })).status).toBe(400);
+    const changed = await call();
+    expect(changed.status).toBe(200);
+    expect(changed.body.ok).toBe(true);
+    expect((await f.api(f.alice.token, 'GET', first.prefix + '/binding')).body.workspace.comparisonBase).toBe('main');
+    expect(
+        (await f.api(f.alice.token, 'GET', second.prefix + '/binding')).body.workspace.comparisonBase
+    ).toBeUndefined();
+    expect((await call()).status).toBe(409);
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const holding = exclusive(f.a.store, pathKey(b.workspace.path), undefined, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const queued = f.api(f.bob.credential.token, 'POST', endpoint.replace(session.id, granted.id), {
+        expectedPlace,
+        expectedBase: 'main',
+        baseBranch: 'origin/main',
+    });
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await queued).status).not.toBe(200);
+    expect((await f.api(f.alice.token, 'GET', first.prefix + '/binding')).body.workspace.comparisonBase).toBe('main');
+    f.gate.release('comparison-first');
+    f.gate.release('comparison-second');
+});
+
+test('binding status distinguishes a validated missing worktree from mappings and permissions without disposition', async () => {
+    const f = await fixture();
+    const { chmodSync, renameSync, statSync } = await import('node:fs');
+    const { dirname } = await import('node:path');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'missing-status',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'missing status gate',
+    });
+    await until(async () => f.gate.isStarted('missing status gate'), 'worktree');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}/binding`;
+    const call = (suffix = '/status') => f.api(f.alice.token, 'GET', prefix + suffix);
+    expect(session.operations).toContain('chat-binding-status');
+    const ready = (await call()).body;
+    expect(ready.state).toBe('ready');
+    if (process.getuid?.() !== 0) {
+        const parent = dirname(ready.workspace.path);
+        const mode = statSync(parent).mode & 0o777;
+        try {
+            chmodSync(parent, 0);
+            expect((await call()).body).toEqual({ state: 'unavailable' });
+            expect((await call('')).body).toEqual({ state: 'missing' });
+        } finally {
+            chmodSync(parent, mode);
+        }
+    }
+    const hidden = ready.workspace.path + '-external-move';
+    renameSync(ready.workspace.path, hidden);
+    try {
+        const broken = (await call()).body;
+        expect(broken).toEqual({ ...ready, state: 'missing-worktree' });
+        expect((await call('')).body).toEqual({ state: 'missing' });
+        const local = f.a.store.db
+            .query('SELECT workspace_id, archived_at FROM chats WHERE id=?')
+            .get(ready.chatId) as { workspace_id: string; archived_at: number | null };
+        expect(local.workspace_id).toBe(ready.workspace.id);
+        expect(local.archived_at).toBeNull();
+        expect((await f.chatOf(f.alice.token, created.body.chat.id)).chat.state).toBe('ready');
+        const worker = workerStoreFor(f.a.config.dataDir);
+        expect(worker.chatLink(f.store.backendId, created.body.chat.id)?.localChatId).toBe(ready.chatId);
+        worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
+            'stale',
+            f.store.backendId,
+            created.body.chat.id,
+        ]);
+        expect((await call()).body).toEqual({ state: 'missing' });
+        worker.db.run('UPDATE chat_links SET folderId=? WHERE backendId=? AND chatId=?', [
+            f.folder.id,
+            f.store.backendId,
+            created.body.chat.id,
+        ]);
+    } finally {
+        renameSync(hidden, ready.workspace.path);
+    }
+    expect((await call()).body.state).toBe('ready');
+    f.gate.release('missing status gate');
 });

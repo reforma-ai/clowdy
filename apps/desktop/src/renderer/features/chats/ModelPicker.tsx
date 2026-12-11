@@ -9,7 +9,7 @@ import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Close } from '@clowdy/icons/12';
-import { Check, Completed, Plus } from '@clowdy/icons/14';
+import { BoltBordered, BoltFilled, Check, Completed, Plus } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -67,6 +67,7 @@ export interface ModelPickerProps {
     };
     label?: string;
     disabled?: boolean;
+    allowFast?: boolean;
     /** Open the full list first, without adding any non-model options. */
     direct?: boolean;
     /** A constant label, such as an add action, instead of the currently held model. */
@@ -253,10 +254,11 @@ interface FaceProps {
     held: Held;
     buttonRef: RefObject<HTMLButtonElement | HTMLAnchorElement | null>;
     onOpenList: () => void;
+    onFast?: () => void;
 }
 
 /** The initial composer pane: a model button that opens the list. */
-function Face({ choice, held, buttonRef, onOpenList }: FaceProps) {
+function Face({ choice, held, buttonRef, onOpenList, onFast }: FaceProps) {
     return (
         <div className={styles.face}>
             <Button
@@ -279,6 +281,25 @@ function Face({ choice, held, buttonRef, onOpenList }: FaceProps) {
                 </span>
                 <ChevronDown aria-hidden="true" />
             </Button>
+            {onFast && held.model?.supportsFast && (
+                <Button
+                    size="md"
+                    variant="filling"
+                    color="secondary"
+                    className={styles.fastButton}
+                    aria-label="Fast mode"
+                    iconOnly
+                    isPressed={choice.fast === true}
+                    tooltip="Fast mode: faster responses, increased usage"
+                    onPress={onFast}
+                >
+                    {choice.fast ? (
+                        <BoltFilled aria-hidden="true" size={16} />
+                    ) : (
+                        <BoltBordered aria-hidden="true" size={16} />
+                    )}
+                </Button>
+            )}
         </div>
     );
 }
@@ -727,10 +748,11 @@ interface PanelProps {
     onPick: (choice: ModelChoice) => void;
     alternatives?: ModelPickerProps['alternatives'];
     direct?: boolean;
+    allowFast?: boolean;
 }
 
 /** The two panes share a stage; delegation opens the list directly and the composer opens the face. */
-function ModelPanel({ choice, providers, onPick, alternatives, direct: directList }: PanelProps) {
+function ModelPanel({ choice, providers, onPick, alternatives, direct: directList, allowFast }: PanelProps) {
     const overlay = use(OverlayTriggerStateContext)!;
     const direct = directList || alternatives !== undefined;
     const [picking, setPicking] = useState(direct);
@@ -894,7 +916,13 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
                     data-hidden={picking || undefined}
                     inert={picking || undefined}
                 >
-                    <Face choice={choice} held={held} buttonRef={modelButton} onOpenList={openList} />
+                    <Face
+                        choice={choice}
+                        held={held}
+                        buttonRef={modelButton}
+                        onOpenList={openList}
+                        onFast={allowFast ? () => onPick({ ...choice, fast: !choice.fast }) : undefined}
+                    />
                 </div>
                 <div
                     ref={listLayer}
@@ -945,6 +973,7 @@ export function ModelPicker({
     direct,
     triggerText,
     onOpenChange,
+    allowFast,
 }: ModelPickerProps) {
     if (!choice) return null;
 
@@ -968,6 +997,7 @@ export function ModelPicker({
                     onPick={onPick}
                     alternatives={alternatives}
                     direct={direct}
+                    allowFast={allowFast}
                 />
             </FrozenPopover>
         </PopoverTrigger>

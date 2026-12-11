@@ -1,3 +1,19 @@
+/** Safe identity metadata for an enrolled workspace, distinct from an SSH environment. */
+export interface EnrolledEnvironment {
+    connectionId: string;
+    backendId: string;
+    userId: string;
+    machineId: string;
+}
+
+export function isEnrolledEnvironment(value: unknown): value is EnrolledEnvironment {
+    if (!value || typeof value !== 'object') return false;
+    const v = value as Record<string, unknown>;
+    return ['connectionId', 'backendId', 'userId', 'machineId'].every(
+        key => typeof v[key] === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(v[key] as string)
+    );
+}
+
 /**
  * The contract between the main process, the preload bridge and the renderer for remote environments: a Clowdy daemon that
  * runs on a Linux host the person controls, reached through an SSH local forward (`.briefback/clo-280-remote-linux/plan.md`).
@@ -57,6 +73,7 @@ export interface RemoteState {
     environments: RemoteEnvironment[];
     /** The environment the app is using, or null for this machine's own daemon. */
     activeId: string | null;
+    enrolled?: EnrolledEnvironment;
     /** The status of the active environment; `{ state: 'idle' }` when none is active. */
     status: RemoteStatus;
     /** The environment whose installation is still running, also after a window reload. */
@@ -76,6 +93,7 @@ export interface RemoteBridge {
     remove: (id: string) => Promise<void>;
     /** Makes it the active environment and connects. Resolves when the status is settled: connected, `needs-trust` or `failed`. */
     connect: (id: string) => Promise<void>;
+    connectEnrolled?: (connectionId: string, machineId: string) => Promise<void>;
     /** Back to this machine's daemon. */
     disconnect: () => Promise<void>;
     /** Trusts the host key of the environment whose status is `needs-trust`, when `fingerprint` is the one shown; then connects. */
@@ -94,6 +112,7 @@ export const REMOTE_CHANNELS = {
     save: 'desktop:remote-save',
     remove: 'desktop:remote-remove',
     connect: 'desktop:remote-connect',
+    connectEnrolled: 'desktop:remote-connect-enrolled',
     disconnect: 'desktop:remote-disconnect',
     trust: 'desktop:remote-trust',
     install: 'desktop:remote-install',

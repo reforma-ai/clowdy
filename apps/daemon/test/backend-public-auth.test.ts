@@ -256,16 +256,32 @@ test('a verified registration signs in by email and creates only its own Organiz
         login: 'ada@example.com',
         email: 'ada@example.com',
     });
-    expect((await call('/auth/directory')).body).toMatchObject({ organizations: [], spaces: [] });
-    // No membership comes from registering: the bootstrap Organization stays out of reach.
+    const directory = (await call('/auth/directory')).body;
+    const personal = directory.personalOrganizationId as string;
+    expect(personal).toMatch(/^[0-9a-f-]{36}$/);
+    expect((directory.organizations as { shortId: string }[])[0]!.shortId).toMatch(/^[a-z0-9]{6}$/);
+    expect(directory).toMatchObject({
+        account: { email: 'ada@example.com' },
+        organizations: [{ id: personal, name: 'Personal' }],
+        spaces: [],
+    });
+    expect(store.access.membership(personal, userId)).toMatchObject({ role: 'admin' });
+    expect((await call('/auth/directory')).body).toEqual(directory);
+    // No unrelated membership comes from registering: the bootstrap Organization stays out of reach.
     expect(store.access.membership(local.team.id, userId)).toBeNull();
     expect((await call('/auth/members?teamId=' + local.team.id)).status).toBe(403);
 
     const created = await call('/auth/organizations', { name: 'Ada Labs' });
+    expect(created.body.shortId).toMatch(/^[a-z0-9]{6}$/);
     expect(created.status).toBe(200);
     const teamId = created.body.id as string;
     expect(store.access.membership(teamId, userId)).toMatchObject({ role: 'admin', spaceAccess: 'all' });
-    expect((await call('/auth/directory')).body).toMatchObject({ organizations: [{ id: teamId, name: 'Ada Labs' }] });
+    expect((await call('/auth/directory')).body).toMatchObject({
+        organizations: [
+            { id: personal, name: 'Personal' },
+            { id: teamId, name: 'Ada Labs' },
+        ],
+    });
     expect((await call('/auth/spaces', { teamId, name: 'Web' })).status).toBe(200);
     expect((await call('/auth/spaces', { teamId: local.team.id, name: 'Intrusion' })).status).toBe(403);
     expect(
@@ -308,7 +324,7 @@ test('mail to one address is spaced and capped while the answer stays the same',
 
 // Break: reset without the mailbox, keep old sessions or Desktop credentials, or reveal unknown addresses.
 test('password recovery by email replaces the password and signs out everywhere', async () => {
-    const { call, signIn, mail, store, auth } = backend();
+    const { call, signIn, mail, store, auth, local } = backend();
     await call('/auth/register', { email: 'cy@example.com' });
     await flush();
     const userId = (
@@ -338,6 +354,11 @@ test('password recovery by email replaces the password and signs out everywhere'
     expect((await signIn('cy@example.com')).status).toBe(401);
     expect((await signIn('cy@example.com', 'a brand new synthetic password')).status).toBe(200);
 
+    // Give the Personal organization another administrator before disabling its creator.
+    const personal = (
+        store.db.query('SELECT teamId FROM personal_organizations WHERE userId=?').get(userId) as { teamId: string }
+    ).teamId;
+    store.setMembership(local.admin.principal, personal, local.user.id, { role: 'admin' });
     // A disabled account gets no recovery mail.
     store.setUserDisabled({ kind: 'admin', backendId: store.backendId }, userId, true);
     store.db.run('DELETE FROM email_links');
@@ -559,6 +580,7 @@ test('signup verifies a browser-bound code before creating an account and sessio
         .split(';')[0];
     b.jar.proof = verified.body.proof as string;
     expect((await b.call('/auth/session')).status).toBe(200);
+    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
     expect((await b.signIn('code@example.test', 'T3st!x')).status).toBe(200);
 });
@@ -617,4 +639,98 @@ test('a resent signup code carries the same letter as the first', async () => {
     expect(b.mail[1]!.html).toContain(`>${second}</p>`);
     expect(b.mail[1]!.html).not.toContain(`>${first}</p>`);
     expect(b.mail[1]!.html).toContain('Enter this new verification code');
+});
+
+test('existing verified users get isolated Personal organizations and revoked membership stays revoked', async () => {
+    const b = backend();
+    const first = b.store.createUser(b.local.admin.principal, 'First');
+    const second = b.store.createUser(b.local.admin.principal, 'Second');
+    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, first.user.id), 'first', PASSWORD);
+    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, second.user.id), 'second', PASSWORD);
+    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [first.user.id, 'first@example.test', Date.now()]);
+    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [second.user.id, 'second@example.test', Date.now()]);
+    b.store.setMembership(b.local.admin.principal, b.local.team.id, first.user.id, { role: 'member' });
+    await b.signIn('first');
+    const directory = (await b.call('/auth/directory')).body;
+    const personal = directory.personalOrganizationId as string;
+    expect(personal).toMatch(/^[0-9a-f-]{36}$/);
+    const routes = (directory.organizations as { shortId: string }[]).map(organization => organization.shortId);
+    expect(routes).toEqual([expect.stringMatching(/^[a-z0-9]{6}$/), expect.stringMatching(/^[a-z0-9]{6}$/)]);
+    expect(new Set(routes).size).toBe(2);
+    expect(directory).toMatchObject({
+        account: { email: 'first@example.test' },
+        organizations: [
+            { id: personal, name: 'Personal', role: 'admin' },
+            { ...b.local.team, role: 'member' },
+        ],
+    });
+    expect((await b.call('/auth/directory')).body).toEqual(directory);
+    await b.signIn('second');
+    const other = (await b.call('/auth/directory')).body;
+    expect(other.personalOrganizationId).not.toBe(personal);
+    expect(other.organizations).toEqual([
+        {
+            id: other.personalOrganizationId,
+            name: 'Personal',
+            role: 'admin',
+            shortId: expect.stringMatching(/^[a-z0-9]{6}$/),
+        },
+    ]);
+    b.store.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [personal, first.user.id]);
+    await b.signIn('first');
+    expect((await b.call('/auth/directory')).body).toMatchObject({
+        personalOrganizationId: personal,
+        organizations: [{ ...b.local.team, role: 'member' }],
+    });
+});
+
+test('closed directory does not provision verified accounts', async () => {
+    const b = backend({ mode: 'closed' });
+    const user = b.store.createUser(b.local.admin.principal, 'Managed');
+    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, user.user.id), 'managed', PASSWORD);
+    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [user.user.id, 'managed@example.test', Date.now()]);
+    await b.signIn('managed');
+    const directory = (await b.call('/auth/directory')).body;
+    expect(directory).toMatchObject({ organizations: [], spaces: [] });
+    expect(directory.personalOrganizationId).toBeUndefined();
+});
+
+test('unverified public accounts receive no Personal organization', async () => {
+    const b = backend();
+    const user = b.store.createUser(b.local.admin.principal, 'Unverified');
+    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, user.user.id), 'unverified', PASSWORD);
+    await b.signIn('unverified');
+    const directory = (await b.call('/auth/directory')).body;
+    expect(directory).toMatchObject({ account: { email: null }, organizations: [], spaces: [] });
+    expect(directory.personalOrganizationId).toBeUndefined();
+});
+
+test('token mode refuses browser directory and never provisions verified accounts', async () => {
+    const b = backend({ mode: 'token' });
+    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [b.local.user.id, 'token@example.test', Date.now()]);
+    expect((await b.call('/auth/directory')).status).toBe(404);
+    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 0 });
+});
+
+test('Personal provisioning failure rolls back verified code signup and allows retry', async () => {
+    const b = backend();
+    const started = await b.call('/auth/register/start', {
+        email: 'atomic@example.test',
+        name: 'Atomic',
+        password: PASSWORD,
+    });
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    await flush();
+    const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
+    b.store.db.exec(
+        "CREATE TRIGGER reject_personal BEFORE INSERT ON personal_organizations BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+    );
+    expect((await b.call('/auth/register/verify', { code })).status).toBe(500);
+    expect(
+        b.store.db.query("SELECT count(*) AS n FROM account_emails WHERE email='atomic@example.test'").get()
+    ).toEqual({ n: 0 });
+    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 0 });
+    b.store.db.exec('DROP TRIGGER reject_personal');
+    expect((await b.call('/auth/register/verify', { code })).status).toBe(200);
+    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
 });

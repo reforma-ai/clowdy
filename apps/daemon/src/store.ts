@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import type { Database } from 'bun:sqlite';
 import type { ClowdyEvent, CommandResult, EngineId, EventData } from '@clowdy/protocol';
 import type { LatePromptSuggestion } from './engine/types';
@@ -30,6 +32,24 @@ const toEvent = (row: EventRow): ClowdyEvent => ({
  * Everything is synchronous: never await inside a transaction.
  */
 export class Store {
+    /** Internal execution context, never populated from a command or HTTP request. */
+    private readonly worktreeRemovalContext = new AsyncLocalStorage<{ operationId: string; active: boolean }>();
+
+    async withWorktreeRemoval<T>(operationId: string, execute: () => Promise<T>): Promise<T> {
+        const context = { operationId, active: true };
+        try {
+            return await this.worktreeRemovalContext.run(context, execute);
+        } finally {
+            // Asynchronous cleanup spawned by native hooks cannot retain bypass authority after execution ends.
+            context.active = false;
+        }
+    }
+
+    get worktreeRemovalOperationId(): string | undefined {
+        const context = this.worktreeRemovalContext.getStore();
+        return context?.active ? context.operationId : undefined;
+    }
+
     /** Refuses destructive operations until matching retained agent processes have stopped. */
     assertIdleSessionsStopped: (target: { chatIds?: ReadonlySet<string>; projectId?: string; path?: string }) => void =
         () => undefined;

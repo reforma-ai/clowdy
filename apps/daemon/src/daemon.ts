@@ -1,18 +1,27 @@
 import { join } from 'node:path';
-import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
+import { classifyBackendWorkspaceRoute, isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { resolveChatBinding, resolveChatBindingStatus } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
+import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
+import { chatPreview } from './backend/worker/preview';
+import { WorkerRemovalOrigins } from './backend/worker/removalOrigins';
+import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
+import { previewWorkerWorktreeRemoval, workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
+import { nativeTerminal } from './backend/workspace/terminal';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
+import { cancelWorkflowsOfTrees } from './commands/chat';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
+import { NativeWorktreeRemovalJournal } from './domain/worktreeRemovalJournal';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
@@ -47,6 +56,7 @@ import { GitLabSetupService } from './gitlab/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
+import { WorktreeCleanup, type WorktreeCleanupOptions } from './maintenance/worktreeCleanup';
 import { PowerService, type SleepBlocker } from './power';
 import { inheritedEnv } from './process/env';
 import { announceAgentsChanged } from './providers/announce';
@@ -79,6 +89,7 @@ import type { BackendWorkerOptions } from './backend/worker/worker';
 import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
+import type { NativeWorkspaceDispatch } from './http/workspaceDispatch';
 import type { EventLogPrunerOptions } from './maintenance/eventLog';
 import type { OperationRunner } from './providers/maintenance';
 import type { ServerTuning } from './servers/service';
@@ -134,6 +145,7 @@ export interface DaemonOptions {
     workflowDelay?: Delay;
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
+    worktreeCleanup?: WorktreeCleanupOptions | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -402,12 +414,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const pruning = pruneDiscardCopies(config.dataDir).catch(() => undefined);
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
+        let nativeWorkspaceDispatch: NativeWorkspaceDispatch | undefined;
         let backendWorker: BackendWorker | undefined;
         let backendChats: WorkerChats | undefined;
         let removeInfo: (() => void) | undefined;
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
+        const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
 
         const stop = () =>
             (stopping ??= (async () => {
@@ -422,6 +436,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 unsubscribePower?.();
                 power.stop();
                 // Before the store closes: a sweep in the middle of its deletes ends at the next tree.
+                await worktreeCleanup.stop();
                 await archiveRetention.stop();
                 // The same for the event log's: a sweep in progress ends between two chunks.
                 await eventLog.stop();
@@ -478,6 +493,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         completions.recover();
         server = startServer({
             services,
+            workspaceDispatcher: dispatch => {
+                nativeWorkspaceDispatch = dispatch;
+            },
             version: VERSION,
             startedAt,
             heartbeatMs: options.heartbeatMs,
@@ -504,6 +522,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         });
         power.start();
         if (options.archiveRetention !== false) archiveRetention.start();
+        if (options.worktreeCleanup !== false) worktreeCleanup.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
         // The machine role: one outgoing connection to each backend this machine is paired with.
@@ -511,14 +530,144 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const workerStore = workerStoreFor(config.dataDir);
             // Chats a backend routes here run through this daemon's own commands, queue and agents.
             const chats = new WorkerChats(services, workerStore, WorkerChats.managedRootOf(config.workspacesDir));
+            const removalJournal = new NativeWorktreeRemovalJournal({
+                ...services,
+                beforeChatDisposition: roots =>
+                    cancelWorkflowsOfTrees(
+                        services,
+                        roots.map(root => root.id),
+                        'The worktree of the chat that started the workflow was removed'
+                    ),
+            });
+            const removalOrigins = new WorkerRemovalOrigins(
+                services.store,
+                workerStore,
+                removalJournal,
+                services.gitSwitch
+            );
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
+                removalReconcile: workerWorktreeRemovals(
+                    services.store,
+                    workerStore,
+                    removalJournal,
+                    WorkerChats.managedRootOf(config.workspacesDir),
+                    removalOrigins
+                ),
+                // Workspace ingress rechecks finite policy; canonical contexts enter native dispatch explicitly.
+                workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
+                    if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
+                        throw new Error('Workspace route refused');
+                    if (
+                        route.operation === 'chat-worktree-removal-preview' ||
+                        route.operation === 'chat-worktree-removal-options-preview' ||
+                        route.operation === 'chat-worktree-removal-origin-preview' ||
+                        route.operation === 'chat-worktree-removal-personal-origin-preview'
+                    ) {
+                        if (!membership || !binding || typeof body !== 'string')
+                            throw new Error('Worktree removal preview context unavailable');
+                        return previewWorkerWorktreeRemoval(
+                            services.store,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            body,
+                            signal
+                        );
+                    }
+                    if (route.operation === 'chat-preview-http') {
+                        if (!membership || !binding || typeof body !== 'string')
+                            throw new Error('Preview context unavailable');
+                        return chatPreview(
+                            services.store,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            body,
+                            signal
+                        );
+                    }
+                    if (route.operation.startsWith('chat-server-')) {
+                        if (!membership || !binding) throw new Error('Server context required');
+                        return chatServers(
+                            services,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            typeof body === 'string' ? body : undefined,
+                            signal,
+                            admit
+                        );
+                    }
+                    if (
+                        route.operation.startsWith('chat-git-') ||
+                        route.operation === 'chat-worktree-comparison-base'
+                    ) {
+                        if (!membership || !binding || !nativeWorkspaceDispatch)
+                            throw new Error('Native Git context unavailable');
+                        return dispatchChatGit(
+                            services.store,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            typeof body === 'string' ? body : undefined,
+                            signal,
+                            admit,
+                            nativeWorkspaceDispatch
+                        );
+                    }
+                    if (route.operation === 'chat-binding' || route.operation === 'chat-binding-status') {
+                        if (!membership || !binding) throw new Error('Chat binding context required');
+                        return Promise.resolve(
+                            Response.json(
+                                (route.operation === 'chat-binding-status'
+                                    ? resolveChatBindingStatus
+                                    : resolveChatBinding)(
+                                    services.store,
+                                    workerStore,
+                                    membership,
+                                    route.target,
+                                    binding,
+                                    WorkerChats.managedRootOf(config.workspacesDir)
+                                )
+                            )
+                        );
+                    }
+                    if (route.operation === 'terminal-stream') {
+                        if (!(body instanceof ReadableStream)) throw new Error('Terminal input required');
+                        return nativeTerminal(`ws://127.0.0.1:${info.port}${route.target}`, config.token, body, signal);
+                    }
+                    return fetch(`http://127.0.0.1:${info.port}${route.target}`, {
+                        method: route.method,
+                        headers: {
+                            ...headers,
+                            authorization: `Bearer ${config.token}`,
+                            // Tells the native route the request came through a machine session (never a client header).
+                            'x-clowdy-machine-workspace': '1',
+                            ...(route.operation === 'workspace-command' && { 'x-clowdy-local-workspace-command': '1' }),
+                        },
+                        ...(body && { body, duplex: 'half' }),
+                        redirect: 'error',
+                        signal,
+                    } as RequestInit);
+                },
                 githubResolve: workerGitResolver(
                     services,
                     workerStore,
-                    join(config.dataDir, 'team-github-credentials')
+                    join(config.dataDir, 'team-github-credentials'),
+                    undefined,
+                    undefined,
+                    removalOrigins
                 ),
             });
             chats.deliver = row => worker.transcript(row);

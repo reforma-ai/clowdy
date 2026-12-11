@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { branchNameProblem } from '@clowdy/protocol';
 
 import { BackendError } from './store';
+
+import type { RemovalGitScope } from './github';
 
 export interface EphemeralGitScope {
     backendId: string;
@@ -10,9 +13,10 @@ export interface EphemeralGitScope {
     folderId: string;
     actorUserId: string;
     repository: string;
-    operation: 'clone' | 'fetch' | 'push';
+    operation: 'clone' | 'fetch' | 'push' | 'delete_branch';
     /** Backend-only pre-chat fetch into the explicitly mapped portable folder */
     initial?: true;
+    removal?: RemovalGitScope;
 }
 export interface EphemeralGitRequest extends EphemeralGitScope {
     type: 'github.git';
@@ -40,8 +44,29 @@ function validScope(input: EphemeralGitScope): boolean {
         typeof input.repository === 'string' &&
         /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(input.repository) &&
         !['.', '..'].includes(input.repository.split('/')[1]) &&
-        ['clone', 'fetch', 'push'].includes(input.operation) &&
+        ['clone', 'fetch', 'push', 'delete_branch'].includes(input.operation) &&
+        (input.operation === 'delete_branch'
+            ? validRemoval(input.removal) && !input.initial
+            : input.removal === undefined) &&
         (input.initial === undefined || (input.initial === true && input.operation === 'fetch'))
+    );
+}
+function validRemoval(value: RemovalGitScope | undefined): boolean {
+    return (
+        !!value &&
+        Object.keys(value).every(key => ['operationId', 'journalId', 'fingerprint', 'origin'].includes(key)) &&
+        text(value.operationId) &&
+        text(value.journalId) &&
+        /^[a-f0-9]{64}$/.test(value.fingerprint) &&
+        !!value.origin &&
+        Object.keys(value.origin).every(key => ['branch', 'commit', 'url'].includes(key)) &&
+        typeof value.origin.branch === 'string' &&
+        !branchNameProblem(value.origin.branch) &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.origin.commit) &&
+        typeof value.origin.url === 'string' &&
+        value.origin.url.length > 0 &&
+        value.origin.url.length <= 2048 &&
+        !/[\r\n\0]/.test(value.origin.url)
     );
 }
 /** One already-authenticated socket session. Never persist send payloads, queue offline, retry, or copy them into durable envelopes. */
@@ -152,6 +177,7 @@ export class EphemeralGitReceiver {
                         'operation',
                         'token',
                         'initial',
+                        'removal',
                     ].includes(key)
             )
         )
@@ -172,6 +198,7 @@ export class EphemeralGitReceiver {
                 repository,
                 operation,
                 ...(input.initial && { initial: true as const }),
+                ...(input.removal && { removal: input.removal }),
             });
             this.stop.signal.throwIfAborted();
             await run(input.token, this.stop.signal);

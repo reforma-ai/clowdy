@@ -1,0 +1,44 @@
+# Chat-scoped routing: Electron acceptance (`CLO-760`)
+
+**Result: Failed.** At `176cba081`, selecting a routed (remote-machine) chat in the real window crashes the whole renderer (blank window) because of one structured-clone error, and the selection is persisted, so the window crashes again on every reload. Because of that, the unified-list switching, Files, Docs, Terminal, unsaved-buffer, reload and UI-level offline and removed-access checks for routed chats could not be performed through the UI. What could be observed is listed below, separated into UI-observed and bridge-level (the same preload IPC the renderer uses, called by hand with a plain object).
+
+## Revision and environment
+
+- Branch `kachurun/enrolled-activation-acceptance` fast-forwarded to `176cba081` (clean tree). No source, no `dist` edits and no runtime shim; dist was rebuilt by `./clowdy dev` from this revision. Nothing committed, pushed or restarted. The earlier main-only identity patch is saved as `paused-main-only-identity-patch.diff` in the evidence folder and as stash `abade2853cb1` labelled "CLO-760 main-only thisComputer identity patch (paused)".
+- macOS arm64, Bun 1.4.4, Electron 45.2.1 (binary copied read-only from the main checkout), `CLOWDY_ENGINE=fake`, no provider calls from me. The title bar's provider usage chips come from the app itself; not inspected.
+- App: `./clowdy dev --user-data-dir=<scratch>/ud --remote-debugging-port=9731`, scratch folders under `/tmp/clowdy-acc-760` (`CLOWDY_DATA_DIR`, backend, projects, personal, workspaces). Driven over CDP with real mouse and keyboard events. The first window did not appear on its own (same as the earlier run); `app.emit('activate')` was not needed this time.
+- Fixture: the app's own local backend (loopback) with owner "Local user"; Space "FX Space" with one Git folder `app` (fake URL); three machines, all owned by that user (owner full workspace access): "This Mac" (the app's daemon, paired by CLI), "Remote A" and "Remote B" (two more native daemons on ports 47741 and 47742, paired with the worker CLI). Each machine maps the Space folder to a distinguishable repo: `fx2/local` (`REPO-LOCAL-MARKER`), `fx2/a` (`REPO-A-MARKER`), `fx2/b` (`REPO-B-MARKER`), each also with `docs/readme.md`. Local project `FX-APP` (folder `fx2/local`) linked to the Space with `worker link`. The remotes are on the same Mac, so `hostname` cannot tell them apart; paths and repo markers do.
+
+## Defects with source causes
+
+1. **Blocker: selecting any routed chat crashes the window.** `Error: An object could not be cloned.` is thrown inside `<Shell>` on mount of the routed workspace. Cause: `apps/desktop/src/renderer/features/backends/useRoutedWorkspace.ts:63` calls `bridge.open(requestId, selection)` with `selection` being `root.ui.forProject(id).routedChat` (`shell/Shell.tsx:69-70`), a MobX observable proxy from `UiStore.routedChat` (`stores/UiStore.ts:221`, assigned at `:598`). Electron's structured clone cannot clone a MobX proxy, so `ipcRenderer.invoke` throws synchronously inside the effect, and there is no error boundary, so the whole shell goes blank (`#root` empty, screenshot `c8-remote-a-selected.png`). Fix direction: pass a plain copy (`{ connectionId, backendId, accountId, spaceId, chatId, machineId }`, e.g. `toJS` or an explicit pick) and add a test that runs the real preload bridge or a `structuredClone` check, since the existing tests use plain objects. Add an error boundary around the routed workspace so a failure shows an unavailable state rather than a blank window.
+2. **The crash persists across reloads.** `UiStore` stores the routed selection in `localStorage` key `clowdy:ui:<projectId>`, so after selecting a routed chat every reload crashes again until the key is cleared. I recovered by removing that key through CDP. This makes defect 1 a boot loop for the user.
+3. **The UI cannot start a routed chat on a fixture without team Git identity.** `features/backends/SharedChatStart.tsx:131` always sends `gitIdentities: { <folder>: 'team' }` for Git folders. On this backend that request is answered `403 forbidden` (the UI shows "You don't have access to that"), while the same request with `personal` (valid for the machine's owner, `apps/daemon/src/backend/chats.ts:381`) succeeds. I did not isolate the exact line that rejects `team`; it is after `initialIdentities` (which accepts it) in the creation path. A machine owner has no way in the UI to pick a personal identity. Workaround used, as the assignment allowed: seeded chats through the authenticated backend route with `personal` identity (below).
+4. **Choosing a remote machine in the new-chat control replaces the whole project screen.** Picking Remote A in the machine dropdown swaps the normal composer for a different "New chat" form (sidebar and side-panel rail gone, buttons across the top, `c4-remote-a-draft.png`), and "Private / Only you" renders with misaligned text; the typed draft does not carry over. Observed, not blocking.
+5. **A removed machine reads "Machine: Offline" in the list**, not as removed access (`c9-local-files.png`, row "probe personal"). No local fallback. Observed with the machine deleted on the backend.
+
+## Observed in the real Electron UI
+
+- Settings and project: `FX-APP` opens with "Shared chats", the local group, and a machine picker offering This Mac, Remote A and Remote B (`c3-machine-menu.png`). Choosing a remote and sending fails per defect 3 (`c5-after-start.png`).
+- Unified list: after seeding, the FX-APP list shows the local chat group with the two routed chats beside local entries, each row labelled with its machine and state ("Remote A: ready", "Remote B: ready") (`c6-list.png`).
+- Local chat: created on This Mac through the normal composer; the fake engine answered; selecting it shows the local Files panel with the local repo files (`docs`, `marker.txt`) (`c7-local-chat.png`, `c9-local-files.png`). I did not open `marker.txt` here, so local read and write in this run are not evidenced beyond the listing.
+
+## Observed at bridge level (not through the UI)
+
+Calling `window.desktop.routedWorkspace.open(requestId, selection)` from the page with a plain selection (what the renderer should send) through the real preload and main:
+
+- Remote A chat: `connected`, a loopback adapter address, canonical binding `ready` with the chat's real worktree `/tmp/clowdy-acc-760/d-a/workspaces/fx-space/PZH16RD4/a`, branch `clowdy/PZH16RD4`; `GET /v1/snapshot` through the adapter returned 200. On disk it is a real Git worktree of `fx2/a` (`git worktree list` shows it) containing `REPO-A-MARKER`. Remote B: connected, worktree `.../d-b/workspaces/fx-space/WR2J517Y/b`, branch `clowdy/WR2J517Y`, containing `REPO-B-MARKER`. So backend chat and worktree creation on each machine works.
+- Offline and recovery: stopped Remote A's daemon, `open` answered `offline` (no fallback address); restarted it, `open` answered `connected` again.
+- Removed access: after `DELETE /v1/machines/<A>`, `open` answered `revoked`. A selection naming machine B for A's chat answered `missing` (no cross-machine binding).
+
+## Not checked (and why)
+
+Because of defect 1: local to A to B to local switching in one window, Files and Docs read and write on the routed worktree, Terminal in the routed worktree, unsaved-buffer behaviour on a chat switch and on reconnect, selection persistence after reload (only the crash on reload was seen), and UI display of offline and removed access for a routed chat. Also not exercised: Changes and Git, previews (not active yet, not claimed), explicitly granted and scoped members, packaged build, Windows, Linux worker, TLS. No full suite.
+
+## Evidence
+
+Screenshots and the paused patch are in `chat-scoped-electron-acceptance/` beside this file. Tools used (scratch only): `/tmp/clowdy-acc-760/tools/` (CDP driver `page.ts`, `reloadlog.ts`, backend and pairing helpers). All scratch Electron, daemon and backend processes were stopped at the end; the user's running app was not touched. The user's own daemon was replaced by a newer process during this session (started 12:00, by the app's own keeper), not by me.
+
+## Parent fixes before the retest
+
+The renderer now explicitly copies the six chat-selection IDs to a plain IPC-safe object, and synchronous bridge failures enter the unavailable state instead of escaping the effect. Added an observable-selection structured-clone regression and synchronous IPC failure regression; the focused hook suite passed all five tests, desktop typecheck and scoped lint passed. The machine directory now distinguishes a successfully absent machine (access unavailable), a failed directory read (status unavailable), and a known offline machine. The owner Git identity choice was implemented in `2c9cff482`. Actual source-build retest is pending; screenshots remain in the isolated acceptance worktree.

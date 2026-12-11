@@ -1,7 +1,14 @@
 import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { describe, expect, it } from 'vitest';
 
-import { COLLAPSED_TASKS_LIMIT, COMMENT_DRAFTS_LIMIT, initialUiFromSearch, UiStore } from './UiStore';
+import {
+    COLLAPSED_TASKS_LIMIT,
+    COMMENT_DRAFTS_LIMIT,
+    initialUiFromSearch,
+    SIDE_PANEL_CHATS_LIMIT,
+    SIDE_PANEL_PLACES_LIMIT,
+    UiStore,
+} from './UiStore';
 
 import type { Run } from '@clowdy/protocol';
 import type { KeyValueStorage } from './storage';
@@ -18,6 +25,31 @@ function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & 
 }
 
 describe('UiStore', () => {
+    it('restores a routed identity and clears it when navigating to a local chat or draft', () => {
+        const storage = memoryStorage();
+        const ui = new UiStore(storage).forProject('p1');
+        const identity = {
+            connectionId: 'connection',
+            backendId: 'backend',
+            accountId: 'account',
+            spaceId: 'space',
+            chatId: 'chat',
+            machineId: 'machine',
+        };
+        ui.openRoutedChat(identity);
+        const view = ui.view;
+        expect(view.routedChat).toEqual(identity);
+        expect(ui.chatId).toBeNull();
+        expect(new UiStore(storage).forProject('p1').routedChat).toEqual(identity);
+        ui.openChat('local');
+        expect(ui.routedChat).toBeNull();
+        expect(new UiStore(storage).forProject('p1')).toMatchObject({ routedChat: null, chatId: 'local' });
+        ui.show(view);
+        expect(ui.routedChat).toEqual(identity);
+        ui.openDraft();
+        expect(ui.routedChat).toBeNull();
+    });
+
     it('keeps completion read state after restart and shows another completion in the same chat', () => {
         const storage = memoryStorage();
         const ui = new UiStore(storage).forProject('p1');
@@ -1564,5 +1596,138 @@ describe('UiStore', () => {
         expect(ui.settingsProjectId).toBeNull();
         expect(storage.data).toEqual({});
         expect(ui.forProject('p1').chatId).toBeNull();
+    });
+
+    describe('side panel memory modes', () => {
+        it('shares panel state across spaces in global mode and persists it', () => {
+            const storage = memoryStorage();
+            let mode: 'global' | 'space' | 'place' | 'chat' = 'global';
+            const store = new UiStore(storage, {}, undefined, () => true, { mode: () => mode });
+            const p1 = store.forProject('p1');
+            const p2 = store.forProject('p2');
+
+            p1.openSidePanelTab('terminal');
+            p1.toggleSidePanelExpanded();
+            expect([p2.sidePanelOpen, p2.sidePanelTab, p2.sidePanelExpanded]).toEqual([true, 'terminal', true]);
+
+            p2.closeSidePanel();
+            expect(p1.sidePanelOpen).toBe(false);
+
+            p1.openSidePanelTab('changes');
+            const restored = new UiStore(storage, {}, undefined, () => true, { mode: () => mode });
+            expect([restored.forProject('p2').sidePanelOpen, restored.forProject('p2').sidePanelTab]).toEqual([
+                true,
+                'changes',
+            ]);
+        });
+
+        it('remembers panel state per space in space mode without leaking across spaces or places', () => {
+            const storage = memoryStorage();
+            let place = 'fld_1';
+            const store = new UiStore(storage, {}, undefined, () => true, {
+                mode: () => 'space',
+                placeKey: () => place,
+            });
+            const p1 = store.forProject('p1');
+            const p2 = store.forProject('p2');
+
+            p1.openSidePanelTab('terminal');
+            place = 'wks_1';
+            expect([p1.sidePanelOpen, p1.sidePanelTab]).toEqual([true, 'terminal']);
+            expect([p2.sidePanelOpen, p2.sidePanelTab]).toEqual([false, 'files']);
+        });
+
+        it('remembers panel state per folder or worktree in place mode and caps stored entries', () => {
+            const storage = memoryStorage();
+            let place = 'fld_1';
+            const store = new UiStore(storage, {}, undefined, () => true, {
+                mode: () => 'place',
+                placeKey: () => place,
+            });
+            const ui = store.forProject('p1');
+
+            ui.openSidePanelTab('terminal');
+            place = 'wks_1';
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([false, 'files']);
+
+            ui.openSidePanelTab('changes');
+            place = 'fld_1';
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'terminal']);
+
+            place = 'wks_1';
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'changes']);
+
+            const restored = new UiStore(storage, {}, undefined, () => true, {
+                mode: () => 'place',
+                placeKey: () => place,
+            }).forProject('p1');
+            expect([restored.sidePanelOpen, restored.sidePanelTab]).toEqual([true, 'changes']);
+
+            // Exceeding the cap drops the oldest place.
+            for (let i = 0; i <= SIDE_PANEL_PLACES_LIMIT + 5; i++) {
+                place = `wks_cap_${i}`;
+                ui.openSidePanelTab('docs');
+            }
+            const saved = JSON.parse(storage.data['clowdy:ui:p1']!) as { sidePanelByPlace: Record<string, unknown> };
+            expect(Object.keys(saved.sidePanelByPlace)).toHaveLength(SIDE_PANEL_PLACES_LIMIT);
+        });
+
+        it('remembers panel state per chat in chat mode, promotes drafts, and caps stored entries', () => {
+            const storage = memoryStorage();
+            const store = new UiStore(storage, {}, undefined, () => true, { mode: () => 'chat' });
+            const ui = store.forProject('p1');
+
+            ui.openChat('c1');
+            ui.openSidePanelTab('terminal');
+
+            ui.openChat('c2');
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([false, 'files']);
+            ui.openSidePanelTab('changes');
+
+            ui.openChat('c1');
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'terminal']);
+
+            // Draft keeps its own tab and hands it over to the created chat.
+            ui.openDraft();
+            const draftId = ui.draftId!;
+            ui.openSidePanelTab('docs');
+            ui.promoteDraftSidePanel(draftId, 'c3');
+            ui.openChat('c3');
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'docs']);
+
+            const restored = new UiStore(storage, {}, undefined, () => true, { mode: () => 'chat' }).forProject('p1');
+            restored.openChat('c3');
+            expect([restored.sidePanelOpen, restored.sidePanelTab]).toEqual([true, 'docs']);
+
+            for (let i = 0; i <= SIDE_PANEL_CHATS_LIMIT + 5; i++) {
+                ui.openChat(`c_cap_${i}`);
+                ui.openSidePanelTab('files');
+            }
+            const saved = JSON.parse(storage.data['clowdy:ui:p1']!) as { sidePanelByChat: Record<string, unknown> };
+            expect(Object.keys(saved.sidePanelByChat)).toHaveLength(SIDE_PANEL_CHATS_LIMIT);
+        });
+
+        it('keeps an expanded panel open on the source place when switching to another place', () => {
+            let place = 'fld_1';
+            const store = new UiStore(memoryStorage(), {}, undefined, () => true, {
+                mode: () => 'place',
+                placeKey: () => place,
+            });
+            const ui = store.forProject('p1');
+
+            ui.openSidePanelTab('tasks');
+            expect(ui.sidePanelCoversChat).toBe(true);
+
+            place = 'wks_1';
+            ui.openChat('c_wks');
+            expect(ui.sidePanelOpen).toBe(false);
+
+            // Switching back to the source place preserves its open Tasks panel until a chat choice there dismisses it.
+            place = 'fld_1';
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'tasks']);
+
+            ui.openChat('c_main');
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([false, 'tasks']);
+        });
     });
 });

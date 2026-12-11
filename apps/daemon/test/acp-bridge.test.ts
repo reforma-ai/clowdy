@@ -193,6 +193,23 @@ describe('the MCP server an agent starts', () => {
                 { type: 'text', text: 'hello' },
                 { type: 'image', mimeType: 'image/png', data },
             ]);
+            mcp.send({
+                id: 3,
+                method: 'tools/call',
+                params: {
+                    name: 'browser',
+                    arguments: {
+                        title: 'Two captures',
+                        code: 'const a = await tab.screenshot(); const b = await tab.screenshot(); return [a, b];',
+                    },
+                },
+            });
+            await until(() => mcp.received().length === 3, 'two capture result');
+            expect(mcp.received()[2].result.content).toEqual([
+                { type: 'text', text: '["",""]' },
+                { type: 'image', mimeType: 'image/png', data },
+                { type: 'image', mimeType: 'image/png', data },
+            ]);
             access.setImageCapability(false);
             const { url, auth } = access.cli!;
             const response = await fetch(`${url}/call`, {

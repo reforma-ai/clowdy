@@ -1,3 +1,4 @@
+import { Button, type ButtonProps } from '@clowdy/components/Button';
 import { Input, type InputProps } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
 
@@ -44,4 +45,9 @@ export function AuthField({ label, description, ...input }: { label: string; des
             )}
         </div>
     );
+}
+
+/** Every authentication step uses the same large, full-width action. */
+export function AuthButton({ size = 'lg', fullWidth = true, ...props }: ButtonProps) {
+    return <Button {...props} size={size} fullWidth={fullWidth} />;
 }

@@ -1769,6 +1769,59 @@ describe('the archive', () => {
         expect(popover.style.width).toBe('280px');
     });
 
+    it('keeps archived timestamps in flow and marks overflowing titles for fade', async () => {
+        const originalResizeObserver = globalThis.ResizeObserver;
+        const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+        let onResize: ResizeObserverCallback | undefined;
+        let width = 120;
+
+        globalThis.ResizeObserver = class {
+            constructor(callback: ResizeObserverCallback) {
+                onResize = callback;
+            }
+            observe() {}
+            disconnect() {}
+            unobserve() {}
+        } as unknown as typeof ResizeObserver;
+
+        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+            configurable: true,
+            get() {
+                return (this as HTMLElement).getAttribute('title') ? 240 : 0;
+            },
+        });
+        const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+            configurable: true,
+            get() {
+                return (this as HTMLElement).getAttribute('title') ? width : 0;
+            },
+        });
+
+        try {
+            await archive('c-2', true);
+            await openGlobalArchive();
+
+            const row = document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="c-2"]')!;
+            const title = row.querySelector<HTMLElement>('span[title]')!;
+
+            expect(row.className).not.toContain('chatRow');
+            expect(title.hasAttribute('data-overflow')).toBe(true);
+
+            width = 300;
+            await act(async () => {
+                onResize?.([], {} as ResizeObserver);
+            });
+            expect(title.hasAttribute('data-overflow')).toBe(false);
+        } finally {
+            globalThis.ResizeObserver = originalResizeObserver;
+            if (originalScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', originalScrollWidth);
+            else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+            if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+            else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+        }
+    });
+
     it('filters history by title and shows no matches', async () => {
         await archive('c-2', true);
         await archive('c-4', true);
@@ -3528,6 +3581,62 @@ describe('worktree cards', () => {
         await draw();
         expect(rowKeys()).not.toContain(`@archive:${key}`);
         expect(rowOf(key).closest('[data-worktree-card]')!.textContent).not.toContain('No chats');
+    });
+
+    it('includes worktree archived chats in the main checkout archive while keeping each worktree scoped', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) chat.archivedAt = undefined;
+        const mainChat = data.chats.find(chat => chat.id === 'c-4')!;
+        mainChat.archivedAt = 10;
+        const branchChat = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        branchChat.archivedAt = 20;
+        const otherFolderChat = data.chats.find(chat => chat.id === 'c-2')!;
+        otherFolderChat.folderId = 'fld_api';
+        otherFolderChat.archivedAt = 30;
+        await restart(data);
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+
+        await openGroupArchive(workspaceKey());
+        let list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect([...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key'))).toEqual([
+            FIXTURE_WORKSPACE_CHAT_ID,
+        ]);
+
+        await act(async () =>
+            document
+                .querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        );
+        await openGroupArchive(mainKey());
+        list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect([...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key'))).toEqual([
+            FIXTURE_WORKSPACE_CHAT_ID,
+            'c-4',
+        ]);
+    });
+
+    it('shows worktree archived chats on an empty main checkout card when no main chat is archived', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) {
+            chat.archivedAt = undefined;
+            if (chat.id !== FIXTURE_WORKSPACE_CHAT_ID) chat.folderId = 'fld_api';
+        }
+        data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.archivedAt = Date.now();
+        await restart(data);
+        await draw(() => {
+            for (const draft of ui().newChatDrafts.drafts) ui().newChatDrafts.remove(draft.id);
+            ui().setGroupByWorktree(true);
+        });
+        expect(rowKeys()).toContain(`@archive:${mainKey()}`);
+        expect(rowOf(mainKey()).closest('[data-worktree-card]')!.textContent).toContain('1 archived chat');
+        await press(rowOf(`@archive:${mainKey()}`).querySelector('button')!);
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect([...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key'))).toEqual([
+            FIXTURE_WORKSPACE_CHAT_ID,
+        ]);
     });
 
     it('starts a draft in a worktree with no chats from its own menu', async () => {

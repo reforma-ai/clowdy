@@ -21,19 +21,20 @@ import type { PickerProvider } from './ModelPicker';
 export const NO_PROVIDER_HINT = 'Set up a provider in Settings > Providers';
 
 /** What a chat, or an orchestrator run, says it runs on. A chat from before chats had a choice of their own says nothing: its run does. */
-function choiceOf(source: Pick<Chat, 'engine' | 'model' | 'effort'> | undefined): ModelChoice | undefined {
+function choiceOf(source: Pick<Chat, 'engine' | 'model' | 'effort' | 'fast'> | undefined): ModelChoice | undefined {
     return source?.engine
         ? {
               engine: source.engine,
               ...(source.model && { model: source.model }),
               ...(source.effort && { effort: source.effort }),
+              ...(source.fast && { fast: true }),
           }
         : undefined;
 }
 
 /** The same choice, as one string, to tell whether what the store holds has moved since a pick. */
 const choiceKey = (choice: ModelChoice | undefined) =>
-    choice ? [choice.engine, choice.model ?? '', choice.effort ?? ''].join('\n') : '';
+    choice ? [choice.engine, choice.model ?? '', choice.effort ?? '', choice.fast ? 'fast' : ''].join('\n') : '';
 
 interface ModelChoiceArgs {
     /** The chat the composer is on, live from the store. Absent on the new-chat page. */
@@ -116,7 +117,12 @@ export function useModelChoice({
     const choice = starting
         ? engine
             ? sourceModel
-                ? { engine, model: sourceModel.id, ...(sourceEffort && { effort: sourceEffort }) }
+                ? {
+                      engine,
+                      model: sourceModel.id,
+                      ...(sourceEffort && { effort: sourceEffort }),
+                      ...(sourceModel.supportsFast && initialModel?.fast && { fast: true }),
+                  }
                 : (unlistedSource ?? startingChoice(engine, models, remembered))
             : undefined
         : fixed;
@@ -153,6 +159,7 @@ export function useModelChoice({
                 ...(next.model ? { model: next.model } : next.engine === choice?.engine ? { model: null } : {}),
                 // A model with no levels leaves none to carry over.
                 effort: next.effort ?? null,
+                ...(next.fast !== choice?.fast && { fast: next.fast === true }),
             });
 
             if (!result.ok) return;

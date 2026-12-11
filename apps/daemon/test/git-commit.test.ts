@@ -989,3 +989,46 @@ withScripts('GitWrites', () => {
         expect(runs.join('\n')).not.toMatch(/no-verify|gpgsign|no-gpg-sign/);
     });
 });
+
+test('selected commit admission stays inside the queue and refusal preserves the index', async () => {
+    const h = await start();
+    const path = repository();
+    const place: Place = { folder: { id: 'admission', path }, path };
+    const writes = new GitWrites({ store: h.store, environment: isolated() });
+    put(path, { 'a.txt': 'a changed\n', 'new.txt': 'new\n', 'b.txt': 'b staged\n' });
+    git(path, 'add', 'b.txt');
+    const before = left(path);
+    const head = git(path, 'rev-parse', 'HEAD');
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    const arrived = new Promise<void>(resolve => {
+        entered = resolve;
+    });
+    const first = writes.commit(place, { paths: ['a.txt'], message: 'First selected' }, async () => {
+        entered();
+        await held;
+    });
+    await arrived;
+    let secondAdmitted = false;
+    const second = writes.commit(place, { paths: ['new.txt'], message: 'Must refuse' }, async () => {
+        secondAdmitted = true;
+        throw new Error('revoked');
+    });
+    const refused = second.catch(error => error);
+    expect(secondAdmitted).toBe(false);
+    expect(left(path)).toEqual(before);
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
+    release();
+    await first;
+    expect((await refused).message).toBe('revoked');
+    expect(secondAdmitted).toBe(true);
+    expect(changedBy(path)).toEqual(['M\ta.txt']);
+    expect(left(path)).toEqual(['?? new.txt', 'M  b.txt']);
+    expect(git(path, 'diff', '--cached', '--name-only')).toBe('b.txt');
+    await expect(
+        writes.commit(place, { paths: ['b.txt'], message: 'No conclude', conclude: true }, async () => {})
+    ).rejects.toThrow('cannot conclude');
+});

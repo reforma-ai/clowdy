@@ -19,6 +19,7 @@ import type {
 import type { FolderId, WorkspaceId } from '@clowdy/protocol';
 
 export interface HttpFileSystemOptions {
+    watchTransport?: 'socket' | 'sse';
     /** The daemon's address and the headers that go with every request, asked for each request: the daemon may be replaced while the app runs. */
     target: () => { base: string; headers: Record<string, string> };
     fetch: typeof fetch;
@@ -394,20 +395,31 @@ export class HttpFileSystem implements FileSystemProvider {
                 const token = /^Bearer (.*)$/i.exec(headers.authorization ?? '')?.[1] ?? '';
                 const address = `${base.replace(/^http/, 'ws')}${this.#options.route}/watch-socket?${new URLSearchParams(this.#place())}`;
                 let body: ReadableStream<Uint8Array>;
-                try {
-                    body = await openWatchSocket(address, token, signal, this.#options.WebSocket ?? WebSocket);
-                } catch (error) {
-                    const bridge = typeof window === 'undefined' ? undefined : window.desktop?.legacyWatch;
-                    if (!bridge || signal.aborted) throw error;
-                    this.#options.watchStatus?.(id, 'unavailable');
-                    body = await openLegacyWatch(
-                        bridge,
-                        `${this.#options.route}/watch`,
-                        { folderId: this.#options.folderId, workspaceId: this.#options.workspaceId },
-                        signal
+                if (this.#options.watchTransport === 'sse') {
+                    const response = await this.#options.fetch(
+                        `${base}${this.#options.route}/watch?${new URLSearchParams(this.#place())}`,
+                        { headers: { ...headers, accept: 'text/event-stream' }, signal, redirect: 'error' }
                     );
-                    this.#legacyWatches.add(id);
-                }
+                    if (!response.ok || !response.body) {
+                        await response.body?.cancel();
+                        throw new Error('File watch unavailable');
+                    }
+                    body = response.body;
+                } else
+                    try {
+                        body = await openWatchSocket(address, token, signal, this.#options.WebSocket ?? WebSocket);
+                    } catch (error) {
+                        const bridge = typeof window === 'undefined' ? undefined : window.desktop?.legacyWatch;
+                        if (!bridge || signal.aborted) throw error;
+                        this.#options.watchStatus?.(id, 'unavailable');
+                        body = await openLegacyWatch(
+                            bridge,
+                            `${this.#options.route}/watch`,
+                            { folderId: this.#options.folderId, workspaceId: this.#options.workspaceId },
+                            signal
+                        );
+                        this.#legacyWatches.add(id);
+                    }
                 if (signal.aborted) {
                     await body.cancel();
                     return;
@@ -424,7 +436,8 @@ export class HttpFileSystem implements FileSystemProvider {
 
                 backoff = WATCH_RECONNECT_MIN_MS;
 
-                for await (const frame of readSse(body, WATCH_IDLE_MS)) {
+                for await (const frame of readSse(body, WATCH_IDLE_MS, signal)) {
+                    if (signal.aborted) break;
                     const event = watchEvent(frame.data);
 
                     if (event) listener(event);

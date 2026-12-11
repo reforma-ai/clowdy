@@ -58,7 +58,10 @@ export function readHermesUsage(output: string): AgentUsageWindow[] {
         });
     }
 
-    return windows;
+    // The nearest limit comes first, whatever order `hermes usage` printed them in: session, then week, then scoped windows.
+    const rank = (window: AgentUsageWindow) => (window.id === 'session' ? 0 : window.id === 'weekly' ? 1 : 2);
+
+    return windows.sort((a, b) => rank(a) - rank(b));
 }
 
 /**

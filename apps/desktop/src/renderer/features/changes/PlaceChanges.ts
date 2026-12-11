@@ -36,6 +36,8 @@ const MAX_KEPT_LISTS = 8;
  */
 export class PlaceChanges {
     /** What the person chose; `effectiveScope` is what is read. */
+    readonlyTarget = false;
+    viewedWritable = false;
     scope: GitScope = 'all';
     /** The text of the filter field. */
     filter = '';
@@ -193,6 +195,7 @@ export class PlaceChanges {
      * before the daemon has answered). When the daemon refuses, the file is as it was, and so is its card, unless the person has moved it since.
      */
     async setViewed(file: Pick<GitChangedFile, 'path' | 'revision'>, viewed: boolean): Promise<void> {
+        if (this.readonlyTarget && !this.viewedWritable) return;
         const { path } = file;
         const previous = this.#folds.get(path);
         const scope = this.effectiveScope;

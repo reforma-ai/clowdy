@@ -144,8 +144,10 @@ export function assertNoPendingChatChange(store: Store, chatId: string): void {
 
 export function assertProjectChatsAvailable(store: Store, projectId: string): void {
     const reservations = removalReservations.get(store);
-    if (!reservations?.size) return;
-    if ([...reservations].some(reservation => reservation.projectId === projectId)) {
+    if (
+        [...(reservations ?? [])].some(reservation => reservation.projectId === projectId) ||
+        durableRemovals(store).some(reservation => reservation.project_id === projectId)
+    ) {
         throw conflict('A worktree of this space is being removed');
     }
     for (const chat of listChats(store.db, projectId)) assertChatAvailable(store, chat.id);
@@ -173,7 +175,18 @@ export function reserveRemoval(store: Store, projectId: string, path: string, ch
     return () => reservations.delete(reservation);
 }
 
+/** Durable intents survive a daemon crash; only the internal executor may enter its own reservation. */
+function durableRemovals(store: Store): { project_id: string; path: string; local_chat_ids: string }[] {
+    return store.db
+        .query(`SELECT project_id, path, local_chat_ids FROM worktree_removal_journal
+        WHERE phase NOT IN ('completed','refused') AND operation_id != ?`)
+        .all(store.worktreeRemovalOperationId ?? '') as { project_id: string; path: string; local_chat_ids: string }[];
+}
+
 export function assertWorkspaceAvailable(store: Store, path: string): void {
+    if (durableRemovals(store).some(row => reserves(placeOf(row.path), path))) {
+        throw conflict('The worktree has an unfinished removal');
+    }
     if ([...(removalReservations.get(store) ?? [])].some(reservation => reserves(reservation.path, path))) {
         throw conflict('The worktree is being removed');
     }
@@ -183,6 +196,17 @@ export function assertWorkspaceAvailable(store: Store, path: string): void {
 function removalOf(store: Store, chatId: string): 'deleted' | 'removed' | undefined {
     // The deletion of an archived chat that began (and may have been cut by a restart): stored, so it outlives the memory of the daemon that began it.
     if (chatIsBeingEmptied(store.db, chatId)) return 'deleted';
+    const durableChat = getChat(store.db, chatId);
+    const durableCwd = durableChat?.orchestratorRunId && getRunWork(store.db, durableChat.orchestratorRunId).cwd;
+    if (
+        durableRemovals(store).some(
+            row =>
+                (JSON.parse(row.local_chat_ids) as string[]).includes(chatId) ||
+                (durableChat?.workspace !== undefined && reserves(placeOf(row.path), durableChat.workspace.path)) ||
+                (typeof durableCwd === 'string' && reserves(placeOf(row.path), durableCwd))
+        )
+    )
+        return 'removed';
     const reservations = removalReservations.get(store);
     if (!reservations?.size) return undefined;
     const chat = getChat(store.db, chatId);
@@ -587,22 +611,20 @@ export async function createStandaloneWorktree(
             return undefined;
         });
 
-        if (folder.settings?.setup) {
-            try {
-                await runSetup({
-                    root,
-                    workspace: path,
-                    branch,
-                    setup: folder.settings.setup,
-                    timeoutMs: config.timings.setupMs,
-                    log,
-                });
-            } catch (error) {
-                // Keep the checkout and the pending row so the next chat turn can retry the setup.
-                const warning = [gitWarning, errorMessage(error)].filter(Boolean).join('. ');
+        try {
+            await runSetup({
+                root,
+                workspace: path,
+                branch,
+                setup: folder.settings?.setup,
+                timeoutMs: config.timings.setupMs,
+                log,
+            });
+        } catch (error) {
+            // Keep the checkout and the pending row so the next chat turn can retry the setup.
+            const warning = [gitWarning, errorMessage(error)].filter(Boolean).join('. ');
 
-                return { ...layout, warning };
-            }
+            return { ...layout, warning };
         }
 
         markReady(store, id);
@@ -1584,7 +1606,7 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
             // that fails is run again by the next turn and not forgotten.
             const again = record.ready && made === 'made';
 
-            if (record.managed && folder.settings?.setup && (!record.ready || again)) {
+            if (record.managed && (!record.ready || again)) {
                 if (again) {
                     markReady(store, record.id, false);
                 }
@@ -1593,7 +1615,7 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                     root: folder.path,
                     workspace: record.path,
                     branch: record.branch,
-                    setup: folder.settings.setup,
+                    setup: folder.settings?.setup,
                     log: line => item.log(line),
                     signal: options.signal,
                     timeoutMs: options.setupTimeoutMs,

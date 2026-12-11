@@ -50,9 +50,7 @@ export function EmptyAsk() {
     });
     const current = drafts.get(draft.id) ?? draft;
     const key = `@new-chat:ask-${project.id}:${draft.id}`;
-    const engine = draft.engine;
-    const model = draft.model;
-    const effort = draft.effort;
+    const { engine, model, effort, fast } = current;
     const sourceWorkspace = source.chat && project.chats.get(source.chat.id)?.workspace;
     const workspace =
         draft.workspace?.mode === 'existing' && sourceWorkspace?.path === draft.workspace.path
@@ -96,8 +94,16 @@ export function EmptyAsk() {
                             ...(engine && { engine }),
                             ...(source.chat?.mode && { mode: source.chat.mode }),
                         },
-                        ...(engine && model && { initialModel: { engine, model, effort } }),
+                        ...(engine && model && { initialModel: { engine, model, effort, fast } }),
                         ...(workspace && !workspace.ready && { waiting: 'Wait until the worktree is ready' }),
+                        onModelPick: choice =>
+                            drafts.updateHandoffChoice(
+                                draft.id,
+                                choice.engine,
+                                choice.model,
+                                choice.effort,
+                                choice.fast
+                            ),
                         onDraftChange: doc => {
                             saveDraft(key, doc);
                             drafts.updateDoc(draft.id, doc);

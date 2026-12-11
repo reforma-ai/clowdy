@@ -31,14 +31,15 @@ function Body({
     file,
     onRetry,
     wrap,
+    extensions,
 }: {
     body: CardBody;
     file: GitChangedFile;
     onRetry: () => void;
     wrap: boolean;
+    extensions?: ReturnType<typeof useAddToChat>;
 }) {
     // Words selected in the diff go to the chat with the file's path and their lines of the new text.
-    const addToChat = useAddToChat(() => file.path);
 
     switch (body.kind) {
         case 'binary':
@@ -64,12 +65,17 @@ function Body({
                     path={file.path}
                     original={body.original}
                     modified={body.modified}
-                    extensions={addToChat}
+                    extensions={extensions}
                     estimatedLines={estimatedLines(file)}
                     wrap={wrap}
                 />
             );
     }
+}
+
+function LocalBody(props: Parameters<typeof Body>[0]) {
+    const extensions = useAddToChat(() => props.file.path);
+    return <Body {...props} extensions={extensions} />;
 }
 
 /**
@@ -129,6 +135,7 @@ export function DiffCard({
         (file.kind === 'renamed' || file.kind === 'copied') && file.oldPath !== undefined ? file.oldPath : undefined;
     const Chevron = open ? ChevronDown : ChevronRight;
     const target = placeTarget(model.facts.key.projectId, place, file.path);
+    const CardBody = model.readonlyTarget ? Body : LocalBody;
     const gone = file.kind === 'deleted';
     // An empty card is the size it had when it went far, while it is as open as it was then, or the size it will likely take.
     const kept = height !== undefined && builtOpen.current === open ? height : undefined;
@@ -156,13 +163,14 @@ export function DiffCard({
                         data-diff-row
                         data-menu-open={contextMenu.isOpen || undefined}
                         onKeyDown={event => {
+                            if (model.readonlyTarget) return;
                             if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
                             event.preventDefault();
                             event.stopPropagation();
                             const rect = event.currentTarget.getBoundingClientRect();
                             contextMenu.openAt(rect.left, rect.bottom);
                         }}
-                        {...contextMenu.areaProps}
+                        {...(model.readonlyTarget ? {} : contextMenu.areaProps)}
                     >
                         <Button
                             variant="transparent"
@@ -207,6 +215,7 @@ export function DiffCard({
                             size="sm"
                             className={styles.viewed}
                             isSelected={viewed}
+                            isDisabled={model.readonlyTarget && !model.viewedWritable}
                             aria-label={`Viewed ${file.path}`}
                             onChange={selected => void model.setViewed(file, selected)}
                         >
@@ -222,7 +231,7 @@ export function DiffCard({
                     </Show>
                     {open && (
                         <div className={styles.body}>
-                            <Body
+                            <CardBody
                                 body={cardBody(file, entry, previous)}
                                 file={file}
                                 wrap={model.wrapLines}

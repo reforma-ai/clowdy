@@ -215,6 +215,7 @@ export function DraftChat({
                                     const id = key?.slice(`@new-chat:${project.id}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
+                                    if (id) ui.promoteDraftSidePanel(id, chatId);
                                     if (selected) ui.openChat(chatId);
                                     return true;
                                 },
@@ -225,7 +226,8 @@ export function DraftChat({
                                             draftId,
                                             choice.engine,
                                             choice.model,
-                                            choice.effort
+                                            choice.effort,
+                                            choice.fast
                                         );
                                 },
                                 initialModel:
@@ -234,6 +236,7 @@ export function DraftChat({
                                               engine: savedDraft.engine,
                                               model: savedDraft.model,
                                               effort: savedDraft.effort,
+                                              fast: savedDraft.fast,
                                           }
                                         : undefined,
                             }}

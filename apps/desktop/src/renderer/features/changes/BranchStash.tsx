@@ -13,6 +13,7 @@ import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
+import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './BranchStash.module.css';
 import { stashFiles } from './BranchStashes';
 import { CARD_TEXT } from './cardView';
@@ -30,22 +31,37 @@ const filesWord = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}
  * The stash of the current branch as a row of the Changes sidebar, when it has one: the changes the person left on the branch when they switched away from it. A press opens the stash
  * (`openBranchStash`). The list is read when the sidebar appears and on every round of the place's facts, so a switch, a restore or a run's own git is followed.
  */
-export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch: string }) {
-    const stashes = useBranchStashes(facts);
+export function BranchStashEntry({
+    facts,
+    branch,
+    workspace,
+}: {
+    facts: PlaceFacts;
+    branch: string;
+    workspace?: ChatWorkspaceScope;
+}) {
+    const context = useChatWorkspace();
+    const scope = workspace ?? context;
+    const enabled = scope === undefined || (!!scope && !!scope.target.operations?.includes('chat-git-stash-inspect'));
+    const stashes = useBranchStashes(facts, workspace);
+    const permissions = {
+        restore: () => !scope || (scope.isAvailable() && !!scope.target.operations?.includes('chat-git-stash-restore')),
+        remove: () => !scope || (scope.isAvailable() && !!scope.target.operations?.includes('chat-git-stash-delete')),
+    };
     const { generation } = facts;
 
     useEffect(() => {
         void generation;
-        void stashes.load();
-    }, [stashes, generation]);
+        if (enabled) void stashes.load();
+    }, [stashes, generation, enabled]);
 
     const stash = stashes.of(branch);
 
-    if (!stash) return null;
+    if (!enabled || !stash) return null;
 
     return (
         <div className={styles.entry}>
-            <ListBox aria-label="Stash" size="sm" onAction={() => openBranchStash(stashes, branch)}>
+            <ListBox aria-label="Stash" size="sm" onAction={() => openBranchStash(stashes, branch, permissions)}>
                 <ListBoxItem
                     id="stash"
                     text="Stashed changes"
@@ -59,11 +75,14 @@ export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch:
 }
 
 /** Opens the stash of a branch: its files and their diff, Restore, and Delete stash with a confirmation. */
-export function openBranchStash(stashes: BranchStashes, branch: string): void {
+type StashPermissions = { restore: () => boolean; remove: () => boolean };
+const nativePermissions: StashPermissions = { restore: () => true, remove: () => true };
+
+export function openBranchStash(stashes: BranchStashes, branch: string, permissions = nativePermissions): void {
     openFormDialog({
         width: 720,
         ariaLabel: `Stash of ${branch}`,
-        component: <StashDialog stashes={stashes} branch={branch} />,
+        component: <StashDialog stashes={stashes} branch={branch} permissions={permissions} />,
     });
 }
 
@@ -155,7 +174,15 @@ function useStashFiles(stashes: BranchStashes, stash: GitManagedStash | undefine
  * checkout and removes the stash only when that worked; **Delete stash…** asks first and leaves the files of the checkout alone. A failure is said in the dialog, the list and the
  * place are read again, and the stash stays in view, since the daemon keeps it.
  */
-const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes: BranchStashes; branch: string }) {
+const StashDialog = observer(function StashDialog({
+    stashes,
+    branch,
+    permissions,
+}: {
+    stashes: BranchStashes;
+    branch: string;
+    permissions: StashPermissions;
+}) {
     const { modal } = useModalContext();
     const stash = stashes.of(branch);
     const { state, retry } = useStashFiles(stashes, stash);
@@ -174,7 +201,7 @@ const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes
           : undefined;
 
     const restore = async () => {
-        if (!stash || busy || restoreBlocked) return;
+        if (!permissions.restore() || !stash || busy || restoreBlocked) return;
 
         setFailure(undefined);
         modal.setDismissable(false);
@@ -188,7 +215,7 @@ const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes
     };
 
     const remove = () => {
-        if (!stash || busy) return;
+        if (!permissions.remove() || !stash || busy) return;
 
         setFailure(undefined);
         openConfirmModal({
@@ -200,6 +227,7 @@ const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes
             initialFocus: 'cancel',
             errorIn: 'dialog',
             onConfirm: async () => {
+                if (!permissions.remove()) throw new Error('Workspace operation unavailable');
                 const outcome = await stashes.remove(stash);
 
                 if (!outcome.ok)
@@ -225,7 +253,7 @@ const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes
                         <Button
                             variant="filling"
                             color="danger"
-                            isDisabled={busy}
+                            isDisabled={busy || !permissions.remove()}
                             isPending={stashes.running === 'delete'}
                             onPress={remove}
                         >
@@ -233,7 +261,7 @@ const StashDialog = observer(function StashDialog({ stashes, branch }: { stashes
                         </Button>
                         <Button
                             color="primary"
-                            isDisabled={busy || restoreBlocked !== undefined}
+                            isDisabled={busy || !permissions.restore() || restoreBlocked !== undefined}
                             disabledReason={restoreBlocked}
                             isPending={stashes.running === 'restore'}
                             onPress={() => void restore()}

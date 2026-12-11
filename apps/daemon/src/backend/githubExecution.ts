@@ -42,7 +42,8 @@ export function executeTeamGit(
 ): Promise<void> {
     if (worker.kind !== 'worker') throw new BackendError('forbidden');
     return github.execute(worker, authorization, issuer, (token, context) => {
-        if (context.operation === 'create_pull_request') throw new BackendError('invalid');
+        if (context.operation === 'create_pull_request' || context.operation === 'delete_branch')
+            throw new BackendError('invalid');
         return executor.git(
             { machineId: worker.machineId, repository: context.repository, operation: context.operation },
             token

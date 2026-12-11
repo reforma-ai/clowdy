@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +26,7 @@ let transport: FixtureTransport;
 let place: Place;
 
 // The babel plugin that makes the app's components observers does not run under Vitest.
-const Content = observer(TerminalCommandsContent);
+const Content = TerminalCommandsContent;
 
 async function setup(servers: FixtureServersOptions = { startDelayMs: 500 }) {
     transport = new FixtureTransport({ data: createFixtureData(), servers });

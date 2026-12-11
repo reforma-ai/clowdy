@@ -19,6 +19,7 @@ import { daemonInteractiveHost, openInteractiveSocket } from './interactive-sock
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
+import { type NativeWorkspaceDispatch, nativeWorkspaceDispatcher } from './workspaceDispatch';
 
 import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
@@ -31,6 +32,8 @@ type SocketData = TerminalSocketData | FsWatchSocketData | InteractiveSocketData
 
 export interface ServerOptions {
     services: Services;
+    /** Internal dispatch registration; no route or header can supply a canonical workspace context. */
+    workspaceDispatcher?(dispatch: NativeWorkspaceDispatch): void;
     version: string;
     startedAt: number;
     heartbeatMs?: number;
@@ -49,6 +52,7 @@ function decode(segment: string): string {
 /** Binds 127.0.0.1 only; `port` 0 picks a free port. */
 export function startServer({
     services,
+    workspaceDispatcher,
     version,
     startedAt,
     heartbeatMs,
@@ -69,6 +73,7 @@ export function startServer({
         },
     };
     const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
+    workspaceDispatcher?.(nativeWorkspaceDispatcher(routes));
 
     /** `authenticated` when the caller already holds the bearer: an interactive socket, which checked it when it opened. */
     async function route(request: Request, authenticated = false): Promise<Response> {

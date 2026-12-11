@@ -6,6 +6,7 @@ import { refreshFolderGit } from '../openWith/useFolderGit';
 import { confirmedRemovalDrift, removalDrift, removalPlan, removeHint } from './worktreeView';
 
 import type { Chat, FolderId, ProjectId, ProjectSnapshot, WorktreeInfo } from '@clowdy/protocol';
+import type { CommandInput } from '../../daemon/transport';
 import type { RootStore } from '../../stores';
 import type { RemovalDrift, RemovalPlan, RemovalPreview, RemoveChoice } from './worktreeView';
 
@@ -19,6 +20,47 @@ export interface WorktreeTarget {
     preview?: WorktreeInfo;
     previewLabel?: string;
     deferRefresh?: boolean;
+}
+
+export async function readOriginRemoval(
+    { root, projectId, folderId }: Pick<WorktreeTarget, 'root' | 'projectId' | 'folderId'>,
+    row: WorktreeInfo,
+    tidy = false
+) {
+    if (!row.workspaceId || !row.branch || !row.headOid) return;
+    const preview = await root.transport.getWorktreeRemovalOptions?.(projectId, folderId, row.workspaceId, tidy);
+    const pin = preview?.confirmation;
+    if (
+        preview?.removable &&
+        samePath(preview.path, row.path) &&
+        preview.folderId === folderId &&
+        preview.workspaceId === row.workspaceId &&
+        pin?.branch?.name === row.branch &&
+        pin.branch.commit === row.headOid &&
+        pin.origin?.branch === row.branch &&
+        pin.dirty === (row.changes > 0 || row.submodules)
+    )
+        return { expectedBranch: pin.branch, expectedOrigin: pin.origin, expectedContentPin: pin.contentPin };
+}
+
+export type OriginRemoval = NonNullable<Awaited<ReturnType<typeof readOriginRemoval>>>;
+
+export async function runWorktreeRemoval(
+    root: RootStore,
+    command: Extract<CommandInput, { type: 'workspace.remove' }>
+) {
+    if (!command.expectedOrigin) return root.command(command);
+    const requestId = crypto.randomUUID();
+    const operationId = `native-worktree:${requestId}`;
+    const result = await root.command({ ...command, requestId });
+    if (!result.ok && result.requestId !== 'unsent') return result;
+    const data = result.ok
+        ? result.data
+        : await root.transport.getWorktreeRemovalStatus?.(command.projectId, operationId).catch(() => undefined);
+    const outcome = data as { originOutcome?: string; error?: string } | undefined;
+    if (outcome?.originOutcome !== 'deleted')
+        throw new Error(outcome?.error ?? `Origin deletion could not be confirmed for operation ${operationId}`);
+    return { ok: true as const, requestId, data };
 }
 
 /** The worktree as git has it now (`fresh`: not what the daemon kept for the lists), for a removal to act on. */
@@ -229,7 +271,8 @@ export async function readRemoval(target: WorktreeTarget, preview: RemovalPrevie
 export async function removeWorktree(
     target: WorktreeTarget,
     { worktree, plan, chats, forgotten }: Pick<RemovalRead, 'worktree' | 'plan' | 'chats' | 'forgotten'>,
-    { deleteBranch, disposition }: RemoveChoice
+    { deleteBranch, disposition }: RemoveChoice,
+    origin?: OriginRemoval
 ): Promise<void> {
     if (deleteBranch && (!worktree.branch || !worktree.headOid)) throw new Error('Could not verify the branch commit');
     const discard = plan.kind === 'discard';
@@ -251,7 +294,7 @@ export async function removeWorktree(
         await refreshWorktreeTarget(target);
         throw error;
     }
-    const result = await target.root.command({
+    const result = await runWorktreeRemoval(target.root, {
         type: 'workspace.remove',
         projectId: target.projectId,
         folderId: target.folderId,
@@ -265,7 +308,7 @@ export async function removeWorktree(
                 expectedBranch: { name: plan.branch.name, commit: worktree.headOid },
             }),
         ...(!noChats && { chatDisposition: disposition, expectedChatIds: [...chats.ids] }),
-    });
-    await refreshWorktreeTarget(target, chats.affected);
+        ...(deleteBranch && origin),
+    }).finally(() => refreshWorktreeTarget(target, chats.affected));
     if (!result.ok) throw new Error(result.error.message);
 }

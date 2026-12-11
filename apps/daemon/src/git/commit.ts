@@ -120,7 +120,8 @@ export class GitWrites {
      */
     async commit(
         place: Place,
-        request: Pick<GitCommitRequest, 'paths' | 'message' | 'conclude'>
+        request: Pick<GitCommitRequest, 'paths' | 'message' | 'conclude'>,
+        admit?: () => Promise<void | (() => void)>
     ): Promise<GitCommitResult> {
         const { message } = request;
 
@@ -131,7 +132,10 @@ export class GitWrites {
 
         if (message.includes('\0')) throw invalid('The message has a character that cannot be in a commit');
 
-        if (request.conclude) return this.#conclude(place, message);
+        if (request.conclude) {
+            if (admit) throw invalid('Selected-path admission cannot conclude an operation');
+            return this.#conclude(place, message);
+        }
 
         // Judged and written on one line, so a second commit of the place reads what the first one left.
         return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
@@ -152,6 +156,9 @@ export class GitWrites {
 
             // Only untracked files need to be staged before a path-limited commit. Git takes tracked paths from the working tree itself.
             const newlyStaged = toAdd.filter(path => !stagedBefore.has(path));
+            // Admission failure must never enter rollback: nothing has been staged by this operation yet.
+            const validate = await admit?.();
+            validate?.();
             try {
                 if (newlyStaged.length > 0) this.#check(await run(['add', '--', ...newlyStaged]));
 

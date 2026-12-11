@@ -1,15 +1,26 @@
 @reference '@clowdy/styles/rulesets';
 
+.row {
+    padding-inline-start: calc(var(--spacing-8) + var(--depth, 0) * var(--spacing-20));
+}
+
 .title {
     display: block;
+    width: 100%;
     overflow: hidden;
-    text-overflow: ellipsis;
+    text-overflow: clip;
     white-space: nowrap;
+}
+
+.title[data-overflow] {
+    -webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - var(--spacing-24)), transparent 100%);
+    mask-image: linear-gradient(to right, black 0, black calc(100% - var(--spacing-24)), transparent 100%);
 }
 
 /* The time and the `⋯` are stacked in one cell, as wide as the wider of them and centred on it. */
 .end {
     display: inline-grid;
+    flex-shrink: 0;
     place-items: center;
 }
 
