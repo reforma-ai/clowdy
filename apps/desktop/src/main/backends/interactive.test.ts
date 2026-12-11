@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { InteractiveBackendPool } from './interactive';
@@ -188,4 +188,76 @@ test('an HTTP-only backend fails without retrying the request over HTTP', async 
     ).toMatchObject({ ok: false, status: 404, error: 'protocol_mismatch' });
     expect(httpPaths).toContain('/v1/interactive');
     expect(httpPaths).not.toContain('/v1/spaces');
+});
+
+test('bounds background work, yields to foreground and aborts queued work without sending', async () => {
+    const f = await fixture(false, undefined, true);
+    await f.pool.call(f.target, { method: 'GET', path: '/v1/identity' });
+    const foreground = f.pool.call(f.target, { method: 'POST', path: '/v1/slow' });
+    const background = f.pool.call(f.target, { method: 'GET', path: '/v1/slow', lane: 'background' });
+    const abort = new AbortController();
+    const queued = f.pool.call(
+        { ...f.target, signal: abort.signal },
+        {
+            method: 'GET',
+            path: '/v1/identity',
+            lane: 'background',
+        }
+    );
+    await vi.waitFor(() => expect(f.requests()).toBe(3));
+    abort.abort();
+    expect(await queued).toMatchObject({ ok: false, error: 'unreachable' });
+    expect(await foreground).toMatchObject({ ok: true });
+    expect(await background).toMatchObject({ ok: true });
+    expect(f.requests()).toBe(3);
+});
+
+test('refuses a full background queue and ends its waiters when the scope closes', async () => {
+    const f = await fixture(false, undefined, true);
+    const active = Array.from({ length: 2 }, () =>
+        f.pool.call(f.target, { method: 'GET', path: '/v1/slow', lane: 'background' })
+    );
+    const queued = Array.from({ length: 16 }, () =>
+        f.pool.call(f.target, { method: 'GET', path: '/v1/identity', lane: 'background' })
+    );
+    expect(await f.pool.call(f.target, { method: 'GET', path: '/v1/identity', lane: 'background' })).toMatchObject({
+        ok: false,
+        error: 'busy',
+    });
+    f.pool.close(f.target.scope);
+    expect(await Promise.all(queued)).toEqual(
+        Array.from({ length: 16 }, () =>
+            expect.objectContaining({
+                ok: false,
+                error: 'unreachable',
+            })
+        )
+    );
+    await Promise.all(active);
+});
+
+test('queued background deadlines include admission time and do not block another target', async () => {
+    const f = await fixture(false, undefined, true);
+    const active = Array.from({ length: 2 }, () =>
+        f.pool.call(f.target, { method: 'GET', path: '/v1/slow', lane: 'background' })
+    );
+    const queued = f.pool.call(f.target, {
+        method: 'POST',
+        path: '/v1/identity',
+        lane: 'background',
+        timeoutMs: 20,
+    });
+    expect(
+        await f.pool.call(
+            { ...f.target, scope: 'other' },
+            {
+                method: 'GET',
+                path: '/v1/identity',
+                lane: 'background',
+            }
+        )
+    ).toMatchObject({ ok: true });
+    expect(await queued).toMatchObject({ ok: false, error: 'unreachable' });
+    await Promise.all(active);
+    expect(f.requests()).toBe(3);
 });

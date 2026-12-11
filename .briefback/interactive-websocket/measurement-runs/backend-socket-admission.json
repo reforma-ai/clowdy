@@ -1,0 +1,255 @@
+{
+  "revision": "b94cc6e8584ff764bc589e07b8fc3a500888f430",
+  "dirty": true,
+  "platform": "darwin arm64",
+  "startedAt": "2026-12-11T01:49:36.188Z",
+  "samples": 8,
+  "seed": 745,
+  "backendMode": "socket",
+  "rendererMode": "native sockets (production two-session HttpTransport), synthetic routes",
+  "open": "page",
+  "backend": [
+    {
+      "name": "http-rtt100-idle",
+      "mode": "socket",
+      "diagnostics": "Per-call HTTP phases/reuse counters do not apply; link counters measure sockets and bytes",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 8,
+            "p50": 105.9,
+            "p95": 327.5,
+            "max": 327.5
+          }
+        },
+        "board": {
+          "total": {
+            "n": 8,
+            "p50": 106.4,
+            "p95": 323.4,
+            "max": 323.4
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 8,
+            "p50": 106.4,
+            "p95": 323.2,
+            "max": 323.2
+          }
+        }
+      },
+      "background": {},
+      "calls": 24,
+      "protocols": [
+        "WebSocket clowdy.interactive.v1"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 0,
+        "calls": 24,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 2
+      },
+      "link": {
+        "connections": 2,
+        "peakOpen": 2,
+        "bytesUp": 6018,
+        "bytesDown": 2816422
+      }
+    },
+    {
+      "name": "http-rtt100-5mbps-loaded",
+      "mode": "socket",
+      "diagnostics": "Per-call HTTP phases/reuse counters do not apply; link counters measure sockets and bytes",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 5000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 6,
+            "p50": 1374.1,
+            "p95": 1478.2,
+            "max": 1478.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 6,
+            "p50": 1393.6,
+            "p95": 1478.8,
+            "max": 1478.8
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 6,
+            "p50": 1393.7,
+            "p95": 1479.2,
+            "max": 1479.2
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 16,
+            "p50": 3190.4,
+            "p95": 3199.8,
+            "max": 3199.8
+          }
+        }
+      },
+      "calls": 34,
+      "protocols": [
+        "WebSocket clowdy.interactive.v1"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 0,
+        "calls": 34,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 2
+      },
+      "link": {
+        "connections": 2,
+        "peakOpen": 2,
+        "bytesUp": 8008,
+        "bytesDown": 7778025
+      }
+    },
+    {
+      "name": "tls-rtt100-idle",
+      "mode": "socket",
+      "diagnostics": "Per-call HTTP phases/reuse counters do not apply; link counters measure sockets and bytes",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 8,
+            "p50": 107.5,
+            "p95": 417.9,
+            "max": 417.9
+          }
+        },
+        "board": {
+          "total": {
+            "n": 8,
+            "p50": 108.3,
+            "p95": 416.6,
+            "max": 416.6
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 8,
+            "p50": 108.3,
+            "p95": 416.6,
+            "max": 416.6
+          }
+        }
+      },
+      "background": {},
+      "calls": 24,
+      "protocols": [
+        "WebSocket clowdy.interactive.v1"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 0,
+        "calls": 24,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 2
+      },
+      "link": {
+        "connections": 2,
+        "peakOpen": 2,
+        "bytesUp": 9438,
+        "bytesDown": 2889437
+      }
+    },
+    {
+      "name": "tls-rtt100-5mbps-loaded",
+      "mode": "socket",
+      "diagnostics": "Per-call HTTP phases/reuse counters do not apply; link counters measure sockets and bytes",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 5000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 6,
+            "p50": 1407,
+            "p95": 1542.7,
+            "max": 1542.7
+          }
+        },
+        "board": {
+          "total": {
+            "n": 6,
+            "p50": 1408.6,
+            "p95": 1600.3,
+            "max": 1600.3
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 6,
+            "p50": 1408.8,
+            "p95": 1600.3,
+            "max": 1600.3
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 16,
+            "p50": 3221.2,
+            "p95": 3230.6,
+            "max": 3230.6
+          }
+        }
+      },
+      "calls": 34,
+      "protocols": [
+        "WebSocket clowdy.interactive.v1"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 0,
+        "calls": 34,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 2
+      },
+      "link": {
+        "connections": 2,
+        "peakOpen": 2,
+        "bytesUp": 11694,
+        "bytesDown": 7841707
+      }
+    }
+  ],
+  "finishedAt": "2026-12-11T01:50:09.271Z",
+  "failures": []
+}

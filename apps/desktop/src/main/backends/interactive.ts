@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL } from '@clowdy/protocol';
 import WebSocket from 'ws';
 
-import { BackendPool, callBackend } from './client';
+import { BACKEND_LANES, BackendPool, callBackend } from './client';
 
 import type { InteractiveServerFrame } from '@clowdy/protocol';
 import type { BackendResponse } from '../../shared/backends';
@@ -203,9 +203,48 @@ class Connection {
     }
 }
 
+interface ScopeAdmission {
+    foreground: number;
+    background: number;
+    waiting: { finish: (admitted: boolean) => void }[];
+    closed: boolean;
+}
+
+function pump(admission: ScopeAdmission): void {
+    const limit = admission.foreground > 0 ? 1 : BACKEND_LANES.background.sockets;
+    while (!admission.closed && admission.background < limit && admission.waiting.length) {
+        const waiter = admission.waiting.shift();
+        if (!waiter) break;
+        admission.background++;
+        waiter.finish(true);
+    }
+}
+
+function admitBackground(admission: ScopeAdmission, signal: AbortSignal): Promise<boolean> {
+    return new Promise(resolve => {
+        const waiter = {
+            finish: (admitted: boolean) => {
+                signal.removeEventListener('abort', abort);
+                resolve(admitted);
+            },
+        };
+        const abort = () => {
+            const index = admission.waiting.indexOf(waiter);
+            if (index !== -1) admission.waiting.splice(index, 1);
+            waiter.finish(false);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        admission.waiting.push(waiter);
+        pump(admission);
+    });
+}
+
 /** Main owns credentials and CA trust. Each account has separate foreground and background sessions; requests never replay. */
 export class InteractiveBackendPool extends BackendPool {
-    private readonly connections = new Map<string, { key: string; foreground: Connection; background: Connection }>();
+    private readonly connections = new Map<
+        string,
+        { key: string; foreground: Connection; background: Connection; admission: ScopeAdmission }
+    >();
     private stopped = false;
 
     override async call(target: BackendTarget, call: BackendCall): Promise<BackendResponse> {
@@ -219,14 +258,38 @@ export class InteractiveBackendPool extends BackendPool {
         let current = this.connections.get(scope);
         if (current?.key !== key) {
             this.close(scope);
-            current = { key, foreground: new Connection(target), background: new Connection(target) };
+            current = {
+                key,
+                foreground: new Connection(target),
+                background: new Connection(target),
+                admission: { foreground: 0, background: 0, waiting: [], closed: false },
+            };
             this.connections.set(scope, current);
         }
         if (current.foreground.closed) current.foreground = new Connection(target);
         if (current.background.closed) current.background = new Connection(target);
+        const admission = current.admission;
+        const background = call.lane === 'background';
+        const signal = target.signal
+            ? AbortSignal.any([target.signal, AbortSignal.timeout(call.timeoutMs ?? 15_000)])
+            : AbortSignal.timeout(call.timeoutMs ?? 15_000);
+        if (signal.aborted) {
+            if (!target.scope) this.close(scope);
+            return failure('not_started', 'The backend request was aborted');
+        }
+        if (background && admission.waiting.length >= BACKEND_LANES.background.queue)
+            return { ok: false, status: 0, error: 'busy' };
+        // Waiting calls hold no wire capacity. Existing responses cannot be recalled from the shared link.
+        if (background) {
+            if (!(await admitBackground(admission, signal)))
+                return failure('not_started', 'The backend request ended before admission');
+        } else admission.foreground++;
         try {
-            return await (call.lane === 'background' ? current.background : current.foreground).call(target, call);
+            return await (background ? current.background : current.foreground).call({ ...target, signal }, call);
         } finally {
+            if (background) admission.background--;
+            else admission.foreground--;
+            pump(admission);
             if (!target.scope) this.close(scope);
         }
     }
@@ -234,6 +297,10 @@ export class InteractiveBackendPool extends BackendPool {
     override close(id: string): void {
         const entry = this.connections.get(id);
         this.connections.delete(id);
+        if (entry) {
+            entry.admission.closed = true;
+            for (const waiter of entry.admission.waiting.splice(0)) waiter.finish(false);
+        }
         entry?.foreground.close();
         entry?.background.close();
     }
