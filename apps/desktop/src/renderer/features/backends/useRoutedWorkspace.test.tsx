@@ -47,6 +47,7 @@ function fixture() {
     }[] = [];
     const listeners = new Set<(event: RoutedWorkspaceResult) => void>();
     const bridge: RoutedWorkspaceBridge = {
+        check: vi.fn(async () => undefined),
         open: vi.fn(
             (id, selection) => new Promise<RoutedWorkspaceResult>(resolve => requests.push({ id, selection, resolve }))
         ),
@@ -190,5 +191,27 @@ it('retains only canonical location metadata while a missing workspace waits for
     await f.answer(2, { requestId: other, status: 'missing' });
     expect(f.state()).toMatchObject({ status: 'missing' });
     expect('lastPlace' in f.state()).toBe(false);
+    await f.dispose();
+});
+
+it('accepts verified missing-directory location on first open and rechecks only on lifecycle signals', async () => {
+    const f = fixture();
+    await f.draw(selection('one'));
+    const first = f.requests[0]!.id;
+    await f.answer(0, {
+        requestId: first,
+        status: 'missing-worktree',
+        lastPlace: { machineId: 'one', path: '/canonical/tree' },
+    });
+    expect(f.state()).toMatchObject({ status: 'missing-worktree', lastPlace: { path: '/canonical/tree' } });
+    expect('target' in f.state()).toBe(false);
+    await act(async () => f.state().retry());
+    const retry = f.requests[1]!.id;
+    await f.answer(1, connected(retry, 'one'));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(f.bridge.check).toHaveBeenCalledWith(retry);
+    await f.emit({ requestId: retry, status: 'unavailable' });
+    expect(f.state().status).toBe('unavailable');
+    expect('target' in f.state()).toBe(false);
     await f.dispose();
 });

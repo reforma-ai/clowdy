@@ -22,9 +22,13 @@ afterEach(async () => {
     cleanups.length = 0;
 });
 
-async function fixture(options: { local?: boolean; deferLocalStart?: boolean; multipleMachines?: boolean } = {}) {
+async function fixture(
+    options: { local?: boolean; deferLocalStart?: boolean; multipleMachines?: boolean; legacyBinding?: boolean } = {}
+) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    let bindingState: unknown;
+    const bindingPaths: string[] = [];
     let userId = 'user';
     let releases = 0;
     let releasePause: Promise<void> | undefined;
@@ -73,17 +77,20 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
             else res.end(JSON.stringify({ id: 'machine', workspace: { access } }));
         } else if (req.url === '/v1/spaces/space/chats')
             res.end(JSON.stringify([{ id: 'chat', spaceId: 'space', machineId: 'machine' }]));
-        else if (req.url?.endsWith('/binding'))
+        else if (req.url?.endsWith('/binding') || req.url?.endsWith('/binding/status')) {
+            bindingPaths.push(req.url!);
             res.end(
-                JSON.stringify({
-                    state: 'ready',
-                    projectId: 'project',
-                    chatId: 'local-chat',
-                    folder: { id: 'folder', path: '/worker/project' },
-                    backendSecret: 'must-not-escape',
-                })
+                JSON.stringify(
+                    bindingState ?? {
+                        state: 'ready',
+                        projectId: 'project',
+                        chatId: 'local-chat',
+                        folder: { id: 'folder', path: '/worker/project' },
+                        backendSecret: 'must-not-escape',
+                    }
+                )
             );
-        else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
+        } else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
         else if (req.method === 'DELETE') {
             releases++;
             releaseEntered?.();
@@ -100,7 +107,9 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
                     userId: 'user',
                     machineId,
                     expiresAt: Date.now() + 30_000,
-                    operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
+                    operations: options.legacyBinding
+                        ? BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => op !== 'chat-binding-status')
+                        : BACKEND_WORKSPACE_LIVE_OPERATIONS,
                 })
             );
         } else if (req.url?.endsWith('/servers')) {
@@ -172,6 +181,10 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
     return {
         service,
         previewRequests,
+        setBinding: (binding: unknown) => {
+            bindingState = binding;
+        },
+        bindingPaths,
         pauseServers: () => {
             let resume!: () => void;
             serversPause = new Promise<void>(resolve => {
@@ -712,4 +725,53 @@ it('refuses a preview whose selection closes during configured endpoint lookup',
     controller.close(sender, 'preview');
     paused.resume();
     await rejected;
+});
+
+it.each(['missing-worktree', 'unavailable'] as const)(
+    'revalidates an active binding as %s without conflating access errors and absent paths',
+    async state => {
+        const f = await fixture();
+        const sender = windowFixture();
+        const controller = new RoutedWorkspaces(f.service);
+        expect((await controller.open(sender, 'request', routedSelection(f))).status).toBe('connected');
+        f.setBinding(
+            state === 'missing-worktree'
+                ? {
+                      state,
+                      projectId: 'project',
+                      chatId: 'local-chat',
+                      folder: { id: 'folder', path: '/worker/project' },
+                      workspace: {
+                          id: 'tree',
+                          folderId: 'folder',
+                          path: '/worker/missing',
+                          managed: true,
+                          ready: true,
+                      },
+                  }
+                : { state }
+        );
+        await controller.check(sender, 'request');
+        expect(sender.send).toHaveBeenLastCalledWith(
+            'desktop:routed-workspace-status',
+            expect.objectContaining({
+                status: state,
+                ...(state === 'missing-worktree'
+                    ? { lastPlace: { machineId: 'machine', path: '/worker/missing' } }
+                    : {}),
+            })
+        );
+        await expect(controller.openPreview(sender, 'request', 'web')).rejects.toThrow('unavailable');
+        expect(f.bindingPaths.every(path => path.endsWith('/binding/status'))).toBe(true);
+    }
+);
+
+it('keeps legacy binding negotiation on the original route', async () => {
+    const f = await fixture({ legacyBinding: true });
+    const sender = windowFixture();
+    const controller = new RoutedWorkspaces(f.service);
+    expect((await controller.open(sender, 'legacy', routedSelection(f))).status).toBe('connected');
+    await controller.check(sender, 'legacy');
+    expect(f.bindingPaths.every(path => path.endsWith('/binding'))).toBe(true);
+    controller.close(sender, 'legacy');
 });

@@ -58,6 +58,8 @@ export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport
                 available();
                 return result;
             } catch (error) {
+                if (error instanceof TransportError && [404, 409, 503].includes(error.status ?? 0))
+                    target.checkWorkspace?.();
                 if (
                     mutation &&
                     (!scope.isAvailable() ||

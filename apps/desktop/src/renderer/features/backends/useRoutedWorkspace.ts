@@ -52,9 +52,10 @@ export function useRoutedWorkspace(
         let transport: HttpTransport | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const requestId = crypto.randomUUID();
-        const settle = (status: Unavailable) => {
+        const settle = (status: Unavailable, location?: { machineId: string; path: string }) => {
             if (!active || ended) return;
             ended = true;
+            if (location) lastPlace.current = { key, place: location };
             if (status === 'revoked') {
                 lastPlace.current = undefined;
                 const { connectionId, backendId, accountId, machineId } = selected;
@@ -71,15 +72,21 @@ export function useRoutedWorkspace(
             }
         };
         setResult({ attempt, state: { status: 'connecting' } });
+        const check = () => {
+            if (active && !ended && transport && document.visibilityState !== 'hidden')
+                void bridge.check?.(requestId).catch(() => undefined);
+        };
+        window.addEventListener('focus', check);
+        document.addEventListener('visibilitychange', check);
         const unsubscribe = bridge.onStatus(event => {
-            if (event.requestId === requestId && event.status !== 'connected') settle(event.status);
+            if (event.requestId === requestId && event.status !== 'connected') settle(event.status, event.lastPlace);
         });
         // Normalize synchronous IPC serialization errors into the same unavailable state as rejected requests.
         void (async () => bridge.open(requestId, selected))().then(
             answer => {
                 if (!active || ended || answer.requestId !== requestId) return;
                 if (answer.status !== 'connected') {
-                    settle(answer.status);
+                    settle(answer.status, answer.lastPlace);
                     return;
                 }
                 // Only the trusted bridge supplies this per-selection loopback address. Never use a backend URL or local fallback.
@@ -104,6 +111,7 @@ export function useRoutedWorkspace(
                             projectId: binding.projectId,
                             bindingChatId: binding.chatId,
                             operations: answer.operations,
+                            checkWorkspace: check,
                             openPreview: bridge.openPreview
                                 ? async name => {
                                       if (!active || ended) throw new Error('Workspace unavailable');
@@ -127,6 +135,8 @@ export function useRoutedWorkspace(
             active = false;
             clearTimeout(timer);
             unsubscribe();
+            window.removeEventListener('focus', check);
+            document.removeEventListener('visibilitychange', check);
             transport?.close();
             void bridge.close(requestId).catch(() => undefined);
         };

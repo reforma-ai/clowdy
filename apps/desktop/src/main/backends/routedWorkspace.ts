@@ -4,7 +4,7 @@ import { ROUTED_WORKSPACE_CHANNELS } from '../../shared/routedWorkspace';
 import { PreviewConnection } from './previewConnection';
 import { BackendInputError, type BackendService, type WorkspaceContext } from './service';
 
-import type { BackendChat, BackendChatBinding } from '@clowdy/protocol';
+import type { BackendChat, BackendChatBinding, BackendChatBindingStatus } from '@clowdy/protocol';
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import type { RoutedWorkspaceResult, RoutedWorkspaceSelection } from '../../shared/routedWorkspace';
 
@@ -62,6 +62,16 @@ export function parseChatBinding(value: unknown): BackendChatBinding | undefined
     return binding;
 }
 
+export function parseChatBindingStatus(value: unknown): BackendChatBindingStatus | undefined {
+    if (!value || typeof value !== 'object') return;
+    const input = value as Record<string, unknown>;
+    if (input.state === 'unavailable') return { state: 'unavailable' };
+    if (input.state !== 'missing-worktree') return parseChatBinding(value);
+    const binding = parseChatBinding({ ...input, state: 'ready' });
+    if (binding?.state !== 'ready' || !binding.workspace) return;
+    return { ...binding, state: 'missing-worktree', workspace: binding.workspace };
+}
+
 interface Active {
     requestId: string;
     selection: RoutedWorkspaceSelection;
@@ -70,6 +80,8 @@ interface Active {
     ready?: Extract<RoutedWorkspaceResult, { status: 'connected' }>;
     preview?: PreviewConnection;
     previewAttempt?: object;
+    checking?: Promise<void>;
+    lastPlace?: { machineId: string; path: string };
     ended?: Exclude<RoutedWorkspaceResult['status'], 'connected'>;
 }
 
@@ -89,16 +101,65 @@ export class RoutedWorkspaces {
         const active = this.#active.get(sender);
         if (!active) return;
         active.ended = status;
+        if (status === 'revoked') active.lastPlace = undefined;
         this.#active.delete(sender);
         active.abort.abort();
         active.preview?.stop();
         void active.context.stop().catch(() => undefined);
         if (!sender.isDestroyed())
-            sender.send(ROUTED_WORKSPACE_CHANNELS.status, { requestId: active.requestId, status });
+            sender.send(ROUTED_WORKSPACE_CHANNELS.status, {
+                requestId: active.requestId,
+                status,
+                ...(active.lastPlace && { lastPlace: active.lastPlace }),
+            });
     }
 
     close(sender: WebContents, requestId: string): void {
         if (this.#active.get(sender)?.requestId === requestId) this.#stop(sender, 'cancelled');
+    }
+
+    async check(sender: WebContents, requestId: string): Promise<void> {
+        const active = this.#active.get(sender);
+        if (!active?.ready || active.requestId !== requestId) return;
+        if (active.checking) return active.checking;
+        active.checking = (async () => {
+            try {
+                const ready = active.ready!;
+                const rich = ready.operations?.includes('chat-binding-status');
+                const response = await fetch(
+                    `${ready.address.url}/v1/spaces/${active.selection.spaceId}/chats/${active.selection.chatId}/binding${rich ? '/status' : ''}`,
+                    {
+                        headers: { authorization: `Bearer ${ready.address.token}` },
+                        signal: AbortSignal.any([active.abort.signal, AbortSignal.timeout(10000)]),
+                        redirect: 'error',
+                    }
+                );
+                const binding = response.ok
+                    ? (rich ? parseChatBindingStatus : parseChatBinding)(await response.json())
+                    : undefined;
+                if (this.#active.get(sender) !== active) return;
+                if (!response.ok) {
+                    this.#stop(sender, response.status === 401 || response.status === 403 ? 'revoked' : 'unavailable');
+                    return;
+                }
+                if (!binding) {
+                    this.#stop(sender, 'unavailable');
+                    return;
+                }
+                if (binding.state === 'missing-worktree')
+                    active.lastPlace = { machineId: active.selection.machineId, path: binding.workspace.path };
+                if (binding.state !== 'ready') {
+                    this.#stop(sender, binding.state);
+                    return;
+                }
+                if (JSON.stringify(binding) !== JSON.stringify(ready.binding)) this.#stop(sender, 'not_ready');
+            } catch {
+                if (this.#active.get(sender) === active) this.#stop(sender, 'unavailable');
+            } finally {
+                active.checking = undefined;
+            }
+        })();
+        return active.checking;
     }
 
     async openPreview(sender: WebContents, requestId: string, name: string): Promise<{ url: string }> {
@@ -202,7 +263,7 @@ export class RoutedWorkspaces {
         const current = () => this.#active.get(sender) === active && !sender.isDestroyed();
         const unavailable = (status: Exclude<RoutedWorkspaceResult['status'], 'connected'>): RoutedWorkspaceResult => {
             if (current()) this.#stop(sender, status);
-            return { requestId, status };
+            return { requestId, status, ...(active.lastPlace && { lastPlace: active.lastPlace }) };
         };
         try {
             const connection = (await this.service.list()).find(c => c.id === selection.connectionId);
@@ -245,17 +306,24 @@ export class RoutedWorkspaces {
                 return unavailable(workspace.status === 'revoked' ? 'revoked' : 'offline');
             const address = workspace.address;
             const response = await fetch(
-                `${address.url}/v1/spaces/${selection.spaceId}/chats/${selection.chatId}/binding`,
+                `${address.url}/v1/spaces/${selection.spaceId}/chats/${selection.chatId}/binding${workspace.operations.includes('chat-binding-status') ? '/status' : ''}`,
                 {
                     headers: { authorization: `Bearer ${address.token}` },
                     signal: AbortSignal.any([active.abort.signal, AbortSignal.timeout(10000)]),
                 }
             );
-            const binding = response.ok ? parseChatBinding(await response.json()) : undefined;
+            const binding = response.ok
+                ? (workspace.operations.includes('chat-binding-status') ? parseChatBindingStatus : parseChatBinding)(
+                      await response.json()
+                  )
+                : undefined;
             if (!current()) return { requestId, status: active.ended ?? 'cancelled' };
             if (!response.ok) return unavailable(response.status >= 500 ? 'offline' : 'revoked');
             if (!binding) return unavailable('not_ready');
+            if (binding.state === 'missing-worktree')
+                active.lastPlace = { machineId: selection.machineId, path: binding.workspace.path };
             if (binding.state !== 'ready') return unavailable(binding.state);
+            active.lastPlace = { machineId: selection.machineId, path: binding.workspace?.path ?? binding.folder.path };
             active.ready = {
                 requestId,
                 status: 'connected',
@@ -292,6 +360,11 @@ export function registerRoutedWorkspaceIpc(
         if (!id(requestId) || typeof name !== 'string' || !name.trim() || name.length > 100)
             throw new BackendInputError('Invalid preview selection');
         return workspaces.openPreview(event.sender, requestId, name);
+    });
+    ipc.handle(ROUTED_WORKSPACE_CHANNELS.check, (event, requestId: unknown) => {
+        trusted(event);
+        if (!id(requestId)) throw new BackendInputError('Invalid workspace request');
+        return workspaces.check(event.sender, requestId);
     });
     ipc.handle(ROUTED_WORKSPACE_CHANNELS.close, (event, requestId: unknown) => {
         trusted(event);
