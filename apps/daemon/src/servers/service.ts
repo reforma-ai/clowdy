@@ -1,9 +1,11 @@
 import { createConnection } from 'node:net';
+import { join } from 'node:path';
 import { SERVER_TERMINAL_COLS, SERVER_TERMINAL_ROWS } from '@clowdy/protocol';
 
 import { getWorkspace } from '../db/workspaces';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
+import { assertWorkspaceAvailable } from '../domain/workspaces';
 import { CommandError, conflict, invalid } from '../errors';
 import { killTree, processGroupAlive } from '../process/kill';
 import { shellFamily, typedCommand } from '../terminals/commandLine';
@@ -208,6 +210,8 @@ export class ServerService {
             throw conflict(`Port ${port} is already in use`, { reason: 'external', port });
         }
 
+        assertWorkspaceAvailable(this.#store, place.path);
+        assertWorkspaceAvailable(this.#store, join(place.path, entry.cwd));
         const terminal = this.#terminals.create(
             project,
             {

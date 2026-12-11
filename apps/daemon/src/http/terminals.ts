@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import {
     isTerminalSize,
     MAX_TERMINAL_INPUT_BYTES,
@@ -8,7 +9,9 @@ import { z } from 'zod';
 
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
+import { assertWorkspaceAvailable } from '../domain/workspaces';
 import { invalid, notFound } from '../errors';
+import { normalizeFsPath } from '../fs/paths';
 import { SignInError } from '../providers/login';
 import { startSignInTerminal } from '../terminals/signIn';
 import { readJson } from './body';
@@ -61,9 +64,10 @@ export function terminalRoutes(context: RouteContext): Route[] {
                 const project = requireProject(store, body.projectId);
 
                 // A worktree that is not this folder's, or not this project's, is refused here, before a shell is started in it.
-                return json(
-                    terminals.create(project, body, resolvePlace(store, project, body.folderId, body.workspaceId))
-                );
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                assertWorkspaceAvailable(store, place.path);
+                assertWorkspaceAvailable(store, join(place.path, normalizeFsPath(body.path ?? '')));
+                return json(terminals.create(project, body, place));
             },
         },
         {

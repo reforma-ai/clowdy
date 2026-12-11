@@ -47,6 +47,7 @@ import { GitLabSetupService } from './gitlab/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
+import { WorktreeCleanup, type WorktreeCleanupOptions } from './maintenance/worktreeCleanup';
 import { PowerService, type SleepBlocker } from './power';
 import { inheritedEnv } from './process/env';
 import { announceAgentsChanged } from './providers/announce';
@@ -134,6 +135,7 @@ export interface DaemonOptions {
     workflowDelay?: Delay;
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
+    worktreeCleanup?: WorktreeCleanupOptions | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -408,6 +410,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
+        const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
 
         const stop = () =>
             (stopping ??= (async () => {
@@ -422,6 +425,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 unsubscribePower?.();
                 power.stop();
                 // Before the store closes: a sweep in the middle of its deletes ends at the next tree.
+                await worktreeCleanup.stop();
                 await archiveRetention.stop();
                 // The same for the event log's: a sweep in progress ends between two chunks.
                 await eventLog.stop();
@@ -504,6 +508,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         });
         power.start();
         if (options.archiveRetention !== false) archiveRetention.start();
+        if (options.worktreeCleanup !== false) worktreeCleanup.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
         // The machine role: one outgoing connection to each backend this machine is paired with.
