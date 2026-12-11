@@ -1,8 +1,9 @@
 import { Button } from '@clowdy/components/Button';
+import { Input } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
 
-import { AuthField, authStyles } from './AuthCard';
+import styles from './administration/Administration.module.css';
 import { AuthError, auth, type Session } from './auth';
 
 import type { BackendBrowserAccount } from '@clowdy/protocol';
@@ -30,7 +31,7 @@ export function AccountEmail({ session }: { session: Session }) {
     }, [session.userId]);
     return (
         <form
-            className={authStyles.form}
+            className={`${styles.form} ${styles.accountEmailForm}`}
             onSubmit={event => {
                 event.preventDefault();
                 if (busy.current || !account) return;
@@ -64,9 +65,11 @@ export function AccountEmail({ session }: { session: Session }) {
             {account?.login === null && (
                 <Text>Set a password through password recovery before changing your email</Text>
             )}
-            <AuthField
+            <Input
                 type="email"
-                label="Email address"
+                aria-label="Email address"
+                placeholder="Email address"
+                className={styles.compactField}
                 autoComplete="email"
                 value={email}
                 onChange={setEmail}
@@ -74,9 +77,11 @@ export function AccountEmail({ session }: { session: Session }) {
                 maxLength={254}
                 isDisabled={pending || !account || account.login === null}
             />
-            <AuthField
+            <Input
                 type="password"
-                label="Current password"
+                aria-label="Current password"
+                placeholder="Current password"
+                className={styles.compactField}
                 autoComplete="current-password"
                 value={password}
                 onChange={setPassword}

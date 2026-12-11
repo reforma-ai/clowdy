@@ -286,6 +286,14 @@
     width: 100%;
 }
 
+.compactField {
+    max-width: 320px;
+}
+
+.accountEmailForm {
+    align-items: flex-start;
+}
+
 .account {
     display: flex;
     flex-direction: column;

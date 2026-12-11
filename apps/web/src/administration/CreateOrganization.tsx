@@ -1,8 +1,8 @@
 import { Button } from '@clowdy/components/Button';
+import { Input } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
 import { useRef, useState } from 'react';
 
-import { AuthField } from '../AuthCard';
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 
@@ -39,9 +39,11 @@ export function CreateOrganization({ session, created }: { session: Session; cre
                     {error}
                 </Text>
             )}
-            <AuthField
+            <Input
                 type="text"
-                label="Organization name"
+                aria-label="Organization name"
+                placeholder="Organization name"
+                className={styles.compactField}
                 value={name}
                 onChange={setName}
                 isRequired
