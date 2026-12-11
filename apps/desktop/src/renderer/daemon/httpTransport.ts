@@ -342,7 +342,14 @@ export class HttpTransport implements Transport {
         // including for uploads, event streams and the file system transport.
         const http: typeof fetch = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
         const tracked =
-            (send: typeof fetch): typeof fetch =>
+            (
+                send: (
+                    input: RequestInfo | URL,
+                    init?: RequestInit,
+                    onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
+                ) => Promise<Response>,
+                native = false
+            ): typeof fetch =>
             (input, init) => {
                 const url = new URL(String(input));
                 const method = init?.method ?? 'GET';
@@ -378,10 +385,16 @@ export class HttpTransport implements Transport {
                     operation,
                     background: kind === 'attachment' && method === 'GET' && !!init?.signal,
                 });
-                tracker.begin('headers');
+                tracker.begin(native ? 'client-queue' : 'headers');
                 return (async () => {
                     try {
-                        const response = await send(input, init);
+                        const response = await send(input, init, state => {
+                            tracker.end('progress');
+                            if (state !== 'started')
+                                tracker.begin(
+                                    state === 'http' ? 'headers' : state === 'sent' ? 'admission' : 'server-queue'
+                                );
+                        });
                         tracker.end('progress');
                         this.#bodyTrackers.set(response, tracker);
                         return response;
@@ -393,7 +406,7 @@ export class HttpTransport implements Transport {
             };
         // Only HTTP requests are scheduled here now (downloads and uploads): the sockets bound their own requests.
         const overHttp = scheduleMetadataReads(tracked(http), 30_000, response => this.#body(response));
-        const overSocket = tracked((input, init) => this.#overSocket(input, init, http));
+        const overSocket = tracked((input, init, state) => this.#overSocket(input, init, http, state), true);
         this.#fetch = (input, init) => {
             const url = new URL(String(input));
             const method = init?.method ?? 'GET';
@@ -412,7 +425,12 @@ export class HttpTransport implements Transport {
      * socket's frame goes over HTTP, as does the repeat of a read whose answer was too large for the socket (`completed`): both by the contract.
      * Every other socket failure is the caller's error, with its outcome; nothing is sent twice.
      */
-    async #overSocket(input: RequestInfo | URL, init: RequestInit | undefined, http: typeof fetch): Promise<Response> {
+    async #overSocket(
+        input: RequestInfo | URL,
+        init: RequestInit | undefined,
+        http: typeof fetch,
+        onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
+    ): Promise<Response> {
         const url = new URL(String(input));
         const method = (init?.method ?? 'GET') as InteractiveMethod;
         const lane = interactiveLane(method, url.pathname) as InteractiveLane;
@@ -424,14 +442,17 @@ export class HttpTransport implements Transport {
                 typeof init.body !== 'string' ||
                 !json ||
                 byteLength(init.body) > socket.limits.maxRequestBytes - ENVELOPE_BYTES
-            )
+            ) {
+                onState?.('http');
                 return http(input, init);
+            }
             body = JSON.parse(init.body);
         }
         try {
             return socketResponse(
                 await socket.request({
                     lane,
+                    onState,
                     method,
                     path: url.pathname + url.search,
                     ...(body !== undefined && { body }),
@@ -440,8 +461,10 @@ export class HttpTransport implements Transport {
                 })
             );
         } catch (error) {
-            if (method === 'GET' && error instanceof TransportError && error.outcome === 'completed')
+            if (method === 'GET' && error instanceof TransportError && error.outcome === 'completed') {
+                onState?.('http');
                 return http(input, init);
+            }
             throw error;
         }
     }
@@ -453,13 +476,13 @@ export class HttpTransport implements Transport {
     }
 
     #tracker(request: CommunicationStatus['requests'][number]): {
-        begin: (phase?: 'headers' | 'body' | 'bridge') => void;
+        begin: (phase?: 'headers' | 'body' | 'bridge' | 'admission' | 'server-queue' | 'client-queue') => void;
         end: (outcome?: 'progress' | 'completed' | 'failed' | 'cancelled') => void;
     } {
         const id = Symbol();
         let timer: ReturnType<typeof setTimeout> | undefined;
         let started = 0;
-        let phase: 'headers' | 'body' | 'bridge' = 'body';
+        let phase: 'headers' | 'body' | 'bridge' | 'admission' | 'server-queue' | 'client-queue' = 'body';
         return {
             begin: (nextPhase = 'body') => {
                 if (timer !== undefined) return;

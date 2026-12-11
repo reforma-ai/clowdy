@@ -131,7 +131,7 @@ export interface CommunicationRequest {
         | 'file-read'
         | 'file-write'
         | 'other';
-    phase?: 'headers' | 'body' | 'bridge';
+    phase?: 'headers' | 'body' | 'bridge' | 'admission' | 'server-queue' | 'client-queue';
     elapsedMs?: number;
     background?: boolean;
 }

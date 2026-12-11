@@ -285,6 +285,10 @@ export class InteractiveSession {
         };
         this.requests.set(frame.id, pending);
         this.queues[frame.lane].push(pending);
+        if (
+            !this.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'request-state', id: frame.id, state: 'queued' }))
+        )
+            return;
         this.pump();
     }
 
@@ -352,6 +356,12 @@ export class InteractiveSession {
             this.close(INTERACTIVE_CLOSE.revoked, 'The credential is no longer valid');
             return;
         }
+        if (
+            !this.send(
+                JSON.stringify({ v: INTERACTIVE_VERSION, type: 'request-state', id: pending.id, state: 'started' })
+            )
+        )
+            return;
         pending.started = true;
         this.running[pending.pool]++;
         const { frame } = pending;

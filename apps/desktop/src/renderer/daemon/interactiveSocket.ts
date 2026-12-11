@@ -50,6 +50,7 @@ export interface InteractiveRequestInit {
     body?: unknown;
     timeoutMs?: number;
     signal?: AbortSignal;
+    onState?: (state: 'sent' | 'queued' | 'started') => void;
 }
 
 export interface InteractiveAnswer {
@@ -118,6 +119,7 @@ const ERROR_STATUS: Record<InteractiveErrorCode, number> = {
 };
 
 interface Pending {
+    onState?: InteractiveRequestInit['onState'];
     id: string;
     lane: InteractiveLane;
     text: string;
@@ -259,6 +261,7 @@ export class InteractiveSocket {
         return new Promise<InteractiveAnswer>((resolve, reject) => {
             const pending: Pending = {
                 id,
+                onState: init.onState,
                 lane: init.lane,
                 text,
                 bytes,
@@ -429,6 +432,11 @@ export class InteractiveSocket {
         switch (frame.type) {
             case 'ready':
                 return this.#onReady(frame.protocol, frame.limits);
+            case 'request-state': {
+                const pending = this.#inFlight.get(frame.id);
+                if (pending && !pending.settled) pending.onState?.(frame.state);
+                return;
+            }
             case 'response':
                 return this.#answer(frame.id, { answer: { status: frame.status, body: frame.body } });
             case 'error': {
@@ -531,6 +539,7 @@ export class InteractiveSocket {
             }
             this.#queue.shift();
             this.#queuedBytes -= pending.bytes;
+            pending.onState?.('sent');
             pending.sent = true;
             this.#inFlight.set(pending.id, pending);
             clearTimeout(pending.deadline);
