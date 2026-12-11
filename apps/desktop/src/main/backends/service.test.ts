@@ -2,7 +2,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { WebSocketServer } from 'ws';
 
 import { BackendPool, callBackend } from './client';
 import { BackendSecrets } from './secrets';
@@ -94,9 +96,45 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
 
         send(401, { error: 'unauthorized', message: 'Bad credential' });
     });
+    const sockets = new WebSocketServer({ server: fake.server });
+    sockets.on('connection', (socket, upgrade) => {
+        socket.send(JSON.stringify({ v: 1, type: 'ready', protocol: 1, session: 'test', limits: {} }));
+        socket.on('message', raw => {
+            const frame = JSON.parse(String(raw));
+            if (frame.type !== 'request') return;
+            const request = Readable.from(
+                frame.body === undefined ? [] : [JSON.stringify(frame.body)]
+            ) as IncomingMessage;
+            request.method = frame.method;
+            request.url = frame.path;
+            request.headers = upgrade.headers;
+            let status = 200;
+            const response = {
+                writeHead(code: number) {
+                    status = code;
+                },
+                end(text?: string) {
+                    socket.send(
+                        JSON.stringify({
+                            v: 1,
+                            type: 'response',
+                            id: frame.id,
+                            status,
+                            body: text ? JSON.parse(text) : null,
+                        })
+                    );
+                },
+            };
+            fake.server.emit('request', request, response);
+        });
+    });
     await new Promise<void>(resolve => fake.server.listen(0, '127.0.0.1', resolve));
     fake.url = `http://127.0.0.1:${(fake.server.address() as { port: number }).port}`;
-    fake.stop = () => new Promise(resolve => fake.server.close(() => resolve()));
+    fake.stop = () => {
+        for (const socket of sockets.clients) socket.terminate();
+        sockets.close();
+        return new Promise(resolve => fake.server.close(() => resolve()));
+    };
 
     return fake;
 }
@@ -419,7 +457,7 @@ describe('BackendService', () => {
         expect(changes).toEqual(['unauthorized', 'connected', 'unreachable']);
     });
 
-    test('requests of a saved connection share kept-alive sockets; sign-out revokes on them, then closes them', async () => {
+    test('requests of a saved connection reuse interactive sessions and sign-out closes them', async () => {
         const remote = await backend();
         const { instance } = await service();
         const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
@@ -436,7 +474,7 @@ describe('BackendService', () => {
             await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
         }
         await instance.request({ connectionId: id, method: 'POST', path: '/v1/tasks', body: { title: 'x' } });
-        // One socket for the reads and one for the mutation.
+        // Saved foreground and background sessions are reused for subsequent calls.
         expect(connections).toBe(2);
         expect(open.size).toBe(2);
 
@@ -446,7 +484,7 @@ describe('BackendService', () => {
             url: '/v1/session/revoke',
             auth: `Bearer ${CLIENT}`,
         });
-        expect(connections).toBe(2);
+        expect(connections).toBe(3);
 
         const end = Date.now() + 2000;
 

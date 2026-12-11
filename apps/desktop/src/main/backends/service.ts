@@ -4,6 +4,7 @@ import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
+import { InteractiveBackendPool } from './interactive';
 import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
 import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
 import { BackendTunnels, checkBackendSsh } from './ssh';
@@ -196,7 +197,7 @@ export class BackendService implements BackendsBridge {
         secrets,
         startLocal,
         daemon = async () => undefined,
-        pool = new BackendPool(),
+        pool = new InteractiveBackendPool(),
         call = (target, request) => pool.call(target, request),
         openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
         wait,

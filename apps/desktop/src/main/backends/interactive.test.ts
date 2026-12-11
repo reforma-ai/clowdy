@@ -1,0 +1,191 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, test } from 'vitest';
+import { WebSocketServer } from 'ws';
+
+import { InteractiveBackendPool } from './interactive';
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+    for (const close of cleanup.splice(0).reverse()) close();
+});
+async function fixture(drop = false, tls?: { cert: string; key: string }, isolate = false) {
+    const handler = (_req: unknown, res: import('node:http').ServerResponse) => {
+        res.writeHead(404);
+        res.end();
+    };
+    const server = tls ? createTlsServer(tls, handler) : createServer(handler);
+    const ws = new WebSocketServer({ server });
+    let requests = 0;
+    let connections = 0;
+    ws.on('connection', (socket, req) => {
+        connections++;
+        socket.send(JSON.stringify({ v: 1, type: 'ready', protocol: 1, session: 'test', limits: {} }));
+        socket.on('message', raw => {
+            const frame = JSON.parse(String(raw));
+            if (frame.type !== 'request') return;
+            requests++;
+            if (isolate && frame.path === '/v1/drop') {
+                socket.terminate();
+                return;
+            }
+            if (isolate && frame.path === '/v1/slow') {
+                setTimeout(
+                    () =>
+                        socket.readyState === socket.OPEN &&
+                        socket.send(JSON.stringify({ v: 1, type: 'response', id: frame.id, status: 200, body: {} })),
+                    100
+                );
+                return;
+            }
+            if (drop) {
+                socket.terminate();
+                return;
+            }
+            socket.send(
+                JSON.stringify({
+                    v: 1,
+                    type: 'response',
+                    id: frame.id,
+                    status: 200,
+                    body: { path: frame.path, token: req.headers.authorization },
+                })
+            );
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        for (const socket of ws.clients) socket.terminate();
+        ws.close();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+    const target = {
+        url: `${tls ? 'https' : 'http'}://127.0.0.1:${(server.address() as { port: number }).port}`,
+        token: 'first',
+        scope: 'account',
+    };
+    return { pool, target, requests: () => requests, connections: () => connections };
+}
+
+test('multiplexes main requests, separates background capacity and replaces credential scopes', async () => {
+    const f = await fixture();
+    const responses = await Promise.all([
+        f.pool.call(f.target, { method: 'GET', path: '/v1/identity' }),
+        f.pool.call(f.target, { method: 'PATCH', path: '/v1/tasks/one', body: { title: 'changed' } }),
+        f.pool.call(f.target, { method: 'GET', path: '/v1/spaces', lane: 'background' }),
+    ]);
+    expect(responses).toMatchObject([
+        { ok: true, body: { path: '/v1/identity', token: 'Bearer first' } },
+        { ok: true, body: { path: '/v1/tasks/one' } },
+        { ok: true, body: { path: '/v1/spaces' } },
+    ]);
+    expect(f.connections()).toBe(2);
+    expect(await f.pool.call({ ...f.target, token: 'second' }, { method: 'GET', path: '/v1/identity' })).toMatchObject({
+        ok: true,
+        body: { token: 'Bearer second' },
+    });
+    expect(f.connections()).toBe(4);
+});
+
+test('a failed background connection does not interrupt an in-flight foreground mutation', async () => {
+    const f = await fixture(false, undefined, true);
+    await f.pool.call(f.target, { method: 'GET', path: '/v1/identity' });
+    const mutation = f.pool.call(f.target, { method: 'POST', path: '/v1/slow' });
+    await f.pool.call(f.target, { method: 'GET', path: '/v1/drop', lane: 'background' });
+    expect(await f.pool.call(f.target, { method: 'GET', path: '/v1/identity', lane: 'background' })).toMatchObject({
+        ok: true,
+    });
+    expect(await mutation).toMatchObject({ ok: true });
+});
+
+test('a lost mutation answer is unknown and is never replayed', async () => {
+    const f = await fixture(true);
+    expect(await f.pool.call(f.target, { method: 'POST', path: '/v1/spaces', body: { name: 'one' } })).toMatchObject({
+        ok: false,
+        status: 0,
+        error: 'unknown_outcome',
+    });
+    expect(f.requests()).toBe(1);
+});
+
+test('refuses excess bytes before sending and closes pending work when its scope ends', async () => {
+    const f = await fixture();
+    expect(
+        await f.pool.call(f.target, { method: 'POST', path: '/v1/spaces', body: 'x'.repeat(1024 * 1024) })
+    ).toMatchObject({ ok: false, error: 'unreachable' });
+    expect(f.requests()).toBe(0);
+    f.pool.dispose();
+    expect(await f.pool.call(f.target, { method: 'GET', path: '/v1/identity' })).toMatchObject({
+        ok: false,
+        error: 'unreachable',
+    });
+});
+
+test('uses the pinned CA and refuses the same self-signed server without it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'interactive-tls-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const key = join(dir, 'key.pem');
+    const cert = join(dir, 'cert.pem');
+    execFileSync(
+        'openssl',
+        [
+            'req',
+            '-x509',
+            '-newkey',
+            'ec',
+            '-pkeyopt',
+            'ec_paramgen_curve:prime256v1',
+            '-nodes',
+            '-keyout',
+            key,
+            '-out',
+            cert,
+            '-days',
+            '1',
+            '-subj',
+            '/CN=127.0.0.1',
+            '-addext',
+            'subjectAltName=IP:127.0.0.1',
+        ],
+        { stdio: 'ignore' }
+    );
+    const ca = readFileSync(cert, 'utf8');
+    const f = await fixture(false, { cert: ca, key: readFileSync(key, 'utf8') });
+    expect(await f.pool.call({ ...f.target, ca }, { method: 'GET', path: '/v1/identity' })).toMatchObject({ ok: true });
+    expect(await f.pool.call(f.target, { method: 'GET', path: '/v1/identity' })).toMatchObject({
+        ok: false,
+        status: 0,
+        error: 'unreachable',
+    });
+    expect(f.requests()).toBe(1);
+});
+
+test('an HTTP-only backend fails without retrying the request over HTTP', async () => {
+    const httpPaths: string[] = [];
+    const server = createServer((_req, res) => {
+        httpPaths.push(_req.url ?? '');
+        res.writeHead(404);
+        res.end();
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        server.closeAllConnections();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+    expect(
+        await pool.call(
+            { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: 'client' },
+            { method: 'POST', path: '/v1/spaces', body: {} }
+        )
+    ).toMatchObject({ ok: false, status: 404, error: 'protocol_mismatch' });
+    expect(httpPaths).toContain('/v1/interactive');
+    expect(httpPaths).not.toContain('/v1/spaces');
+});

@@ -65,7 +65,7 @@ export const MAX_INTERACTIVE_BUFFERED_BYTES = 12 * 1024 * 1024;
 export const INTERACTIVE_LANES = ['control', 'interactive', 'background'] as const;
 export type InteractiveLane = (typeof INTERACTIVE_LANES)[number];
 
-export const INTERACTIVE_METHODS = ['GET', 'POST', 'PUT', 'DELETE'] as const;
+export const INTERACTIVE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type InteractiveMethod = (typeof INTERACTIVE_METHODS)[number];
 
 /** Close codes the server uses; the client reconnects after any of them but `unsupported` and `policy`, which a reconnect would repeat. */

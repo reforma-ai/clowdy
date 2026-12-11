@@ -1,8 +1,9 @@
 import { networkInterfaces } from 'node:os';
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
+import { InteractiveSession } from '../http/interactive-session';
 import { BackendAuth } from './auth';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, AUTH_RATE_WINDOW_MS, BackendAuthHttp } from './authHttp';
 import { BackendChats } from './chats';
@@ -78,6 +79,7 @@ export interface BackendNetworkListener {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
+    interactive?: InteractiveSession;
     machineId: string;
     ready: boolean;
     git?: EphemeralGitChannel;
@@ -817,6 +819,30 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         return body as Body;
     };
 
+    const dispatch = async (request: Request, actor: BackendPrincipal): Promise<Response> => {
+        const url = new URL(request.url);
+        for (const [method, pattern, route] of routes) {
+            const match = pattern.exec(url.pathname);
+            if (!match || method !== request.method) continue;
+            const body = method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
+            let params: string[];
+            try {
+                params = match.slice(1).map(decodeURIComponent);
+            } catch {
+                throw new BackendError('invalid', 'The path is not valid');
+            }
+            const execution: BackendExecution = {
+                chatId: header(request, 'x-clowdy-chat'),
+                runId: header(request, 'x-clowdy-run'),
+            };
+            return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
+        }
+        return Response.json({ error: 'not_found' }, { status: 404 });
+    };
+    let interactiveCount = 0;
+    const interactiveSockets = new Set<ServerWebSocket<WorkerSocketData>>();
+    const pendingInteractive = new Map<InteractiveSession, (socket: ServerWebSocket<WorkerSocketData>) => void>();
+
     const listen = (
         hostname: string,
         port: number,
@@ -841,9 +867,25 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 maxPayloadLength: 1024 * 1024,
                 idleTimeout: 60,
                 sendPings: true,
-                open: socket => hub.open(socket),
-                close: socket => hub.close(socket),
+                open: socket => {
+                    if (socket.data.interactive) {
+                        pendingInteractive.get(socket.data.interactive)?.(socket);
+                        pendingInteractive.delete(socket.data.interactive);
+                        interactiveSockets.add(socket);
+                        interactiveCount++;
+                        socket.data.interactive.open();
+                    } else hub.open(socket);
+                },
+                close: socket => {
+                    if (socket.data.interactive) {
+                        interactiveSockets.delete(socket);
+                        interactiveCount--;
+                        socket.data.interactive.closedBySocket();
+                    } else hub.close(socket);
+                },
+                drain: socket => socket.data.interactive?.drain(),
                 message: (socket, raw) => {
+                    if (socket.data.interactive) return socket.data.interactive.message(raw);
                     try {
                         hub.message(socket, store.backendId, raw);
                     } catch (error) {
@@ -900,6 +942,83 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
+                    if (url.pathname === '/v1/interactive') {
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        if (
+                            request.method !== 'GET' ||
+                            request.headers.get('upgrade')?.toLowerCase() !== 'websocket' ||
+                            !request.headers
+                                .get('sec-websocket-protocol')
+                                ?.split(',')
+                                .some(p => p.trim() === INTERACTIVE_SUBPROTOCOL)
+                        )
+                            throw new BackendError('invalid');
+                        if (interactiveCount >= 64) return Response.json({ error: 'busy' }, { status: 503 });
+                        const peer = server.requestIP(request)?.address ?? 'unknown';
+                        const data: WorkerSocketData = { machineId: '', ready: false };
+                        // Bound to the upgraded socket below; no client headers or worker execution identity are accepted.
+                        let native: ServerWebSocket<WorkerSocketData>;
+                        data.interactive = new InteractiveSession(
+                            {
+                                send: text => native.send(text),
+                                bufferedAmount: () => native.getBufferedAmount(),
+                                close: (code, reason) => native.close(code, reason),
+                            },
+                            {
+                                protocol: BACKEND_PROTOCOL_VERSION,
+                                admit: (method, path) => {
+                                    if (!routes.some(([m, pattern]) => m === method && pattern.test(path))) return;
+                                    if (path.includes('/local-chats')) return;
+                                    return method === 'GET'
+                                        ? ['control', 'interactive', 'background']
+                                        : ['control', 'interactive'];
+                                },
+                                authorize: () => {
+                                    try {
+                                        return store.authenticate(token).kind === 'client';
+                                    } catch {
+                                        return false;
+                                    }
+                                },
+                                dispatch: async req => {
+                                    try {
+                                        const path = new URL(req.url).pathname;
+                                        if (
+                                            req.method === 'POST' &&
+                                            (path === '/v1/pairings' ||
+                                                /^\/v1\/users(?:\/[^/]+\/credentials)?$/.test(path))
+                                        ) {
+                                            browserAuth.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
+                                            browserAuth.limiter.consume(
+                                                `principal:${actor.userId}`,
+                                                AUTH_RATE_ACCOUNT_LIMIT
+                                            );
+                                        }
+                                        return await dispatch(req, store.authenticate(token));
+                                    } catch (error) {
+                                        return Response.json(
+                                            { error: error instanceof BackendError ? error.code : 'internal' },
+                                            { status: error instanceof BackendError ? STATUS[error.code] : 500 }
+                                        );
+                                    }
+                                },
+                            }
+                        );
+                        // Bun calls open only after upgrade returns; bind the socket in open.
+                        const original = data.interactive;
+                        pendingInteractive.set(original, socket => {
+                            native = socket;
+                        });
+                        if (
+                            server.upgrade(request, {
+                                data,
+                                headers: { 'sec-websocket-protocol': INTERACTIVE_SUBPROTOCOL },
+                            })
+                        )
+                            return;
+                        pendingInteractive.delete(original);
+                        throw new BackendError('invalid');
+                    }
                     if (actor.kind === 'admin') {
                         // Socket identity only: Host and forwarded headers cannot establish local authority.
                         if (!isLocalPeer(server.requestIP(request)?.address)) throw new BackendError('unauthorized');
@@ -922,24 +1041,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
-                    for (const [method, pattern, route] of routes) {
-                        const match = pattern.exec(url.pathname);
-                        if (!match || method !== request.method) continue;
-                        const body =
-                            method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
-                        let params: string[];
-                        try {
-                            params = match.slice(1).map(decodeURIComponent);
-                        } catch {
-                            throw new BackendError('invalid', 'The path is not valid');
-                        }
-                        const execution: BackendExecution = {
-                            chatId: header(request, 'x-clowdy-chat'),
-                            runId: header(request, 'x-clowdy-run'),
-                        };
-                        return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
-                    }
-                    return Response.json({ error: 'not_found' }, { status: 404 });
+                    return await dispatch(request, actor);
                 } catch (error) {
                     if (error instanceof BackendError)
                         return Response.json(
@@ -967,6 +1069,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             workers: hub,
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
+                for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
                 await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
             },
         });
