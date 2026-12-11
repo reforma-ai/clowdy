@@ -1,16 +1,20 @@
+import { Avatar } from '@clowdy/components/Avatar';
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
+import { Chip } from '@clowdy/components/Chip';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { GridList, GridListItem, ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@clowdy/components/Table';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { auth, type Session } from '../auth';
 import { formatTime } from '../time';
 import styles from './Administration.module.css';
+import { SettingsLayout } from './AdminSettings';
 
 import type { BackendInvitation, BackendMembership, BackendSpace, BackendUser } from '@clowdy/protocol';
 
@@ -121,11 +125,13 @@ export function People({
     spaces,
     session,
     unavailable,
+    headerAction,
 }: {
     teamId: string;
     spaces: BackendSpace[];
     session: Session;
     unavailable: () => void;
+    headerAction?: HTMLElement | null;
 }) {
     const [data, setData] = useState<{
         users: BackendUser[];
@@ -188,7 +194,7 @@ export function People({
                     {error}
                 </Text>
                 <div>
-                    <Button variant="bordered" size="sm" onPress={unavailable}>
+                    <Button variant="bordered" size="md" onPress={unavailable}>
                         Refresh access
                     </Button>
                 </div>
@@ -200,62 +206,70 @@ export function People({
                 Loading people…
             </Text>
         );
+    const invite = (
+        <Button
+            color="contrast"
+            size="md"
+            isDisabled={pending}
+            onPress={() => {
+                setIssuing(true);
+                setEditing(undefined);
+                setScope(defaults);
+                setLink('');
+            }}
+        >
+            Invite person
+        </Button>
+    );
     return (
         <SettingsLayout.Page>
-            <SettingsLayout.Section
-                title="Members"
-                action={
-                    <div className={styles.end}>
-                        <Button
-                            color="primary"
-                            size="sm"
-                            isDisabled={pending}
-                            onPress={() => {
-                                setIssuing(true);
-                                setEditing(undefined);
-                                setScope(defaults);
-                                setLink('');
-                            }}
-                        >
-                            Invite person
-                        </Button>
-                    </div>
-                }
-            >
-                <SettingsLayout.Card>
-                    <div className={styles.list}>
-                        <GridList aria-label="Organization people" keyboardNavigationBehavior="tab">
-                            {data.memberships.map(member => {
-                                const user = data.users.find(item => item.id === member.userId);
-                                return (
-                                    <GridListItem
-                                        key={member.userId}
-                                        id={member.userId}
-                                        textValue={user?.name ?? member.userId}
-                                        text={user?.name ?? member.userId}
-                                        description={scopeSummary(member)}
-                                        endAffix={
-                                            <Button
-                                                variant="bordered"
-                                                size="sm"
-                                                isDisabled={pending}
-                                                onPress={() => {
-                                                    setEditing(member.userId);
-                                                    setScope(member);
-                                                    setIssuing(false);
-                                                    setLink('');
-                                                }}
-                                            >
-                                                Manage
-                                            </Button>
-                                        }
-                                    />
-                                );
-                            })}
-                        </GridList>
-                    </div>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+            {headerAction ? createPortal(invite, headerAction) : <div className={styles.end}>{invite}</div>}
+            <SettingsLayout.Card>
+                <Table aria-label="Organization people" size="md" className={styles.peopleTable}>
+                    <TableHeader>
+                        <TableHead isRowHeader>Member</TableHead>
+                        <TableHead>Role and access</TableHead>
+                        <TableHead aria-label="Actions" />
+                    </TableHeader>
+                    <TableBody>
+                        {data.memberships.map(member => {
+                            const user = data.users.find(item => item.id === member.userId);
+                            const name = user?.name ?? member.userId;
+                            return (
+                                <TableRow key={member.userId} id={member.userId}>
+                                    <TableCell>
+                                        <Avatar
+                                            title={name}
+                                            description={member.userId === session.userId ? 'You' : undefined}
+                                            fallback={name.slice(0, 1).toUpperCase()}
+                                        />
+                                    </TableCell>
+                                    <TableCell>
+                                        <Chip tone={member.role === 'admin' ? 'accent' : 'neutral'}>
+                                            {scopeSummary(member)}
+                                        </Chip>
+                                    </TableCell>
+                                    <TableCell>
+                                        <Button
+                                            variant="bordered"
+                                            size="md"
+                                            isDisabled={pending}
+                                            onPress={() => {
+                                                setEditing(member.userId);
+                                                setScope(member);
+                                                setIssuing(false);
+                                                setLink('');
+                                            }}
+                                        >
+                                            Manage
+                                        </Button>
+                                    </TableCell>
+                                </TableRow>
+                            );
+                        })}
+                    </TableBody>
+                </Table>
+            </SettingsLayout.Card>
             {(issuing || editing) && (
                 <SettingsLayout.Section
                     title={issuing ? 'Invite a person' : `Manage ${editingName}`}
@@ -289,7 +303,7 @@ export function People({
                                 >
                                     <ConfirmButton
                                         variant="bordered"
-                                        size="sm"
+                                        size="md"
                                         confirmVariant="filled"
                                         confirmColor="danger"
                                         confirmLabel="Confirm removal"
@@ -337,10 +351,10 @@ export function People({
                                 {link}
                             </Text>
                             <div className={styles.actions}>
-                                <CopyButton value={link} variant="bordered" size="sm">
+                                <CopyButton value={link} variant="bordered" size="md">
                                     Copy link
                                 </CopyButton>
-                                <Button variant="bordered" size="sm" onPress={() => setLink('')}>
+                                <Button variant="bordered" size="md" onPress={() => setLink('')}>
                                     Done
                                 </Button>
                             </div>
@@ -368,7 +382,7 @@ export function People({
                                         invite.state === 'pending' ? (
                                             <Button
                                                 variant="bordered"
-                                                size="sm"
+                                                size="md"
                                                 isDisabled={pending}
                                                 onPress={() =>
                                                     void run(async () => {

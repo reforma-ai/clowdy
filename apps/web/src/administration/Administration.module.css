@@ -1,6 +1,6 @@
 .shell {
     display: grid;
-    grid-template-columns: 268px minmax(0, 1fr);
+    grid-template-columns: 260px minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
     background: var(--color-background);
@@ -47,7 +47,7 @@
 
 .content {
     min-width: 0;
-    padding: var(--spacing-64);
+    padding: 96px 64px;
     overflow-y: auto;
 }
 
@@ -236,5 +236,143 @@
     }
     .heading {
         align-items: flex-start;
+    }
+}
+
+/* Reforma Front WorkspaceLayout and PageTitle rhythm, scoped to the browser shell */
+.column {
+    max-width: 860px;
+    margin-inline: 0;
+    gap: 24px;
+}
+
+.heading {
+    min-height: 40px;
+    margin-bottom: 32px;
+}
+
+.heading h1 {
+    font-size: 36px;
+    line-height: 44px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+}
+
+.content {
+    font-size: 13px;
+}
+
+.list {
+    padding: 0;
+}
+
+.list [role='row'] {
+    min-height: 64px;
+    padding: 16px 20px;
+}
+
+.list [role='row'] + [role='row'] {
+    border-top: 1px solid var(--color-surface-border);
+}
+
+.createOrganization {
+    padding: 20px;
+    background: var(--color-surface);
+    border-radius: var(--radius-xl);
+    align-items: flex-start;
+}
+
+.createOrganization > :not(button) {
+    width: 100%;
+}
+
+.account {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    min-width: 0;
+}
+
+@media (min-width: 640px) and (max-width: 960px) {
+    .content {
+        padding: 64px 48px;
+    }
+}
+
+@media (max-width: 639px) {
+    .content {
+        padding: 32px 20px;
+    }
+    .heading {
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+    .heading h1 {
+        font-size: 30px;
+        line-height: 38px;
+    }
+}
+
+.peopleTable {
+    width: 100%;
+}
+.peopleTable table {
+    width: 100%;
+}
+.peopleTable th,
+.peopleTable td {
+    padding: 16px 20px;
+}
+.peopleTable th:first-child {
+    width: 100%;
+}
+.peopleTable td:not(:first-child) {
+    white-space: nowrap;
+}
+@media (max-width: 639px) {
+    .peopleTable th,
+    .peopleTable td {
+        padding: 12px;
+    }
+    .peopleTable td:not(:first-child) {
+        white-space: normal;
+    }
+}
+
+@media (max-width: 639px) {
+    .peopleTable table,
+    .peopleTable tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .peopleTable thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .peopleTable tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        width: 100%;
+    }
+
+    .peopleTable tbody tr + tr {
+        border-top: 1px solid var(--color-surface-border);
+    }
+
+    .peopleTable td {
+        border: 0;
+        min-width: 0;
+    }
+
+    .peopleTable td:first-child {
+        grid-column: 1 / -1;
+        padding-bottom: 0;
     }
 }

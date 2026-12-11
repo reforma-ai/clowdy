@@ -85,14 +85,26 @@ export function loadBackendWeb(folder: string): BackendWeb | undefined {
     collect(folder, folder, files, { bytes: 0 });
     const index = files.get('/index.html');
     if (!index) return undefined;
-    for (const path of ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/desktop-authorize'])
+    for (const path of [
+        '/',
+        '/login',
+        '/signup',
+        '/forgot-password',
+        '/reset-password',
+        '/desktop-authorize',
+        '/organizations',
+        '/account',
+    ])
         files.set(path, index);
     const policy = contentPolicy(inlineStyleHashes(new TextDecoder().decode(index.body)));
 
     return {
         respond(method, pathname) {
             if (method !== 'GET' && method !== 'HEAD') return undefined;
-            const file = files.get(pathname);
+            const page = /^\/organizations\/[A-Za-z0-9_-]+\/(?:people|policy|spaces(?:\/[A-Za-z0-9_-]+)?)$/.test(
+                pathname
+            );
+            const file = files.get(pathname) ?? (page ? index : undefined);
             if (!file) return undefined;
             return new Response(method === 'HEAD' ? null : file.body, {
                 headers: {

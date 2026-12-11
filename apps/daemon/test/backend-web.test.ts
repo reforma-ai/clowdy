@@ -63,7 +63,19 @@ test('the backend serves its web pages to a browser without credentials and with
     expect(policy).not.toContain("'unsafe-inline'");
     expect(await page.text()).toBe(INDEX);
     expect((await get('/index.html')).status).toBe(200);
-    for (const path of ['/login', '/signup', '/forgot-password', '/reset-password', '/desktop-authorize']) {
+    for (const path of [
+        '/login',
+        '/signup',
+        '/forgot-password',
+        '/reset-password',
+        '/desktop-authorize',
+        '/organizations',
+        '/account',
+        '/organizations/org/spaces',
+        '/organizations/org/spaces/space',
+        '/organizations/org/people',
+        '/organizations/org/policy',
+    ]) {
         const direct = await get(path);
         expect(direct.status).toBe(200);
         expect(await direct.text()).toBe(INDEX);
@@ -96,6 +108,10 @@ test('only the files of a build are pages; everything else meets the API guards 
         '/login/child',
         '/signup/',
         '/v1/unknown',
+        '/organizations/org/secrets',
+        '/organizations/org/spaces/space/unknown',
+        '/organizations/org/people/unknown',
+        '/account/unknown',
     ])
         expect((await get(path)).status).toBe(426);
     expect((await get('/', { method: 'POST' })).status).toBe(426);

@@ -9,6 +9,7 @@ import github from '../../../packages/icons/src/logo/github.svg';
 import google from '../../../packages/icons/src/logo/google..svg';
 import { authStyles } from './AuthCard';
 import { AuthError, auth, type Session } from './auth';
+import { administrationTarget } from './navigation';
 
 import type { BackendAccountSignIn, BackendSocialProviderId } from '@clowdy/protocol';
 
@@ -32,12 +33,14 @@ export function socialErrorMessage(code: string, provider: string | null | undef
 }
 export function SocialButtons({
     providers,
+    returnTo,
     intent,
     desktop,
     pending,
     start,
 }: {
     providers: BackendSocialProviderId[];
+    returnTo?: string;
     intent: 'sign-in' | 'register';
     desktop: { id: string; state: string } | null;
     pending: boolean;
@@ -60,6 +63,11 @@ export function SocialButtons({
                                 intent,
                                 ...(desktop ? { desktop } : {}),
                             });
+                            window.sessionStorage.setItem(
+                                'clowdy-auth-return',
+                                administrationTarget(window.location.pathname, window.location.search) ??
+                                    '/organizations'
+                            );
                             window.location.assign(result.url);
                         })
                     }
@@ -176,6 +184,11 @@ export function AccountSocial({ session, providers }: { session: Session; provid
                                             'social/start',
                                             { provider, intent: 'link' },
                                             session.csrf
+                                        );
+                                        window.sessionStorage.setItem(
+                                            'clowdy-auth-return',
+                                            administrationTarget(window.location.pathname, window.location.search) ??
+                                                '/organizations'
                                         );
                                         window.location.assign(result.url);
                                     })

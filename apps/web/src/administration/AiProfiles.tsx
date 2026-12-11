@@ -3,13 +3,13 @@ import { Chip } from '@clowdy/components/Chip';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem } from '@clowdy/components/List';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { useEffect, useRef, useState } from 'react';
 
 import { auth, type Session } from '../auth';
 import styles from './Administration.module.css';
+import { SettingsLayout } from './AdminSettings';
 
 import type { AiMember } from '@clowdy/protocol';
 
@@ -88,7 +88,7 @@ export function AiProfiles({
                     <div className={styles.end}>
                         <Button
                             variant="bordered"
-                            size="sm"
+                            size="md"
                             isDisabled={pending}
                             onPress={() =>
                                 setDraft({ id: `ai_${crypto.randomUUID()}`, name: '', role: '', instructions: '' })
@@ -110,7 +110,7 @@ export function AiProfiles({
                         Couldn’t load or save AI members. Refresh to check your access.
                     </Text>
                     <div>
-                        <Button variant="bordered" size="sm" onPress={refresh}>
+                        <Button variant="bordered" size="md" onPress={refresh}>
                             Refresh access
                         </Button>
                     </div>

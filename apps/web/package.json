@@ -17,10 +17,12 @@
     "dependencies": {
         "@clowdy/components": "workspace:*",
         "@clowdy/icons": "workspace:*",
+        "@clowdy/protocol": "workspace:*",
         "@clowdy/styles": "workspace:*",
         "react": "^19.2.8",
+        "react-aria-components": "1.22.1",
         "react-dom": "^19.2.8",
-        "@clowdy/protocol": "workspace:*"
+        "react-router-dom": "7.18.7"
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*"

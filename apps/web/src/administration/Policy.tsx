@@ -2,7 +2,6 @@ import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { ARCHIVE_RETENTION_DAYS, backendSettingsSchema, branchPrefixProblem } from '@clowdy/protocol';
@@ -10,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
+import { SettingsLayout } from './AdminSettings';
 
 import type { BackendResolvedSettings, BackendSettings, BackendSettingsDocument } from '@clowdy/protocol';
 
@@ -129,7 +129,7 @@ export function Policy({
                     {error}
                 </Text>
                 <div>
-                    <Button variant="bordered" size="sm" onPress={unavailable}>
+                    <Button variant="bordered" size="md" onPress={unavailable}>
                         Refresh access
                     </Button>
                 </div>

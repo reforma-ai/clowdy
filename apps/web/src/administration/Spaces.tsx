@@ -3,13 +3,13 @@ import { Chip } from '@clowdy/components/Chip';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem } from '@clowdy/components/List';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
 
 import { auth, type Session } from '../auth';
 import styles from './Administration.module.css';
+import { SettingsLayout } from './AdminSettings';
 import { AiProfiles } from './AiProfiles';
 import { Policy } from './Policy';
 
@@ -88,7 +88,7 @@ export function Spaces({
                                     textValue={space.name}
                                     text={space.name}
                                     endAffix={
-                                        <Button variant="bordered" size="sm" onPress={() => open(space.id)}>
+                                        <Button variant="bordered" size="md" onPress={() => open(space.id)}>
                                             {admin ? 'Manage' : 'View'}
                                         </Button>
                                     }
@@ -184,7 +184,7 @@ export function SpacePage({
                     {error}
                 </Text>
                 <div>
-                    <Button variant="bordered" size="sm" onPress={refresh}>
+                    <Button variant="bordered" size="md" onPress={refresh}>
                         Refresh access
                     </Button>
                 </div>
@@ -229,7 +229,7 @@ export function SpacePage({
                             >
                                 <Button
                                     variant="bordered"
-                                    size="sm"
+                                    size="md"
                                     isPending={pending}
                                     onPress={() => void update({ archived: false })}
                                 >
@@ -243,7 +243,7 @@ export function SpacePage({
                             >
                                 <ConfirmButton
                                     variant="bordered"
-                                    size="sm"
+                                    size="md"
                                     confirmVariant="filled"
                                     confirmColor="danger"
                                     confirmLabel="Confirm archive"

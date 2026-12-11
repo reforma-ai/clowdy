@@ -2,8 +2,9 @@ import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import { useRef, useState } from 'react';
 
-import { AuthField, authStyles } from '../AuthCard';
+import { AuthField } from '../AuthCard';
 import { AuthError, auth, type Session } from '../auth';
+import styles from './Administration.module.css';
 
 export function CreateOrganization({ session, created }: { session: Session; created: () => void }) {
     const [name, setName] = useState('');
@@ -12,7 +13,7 @@ export function CreateOrganization({ session, created }: { session: Session; cre
     const busy = useRef(false);
     return (
         <form
-            className={authStyles.form}
+            className={`${styles.form} ${styles.createOrganization}`}
             onSubmit={event => {
                 event.preventDefault();
                 if (busy.current) return;

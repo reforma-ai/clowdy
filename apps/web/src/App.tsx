@@ -1,19 +1,22 @@
 import { Button } from '@clowdy/components/Button';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { GridList, GridListItem } from '@clowdy/components/List';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AccountEmail } from './AccountEmail';
 import { AuthCard, AuthField, authStyles } from './AuthCard';
 import { Administration } from './administration/Administration';
 import adminStyles from './administration/Administration.module.css';
+import { SettingsLayout } from './administration/AdminSettings';
 import { Policy } from './administration/Policy';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
+import { administrationTarget } from './navigation';
+import { Router } from './Router';
 import { Signup } from './Signup';
 import { AccountSocial, SocialButtons, socialErrorMessage } from './SocialAuth';
 import { formatTime } from './time';
@@ -25,38 +28,43 @@ export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
-const socialAccountReturn = !!(entry.social || entry.socialLinked);
-
-/** Drops the desktop request from the address, so a reload does not ask again. */
-function forgetDesktopRequest() {
-    const url = new URL(window.location.href);
-    url.searchParams.delete('desktop');
-    url.searchParams.delete('state');
-    window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+// Restore only validated local page paths before BrowserRouter reads its initial location.
+if (entry.social || entry.socialLinked || entry.socialError) {
+    const saved = window.sessionStorage.getItem('clowdy-auth-return');
+    window.sessionStorage.removeItem('clowdy-auth-return');
+    const target = saved ? administrationTarget(saved) : null;
+    const fallback = entry.socialLinked || entry.social ? '/account' : '/login';
+    window.history.replaceState(null, '', `${target ?? fallback}${window.location.search}`);
 }
 
 export function App() {
-    const [route, setRoute] = useState(window.location.pathname);
+    return <Router />;
+}
+
+export function AppContent() {
+    const location = useLocation();
+    const route = location.pathname;
+    const routerNavigate = useNavigate();
+    const returnPage = useRef(administrationTarget(location.pathname, location.search) ?? '/organizations');
+    function forgetDesktopRequest() {
+        const query = new URLSearchParams(location.search);
+        query.delete('desktop');
+        query.delete('state');
+        // Keep the completed consent result visible; the query cleanup is not a page change.
+        void routerNavigate({ pathname: location.pathname, search: query.size ? `?${query}` : '' }, { replace: true });
+    }
     function navigate(path: string, replace = false) {
-        const search = desktop ? window.location.search : '';
-        window.history[replace ? 'replaceState' : 'pushState'](null, '', path + search);
-        setRoute(path);
+        void routerNavigate(path + (desktop ? location.search : ''), { replace });
+    }
+    const previousLocation = useRef(location.pathname);
+    useEffect(() => {
+        if (previousLocation.current === location.pathname) return;
+        previousLocation.current = location.pathname;
         setEmailFlow(null);
         setFinished(null);
         setError('');
         setPassword('');
-    }
-    useEffect(() => {
-        const pop = () => {
-            setRoute(window.location.pathname);
-            setEmailFlow(null);
-            setFinished(null);
-            setError('');
-            setPassword('');
-        };
-        window.addEventListener('popstate', pop);
-        return () => window.removeEventListener('popstate', pop);
-    }, []);
+    }, [location.pathname]);
     const [capabilities, setCapabilities] = useState<BackendAuthCapabilities | null>(null);
     const [entryFlow, setEmailFlow] = useState<EmailFlow | null>(entry.emailEntry ?? null);
     const emailFlow: EmailFlow | null = entryFlow ?? (route === '/forgot-password' ? { kind: 'recover' } : null);
@@ -188,7 +196,7 @@ export function App() {
         if (!loaded || token || invitation || entryFlow || finished) return;
         if (desktop && route === '/') navigate('/desktop-authorize', true);
         else if (!session && route === '/' && !entry.invalidDesktop) navigate('/login', true);
-        else if (session && route === '/login') navigate(desktop ? '/desktop-authorize' : '/', true);
+        else if (session && route === '/login') navigate(desktop ? '/desktop-authorize' : returnPage.current, true);
     }, [loaded, session, route, token, invitation, entryFlow, finished, desktop]);
     const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
@@ -232,6 +240,7 @@ export function App() {
     const socialButtons = (intent: 'sign-in' | 'register') => (
         <SocialButtons
             providers={providers}
+            returnTo={returnPage.current}
             intent={intent}
             desktop={desktop}
             pending={pending}
@@ -272,7 +281,7 @@ export function App() {
                 signedIn={async current => {
                     setSession(current);
                     await refresh();
-                    navigate(desktop ? '/desktop-authorize' : '/');
+                    navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
             />
         );
@@ -303,7 +312,7 @@ export function App() {
                 signedIn={async current => {
                     setSession(current);
                     await refresh();
-                    navigate(desktop ? '/desktop-authorize' : '/');
+                    navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
             />
         );
@@ -545,10 +554,9 @@ export function App() {
         <Administration
             key={`${session.backendId}:${session.userId}`}
             session={session}
-            initialPage={socialAccountReturn ? 'account' : undefined}
             canCreateOrganization={capabilities?.organizationCreation === true}
             account={(name, reload) => (
-                <SettingsLayout.Page>
+                <SettingsLayout.Page className={adminStyles.account}>
                     {feedback}
                     {capabilities?.emailVerification && (
                         <SettingsLayout.Section title="Email">

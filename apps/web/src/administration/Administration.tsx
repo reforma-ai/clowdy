@@ -17,30 +17,26 @@ import { Text } from '@clowdy/components/Text';
 import { More } from '@clowdy/icons/12';
 import { Logout, Projects, Settings, Team, UserSettings } from '@clowdy/icons/16';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 import { CreateOrganization } from './CreateOrganization';
-import { People } from './People';
-import { Policy } from './Policy';
-import { SpacePage, Spaces } from './Spaces';
 
 import type { BackendBrowserDirectory } from '@clowdy/protocol';
 
-/** Query navigation is served at the web root, including direct links, without a server fallback route. */
 export function adminRoute(organization?: string, page = 'overview', space?: string) {
-    const query = new URLSearchParams();
-    if (organization) query.set('organization', organization);
-    query.set('page', page);
-    if (space) query.set('space', space);
-    return `/?${query}`;
+    if (page === 'account') return '/account';
+    if (!organization) return '/organizations';
+    const base = `/organizations/${encodeURIComponent(organization)}`;
+    if (page === 'space' && space) return `${base}/spaces/${encodeURIComponent(space)}`;
+    return `${base}/${page === 'people' || page === 'policy' ? page : 'spaces'}`;
 }
 export function Administration({
     session,
     account,
     onAccountChange,
     canCreateOrganization = false,
-    initialPage,
     onSignOut,
     signOutPending = false,
 }: {
@@ -48,16 +44,25 @@ export function Administration({
     onSignOut?: () => void;
     signOutPending?: boolean;
     canCreateOrganization?: boolean;
-    initialPage?: string;
     /** The account page, given the account's name and a way to read the directory again. */
     account: (name: string, refresh: () => void) => ReactNode;
     onAccountChange: () => void;
 }) {
-    const initial = new URLSearchParams(window.location.search);
-    const [organization, setOrganization] = useState(initial.get('organization') ?? '');
-    const [spaceId, setSpaceId] = useState(initial.get('space') ?? '');
-    const [page, setPage] = useState(initialPage ?? initial.get('page') ?? 'overview');
+    const { organizationId: organization = '', spaceId = '' } = useParams();
+    const location = useLocation();
+    const routerNavigate = useNavigate();
+    const page =
+        location.pathname === '/account'
+            ? 'account'
+            : spaceId
+              ? 'space'
+              : location.pathname.endsWith('/people')
+                ? 'people'
+                : location.pathname.endsWith('/policy')
+                  ? 'policy'
+                  : 'overview';
     const [data, setData] = useState<BackendBrowserDirectory>();
+    const [headerAction, setHeaderAction] = useState<HTMLDivElement | null>(null);
     const [error, setError] = useState('');
     const [revision, setRevision] = useState(0);
     const epoch = useRef(0);
@@ -74,9 +79,6 @@ export function Administration({
                     return;
                 }
                 setData(result);
-                setOrganization(current =>
-                    result.organizations.some(org => org.id === current) ? current : (result.organizations[0]?.id ?? '')
-                );
             })
             .catch(cause => {
                 if (generation !== epoch.current) return;
@@ -90,24 +92,13 @@ export function Administration({
         };
     }, [revision, session.userId, onAccountChange]);
     // An address without an Organization (the page signed in on, reached again with Back) shows the first one.
-    const org = data?.organizations.find(item => item.id === organization) ?? data?.organizations[0];
+    const org =
+        data?.organizations.find(item => item.id === organization) ??
+        (!organization ? data?.organizations[0] : undefined);
     const admin = org?.role === 'admin';
     function navigate(nextOrg: string, nextPage: string, nextSpace = '') {
-        setSpaceId(nextSpace);
-        setOrganization(nextOrg);
-        setPage(nextPage);
-        window.history.pushState(null, '', adminRoute(nextOrg, nextPage, nextSpace));
+        void routerNavigate(adminRoute(nextOrg, nextPage, nextSpace));
     }
-    useEffect(() => {
-        const pop = () => {
-            const query = new URLSearchParams(window.location.search);
-            setOrganization(query.get('organization') ?? '');
-            setPage(query.get('page') ?? 'overview');
-            setSpaceId(query.get('space') ?? '');
-        };
-        window.addEventListener('popstate', pop);
-        return () => window.removeEventListener('popstate', pop);
-    }, []);
     const items = [
         { id: 'overview', name: 'Spaces', icon: <Projects /> },
         ...(admin ? [{ id: 'people', name: 'People', icon: <Team /> }] : []),
@@ -126,31 +117,38 @@ export function Administration({
     const pageKey = active === 'space' ? 'overview' : active;
     const back = (id: string) =>
         active === 'space' && id === 'overview' ? () => navigate(org?.id ?? '', id) : undefined;
+    if (data && organization && !org) return <Text role="alert">You no longer have access to this Organization</Text>;
+    if (data && location.pathname === '/organizations' && org) return <Navigate to={adminRoute(org.id)} replace />;
     return (
         <div className={styles.shell}>
             <aside className={styles.sidebar}>
-                <div className={styles.inset}>
-                    <Text variant="heading-4">Clowdy</Text>
-                    <Text variant="xs" color="secondary">
-                        Administration
-                    </Text>
-                    <Text variant="sm" color="secondary" className={styles.origin}>
-                        {window.location.host}
-                    </Text>
-                </div>
+                {!org && (
+                    <div className={styles.inset}>
+                        <Text variant="heading-4">Clowdy</Text>
+                        <Text variant="xs" color="secondary">
+                            Administration
+                        </Text>
+                    </div>
+                )}
                 {data && (
                     <>
                         {data.organizations.length > 0 && (
                             <Select
                                 aria-label="Organization"
                                 className={styles.organization}
+                                size="lg"
+                                variant="transparent"
                                 selectedKey={org?.id ?? null}
                                 onSelectionChange={(key: unknown) => navigate(String(key), 'overview')}
                                 items={data.organizations}
                             >
                                 {item => (
                                     <ListBoxItem id={item.id} textValue={item.name}>
-                                        {item.name}
+                                        <Avatar
+                                            color="primary"
+                                            title={item.name}
+                                            fallback={item.name.slice(0, 1).toUpperCase()}
+                                        />
                                     </ListBoxItem>
                                 )}
                             </Select>
@@ -178,14 +176,14 @@ export function Administration({
                             disallowEmptySelection
                         >
                             <ListBoxSection>
-                                <ListBoxHeader>{org?.name ?? 'Administration'}</ListBoxHeader>
+                                {!org && <ListBoxHeader>Administration</ListBoxHeader>}
                                 {items.map(item => (
                                     <ListBoxItem
                                         key={item.id}
                                         id={item.id}
                                         textValue={item.name}
                                         icon={item.icon}
-                                        onPress={() => navigate(org?.id ?? '', item.id)}
+                                        href={adminRoute(org?.id, item.id)}
                                     >
                                         {item.name}
                                     </ListBoxItem>
@@ -205,11 +203,7 @@ export function Administration({
                                     </Button>
                                     <Popover placement="top" width={228}>
                                         <Menu aria-label="Account menu" size="md">
-                                            <MenuItem
-                                                icon={<UserSettings />}
-                                                text="Your account"
-                                                onAction={() => navigate(org?.id ?? '', 'account')}
-                                            />
+                                            <MenuItem icon={<UserSettings />} text="Your account" href="/account" />
                                             <MenuItem
                                                 icon={<Logout />}
                                                 text="Sign out"
@@ -251,84 +245,34 @@ export function Administration({
                         <>
                             <header className={styles.heading}>
                                 <div className={styles.title}>
-                                    {active !== 'account' && org && (
-                                        <Text variant="sm" color="secondary">
-                                            {org.name}
-                                        </Text>
-                                    )}
                                     <Text as="h1" variant="heading-1">
                                         {active === 'account' ? 'Your account' : org ? title : 'No organizations yet'}
                                     </Text>
                                 </div>
-                                <Button variant="bordered" size="sm" onPress={reload}>
-                                    Refresh
-                                </Button>
+                                <div className={styles.actions}>
+                                    <Button variant="bordered" size="md" onPress={reload}>
+                                        Refresh
+                                    </Button>
+                                    {active === 'people' && admin && <div ref={setHeaderAction} />}
+                                </div>
                             </header>
                             {canCreateOrganization && (active === 'account' || !org) && (
                                 <CreateOrganization session={session} created={reload} />
                             )}
-                            {active === 'account' ? (
-                                account(data.account.name, reload)
-                            ) : !org ? (
-                                <div className={styles.empty}>
-                                    <Projects />
-                                    <Text variant="heading-4">Your team starts here</Text>
-                                    <Text color="secondary">
-                                        Ask an organization administrator for an invitation to join your team
-                                    </Text>
-                                    <div>
-                                        <Button variant="bordered" size="sm" onPress={() => navigate('', 'account')}>
-                                            Your account
-                                        </Button>
-                                    </div>
-                                </div>
-                            ) : (
-                                <>
-                                    {active === 'overview' && (
-                                        <Spaces
-                                            key={org.id}
-                                            teamId={org.id}
-                                            spaces={data.spaces}
-                                            admin={admin}
-                                            session={session}
-                                            open={id => navigate(org.id, 'space', id)}
-                                            refresh={reload}
-                                        />
-                                    )}
-                                    {active === 'space' &&
-                                        (space ? (
-                                            <SpacePage
-                                                key={`${space.id}:${space.name}:${space.archivedAt}`}
-                                                space={space}
-                                                admin={admin}
-                                                session={session}
-                                                refresh={reload}
-                                            />
-                                        ) : (
-                                            <Text role="alert" color="danger">
-                                                This Space isn’t in {org.name}, or you no longer have access to it
-                                            </Text>
-                                        ))}
-                                    {active === 'people' && admin && (
-                                        <People
-                                            key={org.id}
-                                            teamId={org.id}
-                                            spaces={data.spaces.filter(item => item.teamId === org.id)}
-                                            session={session}
-                                            unavailable={reload}
-                                        />
-                                    )}
-                                    {active === 'policy' && (
-                                        <Policy
-                                            key={org.id}
-                                            teamId={org.id}
-                                            admin={admin}
-                                            session={session}
-                                            unavailable={reload}
-                                        />
-                                    )}
-                                </>
-                            )}
+                            <Outlet
+                                context={{
+                                    data,
+                                    org,
+                                    admin,
+                                    session,
+                                    account,
+                                    reload,
+                                    navigate,
+                                    active,
+                                    space,
+                                    headerAction,
+                                }}
+                            />
                         </>
                     )}
                 </ContentColumn>
