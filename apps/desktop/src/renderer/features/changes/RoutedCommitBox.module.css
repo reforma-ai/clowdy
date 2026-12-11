@@ -1,0 +1,8 @@
+.root {
+    display: flex;
+    flex: 0 0 18.75rem;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid var(--color-border);
+}

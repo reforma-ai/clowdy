@@ -69,6 +69,45 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('sends only selected commit/discard bodies and refuses conclude without dispatch', async () => {
+        const { fetchImpl, calls } = scriptedFetch([json({ sha: 'abc' }), json({ ok: true })]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const expectedPlace = { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: null };
+            const writes = transport.chatGitSelectedWrites('space', 'chat', expectedPlace);
+            await writes.commitGit('wrong', { folderId: 'wrong' }, ['a'], 'message');
+            await writes.discardGit('wrong', { folderId: 'wrong' }, ['a']);
+            await expect(
+                writes.commitGit('wrong', { folderId: 'wrong' }, ['a'], 'message', { conclude: true })
+            ).rejects.toThrow();
+            expect(
+                calls.map(call => ({
+                    url: call.url,
+                    method: call.init.method,
+                    body: JSON.parse(String(call.init.body)),
+                }))
+            ).toEqual([
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/chat/git/commit',
+                    method: 'POST',
+                    body: { expectedPlace, paths: ['a'], message: 'message' },
+                },
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/chat/git/discard',
+                    method: 'POST',
+                    body: { expectedPlace, paths: ['a'] },
+                },
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('writes viewed marks once with a pinned native binding and JSON bodies', async () => {
         const { fetchImpl, calls } = scriptedFetch([
             json({ path: 'a', revision: 'abc' }),

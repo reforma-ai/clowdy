@@ -14,6 +14,7 @@ export interface DiscardDialogOptions {
     file: Pick<GitChangedFile, 'path' | 'kind' | 'untracked'>;
     /** Asks the daemon to discard the file. A rejection is shown in the dialog, which stays open; a resolution closes it, and a warning of the daemon (a hook of the person's failed after the file was back) is a toast. */
     discard: () => Promise<GitDiscardResult>;
+    context?: string;
 }
 
 /** The body of the confirmation: which file, and what happens to it. */
@@ -35,14 +36,14 @@ export function DiscardMessage({ file, body }: { file: Pick<GitChangedFile, 'pat
 }
 
 /** Confirms the selected file, starting on Cancel. Failures stay in the dialog; a completed discard gets a short toast. */
-export function openDiscardDialog({ file, discard }: DiscardDialogOptions): void {
+export function openDiscardDialog({ file, discard, context }: DiscardDialogOptions): void {
     const words = discardWords(file);
     const { name } = splitPath(file.path);
 
     openConfirmModal(
         {
             title: words.title,
-            message: <DiscardMessage file={file} body={words.body} />,
+            message: <DiscardMessage file={file} body={context ? `${words.body} ${context}` : words.body} />,
             confirmLabel: 'Discard changes',
             cancelLabel: 'Cancel',
             cancelVariant: 'filled',

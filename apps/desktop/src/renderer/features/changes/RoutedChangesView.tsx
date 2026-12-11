@@ -1,12 +1,13 @@
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { ChangesList } from './ChangesList';
 import { ChangesToolbar } from './ChangesToolbar';
 import styles from './ChangesView.module.css';
 import { GitFacts } from './gitFacts';
 import { PlaceChanges } from './PlaceChanges';
+import { RoutedCommitBox } from './RoutedCommitBox';
 
 import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 
@@ -68,6 +69,9 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
         model.viewedWritable = !!writes;
         return { store, key, facts, model };
     }, [workspace]);
+    const refresh = useCallback(() => {
+        if (state && workspace.isAvailable()) state.store.refresh(state.key);
+    }, [state, workspace]);
     useEffect(() => state?.store.observe(state.key), [state]);
     const generation = state?.facts.generation;
     const scope = state?.model.effectiveScope;
@@ -88,6 +92,7 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
                 </div>
                 <ChangesList model={state.model} place={workspace.target.place} />
             </div>
+            <RoutedCommitBox workspace={workspace} model={state.model} refresh={refresh} />
         </div>
     );
 });

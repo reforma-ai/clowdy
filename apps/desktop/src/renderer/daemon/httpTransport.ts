@@ -624,6 +624,37 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
+    chatGitSelectedWrites(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace
+    ): ReturnType<NonNullable<Transport['chatGitSelectedWrites']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
+        const write = async <T>(name: 'commit' | 'discard', body: unknown): Promise<T> => {
+            const route = `${base}/${name}`;
+            const response = await this.#fetch(this.#base + route, {
+                method: 'POST',
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as T;
+        };
+        return {
+            commitGit: (_project, _place, paths, message, options) => {
+                if (options?.conclude) return Promise.reject(new Error('Completing a merge is unavailable'));
+                return write('commit', { expectedPlace, paths: [...paths], message });
+            },
+            discardGit: (_project, _place, paths) => write('discard', { expectedPlace, paths: [...paths] }),
+        };
+    }
+
     chatGitViewedWrites(
         spaceId: string,
         chatId: string,

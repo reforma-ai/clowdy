@@ -58,7 +58,7 @@ function mergeChecklist(entries: readonly GitStatusEntry[], files: readonly GitC
 }
 
 /** The same file row is used for selectable commits and for showing Git's merge index. */
-function CommitFileRow({
+export function CommitFileRow({
     file,
     draft,
     mergeGroup,
