@@ -17,6 +17,7 @@ import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
 import { WorkspaceSessions } from './workspace/sessions';
+import { WorkspaceTerminal } from './workspace/terminal';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
@@ -96,6 +97,7 @@ export interface BackendNetworkListener {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
+    terminal?: { channel: WorkspaceTerminal; response: Response };
     workspaceToken?: string;
     interactive?: InteractiveSession;
     machineId: string;
@@ -901,6 +903,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 idleTimeout: 60,
                 sendPings: true,
                 open: socket => {
+                    if (socket.data.terminal)
+                        return void socket.data.terminal.channel.open(socket, socket.data.terminal.response);
                     if (socket.data.workspaceToken) return workspace.open(socket);
                     if (socket.data.interactive) {
                         pendingInteractive.get(socket.data.interactive)?.(socket);
@@ -911,6 +915,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     } else hub.open(socket);
                 },
                 close: socket => {
+                    if (socket.data.terminal) return socket.data.terminal.channel.close();
                     if (socket.data.workspaceToken) return workspace.close(socket);
                     if (socket.data.interactive) {
                         interactiveSockets.delete(socket);
@@ -920,6 +925,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 },
                 drain: socket => socket.data.interactive?.drain(),
                 message: (socket, raw) => {
+                    if (socket.data.terminal) return socket.data.terminal.channel.message(raw);
                     if (socket.data.workspaceToken) return workspace.message(socket, raw);
                     if (socket.data.interactive) return socket.data.interactive.message(raw);
                     try {
@@ -1005,6 +1011,53 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const workspaceSession = /^\/v1\/workspace-sessions\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
                     if (workspaceSession) {
                         const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
+                        if (
+                            rest &&
+                            /^terminals\/[A-Za-z0-9_-]{1,200}\/stream$/.test(rest) &&
+                            request.method === 'GET' &&
+                            request.headers.get('upgrade')?.toLowerCase() === 'websocket'
+                        ) {
+                            const channel = new WorkspaceTerminal();
+                            const disconnected = () => channel.close();
+                            request.signal.addEventListener('abort', disconnected, { once: true });
+                            try {
+                                const response = await workspace.request(
+                                    token,
+                                    id,
+                                    new Request(request.url, {
+                                        method: 'POST',
+                                        body: channel.input,
+                                        signal: channel.abort.signal,
+                                        duplex: 'half',
+                                    } as RequestInit),
+                                    rest,
+                                    url.search,
+                                    () => {},
+                                    true
+                                );
+                                request.signal.removeEventListener('abort', disconnected);
+                                if (request.signal.aborted) {
+                                    channel.close();
+                                    throw new BackendError('invalid');
+                                }
+                                if (response.status !== 200) {
+                                    channel.close();
+                                    return response;
+                                }
+                                if (
+                                    server.upgrade(request, {
+                                        data: { machineId: '', ready: false, terminal: { channel, response } },
+                                    })
+                                )
+                                    return;
+                                channel.close();
+                                throw new BackendError('invalid');
+                            } catch (error) {
+                                request.signal.removeEventListener('abort', disconnected);
+                                channel.close();
+                                throw error;
+                            }
+                        }
                         if (!rest && request.method === 'DELETE') {
                             workspace.remove(token, id);
                             return Response.json({ ok: true });
@@ -1014,7 +1067,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         if (
                             rest &&
                             rest !== 'renew' &&
-                            (request.method === 'GET' || request.method === 'PUT' || request.method === 'POST')
+                            (request.method === 'GET' ||
+                                request.method === 'PUT' ||
+                                request.method === 'POST' ||
+                                request.method === 'DELETE')
                         )
                             return await workspace.request(token, id, request, rest, url.search, idle =>
                                 server.timeout(request, idle)

@@ -205,16 +205,18 @@ export class WorkspaceSessions {
         request: Request,
         rest: string,
         search: string,
-        keepOpen: (idleSeconds: number) => void
+        keepOpen: (idleSeconds: number) => void,
+        terminal = false
     ): Promise<Response> {
         const s = this.owned(token, id);
         let target = `/v1/${rest}${search}`;
         const lastEventId = request.headers.get('last-event-id');
         if (rest === 'events' && lastEventId !== null && !new URLSearchParams(search).has('cursor'))
             target += `${search ? '&' : '?'}cursor=${encodeURIComponent(lastEventId.trim())}`;
-        const route =
-            classifyBackendWorkspaceRoute(request.method, target, 'http') ??
-            classifyBackendWorkspaceRoute(request.method, target, 'sse');
+        const route = terminal
+            ? classifyBackendWorkspaceRoute('GET', target, 'websocket')
+            : (classifyBackendWorkspaceRoute(request.method, target, 'http') ??
+              classifyBackendWorkspaceRoute(request.method, target, 'sse'));
         if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This workspace request is not supported');
         if (!s.peer.data.operations?.includes(route.operation))
@@ -225,7 +227,12 @@ export class WorkspaceSessions {
             const value = request.headers.get(name);
             if (value !== null && (value.length > 1024 || /[\r\n]/.test(value))) throw new BackendError('invalid');
         }
-        const limit = kind === 'json' ? MAX_BACKEND_WORKSPACE_JSON_BYTES : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
+        const limit =
+            route.operation === 'terminal-stream'
+                ? Infinity
+                : kind === 'json'
+                  ? MAX_BACKEND_WORKSPACE_JSON_BYTES
+                  : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
         if (write && Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
         let onMachine = 0;
         for (const p of this.requests.values()) if (p.peer === s.peer) onMachine++;
@@ -247,7 +254,7 @@ export class WorkspaceSessions {
                     bytes => this.send(s.peer, { type: 'credit', id: requestId, bytes }),
                     () => this.cancel(requestId)
                 ),
-                events: route.transport === 'sse',
+                events: route.transport !== 'http',
                 started: false,
                 removeAbort: () => {
                     bodyAbort.abort();

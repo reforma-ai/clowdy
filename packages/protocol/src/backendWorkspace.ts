@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { parseGitScope } from './git';
+import { isTerminalSize } from './terminals';
 
 /** Explicit workspace surface. Adding a route requires policy review on both peers. */
 export type BackendWorkspaceOperation =
@@ -36,9 +37,12 @@ export type BackendWorkspaceOperation =
     | 'git-branches'
     | 'git-file'
     | 'git-viewed'
+    | 'terminal-list'
+    | 'terminal-create'
+    | 'terminal-close'
     | 'terminal-stream';
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
-export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST';
+export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
 export interface BackendWorkspaceRoute {
     operation: BackendWorkspaceOperation;
     transport: BackendWorkspaceTransport;
@@ -62,8 +66,7 @@ export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
 ] as const satisfies readonly BackendWorkspaceOperation[];
 
 /**
- * The operations this version serves, in canonical order. The route policy recognizes one more (`terminal-stream`):
- * recognition alone never advertises or admits an operation. A session offers the subset both peers speak
+ * The operations this version serves, in canonical order. A session offers the subset both peers speak
  * (`BackendWorkspaceSession.operations`), so a client checks it before using an operation added after the base set.
  */
 export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
@@ -92,6 +95,10 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'git-branches',
     'git-file',
     'git-viewed',
+    'terminal-list',
+    'terminal-create',
+    'terminal-close',
+    'terminal-stream',
 ] as const satisfies readonly BackendWorkspaceOperation[];
 export type BackendWorkspaceLiveOperation = (typeof BACKEND_WORKSPACE_LIVE_OPERATIONS)[number];
 
@@ -118,9 +125,9 @@ export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 
 /** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
 export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
-const JSON_BODIES = ['fs-folder', 'fs-move', 'fs-copy', 'fs-delete', 'fs-search'] as const;
+const JSON_BODIES = ['fs-folder', 'fs-move', 'fs-copy', 'fs-delete', 'fs-search', 'terminal-create'] as const;
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
-    if (operation === 'fs-write') return 'bytes';
+    if (operation === 'fs-write' || operation === 'terminal-stream') return 'bytes';
     return (JSON_BODIES as readonly string[]).includes(operation) ? 'json' : 'none';
 }
 
@@ -261,6 +268,9 @@ const SHAPES: Shape[] = [
         'path',
     ]),
     shape('git-viewed', 'GET', `${P}/git/viewed`, { ...at, scope }, place.required),
+    shape('terminal-list', 'GET', '/v1/terminals', { projectId: id }, ['projectId']),
+    shape('terminal-create', 'POST', '/v1/terminals'),
+    shape('terminal-close', 'DELETE', `/v1/terminals/${ID_TEXT}`),
     shape('terminal-stream', 'GET', `/v1/terminals/${ID_TEXT}/stream`, {}, [], 'websocket'),
 ];
 
@@ -291,6 +301,15 @@ const at$ = { folderId: z.string().refine(id), workspaceId: z.string().refine(id
 const named$ = z.string().refine(namedPath);
 const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BACKEND_WORKSPACE_BATCH);
 const BODIES = {
+    'terminal-create': z
+        .strictObject({
+            projectId: z.string().refine(id),
+            ...at$,
+            path: z.string().refine(relativePath).optional(),
+            cols: z.number(),
+            rows: z.number(),
+        })
+        .refine(value => isTerminalSize(value.cols, value.rows)),
     'fs-folder': z.strictObject({ ...at$, path: named$ }),
     'fs-move': z.strictObject({ ...at$, moves: pairs$, overwrite: z.boolean().optional() }),
     'fs-copy': z.strictObject({ ...at$, copies: pairs$, overwrite: z.boolean().optional() }),

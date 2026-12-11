@@ -153,9 +153,11 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             const next: Active = { abort: new AbortController(), credit: new Credit() };
             if (msg.body === true) {
                 const limit =
-                    backendWorkspaceBody(route.operation) === 'json'
-                        ? MAX_BACKEND_WORKSPACE_JSON_BYTES
-                        : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
+                    route.operation === 'terminal-stream'
+                        ? Infinity
+                        : backendWorkspaceBody(route.operation) === 'json'
+                          ? MAX_BACKEND_WORKSPACE_JSON_BYTES
+                          : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
                 let received = 0;
                 next.upload = creditedStream(
                     bytes => send(JSON.stringify({ type: 'credit', id, bytes })),

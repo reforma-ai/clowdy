@@ -251,6 +251,7 @@ describe('capability negotiation', () => {
         expect(negotiateBackendWorkspaceOperations(['fs-move', 'health', 'terminal-stream', 'future-op'])).toEqual([
             'health',
             'fs-move',
+            'terminal-stream',
         ]);
     });
 
@@ -265,4 +266,20 @@ describe('capability negotiation', () => {
             'fs-watch',
         ]);
     });
+});
+
+test('terminal management admits only native project selection and validated terminal creation', () => {
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals?projectId=p', 'http')?.operation).toBe('terminal-list');
+    expect(classifyBackendWorkspaceRoute('DELETE', '/v1/terminals/t', 'http')?.operation).toBe('terminal-close');
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals', 'http')).toBeNull();
+    expect(classifyBackendWorkspaceRoute('DELETE', '/v1/terminals/t?force=1', 'http')).toBeNull();
+    const body = { projectId: 'p', folderId: 'f', cols: 80, rows: 24 };
+    expect(JSON.parse(parseBackendWorkspaceBody('terminal-create', JSON.stringify(body))!)).toEqual(body);
+    for (const extra of [{ command: 'sh' }, { path: '/tmp' }, { rows: 0 }, { cols: 80.5 }])
+        expect(parseBackendWorkspaceBody('terminal-create', JSON.stringify({ ...body, ...extra }))).toBeNull();
+    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('terminal-create');
+    expect(negotiateBackendWorkspaceOperations(['terminal-list', 'terminal-close'])).toEqual([
+        'terminal-list',
+        'terminal-close',
+    ]);
 });

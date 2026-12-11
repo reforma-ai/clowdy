@@ -8,6 +8,7 @@ import { WorkerChats } from './backend/worker/chats';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
+import { nativeTerminal } from './backend/workspace/terminal';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
 import { openDatabase } from './db/connection';
@@ -519,6 +520,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 workspaceFetch: (route, { headers, body, signal }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation === 'terminal-stream') {
+                        if (!(body instanceof ReadableStream)) throw new Error('Terminal input required');
+                        return nativeTerminal(`ws://127.0.0.1:${info.port}${route.target}`, config.token, body, signal);
+                    }
                     return fetch(`http://127.0.0.1:${info.port}${route.target}`, {
                         method: route.method,
                         headers: { ...headers, authorization: `Bearer ${config.token}` },
