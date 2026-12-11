@@ -53,11 +53,16 @@ export function Shell() {
     useCommands(
         'app',
         quickSearchCommands({
-            available: () => root.showsProjectScreen && !root.sharedChatsShown,
+            available: () =>
+                root.showsProjectScreen &&
+                !root.sharedChatsShown &&
+                !(root.selectedProject && root.ui.forProject(root.selectedProject.id).routedChat),
             open: tab => openQuickSearch(root, tab),
         })
     );
 
+    const routed = root.selectedProject && root.ui.forProject(root.selectedProject.id).routedChat;
+    const WorkspaceLayout = routed ? RoutedWorkspaceLayout : SidePanelLayout;
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window}>
@@ -68,25 +73,25 @@ export function Shell() {
                     data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
                 >
                     {root.phase === 'ready' && spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
-                    <SidePanelLayout>
+                    <WorkspaceLayout>
                         <main
                             className={cn(
                                 styles.outlet,
                                 root.phase !== 'ready' && styles.bare,
-                                panel.open && styles.beside,
-                                panel.expanded && styles.covered
+                                !routed && panel.open && styles.beside,
+                                !routed && panel.expanded && styles.covered
                             )}
                         >
                             <Outlet />
                         </main>
-                    </SidePanelLayout>
+                    </WorkspaceLayout>
                 </div>
             </div>
-            <SidePanelRail />
-            <BrowserLinks />
-            <BrowserDownloads />
-            <FloatingSideChats />
-            <BrowserPreview />
+            {!routed && <SidePanelRail />}
+            {!routed && <BrowserLinks />}
+            {!routed && <BrowserDownloads />}
+            {!routed && <FloatingSideChats />}
+            {!routed && <BrowserPreview />}
             <SyncBanner />
             <ChordHud />
             <FindBar />
@@ -140,4 +145,8 @@ function Loading() {
             <Text color="secondary">Loading…</Text>
         </div>
     );
+}
+
+function RoutedWorkspaceLayout({ children }: { children: import('react').ReactNode }) {
+    return <>{children}</>;
 }

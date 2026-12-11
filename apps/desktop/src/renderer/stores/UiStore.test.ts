@@ -18,6 +18,31 @@ function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & 
 }
 
 describe('UiStore', () => {
+    it('restores a routed identity and clears it when navigating to a local chat or draft', () => {
+        const storage = memoryStorage();
+        const ui = new UiStore(storage).forProject('p1');
+        const identity = {
+            connectionId: 'connection',
+            backendId: 'backend',
+            accountId: 'account',
+            spaceId: 'space',
+            chatId: 'chat',
+            machineId: 'machine',
+        };
+        ui.openRoutedChat(identity);
+        const view = ui.view;
+        expect(view.routedChat).toEqual(identity);
+        expect(ui.chatId).toBeNull();
+        expect(new UiStore(storage).forProject('p1').routedChat).toEqual(identity);
+        ui.openChat('local');
+        expect(ui.routedChat).toBeNull();
+        expect(new UiStore(storage).forProject('p1')).toMatchObject({ routedChat: null, chatId: 'local' });
+        ui.show(view);
+        expect(ui.routedChat).toEqual(identity);
+        ui.openDraft();
+        expect(ui.routedChat).toBeNull();
+    });
+
     it('keeps completion read state after restart and shows another completion in the same chat', () => {
         const storage = memoryStorage();
         const ui = new UiStore(storage).forProject('p1');

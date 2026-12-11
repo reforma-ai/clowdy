@@ -36,7 +36,9 @@ import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { foldFinishedWork } from '../../stream/turns';
+import { backends } from '../backends/backendsStore';
 import { linkedSharedChats, linkedSpaceChoice } from '../backends/linkedSharedChats';
+import { routedChatKey, routedIdentity, useRoutedChats } from '../backends/routedChats';
 import {
     type BranchPullRequestKey,
     type BranchPullRequests,
@@ -182,6 +184,16 @@ export function AgentList({
     const project = useProjectState();
     const linked = linkedSpaceChoice(project.id, project.project.name);
     const ui = useProjectUi();
+    const routed = useRoutedChats(linked).filter(
+        chat =>
+            !backends.worker.chats?.some(
+                link =>
+                    link.backendId === linked?.connection.backendId &&
+                    link.chatId === chat.id &&
+                    link.projectId === project.id &&
+                    project.chats.has(link.localChatId)
+            )
+    );
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
     const [discardingDrafts, setDiscardingDrafts] = useState<ReadonlySet<string>>(new Set());
@@ -531,13 +543,16 @@ export function AgentList({
             : [entryKey(entry)];
     });
     // A sub-agent that has no row (its chat's folder group is folded, or it is no native sub-agent) leaves its chat's row as the open one, so the list never shows nothing open.
-    const selectedId = selection.draft
-        ? ui.draftId && navigationIds.includes(`@draft:${ui.draftId}`)
-            ? `@draft:${ui.draftId}`
-            : undefined
-        : openRun && navigationIds.includes(openRun.id)
-          ? openRun.id
-          : openChatId;
+    navigationIds.push(...(linked ? routed.map(chat => routedChatKey(routedIdentity(linked, chat))) : []));
+    const selectedId = ui.routedChat
+        ? routedChatKey(ui.routedChat)
+        : selection.draft
+          ? ui.draftId && navigationIds.includes(`@draft:${ui.draftId}`)
+              ? `@draft:${ui.draftId}`
+              : undefined
+          : openRun && navigationIds.includes(openRun.id)
+            ? openRun.id
+            : openChatId;
     useFileDragHover(
         element => {
             const row = element.closest<HTMLElement>('[role="row"][data-key]');
@@ -683,8 +698,10 @@ export function AgentList({
 
     const select = (id: string) => {
         const row = visibleRows.get(id);
+        const routedChat = linked && routed.find(chat => routedChatKey(routedIdentity(linked, chat)) === id);
 
-        if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
+        if (routedChat && linked) ui.openRoutedChat(routedIdentity(linked, routedChat));
+        else if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
         else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
         else if (id.startsWith('@draft:')) ui.openDraftId(id.slice('@draft:'.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
@@ -1186,10 +1203,30 @@ export function AgentList({
                         onSelectionChange={keys => {
                             const [id] = keys === 'all' ? [] : keys;
 
-                            if (id !== undefined) select(String(id));
+                            if (id !== undefined) {
+                                const chat =
+                                    linked && routed.find(chat => routedChatKey(routedIdentity(linked, chat)) === id);
+                                if (chat && linked) ui.openRoutedChat(routedIdentity(linked, chat));
+                                else select(String(id));
+                            }
                         }}
                     >
                         {entries.map(renderEntry)}
+                        {linked &&
+                            routed.map(chat => {
+                                const identity = routedIdentity(linked, chat);
+                                const machine = backends.directories
+                                    .get(linked.connection.id)
+                                    ?.machines.find(machine => machine.id === chat.machineId);
+                                return (
+                                    <GridListItem
+                                        key={routedChatKey(identity)}
+                                        id={routedChatKey(identity)}
+                                        text={chat.title}
+                                        description={`${machine?.name ?? 'Machine'}: ${machine?.online ? chat.state : 'Offline'}`}
+                                    />
+                                );
+                            })}
                     </GridList>
                 </div>
             </PanelContent>

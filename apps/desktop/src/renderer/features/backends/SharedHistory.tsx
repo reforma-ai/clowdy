@@ -28,6 +28,7 @@ import { chatPath, failureText, useSharedResponses } from './sharedChatActions';
 import { keyOf } from './sharedSpaceDirectory';
 
 import type { BackendChat, BackendChatCommand, BackendChatItem } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { SharedStartTask } from './linkedSharedChats';
 import type { SharedSpace } from './sharedSpaceDirectory';
 
@@ -41,6 +42,8 @@ function isCurrent(choice: SharedSpace) {
 // Leaving the identity, even temporarily, unmounts the transcript rather than retaining private rows for a reconnect.
 interface HistoryProps {
     choice: SharedSpace;
+    selectedChatId?: string;
+    embedded?: boolean;
     /** A linked local project: opens on the new-chat form on this machine (`at` reopens it for a repeated pick). */
     start?: { machineId?: string; at: number };
     /** A linked local project: goes back to its local chats. */
@@ -49,15 +52,15 @@ interface HistoryProps {
 
 export const SharedHistory = observer(function SharedHistory(props: HistoryProps) {
     return isCurrent(props.choice) ? (
-        <History key={`${keyOf(props.choice)}:${props.start?.at ?? ''}`} {...props} />
+        <History key={`${keyOf(props.choice)}:${props.start?.at ?? ''}:${props.selectedChatId ?? ''}`} {...props} />
     ) : null;
 });
 
-const History = observer(function History({ choice, start, onLocalChats }: HistoryProps) {
+const History = observer(function History({ choice, start, onLocalChats, selectedChatId, embedded }: HistoryProps) {
     const project = useProjectState();
     const ui = useProjectUi();
     const [chats, setChats] = useState<BackendChat[]>([]);
-    const [chatId, setChatId] = useState<string>();
+    const [chatId, setChatId] = useState<string | undefined>(selectedChatId);
     const [transcript, setTranscript] = useState<{ chatId: string; rows: BackendChatItem[] }>();
     const [error, setError] = useState('');
     const [loaded, setLoaded] = useState(false);
@@ -112,7 +115,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                     setTranscript(undefined);
                     byId.clear();
                     after = 0;
-                    setChatId(list[0]?.id);
+                    if (!embedded) setChatId(list[0]?.id);
                     setError('');
                     return;
                 }
@@ -212,8 +215,9 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
             },
         });
 
+    const Container = embedded ? EmbeddedHistory : SidebarLayout;
     return (
-        <SidebarLayout
+        <Container
             screen="agents"
             defaultWidth={270}
             maxWidth={320}
@@ -272,7 +276,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
         >
             {tasks ? (
                 <TasksScreen />
-            ) : starting || (loaded && !error && chats.length === 0) ? (
+            ) : starting || (!embedded && loaded && !error && chats.length === 0) ? (
                 <section className={layout.main} aria-label="New chat">
                     <SharedChatStart
                         key={startFor?.id}
@@ -350,11 +354,23 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                         </>
                     ) : (
                         <div className={layout.empty}>
-                            <Text color="secondary">No chats</Text>
+                            <Text color="secondary">{embedded ? 'Chat unavailable in this Space' : 'No chats'}</Text>
                         </div>
                     )}
                 </section>
             )}
-        </SidebarLayout>
+        </Container>
     );
 });
+
+function EmbeddedHistory({
+    children,
+}: {
+    children: ReactNode;
+    sidebar?: ReactNode;
+    screen?: string;
+    defaultWidth?: number;
+    maxWidth?: number;
+}) {
+    return <>{children}</>;
+}

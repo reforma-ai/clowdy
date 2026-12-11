@@ -60,13 +60,18 @@ async function mount(bridge: MockBackends) {
         store,
         transport,
         container,
-        async show(connection: BackendConnection) {
+        async show(connection: BackendConnection, selectedChatId?: string) {
             const choice = { connection, space: SPACE };
             store.selectProject(keyOf(choice));
             await act(async () =>
                 root.render(
                     <RootStoreProvider value={store}>
-                        <SharedHistory choice={choice} />
+                        <SharedHistory
+                            key={selectedChatId}
+                            choice={choice}
+                            selectedChatId={selectedChatId}
+                            embedded={!!selectedChatId}
+                        />
                     </RootStoreProvider>
                 )
             );
@@ -215,5 +220,35 @@ it('applies transcript updates and tombstones in original item order', async () 
     } finally {
         page.close();
         vi.useRealTimers();
+    }
+});
+
+it('embeds the selected routed transcript without a second sidebar or selecting another chat', async () => {
+    const second = { ...chat, id: 'second', title: 'Selected remote chat' };
+    const bridge = mockBackends([LOCAL], {
+        'GET /v1/spaces': ok([SPACE]),
+        [`GET ${path}`]: ok([chat, second]),
+        [`GET ${path}/second/items?after=0`]: ok({
+            seq: 1,
+            items: [row(1, { kind: 'user', text: 'Selected transcript' })],
+        }),
+    });
+    const page = await mount(bridge);
+    try {
+        await page.show(LOCAL, 'second');
+        await settle();
+        expect(page.container.textContent).toContain('Selected transcript');
+        expect(page.container.querySelector('[role="listbox"]')).toBeNull();
+        expect(bridge.request.mock.calls.some(([request]) => request.path === `${path}/chat/items?after=0`)).toBe(
+            false
+        );
+        await page.show(LOCAL, 'removed');
+        await settle();
+        expect(page.container.textContent).not.toContain('Selected transcript');
+        expect(bridge.request.mock.calls.some(([request]) => request.path === `${path}/chat/items?after=0`)).toBe(
+            false
+        );
+    } finally {
+        page.close();
     }
 });
