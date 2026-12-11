@@ -16,6 +16,7 @@
     },
     "dependencies": {
         "@clowdy/components": "workspace:*",
+        "@clowdy/icons": "workspace:*",
         "@clowdy/styles": "workspace:*",
         "react": "^19.2.8",
         "react-dom": "^19.2.8",

@@ -1,8 +1,9 @@
 .shell {
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
-    min-height: 100dvh;
-    background: var(--color-surface);
+    grid-template-columns: 268px minmax(0, 1fr);
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--color-background);
 }
 
 /* As Settings' sidebar: the list's rows bring their own inset, the text above and below them lines up with their labels. */
@@ -10,8 +11,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-lg);
-    padding: var(--spacing-xl) var(--spacing-sm);
-    background: var(--color-background);
+    padding: var(--spacing-lg);
+    margin: var(--spacing-xs) 0 var(--spacing-xs) var(--spacing-xs);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-lg);
+    overflow-y: auto;
+    background: var(--color-surface);
     border-right: 1px solid var(--color-surface-border);
     min-width: 0;
 }
@@ -37,12 +42,13 @@
     flex-direction: column;
     gap: var(--spacing-xxs);
     margin-top: auto;
-    padding: var(--spacing-xl) var(--spacing-lg) 0;
+    padding-top: var(--spacing-lg);
 }
 
 .content {
     min-width: 0;
-    padding: var(--spacing-40);
+    padding: var(--spacing-64);
+    overflow-y: auto;
 }
 
 .column {
@@ -53,7 +59,7 @@
 
 .heading {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: var(--spacing-md);
 }
@@ -192,5 +198,43 @@
     /* The action wraps under the section's title here: it starts where the title does. */
     .end {
         justify-content: flex-start;
+    }
+}
+
+/* Ported from Reforma IN Sidebar/Layout/PageTitle, using Clowdy tokens and primitives */
+.navigation {
+    --clowdy-listbox-item-radius: var(--radius-lg);
+}
+.empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-64) var(--spacing-xl);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-lg);
+}
+@media (max-width: 639px) {
+    .shell {
+        height: auto;
+        min-height: 100dvh;
+        overflow: visible;
+    }
+    .sidebar {
+        margin: 0;
+        border-radius: 0;
+        overflow: visible;
+    }
+    .identity {
+        display: flex;
+        grid-column: 1 / -1;
+        padding-top: 0;
+    }
+    .content {
+        overflow: visible;
+    }
+    .heading {
+        align-items: flex-start;
     }
 }

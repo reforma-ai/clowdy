@@ -1,8 +1,21 @@
+import { Avatar } from '@clowdy/components/Avatar';
 import { Button } from '@clowdy/components/Button';
+import { Card } from '@clowdy/components/Card';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
-import { ListBox, ListBoxItem } from '@clowdy/components/List';
+import {
+    ListBox,
+    ListBoxHeader,
+    ListBoxItem,
+    ListBoxSection,
+    Menu,
+    MenuItem,
+    MenuTrigger,
+} from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import { More } from '@clowdy/icons/12';
+import { Logout, Projects, Settings, Team, UserSettings } from '@clowdy/icons/16';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { AuthError, auth, type Session } from '../auth';
@@ -28,8 +41,12 @@ export function Administration({
     onAccountChange,
     canCreateOrganization = false,
     initialPage,
+    onSignOut,
+    signOutPending = false,
 }: {
     session: Session;
+    onSignOut?: () => void;
+    signOutPending?: boolean;
     canCreateOrganization?: boolean;
     initialPage?: string;
     /** The account page, given the account's name and a way to read the directory again. */
@@ -92,10 +109,10 @@ export function Administration({
         return () => window.removeEventListener('popstate', pop);
     }, []);
     const items = [
-        { id: 'overview', name: 'Spaces' },
-        ...(admin ? [{ id: 'people', name: 'People' }] : []),
-        { id: 'policy', name: 'Policy' },
-        { id: 'account', name: 'Your account' },
+        { id: 'overview', name: 'Spaces', icon: <Projects /> },
+        ...(admin ? [{ id: 'people', name: 'People', icon: <Team /> }] : []),
+        { id: 'policy', name: 'Policy', icon: <Settings /> },
+        { id: 'account', name: 'Your account', icon: <UserSettings /> },
     ];
     // A Space's page is one of the Organization's Spaces: the sidebar keeps Spaces selected.
     const active = page === 'space' ? 'space' : items.some(item => item.id === page) ? page : 'overview';
@@ -113,7 +130,10 @@ export function Administration({
         <div className={styles.shell}>
             <aside className={styles.sidebar}>
                 <div className={styles.inset}>
-                    <Text variant="heading-5">Clowdy</Text>
+                    <Text variant="heading-4">Clowdy</Text>
+                    <Text variant="xs" color="secondary">
+                        Administration
+                    </Text>
                     <Text variant="sm" color="secondary" className={styles.origin}>
                         {window.location.host}
                     </Text>
@@ -157,24 +177,53 @@ export function Administration({
                             selectedKeys={[pageKey]}
                             disallowEmptySelection
                         >
-                            {items.map(item => (
-                                <ListBoxItem
-                                    key={item.id}
-                                    id={item.id}
-                                    textValue={item.name}
-                                    onPress={() => navigate(org?.id ?? '', item.id)}
-                                >
-                                    {item.name}
-                                </ListBoxItem>
-                            ))}
+                            <ListBoxSection>
+                                <ListBoxHeader>{org?.name ?? 'Administration'}</ListBoxHeader>
+                                {items.map(item => (
+                                    <ListBoxItem
+                                        key={item.id}
+                                        id={item.id}
+                                        textValue={item.name}
+                                        icon={item.icon}
+                                        onPress={() => navigate(org?.id ?? '', item.id)}
+                                    >
+                                        {item.name}
+                                    </ListBoxItem>
+                                ))}
+                            </ListBoxSection>
                         </ListBox>
                         <div className={styles.identity}>
-                            <Text>{data.account.name}</Text>
-                            {org && (
-                                <Text variant="sm" color="secondary">
-                                    {admin ? 'Organization administrator' : 'Member'}
-                                </Text>
-                            )}
+                            <Card direction="row" align="center" justify="between" gap="sm" fullWidth>
+                                <Avatar
+                                    title={data.account.name}
+                                    description={org ? (admin ? 'Administrator' : 'Member') : 'Personal account'}
+                                    fallback={data.account.name.trim().slice(0, 1).toUpperCase()}
+                                />
+                                <MenuTrigger>
+                                    <Button size="sm" variant="transparent" iconOnly aria-label="Account menu">
+                                        <More />
+                                    </Button>
+                                    <Popover placement="top" width={228}>
+                                        <Menu aria-label="Account menu" size="md">
+                                            <MenuItem
+                                                icon={<UserSettings />}
+                                                text="Your account"
+                                                onAction={() => navigate(org?.id ?? '', 'account')}
+                                            />
+                                            <MenuItem
+                                                icon={<Logout />}
+                                                text="Sign out"
+                                                isDanger
+                                                isDisabled={signOutPending || !onSignOut}
+                                                onAction={() => {
+                                                    navigate(org?.id ?? '', 'account');
+                                                    onSignOut?.();
+                                                }}
+                                            />
+                                        </Menu>
+                                    </Popover>
+                                </MenuTrigger>
+                            </Card>
                         </div>
                     </>
                 )}
@@ -207,8 +256,8 @@ export function Administration({
                                             {org.name}
                                         </Text>
                                     )}
-                                    <Text as="h1" variant="heading-2">
-                                        {active === 'account' ? 'Your account' : org ? title : 'No Organizations yet'}
+                                    <Text as="h1" variant="heading-1">
+                                        {active === 'account' ? 'Your account' : org ? title : 'No organizations yet'}
                                     </Text>
                                 </div>
                                 <Button variant="bordered" size="sm" onPress={reload}>
@@ -221,8 +270,12 @@ export function Administration({
                             {active === 'account' ? (
                                 account(data.account.name, reload)
                             ) : !org ? (
-                                <div className={styles.state}>
-                                    <Text color="secondary">Ask an Organization administrator for an invitation</Text>
+                                <div className={styles.empty}>
+                                    <Projects />
+                                    <Text variant="heading-4">Your team starts here</Text>
+                                    <Text color="secondary">
+                                        Ask an organization administrator for an invitation to join your team
+                                    </Text>
                                     <div>
                                         <Button variant="bordered" size="sm" onPress={() => navigate('', 'account')}>
                                             Your account

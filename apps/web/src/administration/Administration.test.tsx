@@ -98,3 +98,33 @@ it('keeps the Organization when Back returns to the address the person signed in
         spaces: host.textContent?.includes('Authorized Space'),
     }).toEqual({ heading: 'Spaces', spaces: true });
 });
+
+it('opens account from the footer and keeps sign-out feedback on the account page', async () => {
+    window.history.replaceState(null, '', '/?organization=org&page=overview');
+    vi.stubGlobal('fetch', async () => Response.json(directory));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const signOut = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () =>
+        root.render(
+            <Administration
+                session={session}
+                account={() => <div data-testid="account" />}
+                onAccountChange={() => {}}
+                onSignOut={signOut}
+            />
+        )
+    );
+    await act(async () => (host.querySelector('[aria-label="Account menu"]') as HTMLButtonElement).click());
+    const logout = [...document.querySelectorAll('[role="menuitem"]')].find(item =>
+        item.textContent?.includes('Sign out')
+    ) as HTMLElement;
+    expect(logout).toBeDefined();
+    await act(async () => logout.click());
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-testid="account"]')).not.toBeNull();
+    expect(window.location.search).toContain('page=account');
+});

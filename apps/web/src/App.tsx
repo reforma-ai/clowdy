@@ -630,6 +630,13 @@ export function App() {
                     <Policy personal admin session={session} unavailable={reload} />
                 </SettingsLayout.Page>
             )}
+            signOutPending={pending}
+            onSignOut={() =>
+                void run(async () => {
+                    await write('logout');
+                    setSession(null);
+                })
+            }
             onAccountChange={accountChanged}
         />
     );
