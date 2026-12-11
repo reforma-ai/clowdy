@@ -360,7 +360,12 @@ const History = observer(function History({
                                 <PanelLoadingState label="Loading messages…" />
                             )}
                             <SharedChatReply
-                                key={`reply-${chat.id}`}
+                                key={JSON.stringify([
+                                    choice.connection.id,
+                                    choice.connection.user?.id,
+                                    chat.spaceId,
+                                    chat.id,
+                                ])}
                                 choice={choice}
                                 chat={chat}
                                 commands={commands?.chatId === chat.id ? commands.list : []}
