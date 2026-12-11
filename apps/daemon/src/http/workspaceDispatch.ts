@@ -1,6 +1,6 @@
 import { classifyBackendWorkspaceRoute, parseBackendWorkspaceBody } from '@clowdy/protocol';
 
-import { CommandError, invalid } from '../errors';
+import { CommandError, conflict, invalid } from '../errors';
 import { failure } from './responses';
 
 import type { BackendWorkspaceOperation } from '@clowdy/protocol';
@@ -36,6 +36,7 @@ const POLICY: Partial<Record<BackendWorkspaceOperation, Entry>> = {
     'chat-git-stash-recover': write('stash', 'git-stash'),
     'chat-git-stash-restore': write('stash', 'git-stash'),
     'chat-git-stash-delete': write('stash', 'git-stash'),
+    'chat-worktree-comparison-base': write('comparison-base', 'workspace-command'),
     'chat-git-head': read('head', 'git-head'),
     'chat-git-status': read('status', 'git-status'),
     'chat-git-changes': read('changes', 'git-changes'),
@@ -102,6 +103,10 @@ export function nativeWorkspaceDispatcher(routes: readonly Route[]): NativeWorks
             if (row.method === 'GET' || row.method === 'DELETE')
                 for (const [key, value] of Object.entries(at)) query.set(key, value);
             let nativeBody: string | undefined;
+            if (input.route.operation === 'chat-worktree-comparison-base') {
+                if (!binding.workspace || body?.expectedBase !== (binding.workspace.comparisonBase ?? null))
+                    throw conflict('The comparison base changed');
+            }
             if (body && row.method === 'DELETE') {
                 query.set('scope', body.scope as string);
                 query.set('path', body.path as string);
@@ -113,10 +118,26 @@ export function nativeWorkspaceDispatcher(routes: readonly Route[]): NativeWorks
                 if (input.route.operation === 'chat-git-branch-delete-preview') fields.action = 'preview';
                 if (input.route.operation === 'chat-git-branch-delete') fields.action = 'delete';
                 nativeBody =
-                    parseBackendWorkspaceBody(row.operation, JSON.stringify({ ...fields, ...at })) ?? undefined;
+                    parseBackendWorkspaceBody(
+                        row.operation,
+                        JSON.stringify(
+                            input.route.operation === 'chat-worktree-comparison-base'
+                                ? {
+                                      type: 'workspace.setComparisonBase',
+                                      requestId: crypto.randomUUID(),
+                                      projectId: binding.projectId,
+                                      workspaceId: binding.workspace!.id,
+                                      baseBranch: body.baseBranch,
+                                  }
+                                : { ...fields, ...at }
+                        )
+                    ) ?? undefined;
                 if (!nativeBody) throw invalid('Invalid native workspace body');
             }
-            const target = `/v1/projects/${binding.projectId}/git/${row.suffix}${query.size ? `?${query}` : ''}`;
+            const target =
+                row.operation === 'workspace-command'
+                    ? '/v1/commands'
+                    : `/v1/projects/${binding.projectId}/git/${row.suffix}${query.size ? `?${query}` : ''}`;
             if (classifyBackendWorkspaceRoute(row.method, target, 'http')?.operation !== row.operation)
                 throw invalid('Invalid native workspace target');
             const url = new URL(target, 'http://native-workspace');

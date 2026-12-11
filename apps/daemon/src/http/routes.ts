@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
 import { localWorkspaceCommand, localWorkspaceProject } from '../backend/workspace/commands';
-import { executeCommandAsync, waitsForAgent } from '../commands';
+import { executeCommand, executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
     readPullRequestAttribution,
@@ -46,6 +46,7 @@ import { DEFAULT_LIMIT } from '../domain/taskQuery';
 import { requireTask } from '../domain/tasks';
 import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
+import { exclusive, pathKey } from '../domain/workspaces';
 import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
@@ -552,7 +553,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'POST',
             pattern: /^\/v1\/commands$/,
-            handle: async request => {
+            handle: async (request, _url, _params, native) => {
                 let body: unknown;
 
                 try {
@@ -578,6 +579,24 @@ export function createRoutes(context: RouteContext): Route[] {
                         parsed.error.issues.map(issue => ({ path: issue.path.join('.'), message: issue.message })),
                         requestId
                     );
+                }
+
+                if (native) {
+                    const command = parsed.data;
+                    const { workspace } = native;
+                    if (
+                        command.type !== 'workspace.setComparisonBase' ||
+                        !workspace.place.workspace ||
+                        !native.admission ||
+                        command.projectId !== workspace.project.id ||
+                        command.workspaceId !== workspace.place.workspace.id
+                    )
+                        throw invalid('This command is not available in the canonical worktree context');
+                    return exclusive(store, pathKey(workspace.place.path), undefined, async () => {
+                        const validate = await native.admission!();
+                        validate();
+                        return commandResponse(executeCommand(services, command));
+                    });
                 }
 
                 if (

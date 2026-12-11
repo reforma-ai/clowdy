@@ -16,6 +16,7 @@ export type BackendWorkspaceOperation =
     | 'chat-server-start'
     | 'chat-server-stop'
     | 'chat-git-switch-dirty'
+    | 'chat-worktree-comparison-base'
     | 'chat-git-switch-local'
     | 'chat-git-stash-inspect'
     | 'chat-git-stash-recover'
@@ -121,6 +122,7 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
+    'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
     'chat-git-stash-recover',
@@ -212,6 +214,7 @@ const JSON_BODIES = [
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
+    'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
     'chat-git-stash-recover',
@@ -251,6 +254,7 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
+    'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
     'chat-git-stash-recover',
@@ -293,6 +297,7 @@ const SLOW = new Set<BackendWorkspaceOperation>([
  */
 const GIT_WRITES = new Set<BackendWorkspaceOperation>([
     'chat-git-switch-dirty',
+    'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-recover',
     'chat-git-stash-restore',
@@ -414,6 +419,7 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-worktree-comparison-base', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/comparison-base`),
     shape('chat-git-switch-dirty', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/switch-dirty`),
     shape('chat-git-stash-inspect', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-inspect`),
     shape('chat-git-stash-recover', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-recover`),
@@ -619,6 +625,11 @@ const expectedPlace$ = z.strictObject({
 });
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-worktree-comparison-base': z.strictObject({
+        expectedPlace: expectedPlace$,
+        expectedBase: branch$.nullable(),
+        baseBranch: branch$,
+    }),
     'chat-git-switch-dirty': z.strictObject({
         expectedPlace: expectedPlace$,
         expectedHead: commit$,
@@ -884,4 +895,10 @@ export interface BackendChatStashMutation extends BackendChatStashRecover {
 
 export interface BackendChatSwitchDirty extends BackendChatSwitchLocal {
     dirtyPolicy: 'leave' | 'carry';
+}
+
+export interface BackendChatComparisonBase {
+    expectedPlace: BackendChatExpectedPlace;
+    expectedBase: string | null;
+    baseBranch: string;
 }

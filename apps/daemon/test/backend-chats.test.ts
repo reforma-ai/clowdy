@@ -16,7 +16,7 @@ import { runsOfChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { resolvePlace } from '../src/domain/places';
 import { requireProject } from '../src/domain/projects';
-import { exclusive } from '../src/domain/workspaces';
+import { exclusive, pathKey } from '../src/domain/workspaces';
 import { writeLine } from '../src/git/commit';
 import { interactiveClient } from './backend-interactive-helper';
 import {
@@ -1944,4 +1944,74 @@ test('routed dirty switch reuses native leave carry and refuses revoked queued s
     expect(git(binding.workspace.path, 'symbolic-ref', '--short', 'HEAD')).toBe('dirty-target');
     expect(await Bun.file(join(binding.workspace.path, 'changes.txt')).text()).toBe('keep my changes');
     expect((await inspect()).body.stashes).toEqual([]);
+});
+
+test('routed worktree comparison management stays on the bound workspace and native lifecycle queue', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION } = await import('@clowdy/protocol');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const start = async (commandId: string) => {
+        const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+            commandId,
+            machineId: f.machineA.id,
+            workspace: { mode: 'worktree' },
+            text: commandId,
+        });
+        await until(async () => f.gate.isStarted(commandId), 'worktree');
+        const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}`;
+        return { prefix, binding: (await f.api(f.alice.token, 'GET', prefix + '/binding')).body };
+    };
+    const first = await start('comparison-first');
+    const second = await start('comparison-second');
+    const b = first.binding;
+    const expectedPlace = {
+        projectId: b.projectId,
+        chatId: b.chatId,
+        folderId: b.folder.id,
+        workspaceId: b.workspace.id,
+    };
+    const endpoint = first.prefix + '/worktree/comparison-base';
+    const call = (extra: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', endpoint, { expectedPlace, expectedBase: null, baseBranch: 'main', ...extra });
+    expect(session.operations).toContain('chat-worktree-comparison-base');
+    expect((await call({ expectedPlace: { ...expectedPlace, workspaceId: second.binding.workspace.id } })).status).toBe(
+        409
+    );
+    expect((await call({ expectedBase: 'stale' })).status).toBe(409);
+    expect((await call({ removeWorkspace: true })).status).toBe(400);
+    const changed = await call();
+    expect(changed.status).toBe(200);
+    expect(changed.body.ok).toBe(true);
+    expect((await f.api(f.alice.token, 'GET', first.prefix + '/binding')).body.workspace.comparisonBase).toBe('main');
+    expect(
+        (await f.api(f.alice.token, 'GET', second.prefix + '/binding')).body.workspace.comparisonBase
+    ).toBeUndefined();
+    expect((await call()).status).toBe(409);
+    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const holding = exclusive(f.a.store, pathKey(b.workspace.path), undefined, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const queued = f.api(f.bob.credential.token, 'POST', endpoint.replace(session.id, granted.id), {
+        expectedPlace,
+        expectedBase: 'main',
+        baseBranch: 'origin/main',
+    });
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await queued).status).not.toBe(200);
+    expect((await f.api(f.alice.token, 'GET', first.prefix + '/binding')).body.workspace.comparisonBase).toBe('main');
+    f.gate.release('comparison-first');
+    f.gate.release('comparison-second');
 });

@@ -109,6 +109,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     route.operation === 'chat-git-commit' ||
                     route.operation === 'chat-git-discard' ||
                     route.operation === 'chat-git-switch-dirty' ||
+                    route.operation === 'chat-worktree-comparison-base' ||
                     route.operation === 'chat-git-switch-local' ||
                     route.operation === 'chat-git-stash-recover' ||
                     route.operation === 'chat-git-stash-restore' ||
@@ -232,6 +233,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             active.set(id, next);
             if (
                 route.operation === 'chat-binding' ||
+                route.operation === 'chat-worktree-comparison-base' ||
                 route.operation === 'chat-preview-http' ||
                 route.operation.startsWith('chat-git-') ||
                 route.operation.startsWith('chat-server-')

@@ -562,7 +562,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             admit
                         );
                     }
-                    if (route.operation.startsWith('chat-git-')) {
+                    if (
+                        route.operation.startsWith('chat-git-') ||
+                        route.operation === 'chat-worktree-comparison-base'
+                    ) {
                         if (!membership || !binding || !nativeWorkspaceDispatch)
                             throw new Error('Native Git context unavailable');
                         return dispatchChatGit(
