@@ -6,7 +6,6 @@ import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
 import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { ChangesView } from './ChangesView';
-import { RoutedChangesView } from './RoutedChangesView';
 
 /**
  * The side panel's Changes tab: what changed in the place the window is working in (the same place Info, Files and the terminal name: the folder, or the worktree of the open
@@ -18,7 +17,12 @@ export default function ChangesTab() {
     const workspace = useChatWorkspace();
     if (workspace !== undefined)
         return workspace ? (
-            <RoutedChangesView key={workspace.target.chatId} workspace={workspace} />
+            <ChangesView
+                key={workspace.target.chatId}
+                workspace={workspace}
+                projectId={workspace.target.projectId}
+                place={workspace.target.place}
+            />
         ) : (
             <PanelEmptyState title="Workspace unavailable for this chat" />
         );

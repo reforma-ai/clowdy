@@ -3,9 +3,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
-import { RoutedChangesView } from './RoutedChangesView';
+import { ChangesView } from './ChangesView';
 
 import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
+
+vi.mock('./useBoxWidth', () => ({ useBoxWidth: () => [() => undefined, 900] }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,7 +37,13 @@ it.each([undefined, [], ['chat-git-viewed-set'], ['chat-git-viewed-set', 'chat-g
         const root = createRoot(container);
         try {
             await act(async () => {
-                root.render(<RoutedChangesView workspace={workspace} />);
+                root.render(
+                    <ChangesView
+                        workspace={workspace}
+                        projectId={workspace.target.projectId}
+                        place={workspace.target.place}
+                    />
+                );
             });
             if (operations?.includes('chat-git-viewed-clear'))
                 expect(chatGitViewedWrites).toHaveBeenCalledWith('space', 'backend-chat', {
@@ -48,7 +56,7 @@ it.each([undefined, [], ['chat-git-viewed-set'], ['chat-git-viewed-set', 'chat-g
             expect(chatGitReads).toHaveBeenCalledWith('space', 'backend-chat');
             expect(status).toHaveBeenCalledWith('remote-project', { folderId: 'remote-folder' });
             expect(container.textContent).toContain('remote-machine');
-            expect(container.querySelector('[aria-label="Source control"]')).toBeNull();
+            expect(container.querySelector('[aria-label="Source control"]')).not.toBeNull();
         } finally {
             await act(async () => root.unmount());
             container.remove();
