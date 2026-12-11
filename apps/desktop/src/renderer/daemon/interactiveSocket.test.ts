@@ -458,6 +458,8 @@ describe('InteractiveSocket liveness', () => {
         const { socket, sockets, at } = session();
         const outcome = socket.request({ ...read(), timeoutMs: 300_000 }).catch(error => error);
         at(0).ready();
+        const request = at(0).sent.find(frame => frame.type === 'request')!;
+        at(0).reply({ type: 'request-state', id: request.id, state: 'started' });
 
         await vi.advanceTimersByTimeAsync(SOCKET_IDLE_MS + 5_000);
         const probe = at(0).sent.find(frame => frame.type === 'subscribe');

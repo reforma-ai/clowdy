@@ -350,8 +350,7 @@ describe('requests', () => {
         });
         h.request('a', '/v1/read/a');
         await settle();
-        h.calls[0].answer(jsonResponse(1));
-        await settle();
+        expect(h.calls).toEqual([]);
         expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.slowConsumer);
     });
 
@@ -359,8 +358,7 @@ describe('requests', () => {
         const h = harness({ onSend: () => 0 });
         h.request('a', '/v1/read/a');
         await settle();
-        h.calls[0].answer(jsonResponse(1));
-        await settle();
+        expect(h.calls).toEqual([]);
         expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.goingAway);
     });
 
@@ -506,7 +504,10 @@ describe('subscriptions', () => {
         await settle();
         h.request('s', '/v1/read/a');
         await settle();
-        expect([h.frames.map(frame => frame.type), h.calls.length]).toEqual([['subscribed', 'unsubscribed'], 1]);
+        expect([h.frames.map(frame => frame.type), h.calls.length]).toEqual([
+            ['subscribed', 'unsubscribed', 'request-state', 'request-state'],
+            1,
+        ]);
     });
 
     test('refuses subscriptions past the limit', () => {

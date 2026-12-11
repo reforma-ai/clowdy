@@ -58,7 +58,7 @@ class Connection {
                     binary ||
                     !record ||
                     record.v !== 1 ||
-                    !['ready', 'response', 'error'].includes(String(record.type))
+                    !['ready', 'request-state', 'response', 'error'].includes(String(record.type))
                 ) {
                     this.close();
                     return;
