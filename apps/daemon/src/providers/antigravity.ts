@@ -375,6 +375,8 @@ export const antigravity: Provider = {
         systemPromptMeta: text => ({ antigravity: { systemPrompt: { append: text } } }),
         // `/compact` is an advertised command that Antigravity runs itself: a session at 17,995 tokens answered "Context compacted" and reported 14,418.
         compact: '/compact',
+        // Verified against `agy` 1.5.29: `agent_message_chunk` attaches step-keyed `messageId` values (`step-N`), and `session/fork` honors `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`) on ACP v1.
+        fork: true,
         // `session_info_update` carries a title Antigravity gives a session after the first message, and it reads the system prompt too: with Clowdy's in front of the first message the
         // titles were "Clowdy Desktop App Orchestrator Setup", with it as the system prompt "Clowdy Orchestrate Shell Date" for a prompt that ran `date` (a bare prompt got "Run Date Command In
         // Shell"). Its title is model-written, right after the first message, so the chat takes it unless it names Clowdy and the person's message does not (`namesClowdy`).

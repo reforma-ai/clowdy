@@ -149,10 +149,8 @@ export interface AgentSpec {
     wakesOnBackgroundEnd?: boolean;
     /**
      * The app may offer Fork and Edit for chats of this agent: its adapter copies a session at a message through `session/fork` with the fork point in
-     * `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`, a vendor extension of both pinned adapters, read from any client; `session/fork` itself is an
-     * unstable method of the draft protocol), and it tells the message ids a point is made of (ACP v2). Set only after a real check against the pinned
-     * adapter (`.briefback/message-actions/research/real-checks.md`), and rerun it on every bump of the pin: a bump can break the extension, and the flag
-     * goes off when it does. Unset for every agent that has no such fork, which has neither action.
+     * `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`, read from any client; `session/fork` itself is an unstable method of ACP), and it tells
+     * the message ids a point is made of. Set only after a real check against the pinned adapter/binary, and rerun it on updates.
      */
     fork?: boolean;
     /**

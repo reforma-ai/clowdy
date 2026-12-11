@@ -91,6 +91,8 @@ export interface MapperOptions {
     suppressBrowserRows?: boolean;
     /** The session's cost in USD before this prompt, or `undefined` when unknown (a resumed session this daemon never measured). */
     costBefore?: number;
+    /** Emit the agent's `messageId` on closed messages so fork/edit rewind points can be recorded. */
+    fork?: boolean;
     log?: (line: string) => void;
 }
 
@@ -105,7 +107,7 @@ export interface MapperOptions {
  */
 export class UpdateMapper {
     /** The session's own message. */
-    private message = new Message();
+    private message: Message;
     /** The session's own reasoning. A sub-agent's is not shown. */
     private thought = new Thought();
     private tools: ToolLedger;
@@ -116,6 +118,7 @@ export class UpdateMapper {
     private quota = new QuotaBannerFilter();
 
     constructor(private options: MapperOptions) {
+        this.message = new Message(Boolean(options.fork));
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
         this.gauges = new Gauges(options.log);
     }

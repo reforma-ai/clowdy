@@ -29,6 +29,7 @@ import type {
     ContentBlock,
     NewSessionRequest,
     PromptResponse,
+    SessionCapabilities,
     SessionConfigOption,
     SessionModeState,
     SessionUpdate,
@@ -41,6 +42,46 @@ import type { ResolvedAgent } from './registry';
 
 /** JSON-RPC's "invalid params": what an agent answers to a value it does not take. */
 const INVALID_PARAMS = -32602;
+
+/** How long a fork may take once `initialize` returns (`host.deps.forkTimeoutMs` overrides). */
+const FORK_TIMEOUT_MS = 120_000;
+
+/** What a session of this run is opened or forked with, as the agent's capabilities allow. */
+function sessionRequest(
+    {
+        agent,
+        options,
+        openBridge,
+        systemPromptInEnv,
+    }: Pick<LayerHost, 'agent' | 'options' | 'openBridge' | 'systemPromptInEnv'>,
+    capabilities: SessionCapabilities | undefined
+): { shared: NewSessionRequest; supportsSystemPrompt: boolean } {
+    const access = openBridge();
+    const supportsSystemPrompt =
+        Boolean(capabilities?.systemPrompt) || Boolean(agent.systemPromptMeta) || systemPromptInEnv;
+    // Only an agent that advertises the field gets it: Grok's `session/resume` refuses a non-empty list. ACP lets the list change on a resume
+    // while `cwd` stays, so a folder added between turns keeps the session. Not in `_meta.claudeCode.options` as well: Claude's adapter
+    // would add the folders a second time.
+    const directories = capabilities?.additionalDirectories ? (options.additionalDirectories ?? []) : [];
+    const meta = {
+        ...agent.sessionMeta,
+        ...(options.systemPrompt && agent.systemPromptMeta?.(options.systemPrompt)),
+    };
+
+    return {
+        supportsSystemPrompt,
+        shared: {
+            cwd: options.cwd,
+            mcpServers: access?.server ? [access.server] : [],
+            ...(directories.length > 0 && { additionalDirectories: directories }),
+            ...((agent.sessionMeta || Object.keys(meta).length > 0) && { _meta: meta }),
+            ...(capabilities?.systemPrompt &&
+                options.systemPrompt && {
+                    systemPrompt: { mode: 'append', content: [{ type: 'text', text: options.systemPrompt }] },
+                }),
+        },
+    };
+}
 
 /** What the client tells an agent it can do in `initialize`. The probe sends the same, so it shows the options a run gets. */
 export const clientCapabilities = (
@@ -177,9 +218,114 @@ export class V1Layer implements ProtocolLayer {
         }
     }
 
-    /** The session does not start a process for a fork of a v1 agent (`noFork`); a layer asked all the same refuses the same way. */
-    fork(): Promise<EngineFork> {
-        return Promise.reject(noFork(this.host.agent.name));
+    /** Copies `sessionId` through `session/fork` at `ref` (`_meta.jetbrains.air.fork`) when the v1 agent supports fork (`AgentSpec.fork`). */
+    async fork(sessionId: string, ref: string): Promise<EngineFork> {
+        const { host } = this;
+        const { agent, proc, signal } = host;
+
+        if (!agent.fork) {
+            throw noFork(agent.name);
+        }
+
+        const context = { agent: agent.name, login: agent.login };
+        const app = client({ name: 'clowdy' }).onNotification(methods.client.session.update, () => undefined);
+        const connection = app.connect(
+            ndJsonStream(
+                Writable.toWeb(proc.child.stdin as Writable) as WritableStream<Uint8Array>,
+                toWebReadable(proc.child.stdout as Readable)
+            )
+        );
+
+        this.connection = connection;
+
+        const request = watchEnd(proc, signal, () => undefined);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+            const init = await answeredInTime(
+                request(
+                    connection.agent.request(methods.agent.initialize, {
+                        protocolVersion: PROTOCOL_VERSION,
+                        clientCapabilities: clientCapabilities(agent),
+                        clientInfo: { name: 'clowdy', title: 'Clowdy', version: host.deps.clientVersion },
+                    })
+                ),
+                host
+            );
+
+            if (init.protocolVersion !== PROTOCOL_VERSION) {
+                throw new EngineFailure(
+                    `${agent.name} speaks ACP version ${init.protocolVersion}; Clowdy speaks ${PROTOCOL_VERSION}.`,
+                    false,
+                    'invalid_request'
+                );
+            }
+
+            const capabilities = init.agentCapabilities?.sessionCapabilities;
+
+            if (!capabilities?.fork) {
+                throw new EngineFailure(
+                    `${agent.name} cannot fork a conversation: its adapter offers no session/fork`,
+                    false,
+                    'invalid_request'
+                );
+            }
+
+            const timeoutMs = host.deps.forkTimeoutMs ?? FORK_TIMEOUT_MS;
+            const slow = new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () =>
+                        reject(
+                            new EngineFailure(
+                                `${agent.name} did not finish the fork in ${Math.max(1, Math.round(timeoutMs / 1000))} s`,
+                                true,
+                                'unknown'
+                            )
+                        ),
+                    timeoutMs
+                );
+            });
+
+            slow.catch(() => undefined);
+
+            const { shared } = sessionRequest(host, capabilities);
+            const forked = await Promise.race([
+                request(
+                    connection.agent.request(methods.agent.session.fork, {
+                        sessionId,
+                        ...shared,
+                        _meta: { ...shared._meta, jetbrains: { air: { fork: { version: 1, messageId: ref } } } },
+                    })
+                ),
+                slow,
+            ]);
+
+            await Promise.race([
+                request(connection.agent.request(methods.agent.session.close, { sessionId: forked.sessionId })).catch(
+                    () => undefined
+                ),
+                slow.catch(() => undefined),
+            ]);
+
+            return { sessionId: forked.sessionId };
+        } catch (error) {
+            if (error instanceof EngineFailure) {
+                throw error;
+            }
+
+            if (signal.aborted) {
+                throw new EngineFailure('The fork was cancelled', false, 'cancelled');
+            }
+
+            const { message, retryable, code } =
+                error instanceof ProcessEnded
+                    ? processEnded(context, `exit code ${proc.child.exitCode ?? 'unknown'}`, await stderrOf(proc))
+                    : classifyThrown(error, context, await stderrOf(proc));
+
+            throw new EngineFailure(message, retryable, code);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     cancel(): Promise<void> {
@@ -303,31 +449,7 @@ export class V1Layer implements ProtocolLayer {
 
             this.steerable = advertisesSteering(init);
 
-            const access = host.openBridge();
-            const supportsSystemPrompt =
-                Boolean(capabilities.sessionCapabilities?.systemPrompt) ||
-                Boolean(agent.systemPromptMeta) ||
-                host.systemPromptInEnv;
-            // Only an agent that advertises the field gets it: Grok's `session/resume` refuses a non-empty list. ACP lets the list change on a resume
-            // while `cwd` stays, so a folder added between turns keeps the session. Not in `_meta.claudeCode.options` as well: Claude's adapter
-            // would add the folders a second time.
-            const directories = capabilities.sessionCapabilities?.additionalDirectories
-                ? (options.additionalDirectories ?? [])
-                : [];
-            const meta = {
-                ...agent.sessionMeta,
-                ...(options.systemPrompt && agent.systemPromptMeta?.(options.systemPrompt)),
-            };
-            const shared: NewSessionRequest = {
-                cwd: options.cwd,
-                mcpServers: access?.server ? [access.server] : [],
-                ...(directories.length > 0 && { additionalDirectories: directories }),
-                ...((agent.sessionMeta || Object.keys(meta).length > 0) && { _meta: meta }),
-                ...(capabilities.sessionCapabilities?.systemPrompt &&
-                    options.systemPrompt && {
-                        systemPrompt: { mode: 'append', content: [{ type: 'text', text: options.systemPrompt }] },
-                    }),
-            };
+            const { shared, supportsSystemPrompt } = sessionRequest(host, capabilities.sessionCapabilities);
 
             let configOptions: SessionConfigOption[] | null | undefined;
             let modes: SessionModeState | null | undefined;
@@ -492,6 +614,7 @@ export class V1Layer implements ProtocolLayer {
             const mapper = new UpdateMapper({
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
+                fork: agent.fork,
                 log: deps.log,
             });
 

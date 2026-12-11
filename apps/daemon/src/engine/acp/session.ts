@@ -266,7 +266,7 @@ export class AcpSession implements EngineSession {
         const protocol: AgentProtocol =
             agent.protocol === 'v2' && !this.deps.downgraded.has(launchKey(agent)) ? 'v2' : 'v1';
 
-        if (protocol === 'v1') {
+        if (protocol === 'v1' && !(agent.protocol === 'v1' && agent.fork)) {
             throw noFork(agent.name);
         }
 

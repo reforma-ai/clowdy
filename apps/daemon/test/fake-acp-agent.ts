@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
 /**
@@ -74,6 +75,30 @@ interface FakeSession {
 }
 
 const sessions = new Map<string, FakeSession>();
+interface HistoryEntry {
+    role: 'user' | 'assistant';
+    text: string;
+    id?: string;
+}
+const sessionStore = () => process.env.FAKE_ACP_STORE;
+const log = (line: string) => {
+    if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `${line}\n`);
+};
+const storeFile = (id: string) => (sessionStore() ? join(sessionStore()!, `${id}.json`) : undefined);
+const recall = (id: string): HistoryEntry[] | undefined => {
+    const file = storeFile(id);
+    return file && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as HistoryEntry[]) : undefined;
+};
+const keep = (id: string, history: HistoryEntry[]): void => {
+    const file = storeFile(id);
+    if (!file) return;
+    mkdirSync(sessionStore()!, { recursive: true });
+    writeFileSync(file, JSON.stringify(history));
+};
+const record = (id: string, entry: HistoryEntry): void => {
+    const entries = recall(id);
+    if (entries) keep(id, [...entries, entry]);
+};
 /** What the client said it can do in `initialize`, for the `capabilities` directive. */
 let clientCapabilities: unknown;
 let counter = 0;
@@ -270,6 +295,7 @@ const app = agent({ name: 'fake-acp-agent' })
                 ...(process.env.FAKE_ACP_IMAGES === '1' && { promptCapabilities: { image: true } }),
                 sessionCapabilities: {
                     ...(resumeMode === 'resume' && { resume: {} }),
+                    ...(process.env.FAKE_ACP_FORK && { fork: {} }),
                     ...(process.env.FAKE_ACP_SYSTEM_PROMPT !== '0' && { systemPrompt: {} }),
                     ...(process.env.FAKE_ACP_DIRECTORIES === '1' && { additionalDirectories: {} }),
                     ...(process.env.FAKE_ACP_TITLES === '1' && { title: {} }),
@@ -307,11 +333,15 @@ const app = agent({ name: 'fake-acp-agent' })
         const id = `fake-${++counter}`;
 
         open(id, params);
+        keep(id, []);
 
         return { sessionId: id, ...sessionOptions() };
     })
     .onRequest(methods.agent.session.resume, ({ params, client }) => {
         lose();
+        if (sessionStore() && !recall(params.sessionId)) {
+            throw new RequestError(-32002, 'Session not found');
+        }
         open(params.sessionId, params);
 
         // Codex's adapter warns right after the response when the session was recorded with another model.
@@ -434,6 +464,54 @@ const app = agent({ name: 'fake-acp-agent' })
 
         sessions.get(params.sessionId)?.cancel.abort();
     })
+    .onRequest(methods.agent.session.fork, async ({ params }) => {
+        log(
+            `fork-request ${JSON.stringify({ cwd: params.cwd, directories: params.additionalDirectories, servers: (params.mcpServers ?? []).map(server => server.name), systemPrompt: systemText(params.systemPrompt?.content), meta: params._meta })}`
+        );
+        log(`fork-process ${process.pid}`);
+
+        if (process.env.FAKE_ACP_FORK === 'hang') {
+            await new Promise<never>(() => undefined);
+        }
+
+        const point = (
+            params._meta as
+                | { jetbrains?: { air?: { fork?: { version?: number; messageId?: string } } } }
+                | null
+                | undefined
+        )?.jetbrains?.air?.fork;
+        const source = recall(params.sessionId);
+
+        if (!source) {
+            throw new RequestError(-32002, 'Session not found');
+        }
+
+        if (point?.version !== 1 || !point.messageId?.trim()) {
+            throw RequestError.invalidParams(undefined, 'The fork point is not { version: 1, messageId }');
+        }
+
+        const at = source.findIndex(entry => entry.role === 'assistant' && entry.id === point.messageId);
+
+        if (at < 0) {
+            throw RequestError.invalidParams(
+                { messageId: point.messageId },
+                `Fork point message ${point.messageId} was not found in session ${params.sessionId}`
+            );
+        }
+
+        const id = `fork-${crypto.randomUUID().slice(0, 8)}`;
+
+        keep(id, source.slice(0, at + 1));
+        open(id, params);
+        log(`fork ${params.sessionId} ${point.messageId} ${id}`);
+
+        return { sessionId: id, ...sessionOptions() };
+    })
+    .onRequest(methods.agent.session.close, ({ params }) => {
+        log(`close ${params.sessionId}`);
+
+        return {};
+    })
     .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
         const session = sessions.get(params.sessionId);
 
@@ -459,8 +537,11 @@ const app = agent({ name: 'fake-acp-agent' })
                     });
                 }
             }
+
+            record(sessionId, { role: 'assistant', text, id: messageId });
         };
         const text = params.prompt.map(block => (block.type === 'text' ? block.text : '')).join('\n');
+        record(sessionId, { role: 'user', text });
         if (process.env.FAKE_ACP_IMAGE_LOG)
             appendFileSync(
                 process.env.FAKE_ACP_IMAGE_LOG,
@@ -871,6 +952,9 @@ const app = agent({ name: 'fake-acp-agent' })
                         break;
                     case 'prompt':
                         await say(JSON.stringify(text));
+                        break;
+                    case 'history':
+                        await say((recall(sessionId) ?? []).map(entry => `${entry.role}: ${entry.text}`).join(' | '));
                         break;
                     case 'env':
                         await say(`${argument}=${process.env[argument] ?? ''}`);

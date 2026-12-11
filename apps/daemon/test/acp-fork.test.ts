@@ -379,7 +379,7 @@ describe('a fork of an ACP session over v2', () => {
 });
 
 describe('a fork of an ACP session over v1', () => {
-    test('is refused, saying so, and no process is started', async () => {
+    test('is refused, saying so, and no process is started when the agent does not support fork', async () => {
         const r = (current = rig({ protocol: 'v1', agentEnv: { FAKE_ACP_LOG: logFile() } }));
         const failure = await r.engine
             .fork({ sessionId: 'fake-1', ref: 'm1', cwd: process.cwd() })
@@ -390,11 +390,57 @@ describe('a fork of an ACP session over v1', () => {
         expect((failure as EngineFailure).message).toContain('ACP v1');
         expect(existsSync(logFile())).toBe(false);
     });
+
+    test('copies the session up to the message point and preserves systemPromptMeta when the v1 agent declares fork', async () => {
+        const r = (current = rig({
+            protocol: 'v1',
+            fork: true,
+            systemPromptMeta: text => ({ antigravity: { systemPrompt: { append: text } } }),
+            agentEnv: { FAKE_ACP_FORK: '1', FAKE_ACP_STORE: store(), FAKE_ACP_LOG: logFile() },
+        }));
+        const first = await turn(r, 'say alpha');
+        const second = await turn(r, 'say beta', first.sessionId);
+
+        expect(first.messageIds).toHaveLength(1);
+        expect(second.messageIds).toHaveLength(1);
+
+        const forked = await r.engine.fork({
+            sessionId: first.sessionId,
+            ref: first.messageIds[0],
+            cwd: process.cwd(),
+            systemPrompt: 'keep rules',
+        });
+
+        expect(forked.sessionId).not.toBe(first.sessionId);
+        expect(lines()).toContain(`close ${forked.sessionId}`);
+        const reqLine = lines().find(line => line.startsWith('fork-request '));
+        expect(JSON.parse(reqLine!.slice('fork-request '.length))).toMatchObject({
+            meta: {
+                antigravity: { systemPrompt: { append: 'keep rules' } },
+                jetbrains: { air: { fork: { version: 1, messageId: first.messageIds[0] } } },
+            },
+        });
+
+        const cut = await historyOf(r, forked.sessionId);
+
+        expect(cut).toContain('assistant: alpha');
+        expect(cut).not.toContain('beta');
+    });
+
+    test('fails with an EngineFailure when the v1 agent offers no sessionCapabilities.fork', async () => {
+        const r = (current = rig({ protocol: 'v1', fork: true }));
+        const failure = await r.engine
+            .fork({ sessionId: 'fake-1', ref: 'm1', cwd: process.cwd() })
+            .catch((error: unknown) => error);
+
+        expect(failure).toBeInstanceOf(EngineFailure);
+        expect((failure as EngineFailure).message).toContain('offers no session/fork');
+    });
 });
 
 describe('the fork flag of an agent', () => {
-    test('Claude Code and Codex are flagged, and so is no other agent: every v1 agent is off', () => {
-        expect(SPECS.filter(spec => spec.fork).map(spec => spec.id)).toEqual(['claude', 'codex']);
+    test('Claude Code, Codex and Antigravity are flagged, and so is no other agent', () => {
+        expect(SPECS.filter(spec => spec.fork).map(spec => spec.id)).toEqual(['claude', 'codex', 'antigravity']);
     });
 
     test('the registry says it for a built-in agent, and never for a custom one or one it does not know', () => {
@@ -404,6 +450,7 @@ describe('the fork flag of an agent', () => {
 
         expect(registry.canFork('claude')).toBe(true);
         expect(registry.canFork('codex')).toBe(true);
+        expect(registry.canFork('antigravity')).toBe(true);
         expect(registry.canFork('cursor')).toBe(false);
         expect(registry.canFork('mine')).toBe(false);
         expect(registry.canFork('nobody')).toBe(false);
@@ -415,6 +462,7 @@ describe('the fork flag of an agent', () => {
 
         try {
             expect(new AcpEngine('claude', { registry, bridge }).canFork).toBe(true);
+            expect(new AcpEngine('antigravity', { registry, bridge }).canFork).toBe(true);
             expect(new AcpEngine('cursor', { registry, bridge }).canFork).toBe(false);
         } finally {
             bridge.stop();

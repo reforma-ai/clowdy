@@ -85,6 +85,8 @@ export interface ResolvedAgent {
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
     /** The message that makes the agent compact its conversation (`AgentSpec.compact`). */
     compact?: string;
+    /** The agent supports `session/fork` with `_meta.jetbrains.air.fork` (`AgentSpec.fork`). */
+    fork?: boolean;
     /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice or its supported fallback. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
@@ -707,6 +709,7 @@ export class AgentRegistry {
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             ...(spec.compact && { compact: spec.compact }),
+            ...(spec.fork && { fork: true }),
             permission: permit.permission,
         };
 
