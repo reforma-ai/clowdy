@@ -27,14 +27,37 @@ export function classifyRequest(path: string, method = 'GET', accept: string | n
     return 'foreground';
 }
 
-interface Lane {
-    active: number;
-    waiting: Set<() => void>;
+type BackgroundClass = 'metadata' | 'bulk';
+
+interface Target {
+    active: Record<BackgroundClass, number>;
+    waiting: Record<BackgroundClass, Set<() => void>>;
 }
 
-/** CLO-744's two metadata permits leave room for foreground/control and the feed.
- * Bulk has one independent permit and is never buffered here. Each wrapper belongs to
- * one authenticated transport; origins within it have independent FIFO lanes.
+const CLASS_LIMIT: Record<BackgroundClass, number> = { metadata: 2, bulk: 1 };
+/** Chromium opens at most six HTTP/1.1 connections per origin. With the feed, two background
+ * connections leave three for foreground, control and a command at once (CLO-745 final matrix). */
+const TARGET_LIMIT = 2;
+
+function canAdmit(target: Target, kind: BackgroundClass): boolean {
+    const total = target.active.metadata + target.active.bulk;
+    return total < TARGET_LIMIT && target.active[kind] < CLASS_LIMIT[kind];
+}
+
+/** Bulk is offered a free slot first, so a stream of metadata cannot keep a download out;
+ * bulk never holds more than one, so metadata always keeps the other. FIFO within a class. */
+function pump(target: Target): void {
+    for (const kind of ['bulk', 'metadata'] as const) {
+        for (const admit of target.waiting[kind]) {
+            if (!canAdmit(target, kind)) break;
+            admit();
+        }
+    }
+}
+
+/** CLO-744's two metadata permits and one bulk permit share two connections per target, which
+ * leaves room for foreground/control and the feed. Bulk is streamed, never buffered here. Each
+ * wrapper belongs to one authenticated transport; origins within it have independent FIFO lanes.
  */
 export function scheduleMetadataReads(
     fetchImpl: typeof fetch,
@@ -43,20 +66,20 @@ export function scheduleMetadataReads(
     maxWaiting = 64,
     bulkTimeoutMs = 300_000
 ): typeof fetch {
-    const targets = new Map<string, Lane>();
+    const targets = new Map<string, Target>();
     return async (input, init) => {
         const url = new URL(String(input));
         const kind = classifyRequest(url.pathname, init?.method ?? 'GET', new Headers(init?.headers).get('accept'));
         if (kind !== 'metadata' && kind !== 'bulk') return fetchImpl(input, init);
-        const key = `${url.origin}/${kind}`;
-        let lane = targets.get(key);
-        if (!lane) {
-            lane = { active: 0, waiting: new Set() };
-            targets.set(key, lane);
+        const key = url.origin;
+        let target = targets.get(key);
+        if (!target) {
+            target = { active: { metadata: 0, bulk: 0 }, waiting: { metadata: new Set(), bulk: new Set() } };
+            targets.set(key, target);
         }
-        const state = lane;
-        const limit = kind === 'metadata' ? 2 : 1;
-        if (state.active >= limit && state.waiting.size >= maxWaiting) {
+        const state = target;
+        const waiting = state.waiting[kind];
+        if (!canAdmit(state, kind) && waiting.size >= maxWaiting) {
             throw new DOMException('Transport queue is full', 'QuotaExceededError');
         }
         const deadline = new AbortController();
@@ -71,30 +94,30 @@ export function scheduleMetadataReads(
             if (released) return;
             released = true;
             clearTimeout(timer);
-            if (admitted) state.active--;
-            for (const admit of state.waiting) admit();
-            if (!state.active && !state.waiting.size) targets.delete(key);
+            if (admitted) state.active[kind]--;
+            pump(state);
+            const idle = !state.active.metadata && !state.active.bulk;
+            if (idle && !state.waiting.metadata.size && !state.waiting.bulk.size) targets.delete(key);
         };
         try {
             await new Promise<void>((resolve, reject) => {
                 const abort = () => {
-                    state.waiting.delete(admit);
+                    waiting.delete(admit);
                     signal.removeEventListener('abort', abort);
                     reject(signal.reason);
                 };
                 const admit = () => {
-                    if (state.active >= limit) return;
-                    state.waiting.delete(admit);
+                    waiting.delete(admit);
                     signal.removeEventListener('abort', abort);
-                    state.active++;
+                    state.active[kind]++;
                     admitted = true;
                     resolve();
                 };
                 signal.addEventListener('abort', abort, { once: true });
                 if (signal.aborted) abort();
                 else {
-                    state.waiting.add(admit);
-                    admit();
+                    waiting.add(admit);
+                    pump(state);
                 }
             });
             signal.throwIfAborted();

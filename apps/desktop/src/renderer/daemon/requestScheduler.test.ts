@@ -142,6 +142,120 @@ it('expires unconsumed bulk bodies and releases admission without buffering them
     await response.body!.cancel();
 });
 
+/** A per-origin connection pool like Chromium's six HTTP/1.1 sockets. Feed, bulk and Git routes hold
+ * their connection until cancelled; other routes answer at once and free it when the body is read. */
+function socketPool(limit = 6) {
+    let open = 0;
+    let peak = 0;
+    let stalled = 0;
+    const queue: (() => void)[] = [];
+    const sent: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (open >= limit) {
+            stalled++;
+            await new Promise<void>(resolve => queue.push(resolve));
+        }
+        open++;
+        peak = Math.max(peak, open);
+        const path = new URL(String(input)).pathname;
+        sent.push(path);
+        let closed = false;
+        const close = () => {
+            if (closed) return;
+            closed = true;
+            open--;
+            queue.shift()?.();
+        };
+        const held = path === '/v1/events' || path.endsWith('/fs/file') || path.includes('/git/');
+        const body = new ReadableStream<Uint8Array>(
+            {
+                start(controller) {
+                    init?.signal?.addEventListener('abort', () => {
+                        close();
+                        controller.error(init.signal!.reason);
+                    });
+                },
+                pull(controller) {
+                    if (held) return;
+                    controller.enqueue(new TextEncoder().encode('{}'));
+                    controller.close();
+                    close();
+                },
+                cancel: close,
+            },
+            { highWaterMark: 0 }
+        );
+        return new Response(body);
+    }) as typeof fetch;
+    return { fetchImpl, open: () => open, peak: () => peak, stalled: () => stalled, sent };
+}
+
+it('leaves three of six connections to foreground while the feed, a held bulk download and metadata are open', async () => {
+    const pool = socketPool();
+    const scheduled = scheduleMetadataReads(pool.fetchImpl, 60_000);
+    const stop = new AbortController();
+    const feed = await scheduled('http://a/v1/events', {
+        headers: { accept: 'text/event-stream' },
+        signal: stop.signal,
+    });
+    const bulk = await scheduled('http://a/v1/projects/p/fs/file');
+    const queuedBulk = scheduled('http://a/v1/projects/p/fs/file', { signal: stop.signal }).catch(e => e.name);
+    const metadata = [0, 1].map(i =>
+        scheduled(`http://a/v1/projects/${i}/git/status`, { signal: stop.signal }).catch(e => e.name)
+    );
+    await vi.waitFor(() => expect(pool.open()).toBe(3));
+    const foreground = Promise.all([
+        scheduled('http://a/v1/chats/c/items'),
+        scheduled('http://a/v1/health'),
+        scheduled('http://a/v1/commands', { method: 'POST' }),
+    ]);
+    const outcome = await Promise.race([
+        foreground.then(() => 'served'),
+        new Promise(resolve => setTimeout(resolve, 200, 'stalled')),
+    ]);
+    expect(outcome).toBe('served');
+    expect({ stalled: pool.stalled(), peak: pool.peak() }).toEqual({ stalled: 0, peak: 6 });
+    for (const response of await foreground) await expect(response.json()).resolves.toEqual({});
+    // Background held one metadata read and the bulk download; the second read waits, it is not dropped.
+    expect(pool.sent.filter(path => path.includes('/git/'))).toHaveLength(1);
+    // Cancelling the held download frees its connection for the queued one, still two in the background.
+    await bulk.body!.cancel();
+    await vi.waitFor(() => expect(pool.sent.filter(path => path.endsWith('/fs/file'))).toHaveLength(2));
+    expect(pool.open()).toBe(3);
+    stop.abort();
+    await feed.body?.cancel().catch(() => undefined);
+    const [second, ...reads] = await Promise.all([queuedBulk, ...metadata]);
+    if (second instanceof Response) await second.body?.cancel().catch(() => undefined);
+    expect(reads).toEqual(['AbortError', 'AbortError']);
+    expect(pool.open()).toBe(0);
+});
+
+it('gives a waiting bulk download the next shared slot ahead of later metadata, and metadata keeps the other', async () => {
+    const pool = socketPool();
+    const scheduled = scheduleMetadataReads(pool.fetchImpl, 60_000);
+    const git = (i: number) => `/v1/projects/${i}/git/status`;
+    const signals = Array.from({ length: 4 }, () => new AbortController());
+    const read = (i: number) =>
+        scheduled(`http://a${git(i)}`, { signal: signals[i]!.signal }).catch(error => error.name);
+    const running = [read(0), read(1)];
+    await vi.waitFor(() => expect(pool.sent).toEqual([git(0), git(1)]));
+    const bulk = scheduled('http://a/v1/projects/p/fs/file');
+    const later = read(2);
+    signals[0]!.abort();
+    const download = await bulk;
+    expect(pool.sent).toEqual([git(0), git(1), '/v1/projects/p/fs/file']);
+    signals[1]!.abort();
+    await vi.waitFor(() => expect(pool.sent.at(-1)).toBe(git(2)));
+    const last = read(3);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(pool.sent.includes(git(3))).toBe(false);
+    await download.body!.cancel();
+    await vi.waitFor(() => expect(pool.sent.at(-1)).toBe(git(3)));
+    for (const signal of signals) signal.abort();
+    expect(await Promise.all([...running, later, last])).toEqual(Array(4).fill('AbortError'));
+    expect(pool.open()).toBe(0);
+});
+
 it.each([
     ['/v1/health', 'GET', null, 'control'],
     ['/v1/commands', 'POST', null, 'control'],
