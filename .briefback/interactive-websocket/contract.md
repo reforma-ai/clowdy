@@ -52,6 +52,8 @@ Close codes (`INTERACTIVE_CLOSE`): 1001 going away or a dropped frame, 1008 non-
 
 A route missing from the allowlist is the daemon's change: add it to `INTERACTIVE_ROUTES` and a case to `apps/daemon/test/interactive-socket.test.ts`. Do not add a desktop-side workaround.
 
+The daemon writes a single slow-route snapshot to `daemon.log` after 5 s, then the answer, timeout, cancellation or socket closure, and any late handler release. A queued snapshot lists the current routes holding the same pool of permits, including aborted handlers that have not returned, along with queue depths and buffered bytes. Route labels come from the admitted endpoint templates; identifiers, queries and bodies are omitted. Fast requests are silent.
+
 ## For stage 2 (desktop daemon transport)
 
 - Open from the renderer with the browser `WebSocket`, the same subprotocol pair as the terminal. Keep HTTP for the routes listed above as HTTP only and for bodies over 1 MiB.

@@ -3,6 +3,14 @@ import { expect, test } from 'bun:test';
 import { HttpTransport } from '../../desktop/src/renderer/daemon/httpTransport';
 import { InteractiveSession } from '../src/http/interactive-session';
 
+import type {
+    GitChanges,
+    GitHubRepositoryAccess,
+    GitRemoteResult,
+    GitStatus,
+    RootSnapshot,
+    StreamItem,
+} from '@clowdy/protocol';
 import type { CommunicationStatus } from '../../desktop/src/renderer/daemon/transport';
 import type { InteractiveHost } from '../src/http/interactive-session';
 
@@ -36,6 +44,33 @@ function controlledServer(host: Pick<InteractiveHost, 'dispatch' | 'limits'>) {
     });
 }
 
+const snapshotFixture: RootSnapshot = { cursor: 1, projects: [] };
+const itemsFixture: StreamItem[] = [];
+const pushFixture: GitRemoteResult = { state: 'done', action: 'push' };
+const accessFixture: GitHubRepositoryAccess = {
+    state: 'granted',
+    mode: 'app',
+    owner: 'fixture-owner',
+    name: 'fixture-repository',
+    installUrl: 'https://github.com/apps/clowdy/installations/new',
+};
+const changesFixture: GitChanges = {
+    isRepository: true,
+    scope: 'all',
+    files: [],
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    statsComplete: true,
+};
+const statusFixture: GitStatus = {
+    isRepository: true,
+    head: { kind: 'branch', name: 'fixture', commit: '0000000000000000000000000000000000000000' },
+    origin: true,
+    entries: [],
+    base: { state: 'no_base' },
+};
+
 // A controlled route delay isolates execution from network delay, without Git credentials or user data
 test('a held Git route is executing while other foreground requests remain responsive', async () => {
     let finish!: () => void;
@@ -48,8 +83,10 @@ test('a held Git route is executing while other foreground requests remain respo
             if (request.method === 'POST') {
                 writes++;
                 await held;
+                return Response.json(pushFixture);
             }
-            return Response.json({ ok: true });
+            if (new URL(request.url).pathname.endsWith('/items')) return Response.json(itemsFixture);
+            return Response.json(snapshotFixture);
         },
     });
     const transport = new HttpTransport({ url: `http://127.0.0.1:${server.port}`, token: 'fixture' });
@@ -63,9 +100,9 @@ test('a held Git route is executing while other foreground requests remain respo
         // The snapshot request uses the same foreground socket as the held mutation
         const snapshot = await transport.getRootSnapshot();
         const snapshotMs = performance.now() - snapshotStarted;
-        expect(snapshot).toEqual({ ok: true });
+        expect(snapshot).toEqual(snapshotFixture);
         const chatStarted = performance.now();
-        expect(await transport.getItems({ chatId: 'cht_fixture' })).toEqual({ ok: true });
+        expect(await transport.getItems({ chatId: 'cht_fixture' })).toEqual(itemsFixture);
         const chatMs = performance.now() - chatStarted;
         const healthStarted = performance.now();
         expect(await (await fetch(`http://127.0.0.1:${server.port}/health`)).json()).toEqual({ ok: true });
@@ -75,7 +112,7 @@ test('a held Git route is executing while other foreground requests remain respo
         expect(snapshotMs).toBeLessThan(1000);
         expect(statuses.flatMap(status => status.requests)).toEqual([]);
         finish();
-        await operation;
+        expect(await operation).toEqual(pushFixture);
         expect(writes).toBe(1);
         console.log(
             JSON.stringify({
@@ -113,9 +150,10 @@ test('a full metadata lane cannot delay source control, and a full provider lane
                 await provider.promise;
                 return Response.json({ isRepository: false });
             }
-            if (path.endsWith('/git/github-access')) return Response.json({ state: 'granted' });
-            if (path.includes('/git/')) return Response.json({ isRepository: true, files: [] });
-            return Response.json({ cursor: 1, projects: [] });
+            if (path.endsWith('/git/github-access')) return Response.json(accessFixture);
+            if (path.endsWith('/git/changes')) return Response.json(changesFixture);
+            if (path.endsWith('/git/status')) return Response.json(statusFixture);
+            return Response.json(snapshotFixture);
         },
     });
     const transport = new HttpTransport({ url: `http://127.0.0.1:${server.port}`, token: 'fixture' });
@@ -128,7 +166,7 @@ test('a full metadata lane cannot delay source control, and a full provider lane
     try {
         pending.push(transport.getProjectsInfo());
         expect(await promptly(metadataEntered.promise)).toBeUndefined();
-        expect(await promptly(transport.getGitHubRepositoryAccess('prj_fixture', place))).toEqual({ state: 'granted' });
+        expect(await promptly(transport.getGitHubRepositoryAccess('prj_fixture', place))).toEqual(accessFixture);
 
         pending.push(transport.getGitPullRequest('prj_fixture', place));
         expect(await promptly(providerEntered.promise)).toBeUndefined();
@@ -139,11 +177,7 @@ test('a full metadata lane cannot delay source control, and a full provider lane
                 transport.getRootSnapshot(),
             ])
         );
-        expect(answers).toEqual([
-            { isRepository: true, files: [] },
-            { isRepository: true, files: [] },
-            { cursor: 1, projects: [] },
-        ]);
+        expect(answers).toEqual([changesFixture, statusFixture, snapshotFixture]);
     } finally {
         metadata.resolve();
         provider.resolve();
