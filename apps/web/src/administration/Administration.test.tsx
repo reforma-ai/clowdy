@@ -1,11 +1,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { LegacyRedirect } from '../Router';
 import { Administration } from './Administration';
-import { AccountPage, OrganizationsPage, PeoplePage, PolicyPage, SpaceDetailPage, SpacesPage } from './Pages';
+import { OrganizationsPage, PeoplePage, PolicyPage, SpaceDetailPage, SpacesPage } from './Pages';
 
 import type { ComponentProps } from 'react';
 
@@ -20,18 +20,25 @@ function Fixture(props: ComponentProps<typeof Administration>) {
                     <Route path="organizations/:organizationId/spaces/:spaceId" element={<SpaceDetailPage />} />
                     <Route path="organizations/:organizationId/people" element={<PeoplePage />} />
                     <Route path="organizations/:organizationId/policy" element={<PolicyPage />} />
-                    <Route path="account" element={<AccountPage />} />
+                    <Route path="account" element={<></>} />
                 </Route>
             </Routes>
         </BrowserRouter>
     );
 }
+const animate = Element.prototype.animate;
+beforeEach(() => {
+    // happy-dom rejects canceled native animation promises. Use Motion's fallback.
+    Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true });
+});
 let dispose = () => {};
 afterEach(() => {
     dispose();
+    Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
 });
+const settings = { providers: [], emailVerification: false, passwordRecovery: false, onSignedOut: () => {} };
 const session = { backendId: 'backend', userId: 'person', csrf: 'csrf', expiresAt: 1 };
 const directory = {
     account: { id: 'person', name: 'Person' },
@@ -44,11 +51,7 @@ async function render() {
     document.body.append(host);
     const root = createRoot(host);
     dispose = () => act(() => root.unmount());
-    await act(async () =>
-        root.render(
-            <Fixture session={session} account={() => <div data-testid="account" />} onAccountChange={() => {}} />
-        )
-    );
+    await act(async () => root.render(<Fixture session={session} settings={settings} onAccountChange={() => {}} />));
     return host;
 }
 it('ordinary members cannot open administration controls through a direct people link', async () => {
@@ -76,7 +79,7 @@ it('an account mismatch hides the directory and requests account revalidation', 
     document.body.append(host);
     const root = createRoot(host);
     dispose = () => act(() => root.unmount());
-    await act(async () => root.render(<Fixture session={session} account={() => null} onAccountChange={changed} />));
+    await act(async () => root.render(<Fixture session={session} settings={settings} onAccountChange={changed} />));
     expect({
         changed: changed.mock.calls.length,
         leaked: host.textContent?.includes('Other account') || host.textContent?.includes('Authorized Space'),
@@ -115,34 +118,19 @@ it('keeps the Organization when Back returns to the address the person signed in
     }).toEqual({ heading: 'Spaces', spaces: true });
 });
 
-it('opens account from the footer and keeps sign-out feedback on the account page', async () => {
-    window.history.replaceState(null, '', '/?organization=org&page=overview');
-    vi.stubGlobal('fetch', async () => Response.json(directory));
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    const signOut = vi.fn();
-    const host = document.createElement('div');
-    document.body.append(host);
-    const root = createRoot(host);
-    dispose = () => act(() => root.unmount());
-    await act(async () =>
-        root.render(
-            <Fixture
-                session={session}
-                account={() => <div data-testid="account" />}
-                onAccountChange={() => {}}
-                onSignOut={signOut}
-            />
+it('opens profile settings from the footer without changing the organization page', async () => {
+    window.history.replaceState(null, '', '/organizations/org/spaces');
+    vi.stubGlobal('fetch', async (path: string) =>
+        Response.json(
+            path === '/auth/profile'
+                ? { id: 'person', name: 'Person', email: null, avatar: { kind: 'gaze' } }
+                : directory
         )
     );
-    await act(async () => (host.querySelector('[aria-label="Account menu"]') as HTMLButtonElement).click());
-    const logout = [...document.querySelectorAll('[role="menuitem"]')].find(item =>
-        item.textContent?.includes('Sign out')
-    ) as HTMLElement;
-    expect(logout).toBeDefined();
-    await act(async () => logout.click());
-    expect(signOut).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('[data-testid="account"]')).not.toBeNull();
-    expect(window.location.pathname).toBe('/account');
+    const host = await render();
+    await act(async () => (host.querySelector('[aria-label="Profile settings"]') as HTMLButtonElement).click());
+    expect(document.querySelector('[role="dialog"][aria-label="Profile settings"]')).not.toBeNull();
+    expect(window.location.pathname).toBe('/organizations/org/spaces');
 });
 
 it('does not substitute an accessible organization for an inaccessible deep link', async () => {
@@ -154,11 +142,12 @@ it('does not substitute an accessible organization for an inaccessible deep link
     expect(window.location.pathname).toBe('/organizations/absent/spaces');
 });
 
-it('migrates old query links by replacement and exposes canonical account links', async () => {
+it('migrates old query links by replacement and shows profile settings instead of account links', async () => {
     window.history.replaceState(null, '', '/?organization=org&page=overview');
     vi.stubGlobal('fetch', async () => Response.json(directory));
     const host = await render();
     expect(window.location.pathname).toBe('/organizations/org/spaces');
     expect(window.location.search).toBe('');
-    expect(host.querySelector('a[href="/account"]')).not.toBeNull();
+    expect(host.querySelector('a[href="/account"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Profile settings"]')).not.toBeNull();
 });

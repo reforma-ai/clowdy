@@ -56,7 +56,7 @@ test('browser directory reveals only the current account and permitted Spaces an
     const directory = await request('/auth/directory', headers);
     expect(directory.status).toBe(200);
     expect(await directory.json()).toEqual({
-        account: { ...member.user, email: null },
+        account: { ...member.user, email: null, avatar: { kind: 'gaze' } },
         organizations: [{ ...local.team, role: 'member' }],
         spaces: [allowed],
     });
@@ -64,7 +64,7 @@ test('browser directory reveals only the current account and permitted Spaces an
     expect((await request('/auth/directory', { ...headers, origin: 'http://hostile.invalid' })).status).toBe(403);
     store.setMembership(local.client.principal, local.team.id, member.user.id, null);
     expect(await (await request('/auth/directory', headers)).json()).toEqual({
-        account: { ...member.user, email: null },
+        account: { ...member.user, email: null, avatar: { kind: 'gaze' } },
         organizations: [],
         spaces: [],
     });

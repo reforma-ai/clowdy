@@ -6,13 +6,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
+import { watchAppearance } from './profileSettings/appearance';
 
-// The tokens default to light; follow the browser's colour scheme as the app follows the system's.
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-const applyTheme = () => document.documentElement.setAttribute('data-theme', dark.matches ? 'dark' : 'light');
-
-applyTheme();
-dark.addEventListener('change', applyTheme);
+watchAppearance();
 
 const root = document.getElementById('root');
 

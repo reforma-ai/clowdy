@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-11
+
+- Automatic Personal organizations and browser profile settings, with editable names, uploaded avatars, Gaze and optional Gravatar, appearance and session management (implemented, awaiting integration).
+
 ## 2026-12-10
 
 - Persistent desktop connections for interactive requests and events, with bounded background traffic and incremental chat recovery after reconnect (implemented, awaiting integration; remote execution remains in preview).

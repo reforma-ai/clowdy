@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { formatTime } from './time';
 
@@ -10,9 +10,15 @@ function visibleName(element: Element) {
     for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
     return copy.textContent;
 }
+const animate = Element.prototype.animate;
+beforeEach(() => {
+    // happy-dom rejects canceled native animation promises. Use Motion's fallback.
+    Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true });
+});
 let dispose = () => {};
 afterEach(() => {
     dispose();
+    Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
     vi.unstubAllGlobals();
     vi.resetModules();
     document.body.innerHTML = '';
@@ -160,7 +166,9 @@ it.each([
                         ]
                       : url === '/auth/credentials'
                         ? [{ id: 'desktop-credential', expiresAt: null }]
-                        : { ok: true }
+                        : url === '/auth/social/identities'
+                          ? { password: true, identities: [] }
+                          : { ok: true }
         );
     });
     const { App } = await import('./App');
@@ -174,7 +182,7 @@ it.each([
         root.render(<App />);
     });
     const press = async (name: string) => {
-        const button = Array.from(host.querySelectorAll('button')).find(
+        const button = Array.from(document.body.querySelectorAll('button')).find(
             element => (element.getAttribute('aria-label') ?? visibleName(element)) === name
         );
         expect(button).toBeDefined();
@@ -182,12 +190,12 @@ it.each([
             button?.click();
         });
     };
-    const rows = Array.from(host.querySelectorAll('[role="row"]'), row => row.textContent);
-    expect(rows[0]).toContain('This browser');
-    expect(rows[1]).toContain('Browser session');
-    const labels = Array.from(host.querySelectorAll('[aria-label]'), element => element.getAttribute('aria-label'));
+    if (path !== '/auth/logout') await press('Manage sessions');
+    const labels = Array.from(document.body.querySelectorAll('[aria-label]'), element =>
+        element.getAttribute('aria-label')
+    );
     for (const secret of ['browser-session', 'other-session', 'desktop-credential']) {
-        expect(host.textContent).not.toContain(secret);
+        expect(document.body.textContent).not.toContain(secret);
         expect(labels.join(' ')).not.toContain(secret);
     }
     if (path === '/auth/revoke-all') {
@@ -195,6 +203,7 @@ it.each([
         expect(writes).toEqual([]);
     }
     await press(label);
+    if (path === '/auth/revoke' || path === '/auth/credential-revoke') await press(label);
     expect(writes).toEqual([path]);
     if (id) expect(bodies[0]).toContain(id);
 });
@@ -202,19 +211,17 @@ it.each([
 it('does not restore stale account data after a storage change during refresh', async () => {
     window.history.replaceState(null, '', '/?page=account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    let finishSessions!: (value: Response) => void;
+    let finishSession!: (value: Response) => void;
     let sessionReads = 0;
     vi.stubGlobal('fetch', async (url: string) => {
         if (url === '/auth/session') {
             sessionReads++;
             return sessionReads === 1
-                ? Response.json({ backendId: 'backend', userId: 'old-account', csrf: 'old', expiresAt: 1 })
+                ? new Promise<Response>(resolve => {
+                      finishSession = resolve;
+                  })
                 : Response.json({ error: 'unauthorized' }, { status: 401 });
         }
-        if (url === '/auth/sessions')
-            return new Promise<Response>(resolve => {
-                finishSessions = resolve;
-            });
         return Response.json([]);
     });
     const { App } = await import('./App');
@@ -224,7 +231,9 @@ it('does not restore stale account data after a storage change during refresh', 
     dispose = () => act(() => root.unmount());
     await act(async () => root.render(<App />));
     await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: 'clowdy-session-proof' })));
-    await act(async () => finishSessions(Response.json([{ id: 'private-session', expiresAt: 1 }])));
+    await act(async () =>
+        finishSession(Response.json({ backendId: 'backend', userId: 'old-account', csrf: 'old', expiresAt: 1 }))
+    );
     expect({
         sessionReads,
         oldData: host.textContent?.includes('old-account') || host.textContent?.includes('private-session'),
@@ -380,7 +389,7 @@ it.each(['social-linked=google', 'social=single-use-code'])('opens account metho
     expect({
         hash: window.location.hash,
         identities: reads.includes('/auth/social/identities'),
-        list: !!host.querySelector('[aria-label="Connected accounts"]'),
+        list: !!document.body.querySelector('[aria-label="Connected accounts"]'),
     }).toEqual({ hash: '', identities: true, list: true });
 });
 
@@ -582,7 +591,7 @@ it.each(['/organizations/org/spaces/space', 'https://evil.test/account'])(
         const root = createRoot(host);
         dispose = () => act(() => root.unmount());
         await act(async () => root.render(<App />));
-        expect(window.location.pathname).toBe(target.startsWith('/organizations') ? target : '/account');
+        expect(window.location.pathname).toBe(target.startsWith('/organizations') ? target : '/organizations');
         expect(window.sessionStorage.getItem('clowdy-auth-return')).toBeNull();
         expect(window.location.hash).toBe('');
         expect(reads).toContain('/auth/social/exchange');

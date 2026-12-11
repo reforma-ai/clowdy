@@ -52,7 +52,7 @@ function contentPolicy(styleHashes: string[]): string {
         "script-src 'self'",
         `style-src 'self' ${[...styleHashes, PRESS_STYLE_HASH].join(' ')}`.trim(),
         "font-src 'self'",
-        "img-src 'self'",
+        "img-src 'self' data: https://gravatar.com",
         "connect-src 'self'",
         "base-uri 'none'",
         "form-action 'none'",

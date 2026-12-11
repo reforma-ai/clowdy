@@ -31,7 +31,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -55,6 +55,8 @@ export const nameOf = (name: string) => {
     if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new BackendError('invalid');
     return name.trim();
 };
+
+const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
 const CORE_SCHEMA = `
@@ -169,6 +171,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 18 &&
             version !== 11 &&
             version !== 12 &&
             version !== 13 &&
@@ -321,6 +324,24 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 18) {
+            const backup = join(directory, `backend.v18-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    this.db.exec(PROFILE_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 18, to: 19, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=19');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -330,6 +351,7 @@ export class BackendStore {
             this.db.exec(SOCIAL_SCHEMA);
             this.db.exec(SIGNUP_SCHEMA);
             this.db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+            this.db.exec(PROFILE_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);

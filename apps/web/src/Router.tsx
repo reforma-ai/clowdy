@@ -3,14 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from
 
 import { AppContent } from './App';
 import { adminRoute } from './administration/Administration';
-import {
-    AccountPage,
-    OrganizationsPage,
-    PeoplePage,
-    PolicyPage,
-    SpaceDetailPage,
-    SpacesPage,
-} from './administration/Pages';
+import { OrganizationsPage, PeoplePage, PolicyPage, SpaceDetailPage, SpacesPage } from './administration/Pages';
 
 import type { ReactNode } from 'react';
 
@@ -40,7 +33,7 @@ export function Router() {
                         <Route path="organizations/:organizationId/spaces/:spaceId" element={<SpaceDetailPage />} />
                         <Route path="organizations/:organizationId/people" element={<PeoplePage />} />
                         <Route path="organizations/:organizationId/policy" element={<PolicyPage />} />
-                        <Route path="account" element={<AccountPage />} />
+                        <Route path="account" element={<></>} />
                         {['login', 'signup', 'forgot-password', 'reset-password', 'desktop-authorize'].map(path => (
                             <Route key={path} path={path} element={<Navigate to="/organizations" replace />} />
                         ))}

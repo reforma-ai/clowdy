@@ -21,6 +21,7 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    avatar?: BackendProfileAvatar;
     /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
     disabled?: boolean;
 }
@@ -877,6 +878,11 @@ export interface BackendAuthRoutes {
     };
     'GET /auth/preferences': { response: BackendSettingsDocument };
     'POST /auth/preferences': { body: BackendSettingsDocument; response: BackendSettingsDocument };
+    'GET /auth/profile': { response: BackendBrowserProfile };
+    'POST /auth/profile': {
+        body: { name?: string; avatar?: BackendProfileAvatarUpdate };
+        response: BackendBrowserProfile;
+    };
     'GET /auth/directory': { response: BackendBrowserDirectory };
     'GET /auth/policy': { query: { teamId: string }; response: BackendSettingsDocument };
     'POST /auth/policy': {
@@ -956,4 +962,16 @@ export interface BackendInvitation extends Omit<BackendInvitationInput, 'expires
     expiresAt: number;
     state: 'pending' | 'accepted' | 'revoked' | 'expired';
     acceptedUserId: string | null;
+}
+
+export type BackendProfileAvatar =
+    | { kind: 'gaze' }
+    | { kind: 'gravatar'; url: string }
+    | { kind: 'upload'; dataUrl: string };
+export type BackendProfileAvatarUpdate = { kind: 'gaze' | 'gravatar' } | { kind: 'upload'; dataUrl: string };
+export interface BackendBrowserProfile {
+    id: BackendUserId;
+    name: string;
+    email: string | null;
+    avatar: BackendProfileAvatar;
 }

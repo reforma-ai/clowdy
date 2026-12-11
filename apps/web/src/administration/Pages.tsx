@@ -9,7 +9,6 @@ import { Policy } from './Policy';
 import { SpacePage, Spaces } from './Spaces';
 
 import type { BackendBrowserDirectory } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
 import type { Session } from '../auth';
 
 type Context = {
@@ -19,22 +18,18 @@ type Context = {
     admin: boolean;
     headerAction: HTMLDivElement | null;
     session: Session;
-    account: (name: string, refresh: () => void) => ReactNode;
+    openSettings: () => void;
     reload: () => void;
     navigate: (org: string, page: string, space?: string) => void;
 };
-export function AccountPage() {
-    const { data, account, reload } = useOutletContext<Context>();
-    return account(data.account.name, reload);
-}
 export function OrganizationsPage() {
-    const { navigate } = useOutletContext<Context>();
+    const { openSettings } = useOutletContext<Context>();
     return (
         <div className={styles.empty}>
             <Projects />
             <Text variant="heading-4">Your team starts here</Text>
             <Text color="secondary">Ask an organization administrator for an invitation to join your team</Text>
-            <Button onPress={() => navigate('', 'account')}>Your account</Button>
+            <Button onPress={openSettings}>Profile settings</Button>
         </div>
     );
 }

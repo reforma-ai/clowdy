@@ -1,12 +1,18 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { AccountSocial, SocialButtons } from './SocialAuth';
+import { ProfileSettings } from './profileSettings/ProfileSettings';
+import { SocialButtons } from './SocialAuth';
 
+const animate = Element.prototype.animate;
+beforeEach(() => {
+    Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true });
+});
 let dispose = () => {};
 afterEach(() => {
     dispose();
+    Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
 });
@@ -59,7 +65,20 @@ it('prevents disconnecting the last usable provider when no password exists', as
         })
     );
     const host = await mount(
-        <AccountSocial session={{ backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }} providers={['google']} />
+        <ProfileSettings
+            session={{ backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }}
+            providers={['google']}
+            initialSection="security"
+            emailVerification={false}
+            passwordRecovery={false}
+            onSignedOut={() => {}}
+            onRefreshAccess={() => {}}
+            close={() => {}}
+        />
     );
-    expect(Array.from(host.querySelectorAll('button')).map(button => button.disabled)).toEqual([true, false]);
+    expect(
+        Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="Connected accounts"] button')).map(
+            button => button.disabled
+        )
+    ).toEqual([true, false]);
 });

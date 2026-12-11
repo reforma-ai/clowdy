@@ -54,6 +54,8 @@ test('the backend serves its web pages to a browser without credentials and with
     expect(page.headers.get('cache-control')).toBe('no-cache');
     expect(page.headers.get('x-content-type-options')).toBe('nosniff');
     const policy = page.headers.get('content-security-policy') ?? '';
+    expect(policy).toContain("img-src 'self' data: https://gravatar.com;");
+    expect(policy).not.toContain('img-src *');
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("frame-ancestors 'none'");

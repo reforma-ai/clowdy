@@ -240,6 +240,7 @@ export function People({
                                     <TableCell>
                                         <UserAvatar
                                             userId={member.userId}
+                                            avatar={user?.avatar}
                                             title={name}
                                             description={member.userId === session.userId ? 'You' : undefined}
                                         />
