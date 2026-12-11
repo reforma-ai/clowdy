@@ -6,10 +6,8 @@ import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { resolveChatBinding } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
-import { mutateChatGit } from './backend/worker/gitActions';
+import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
-import { readChatGit } from './backend/worker/gitReads';
-import { mutateChatViewed } from './backend/worker/gitViewed';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
@@ -549,66 +547,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             admit
                         );
                     }
-                    if (
-                        route.operation === 'chat-git-commit' ||
-                        route.operation === 'chat-git-discard' ||
-                        route.operation.startsWith('chat-git-branch-') ||
-                        route.operation === 'chat-git-switch-local'
-                    ) {
-                        if (!membership || !binding || typeof body !== 'string')
-                            throw new Error('Mutation context required');
-                        return mutateChatGit(
-                            services,
-                            workerStore,
-                            membership,
-                            binding,
-                            WorkerChats.managedRootOf(config.workspacesDir),
-                            route,
-                            body,
-                            signal,
-                            admit
-                        );
-                    }
-                    if (route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear') {
-                        if (!membership || !binding || !admit || typeof body !== 'string')
-                            throw new Error('Mutation context required');
-                        return mutateChatViewed(
-                            services,
-                            workerStore,
-                            membership,
-                            binding,
-                            WorkerChats.managedRootOf(config.workspacesDir),
-                            route,
-                            body,
-                            signal,
-                            admit
-                        );
-                    }
                     if (route.operation.startsWith('chat-git-')) {
-                        if (!membership || !binding) throw new Error('Chat binding context required');
-                        return readChatGit(
+                        if (!membership || !binding || !nativeWorkspaceDispatch)
+                            throw new Error('Native Git context unavailable');
+                        return dispatchChatGit(
                             services.store,
                             workerStore,
                             membership,
                             binding,
                             WorkerChats.managedRootOf(config.workspacesDir),
                             route,
+                            typeof body === 'string' ? body : undefined,
                             signal,
-                            (nativeRoute, context) => {
-                                if (route.operation === 'chat-git-status') {
-                                    if (!nativeWorkspaceDispatch)
-                                        throw new Error('Native workspace dispatch unavailable');
-                                    return nativeWorkspaceDispatch(nativeRoute, context);
-                                }
-                                return fetch(`http://127.0.0.1:${info.port}${nativeRoute}`, {
-                                    headers: {
-                                        authorization: `Bearer ${config.token}`,
-                                        'x-clowdy-machine-workspace': '1',
-                                    },
-                                    redirect: 'error',
-                                    signal,
-                                });
-                            }
+                            admit,
+                            nativeWorkspaceDispatch
                         );
                     }
                     if (route.operation === 'chat-binding') {

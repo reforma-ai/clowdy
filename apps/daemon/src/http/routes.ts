@@ -75,11 +75,11 @@ import type {
     WorkflowRunDetail,
     WorkflowRunsPage,
 } from '@clowdy/protocol';
-import type { ChatWorkspaceContext } from '../backend/worker/workspaceContext';
 import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
 import type { Place } from '../domain/places';
 import type { BaseOptions } from '../git/status';
+import type { NativeWorkspaceRequestContext } from './workspaceDispatch';
 
 let cpuPrevious: { idle: number; total: number; at: number } | undefined;
 let cpuLoad: number | undefined;
@@ -118,7 +118,7 @@ export interface Route {
         request: Request,
         url: URL,
         params: string[],
-        workspace?: ChatWorkspaceContext
+        workspace?: NativeWorkspaceRequestContext
     ): Response | Promise<Response>;
 }
 
@@ -339,6 +339,19 @@ export function createRoutes(context: RouteContext): Route[] {
         !localWorkspaceProject(workerStoreFor(services.config.dataDir), projectId)
             ? failure('unauthorized', 'This action is not available from a machine session', undefined, undefined, 403)
             : undefined;
+    /** Only internal canonical dispatch supplies this context; ordinary machine requests retain their guard. */
+    const canonicalGitRequest = (
+        request: Request,
+        projectId: string,
+        native?: NativeWorkspaceRequestContext,
+        mutation = true
+    ): Response | undefined => {
+        if (!native) return machineRefusal(request, projectId);
+        native.workspace.assertCurrent();
+        if (native.workspace.project.id !== projectId || (mutation && !native.admission))
+            throw invalid('The canonical Git context does not authorize this request');
+        return undefined;
+    };
     /** The place the marks of viewed files are kept under: the project's folder, and the worktree of it when the place is one (empty for the folder's own checkout). */
     const viewedPlaceOf = (projectId: string, place: Place): ViewedPlace => ({
         projectId,
@@ -749,8 +762,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/head$/,
-            handle: async (_request, url, [id]) => {
-                const { path } = gitPlaceOf(id, url);
+            handle: async (_request, url, [id], native) => {
+                if (native) canonicalGitRequest(_request, id, native, false);
+                const { path } = native?.workspace.place ?? gitPlaceOf(id, url);
 
                 return json((await workingTreeRoot(path)) ? ((await folderHead(path)) ?? {}) : {});
             },
@@ -758,9 +772,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/status$/,
-            handle: async (_request, url, [id], workspace) => {
-                workspace?.assertCurrent();
-                const place = workspace?.place ?? gitPlaceOf(id, url);
+            handle: async (_request, url, [id], native) => {
+                if (native) canonicalGitRequest(_request, id, native, false);
+                const place = native?.workspace.place ?? gitPlaceOf(id, url);
 
                 return json(await placeStatus(place, await gitBaseOf(place)));
             },
@@ -768,8 +782,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/changes$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (_request, url, [id], native) => {
+                if (native) canonicalGitRequest(_request, id, native, false);
+                const place = native?.workspace.place ?? gitPlaceOf(id, url);
 
                 return json(await placeChanges(place, gitScopeOf(url), await gitBaseOf(place)));
             },
@@ -777,19 +792,21 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/branches$/,
-            handle: async (_request, url, [id]) => {
-                const project = requireProject(store, id);
+            handle: async (_request, url, [id], native) => {
+                if (native) canonicalGitRequest(_request, id, native, false);
+                const project = native?.workspace.project ?? requireProject(store, id);
 
                 return json(
                     await placeBranches(
                         store,
                         project,
-                        resolvePlace(
-                            store,
-                            project,
-                            url.searchParams.get('folderId') ?? '',
-                            url.searchParams.get('workspaceId') ?? undefined
-                        )
+                        native?.workspace.place ??
+                            resolvePlace(
+                                store,
+                                project,
+                                url.searchParams.get('folderId') ?? '',
+                                url.searchParams.get('workspaceId') ?? undefined
+                            )
                     )
                 );
             },
@@ -797,8 +814,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/file$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (_request, url, [id], native) => {
+                if (native) canonicalGitRequest(_request, id, native, false);
+                const place = native?.workspace.place ?? gitPlaceOf(id, url);
                 // A card sends the start of the list it belongs to: with it nothing is looked up to find the base (and the pull request's hint is not asked).
                 const from = url.searchParams.get('from') ?? undefined;
 
@@ -816,8 +834,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (_request, url, [id], native) => {
+                if (native) canonicalGitRequest(_request, id, native, false);
+                const place = native?.workspace.place ?? gitPlaceOf(id, url);
                 const key = await viewedScopeKey(place, gitScopeOf(url), await gitBaseOf(place));
 
                 return json(listViewed(store.db, viewedPlaceOf(id, place), key) satisfies GitViewedMark[]);
@@ -826,8 +845,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, true);
                 if (refused) return refused;
                 const body = await readJson(request, viewedBody);
                 const scope = parseGitScope(body.scope);
@@ -841,10 +860,16 @@ export function createRoutes(context: RouteContext): Route[] {
                 checkViewedPath(body.path);
                 checkRevision(body.revision);
 
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place =
+                    native?.workspace.place ??
+                    resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
                 const key = await viewedScopeKey(place, scope, await gitBaseOf(place));
                 const mark = { path: body.path, revision: body.revision } satisfies GitViewedMark;
 
+                if (native) {
+                    const validate = await native.admission!();
+                    validate();
+                }
                 store.tx(() => setViewed(store.db, viewedPlaceOf(id, place), key, mark, Date.now()));
 
                 return json(mark);
@@ -853,16 +878,20 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
-            handle: async (request, url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, true);
                 if (refused) return refused;
                 const path = url.searchParams.get('path') ?? '';
 
                 checkViewedPath(path);
 
-                const place = gitPlaceOf(id, url);
+                const place = native?.workspace.place ?? gitPlaceOf(id, url);
                 const key = await viewedScopeKey(place, gitScopeOf(url), await gitBaseOf(place));
 
+                if (native) {
+                    const validate = await native.admission!();
+                    validate();
+                }
                 store.tx(() => clearViewed(store.db, viewedPlaceOf(id, place), key, path));
 
                 return json({ ok: true });
@@ -934,32 +963,36 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/commit$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, true);
                 if (refused) return refused;
                 const body = await readJson(request, gitCommitBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place =
+                    native?.workspace.place ??
+                    resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
 
                 // A commit may wait for a fingerprint (a signing key that asks for one), longer than the connection's idle timeout.
-                context.keepOpen(request);
+                if (!native) context.keepOpen(request);
 
-                return gitOperation(async () => json(await services.gitWrites.commit(place, body)));
+                return gitOperation(async () => json(await services.gitWrites.commit(place, body, native?.admission)));
             },
         },
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/discard$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, true);
                 if (refused) return refused;
                 const body = await readJson(request, gitDiscardBody);
-                const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const project = native?.workspace.project ?? requireProject(store, id);
+                const place = native?.workspace.place ?? resolvePlace(store, project, body.folderId, body.workspaceId);
 
                 // A restore is usually quick, but a filter that has to fetch (Git LFS) may take longer than the connection's idle timeout.
-                context.keepOpen(request);
+                if (!native) context.keepOpen(request);
 
-                return gitOperation(async () => json(await services.gitDiscard.discard(place, body.paths)));
+                return gitOperation(async () =>
+                    json(await services.gitDiscard.discard(place, body.paths, native?.admission))
+                );
             },
         },
         {
@@ -1306,53 +1339,88 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/switch$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, true);
                 if (refused) return refused;
                 const body = await readJson(request, gitSwitchBody);
-                const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                if (native && (!native.constraints?.expectedHead || !native.constraints.targetCommit))
+                    throw invalid('The local switch context is incomplete');
+                const project = native?.workspace.project ?? requireProject(store, id);
+                const place = native?.workspace.place ?? resolvePlace(store, project, body.folderId, body.workspaceId);
 
                 // A `post-checkout` hook of the person's may take a while, longer than the connection's idle timeout.
-                context.keepOpen(request);
+                if (!native) context.keepOpen(request);
 
-                return gitOperation(async () => json(await services.gitSwitch.switch(project, place, body)));
+                return gitOperation(async () =>
+                    json(
+                        native
+                            ? await services.gitSwitch.switchLocal(
+                                  project,
+                                  place,
+                                  {
+                                      branch: body.branch,
+                                      expectedHead: native.constraints!.expectedHead!,
+                                      targetCommit: native.constraints!.targetCommit!,
+                                  },
+                                  native.admission!
+                              )
+                            : await services.gitSwitch.switch(project, place, body)
+                    )
+                );
             },
         },
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/branch-create$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, true);
                 if (refused) return refused;
                 const body = await readJson(request, gitSwitchBody);
-                const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const project = native?.workspace.project ?? requireProject(store, id);
+                const place = native?.workspace.place ?? resolvePlace(store, project, body.folderId, body.workspaceId);
                 if (!body.create) throw invalid('Choose where the branch starts');
                 const create = body.create;
-                context.keepOpen(request);
+                if (!native) context.keepOpen(request);
                 return gitOperation(async () =>
-                    json(await services.gitSwitch.createBranch(place, body.branch, create))
+                    json(
+                        await services.gitSwitch.createBranch(
+                            place,
+                            body.branch,
+                            create,
+                            native
+                                ? { expectedHead: native.constraints?.expectedHead, admit: native.admission! }
+                                : undefined
+                        )
+                    )
                 );
             },
         },
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/branch-delete$/,
-            handle: async (request, _url, [id]) => {
-                const refused = machineRefusal(request, id);
+            handle: async (request, _url, [id], native) => {
+                const refused = canonicalGitRequest(request, id, native, false);
                 if (refused) return refused;
                 const body = await readJson(request, gitBranchDeleteBody);
-                const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                if (body.action === 'delete') canonicalGitRequest(request, id, native);
+                const project = native?.workspace.project ?? requireProject(store, id);
+                const place = native?.workspace.place ?? resolvePlace(store, project, body.folderId, body.workspaceId);
 
-                context.keepOpen(request);
+                if (!native) context.keepOpen(request);
 
                 return gitOperation(async () => {
                     try {
-                        return json(await services.gitSwitch.deleteBranch(project, place, body));
+                        return json(
+                            await services.gitSwitch.deleteBranch(
+                                project,
+                                place,
+                                body,
+                                native && body.action === 'delete' ? { admit: native.admission! } : undefined
+                            )
+                        );
                     } finally {
-                        if (body.action === 'delete') await services.pullRequests.forget(place).catch(() => undefined);
+                        if (!native && body.action === 'delete')
+                            await services.pullRequests.forget(place).catch(() => undefined);
                     }
                 });
             },
