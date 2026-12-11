@@ -1322,6 +1322,11 @@ export class BackendService implements BackendsBridge {
                 throw new BackendCheckError('unauthorized', 'The backend refused the credential');
             }
 
+            // A refused protocol header, or a backend too old for the interactive session the credential's calls go over.
+            if (response.error === 'protocol_mismatch') {
+                throw new BackendCheckError('unreachable', 'This backend runs another version of Clowdy');
+            }
+
             throw new BackendCheckError('unreachable', 'The address does not answer as a Clowdy backend');
         }
 

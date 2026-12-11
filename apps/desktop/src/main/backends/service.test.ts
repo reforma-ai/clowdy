@@ -400,6 +400,11 @@ describe('BackendService', () => {
         await expect(instance.addRemote({ name: 'x', url: remote.url, token: 'z'.repeat(30) })).rejects.toThrow(
             'refused the credential'
         );
+        remote.answer = { status: 426, body: { error: 'protocol_mismatch' } };
+        await expect(instance.addRemote({ name: 'x', url: remote.url, token: CLIENT })).rejects.toThrow(
+            'another version of Clowdy'
+        );
+        remote.answer = undefined;
         await expect(instance.addRemote({ name: '', url: remote.url, token: CLIENT })).rejects.toThrow('1 to 80');
         await expect(instance.addRemote({ name: 'x'.repeat(81), url: remote.url, token: CLIENT })).rejects.toThrow(
             '1 to 80'
