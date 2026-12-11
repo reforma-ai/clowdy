@@ -28,11 +28,6 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
-.note {
-    display: block;
-    padding: var(--spacing-md);
-}
-
 .loading {
     display: flex;
     align-items: center;

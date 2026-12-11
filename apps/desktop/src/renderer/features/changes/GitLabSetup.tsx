@@ -1,5 +1,5 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
@@ -45,7 +45,16 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     );
 
     return (
-        <Box className={styles.group} gap="md" align="start" role="group" aria-label="GitLab CLI setup">
+        <Card
+            variant="bordered"
+            size="sm"
+            padding="md"
+            className={styles.group}
+            gap="sm"
+            align="start"
+            role="group"
+            aria-label="GitLab CLI setup"
+        >
             <Text id={statusId} variant="xs" color="secondary" role="status">
                 {gitLabSetupStatus(facts)}
             </Text>
@@ -67,6 +76,6 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
             >
                 Recheck GitLab
             </Button>
-        </Box>
+        </Card>
     );
 }

@@ -17,17 +17,13 @@ import { PathMenu, placeTarget } from '../openWith';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import { CARD_TEXT, type CardBody, cardBody, estimatedLines, needsSides } from './cardView';
 import styles from './DiffCard.module.css';
+import { DiffEmptyState } from './DiffEmptyState';
 import { sidesKey } from './fileSides';
 import { useNearViewport } from './useNearViewport';
 
 import type { GitChangedFile } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
 import type { PlaceChanges } from './PlaceChanges';
-
-/** What stands in an open card where there is no diff: a word, centred. */
-function Note({ children }: { children: string }) {
-    return <p className={styles.note}>{children}</p>;
-}
 
 /** The body of an open card for what is known of its file. */
 function Body({
@@ -46,20 +42,13 @@ function Body({
 
     switch (body.kind) {
         case 'binary':
-            return <Note>{CARD_TEXT.binary}</Note>;
+            return <DiffEmptyState label={CARD_TEXT.binary} />;
         case 'tooLarge':
-            return <Note>{CARD_TEXT.tooLarge}</Note>;
+            return <DiffEmptyState label={CARD_TEXT.tooLarge} />;
         case 'note':
-            return <Note>{body.text}</Note>;
+            return <DiffEmptyState label={body.text} />;
         case 'error':
-            return (
-                <div className={styles.note} title={body.message}>
-                    {CARD_TEXT.error}
-                    <Button variant="ghost" color="secondary" size="xs" onPress={onRetry}>
-                        Try again
-                    </Button>
-                </div>
-            );
+            return <DiffEmptyState error={body.message} onRetry={onRetry} />;
         case 'loading':
             // The box the diff will take, so the list does not move when the text comes in.
             return (

@@ -1,5 +1,5 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
@@ -37,7 +37,16 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
     );
 
     return (
-        <Box className={styles.group} gap="md" align="start" role="group" aria-label="GitHub CLI setup">
+        <Card
+            variant="bordered"
+            size="sm"
+            padding="md"
+            className={styles.group}
+            gap="sm"
+            align="start"
+            role="group"
+            aria-label="GitHub CLI setup"
+        >
             <Text id={statusId} variant="xs" color="secondary" role="status">
                 {status}
             </Text>
@@ -59,6 +68,6 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
             >
                 Recheck GitHub
             </Button>
-        </Box>
+        </Card>
     );
 }
