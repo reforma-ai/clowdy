@@ -1,6 +1,5 @@
 import { PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 
-import { type EnrolledEnvironment, isEnrolledEnvironment } from '../../shared/remote';
 import { parseHealth } from '../daemonProbe';
 import {
     type ConnectionDeps,
@@ -14,18 +13,16 @@ import { probeInstallTarget } from './installProbe';
 import { type DaemonSource, daemonSource, type WindowDaemon, windowsMustReload } from './source';
 import { RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
-import { confirmHostKey, type KnownHosts } from './trust';
+import { confirmHostKey } from './trust';
 import { probeUpdateTarget } from './updateProbe';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
 import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
-import type { WorkspaceConnectionOptions } from '../backends/workspaceConnection';
 import type { PackageSource } from './packages';
 
 /** What the IPC handlers call. Every payload is `unknown`: it comes from a page, and is checked here. */
 export interface RemoteActions {
     state: () => RemoteState;
-    selectEnrolled?: (connectionId: unknown, machineId: unknown) => Promise<void>;
     save: (input: unknown) => Promise<RemoteEnvironment>;
     remove: (id: unknown) => Promise<void>;
     connect: (id: unknown) => Promise<void>;
@@ -39,16 +36,6 @@ export interface RemoteActions {
 
 export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     store: EnvironmentStore;
-    enrolled?: {
-        select?: (connectionId: string, machineId: string) => Promise<EnrolledEnvironment | undefined>;
-        /** Canonical backend directory lookup, validates the saved account and machine access. */
-        resolve: (selection: EnrolledEnvironment) => Promise<EnrolledEnvironment | undefined>;
-        open: (
-            selection: EnrolledEnvironment,
-            status: WorkspaceConnectionOptions['status']
-        ) => Promise<{ address: DaemonAddress | undefined }>;
-        stop: (connectionId: string) => Promise<void>;
-    };
     timings?: Partial<ConnectionTimings>;
     /** Every window loads again, so each asks `getDaemon` for the address it is to use now. */
     reloadWindows: () => void;
@@ -73,11 +60,6 @@ export class RemoteService implements RemoteActions {
     readonly #deps: RemoteServiceDeps;
     readonly #listeners = new Set<(state: RemoteState) => void>();
     #connection?: RemoteConnection;
-    #enrolledConnection?: { address: DaemonAddress | undefined };
-    #enrolledAbort?: AbortController;
-    #enrolledOpenedId?: string;
-    #enrolledRequest = 0;
-    #resolving?: AbortController;
     #status: RemoteStatus = IDLE;
     #queue: Promise<unknown> = Promise.resolve();
     #disposed = false;
@@ -92,33 +74,6 @@ export class RemoteService implements RemoteActions {
     #updatingId?: string;
     #updateResult?: NonNullable<RemoteState['updateResult']>;
 
-    setEnrolledBackend(deps: NonNullable<RemoteServiceDeps['enrolled']>): void {
-        this.#deps.enrolled = deps;
-    }
-
-    async selectEnrolled(connectionId: unknown, machineId: unknown): Promise<void> {
-        if (
-            typeof connectionId !== 'string' ||
-            typeof machineId !== 'string' ||
-            !/^[A-Za-z0-9_-]{1,200}$/.test(connectionId) ||
-            !/^[A-Za-z0-9_-]{1,200}$/.test(machineId)
-        )
-            throw new RemoteInputError('Invalid machine selection');
-        // Own token, not the disconnect generation: a refused lookup must leave the working environment untouched.
-        const request = ++this.#enrolledRequest;
-        const generation = this.#disconnectGeneration;
-        const selected = await this.#deps.enrolled?.select?.(connectionId, machineId);
-        if (this.#disposed || request !== this.#enrolledRequest || generation !== this.#disconnectGeneration) return;
-        if (!selected) throw new RemoteInputError('Workspace access is unavailable');
-        await this.connectEnrolled(selected);
-    }
-
-    windowAddress(): (DaemonAddress & { mode?: 'enrolled-http-sse'; selection?: EnrolledEnvironment }) | undefined {
-        const address = this.address();
-        const selected = this.#deps.store.enrolled;
-        return address && (selected ? { ...address, mode: 'enrolled-http-sse', selection: selected } : address);
-    }
-
     setPackageSource(source: PackageSource): void {
         this.#packageSource = source;
     }
@@ -130,7 +85,6 @@ export class RemoteService implements RemoteActions {
     state = (): RemoteState => ({
         environments: this.#deps.store.list(),
         activeId: this.#deps.store.activeId,
-        ...(this.#deps.store.enrolled && { enrolled: this.#deps.store.enrolled }),
         status: this.#status,
         ...(this.#installingId !== undefined && { installingId: this.#installingId }),
         ...(this.#updatingId !== undefined && { updatingId: this.#updatingId }),
@@ -140,16 +94,11 @@ export class RemoteService implements RemoteActions {
 
     /** The tunnel's address while the app uses a remote daemon, also while it is being restored; none for this machine's own daemon. */
     address(): DaemonAddress | undefined {
-        return this.#deps.store.enrolled
-            ? this.#status.state === 'failed'
-                ? undefined
-                : this.#enrolledConnection?.address
-            : this.#connection?.address;
+        return this.#connection?.address;
     }
 
     /** The daemon a window loaded now is given: the tunnel's, this machine's own (no environment is active), or none (one is, and has no address). */
     source(): DaemonSource {
-        if (this.#deps.store.enrolled) return this.address() ? 'enrolled' : 'none';
         return daemonSource(this.#deps.store.activeId, this.address());
     }
 
@@ -162,8 +111,6 @@ export class RemoteService implements RemoteActions {
     /** Ends every `ssh` this service started, without waiting, and starts none after: for the app's exit. */
     dispose(): void {
         this.#disposed = true;
-        this.#resolving?.abort();
-        this.#stopEnrolled();
         this.#disconnectGeneration++;
         this.#pendingCheck = undefined;
         this.#checkAbort?.abort();
@@ -177,25 +124,6 @@ export class RemoteService implements RemoteActions {
      */
     launch(timeoutMs: number): Promise<RemoteStatus> {
         return this.#serial(async () => {
-            const enrolled = this.#deps.store.enrolled;
-            if (enrolled) {
-                const generation = this.#disconnectGeneration;
-                this.#status = { state: 'connecting' };
-                this.#emit();
-                const restoring = this.#resolveEnrolled(enrolled)
-                    .then(canonical => {
-                        if (!canonical) throw new RemoteInputError('The enrolled machine selection changed');
-                        return this.#activateEnrolled(canonical, false);
-                    })
-                    .catch(() => {
-                        if (generation !== this.#disconnectGeneration || this.#disposed) return;
-                        // Still selected, never local: the window gets no daemon until access returns.
-                        this.#status = { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' };
-                        this.#emit();
-                    });
-                await Promise.race([restoring, new Promise<void>(resolve => setTimeout(resolve, timeoutMs).unref())]);
-                return this.#status;
-            }
             const id = this.#deps.store.activeId;
 
             if (id === null) return IDLE;
@@ -261,13 +189,6 @@ export class RemoteService implements RemoteActions {
         // A refused target leaves the working environment as it is.
         if (!this.#deps.store.get(environmentId)) throw new RemoteInputError('That environment does not exist');
         const before = this.#windows();
-        this.#resolving?.abort();
-        // A pending enrolled selection must not activate over this switch.
-        this.#enrolledRequest++;
-        if (this.#deps.store.enrolled) {
-            this.#disconnectGeneration++;
-            this.#stopEnrolled();
-        }
         this.#pendingCheck = undefined;
 
         return this.#serial(async () => {
@@ -275,143 +196,6 @@ export class RemoteService implements RemoteActions {
             if (windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
         });
     };
-
-    /** Main-only; no IPC exposes enrolled switching yet. */
-    async connectEnrolled(selection: EnrolledEnvironment): Promise<void> {
-        if (this.#installPending) throw new RemoteInputError('Disconnect to cancel the installation first');
-        if (!isEnrolledEnvironment(selection)) throw new RemoteInputError('Invalid enrolled selection');
-        const { connectionId, backendId, userId, machineId } = selection;
-        const requested = Object.freeze({ connectionId, backendId, userId, machineId });
-        const request = ++this.#enrolledRequest;
-        const generation = this.#disconnectGeneration;
-        // Validate first: a refused or superseded target must not disconnect the working environment.
-        const abort = new AbortController();
-        this.#resolving?.abort();
-        this.#resolving = abort;
-        let canonical: EnrolledEnvironment | undefined;
-        try {
-            canonical = await this.#resolveEnrolled(requested, abort.signal);
-        } finally {
-            if (this.#resolving === abort) this.#resolving = undefined;
-        }
-        if (
-            this.#disposed ||
-            request !== this.#enrolledRequest ||
-            generation !== this.#disconnectGeneration ||
-            abort.signal.aborted
-        )
-            return;
-        if (!canonical) throw new RemoteInputError('The enrolled machine selection changed');
-        if (this.#installPending) throw new RemoteInputError('Disconnect to cancel the installation first');
-        return this.#serial(async () => {
-            if (request !== this.#enrolledRequest || generation !== this.#disconnectGeneration || this.#disposed)
-                return;
-            // Teardown of the old environment happens inside, after the selection is persisted.
-            await this.#activateEnrolled(canonical, true);
-        });
-    }
-
-    /** Main composition calls this when BackendService invalidates a managed workspace without a status callback. */
-    enrolledInvalidated(connectionId: string): void {
-        if (this.#deps.store.enrolled?.connectionId !== connectionId) return;
-        const before = this.#windows();
-        this.#stopEnrolled();
-        this.#status = { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' };
-        this.#emit();
-        if (windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
-    }
-
-    /** Stops the opened enrolled workspace, if any, and every wait on it. */
-    #stopEnrolled(): Promise<void> {
-        this.#enrolledAbort?.abort();
-        this.#enrolledAbort = undefined;
-        this.#enrolledConnection = undefined;
-        const opened = this.#enrolledOpenedId;
-        this.#enrolledOpenedId = undefined;
-        return opened
-            ? (this.#deps.enrolled?.stop(opened).catch(() => undefined) ?? Promise.resolve())
-            : Promise.resolve();
-    }
-
-    /** The canonical tuple for a selection, or undefined when the directory no longer matches it; throws when it cannot be read. */
-    async #resolveEnrolled(
-        selection: EnrolledEnvironment,
-        signal?: AbortSignal
-    ): Promise<EnrolledEnvironment | undefined> {
-        if (!this.#deps.enrolled) throw new RemoteInputError('Enrolled workspaces are unavailable');
-        const canonical = await Promise.race([
-            this.#deps.enrolled.resolve(selection),
-            new Promise<undefined>(resolve =>
-                signal?.addEventListener('abort', () => resolve(undefined), { once: true })
-            ),
-        ]);
-        if (
-            !canonical ||
-            !isEnrolledEnvironment(canonical) ||
-            (Object.keys(selection) as (keyof EnrolledEnvironment)[]).some(key => selection[key] !== canonical[key])
-        )
-            return undefined;
-        const { connectionId, backendId, userId, machineId } = canonical;
-        return Object.freeze({ connectionId, backendId, userId, machineId });
-    }
-
-    /** `selection` is already canonical. */
-    async #activateEnrolled(
-        selection: EnrolledEnvironment,
-        reload: boolean,
-        before: WindowDaemon = this.#windows()
-    ): Promise<void> {
-        if (!this.#deps.enrolled) throw new RemoteInputError('Enrolled workspaces are unavailable');
-        const generation = this.#disconnectGeneration;
-        // Persist first: when the write fails, the working environment is still the one running.
-        await this.#deps.store.setEnrolled(selection);
-        if (this.#disposed || generation !== this.#disconnectGeneration) return;
-        await this.#end();
-        if (this.#disposed || generation !== this.#disconnectGeneration) return;
-        const abort = new AbortController();
-        this.#enrolledAbort = abort;
-        this.#enrolledOpenedId = selection.connectionId;
-        this.#status = { state: 'connecting' };
-        this.#emit();
-        const current = () => !this.#disposed && !abort.signal.aborted && generation === this.#disconnectGeneration;
-        try {
-            const opening = this.#deps.enrolled.open(selection, status => {
-                if (!current()) return;
-                const previous = this.#windows();
-                this.#status =
-                    status === 'connected'
-                        ? { state: 'connected', serverVersion: '', protocol: PROTOCOL_VERSION }
-                        : status === 'offline'
-                          ? {
-                                state: 'reconnecting',
-                                since: this.#deps.now(),
-                                reason: 'The enrolled machine is offline',
-                            }
-                          : status === 'revoked' || status === 'idle'
-                            ? { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' }
-                            : { state: 'connecting' };
-                this.#emit();
-                if (this.#enrolledConnection && windowsMustReload(previous, this.#windows()))
-                    this.#deps.reloadWindows();
-            });
-            const connection = await Promise.race([
-                opening,
-                new Promise<undefined>(resolve =>
-                    abort.signal.addEventListener('abort', () => resolve(undefined), { once: true })
-                ),
-            ]);
-            if (connection && current()) {
-                this.#enrolledConnection = connection;
-                this.#emit();
-            }
-        } catch {
-            if (current()) {
-                this.#status = { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' };
-                this.#emit();
-            }
-        }
-        if (current() && reload && windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
-    }
 
     install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'fresh');
     update = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'update');
@@ -603,8 +387,6 @@ export class RemoteService implements RemoteActions {
         // A connection still being made stops now; the change itself waits its turn.
         const before = this.#windows();
 
-        this.#resolving?.abort();
-        this.#stopEnrolled();
         this.#disconnectGeneration++;
         this.#pendingCheck = undefined;
         this.#checkAbort?.abort();
@@ -704,7 +486,6 @@ export class RemoteService implements RemoteActions {
 
     /** Stops the connection there is. */
     async #end(): Promise<void> {
-        await this.#stopEnrolled();
         const connection = this.#connection;
 
         this.#connection = undefined;
@@ -718,9 +499,6 @@ export class RemoteService implements RemoteActions {
 
         return {
             source: this.source(),
-            selectionKey: this.#deps.store.enrolled
-                ? JSON.stringify(this.#deps.store.enrolled)
-                : (this.#deps.store.activeId ?? undefined),
             ...(address && { address }),
         };
     }

@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { Show } from '@clowdy/components/Show';
 import { Vsc } from '@clowdy/icons/14';
@@ -7,9 +6,8 @@ import { turnScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
-import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { ChangesList, type ChangesListHandle } from './ChangesList';
 import { ChangesSidebar } from './ChangesSidebar';
 import { ChangesToolbar } from './ChangesToolbar';
@@ -23,7 +21,6 @@ import { useGitFacts } from './useGitFacts';
 
 import type { Chat, ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
-import type { GitHubIdentity } from './gitHubIdentity';
 
 /**
  * The button that shows and hides the sidebar. It is at the right edge of the view whichever the state, so a second press lands where the first did: at the end of the reading
@@ -97,52 +94,17 @@ type ChangesViewProps = {
     projectId: ProjectId;
     place: Place;
     chat?: Pick<Chat, 'id' | 'lastRun'>;
-    workspace?: ChatWorkspaceScope;
 };
 
 export function ChangesView(props: ChangesViewProps) {
-    const context = useChatWorkspace();
-    const workspace = props.workspace ?? context;
-    if (workspace === null) return <PanelEmptyState title="Workspace unavailable for this chat" />;
-    return workspace ? (
-        <ChangesLayout
-            {...props}
-            projectId={workspace.target.projectId}
-            place={workspace.target.place}
-            workspace={workspace}
-        />
-    ) : (
-        <NativeChangesView {...props} />
-    );
+    return <NativeChangesView {...props} />;
 }
 
-const NativeChangesView = observer(function NativeChangesView(props: ChangesViewProps) {
-    const gitHubIdentity = useChatGitHubIdentity(props.projectId, props.chat?.id, props.place);
-    return <ChangesLayout {...props} gitHubIdentity={gitHubIdentity} />;
-});
-
-const ChangesLayout = observer(function ChangesLayout({
-    projectId,
-    place,
-    chat,
-    workspace,
-    gitHubIdentity,
-}: ChangesViewProps & { gitHubIdentity?: GitHubIdentity }) {
-    const transport = useWorkspaceTransport(workspace);
-    const enabled =
-        !workspace ||
-        (workspace.target.operations?.includes('chat-git-status') &&
-            workspace.target.operations.includes('chat-git-changes'));
-    const facts = useGitFacts(enabled ? projectId : undefined, place, workspace);
-    const model = useMemo(() => {
-        if (!facts) return undefined;
-        const model = placeChangesOf(transport, facts);
-        model.readonlyTarget = !!workspace;
-        model.viewedWritable =
-            !!workspace?.target.operations?.includes('chat-git-viewed-set') &&
-            !!workspace.target.operations.includes('chat-git-viewed-clear');
-        return model;
-    }, [transport, facts, workspace]);
+const NativeChangesView = observer(function NativeChangesView({ projectId, place, chat }: ChangesViewProps) {
+    const gitHubIdentity = useChatGitHubIdentity(projectId, chat?.id, place);
+    const transport = usePlaceTransport();
+    const facts = useGitFacts(projectId, place);
+    const model = useMemo(() => (facts ? placeChangesOf(transport, facts) : undefined), [transport, facts]);
     const sidebar = usePanelRef();
     const list = useRef<ChangesListHandle>(null);
     const id = useId();
@@ -186,10 +148,6 @@ const ChangesLayout = observer(function ChangesLayout({
         if (width > 0) setSized(true);
     }, [width]);
 
-    if (!enabled)
-        return (
-            <PanelEmptyState title="Changes unavailable" description="This machine does not support chat Git reads" />
-        );
     if (!model) return null;
 
     const { open } = changesSidebarLayout;
@@ -222,7 +180,7 @@ const ChangesLayout = observer(function ChangesLayout({
                                 end={
                                     <>
                                         <SidebarToggle open={open} onPress={toggle} />
-                                        {!open && !workspace && <ClosePanelButton />}
+                                        {!open && <ClosePanelButton />}
                                     </>
                                 }
                             />
@@ -233,11 +191,10 @@ const ChangesLayout = observer(function ChangesLayout({
                             <Sidebar panelRef={sidebar} width={changesSidebarLayout.width}>
                                 <ChangesSidebar
                                     model={model}
-                                    workspace={workspace}
                                     place={place}
                                     projectId={projectId}
                                     gitHubIdentity={gitHubIdentity}
-                                    toggle={!workspace && <ClosePanelButton />}
+                                    toggle={<ClosePanelButton />}
                                 />
                             </Sidebar>
                         </Show>

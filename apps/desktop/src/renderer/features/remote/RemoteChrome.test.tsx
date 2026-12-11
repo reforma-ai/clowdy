@@ -159,18 +159,6 @@ describe('RemoteBanner', () => {
         expect(container.textContent).toContain("Can't reach the daemon");
     });
 
-    it('can return to this computer from a retired selection on an older shell', async () => {
-        const bridge = await draw({
-            ...stateOf(null),
-            enrolled: { connectionId: 'conn', backendId: 'backend', userId: 'user', machineId: 'machine' },
-        });
-        const disconnect = [...container.querySelectorAll('button')].find(button =>
-            button.textContent?.startsWith('Use This')
-        );
-        await press(disconnect);
-        expect(bridge.disconnect).toHaveBeenCalledOnce();
-    });
-
     it('says what failed once the main process has given up, and leads to the environments', async () => {
         await draw(stateOf('env_build', { state: 'failed', failure: 'host-key-changed', message: 'mismatch' }));
 

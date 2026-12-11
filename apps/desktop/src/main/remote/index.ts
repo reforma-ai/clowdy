@@ -44,7 +44,7 @@ export async function createRemoteService({
 
     const store = new EnvironmentStore(dir, { platform, home: homedir(), log });
 
-    await store.load({ restoreEnrolled: false });
+    await store.load();
 
     return new RemoteService({
         store,

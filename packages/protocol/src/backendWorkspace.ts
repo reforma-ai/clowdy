@@ -11,7 +11,6 @@ import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
 export type BackendWorkspaceOperation =
     | 'workspace-command'
     | 'projects-info'
-    | 'chat-preview-http'
     | 'chat-server-list'
     | 'chat-server-start'
     | 'chat-server-stop'
@@ -220,7 +219,6 @@ export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 /** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
 export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
 const JSON_BODIES = [
-    'chat-preview-http',
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
@@ -459,7 +457,6 @@ const SHAPES: Shape[] = [
     shape('chat-git-stash-restore', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-restore`),
     shape('chat-git-stash-delete', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-delete`),
 
-    shape('chat-preview-http', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/preview`),
     shape('chat-git-switch-local', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/switch-local`),
     shape('chat-git-branch-create', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-create`),
     shape('chat-git-branch-delete', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-delete`),
@@ -706,17 +703,6 @@ const BODIES = {
         expectedHead: commit$,
         branch: branch$,
         oid: oid$,
-    }),
-    'chat-preview-http': z.strictObject({
-        expectedPlace: expectedPlace$,
-        expectedEndpoint: z.string().regex(/^[0-9a-f]{64}$/),
-        name: z.string().min(1).max(100),
-        path: z
-            .string()
-            .max(4096)
-            .refine(
-                value => text(4096)(value) && value.startsWith('/') && !value.startsWith('//') && !/[\\#\s]/.test(value)
-            ),
     }),
     'chat-git-switch-local': z.strictObject({
         expectedPlace: expectedPlace$,

@@ -11,7 +11,6 @@ import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { type Place, placePath } from '../sidePanel/currentPlace';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './TerminalCommands.module.css';
 
 /**
@@ -27,9 +26,7 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
     close: () => void;
 }) {
     const project = useOptionalProjectState();
-    const scope = useChatWorkspace();
-    const selectedPlace = scope?.target.place ?? place;
-    const { explanation, servers, actions } = useServers(project?.id, selectedPlace);
+    const { explanation, servers, actions } = useServers(project?.id, place);
     const handlers: ServerHandlers = {
         start: row => {
             close();
@@ -64,7 +61,7 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
                     row={row}
                     handlers={handlers}
                     actions={actions}
-                    folder={placePath(selectedPlace)}
+                    folder={placePath(place)}
                     compact
                 />
             ))}

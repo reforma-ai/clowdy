@@ -15,7 +15,6 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { registerComposer } from '../chats/composerBridge';
-import { ChatWorkspaceProvider, type ChatWorkspaceTarget } from '../sidePanel/workspaceTarget';
 import FilesTab from './FilesTab';
 import { filesStoreOf } from './useFilesStore';
 
@@ -38,17 +37,11 @@ const settle = () =>
         await new Promise(resolve => setTimeout(resolve, 20));
     });
 const rows = () => [...container.querySelectorAll('[role="treeitem"]')].map(row => row.textContent);
-const draw = async (variant: 'files' | 'docs' = 'files', target?: ChatWorkspaceTarget | null) => {
+const draw = async (variant: 'files' | 'docs' = 'files') => {
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
-                {target === undefined ? (
-                    <Tab variant={variant} />
-                ) : (
-                    <ChatWorkspaceProvider target={target}>
-                        <Tab variant={variant} />
-                    </ChatWorkspaceProvider>
-                )}
+                <Tab variant={variant} />
             </RootStoreProvider>
         )
     );
@@ -432,33 +425,4 @@ describe('Add to chat from the tree', () => {
         await openMenu(rowFor('README.md'));
         expect(menuItem()).toBeUndefined();
     });
-});
-
-it('uses the injected worker for Docs and leaves local files untouched after target removal', async () => {
-    const transport = new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) });
-    const project = (await transport.getRootSnapshot()).projects.find(project => project.id === FIXTURE_PROJECT_ID)!;
-    const workspace = (await transport.getProjectSnapshot(project.id)).chats.find(
-        chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID
-    )!.workspace!;
-    const local = vi.spyOn(store.transport, 'fileSystem');
-    const target: ChatWorkspaceTarget = {
-        connectionId: 'connection',
-        backendId: 'backend',
-        accountId: 'account',
-        machineId: 'remote',
-        spaceId: 'space',
-        chatId: 'chat',
-        authorization: 'full-workspace',
-        projectId: project.id,
-        place: { folder: project.folders[0], workspace },
-        transport,
-    };
-    await draw('docs', target);
-    expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(true);
-    expect(local).not.toHaveBeenCalled();
-    await draw('docs', null);
-    expect(rows()).toEqual([]);
-    expect(local).not.toHaveBeenCalled();
-    await draw('docs');
-    expect(rows().some(text => text?.includes('weekend-pricing'))).toBe(true);
 });

@@ -310,11 +310,17 @@ describe('the store', () => {
         const dir = newFolder();
         const before = new EnvironmentStore(dir);
         const saved = await before.save(GOOD);
-        await before.setEnrolled({ connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' });
+        const existing = JSON.parse(readFileSync(before.file, 'utf8')) as Record<string, unknown>;
+        writeFileSync(
+            before.file,
+            JSON.stringify({
+                ...existing,
+                enrolled: { connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' },
+            })
+        );
 
         const store = new EnvironmentStore(dir);
-        await store.load({ restoreEnrolled: false });
-        expect(store.enrolled).toBeUndefined();
+        await store.load();
         expect(store.activeId).toBeNull();
         expect(store.list()).toEqual([saved]);
     });

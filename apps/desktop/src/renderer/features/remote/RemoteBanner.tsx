@@ -1,15 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
-import { toast } from '@clowdy/components/Toast';
 import { AttentionCircle } from '@clowdy/icons/14';
 
 import { useRootStore } from '../../stores';
 import { Elapsed } from './Elapsed';
 import styles from './RemoteBanner.module.css';
-import { reasonOf } from './remoteActions';
 import { remoteEnvironments } from './remoteStore';
-import { failureAdvice, thisComputerName } from './remoteView';
+import { failureAdvice } from './remoteView';
 
 /**
  * A thin strip under the title band while the window's connection to its remote environment needs a word: what the window shows stays as it was, and the strip says why it is not
@@ -21,21 +19,6 @@ export function RemoteBanner() {
     const root = useRootStore();
     const environment = remoteEnvironments.active;
     const { status, notice } = remoteEnvironments;
-
-    // An older shell can retain a selection from before this UI was retired.
-    const { bridge, enrolled } = remoteEnvironments;
-    if (bridge && enrolled)
-        return (
-            <div className={styles.banner}>
-                <Button
-                    variant="inline"
-                    size="xs"
-                    onPress={() => void bridge.disconnect().catch(error => toast.error({ message: reasonOf(error) }))}
-                >
-                    {`Use ${thisComputerName()}`}
-                </Button>
-            </div>
-        );
     if (!environment) return null;
 
     if (status.state === 'reconnecting')

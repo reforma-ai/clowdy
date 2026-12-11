@@ -153,22 +153,3 @@ describe('RemoteEnvironments', () => {
         expect(store.notice).toBe('Runs were interrupted');
     });
 });
-
-describe('enrolled selection', () => {
-    it('keeps enrolled identity remote without manufacturing an SSH environment', () => {
-        const store = new RemoteEnvironments();
-        store.apply({
-            ...local,
-            enrolled: { connectionId: 'missing', backendId: 'b', userId: 'u', machineId: 'm' },
-            status: { state: 'failed', failure: 'auth', message: 'Workspace access revoked' },
-        });
-        expect(store.remote).toBe(true);
-        expect(store.active).toBeUndefined();
-        expect(store.interrupted).toBe(true);
-        expect(store.environmentName).toBe('Enrolled machine');
-        expect(store.statusOf(build.id)).toEqual({ state: 'idle' });
-        store.apply(local);
-        expect(store.remote).toBe(false);
-        expect(store.environmentName).toBeUndefined();
-    });
-});

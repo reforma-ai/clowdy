@@ -88,7 +88,7 @@ export function Unreachable({ message, onRetry }: UnreachableProps) {
                 <Button color="contrast" onPress={onRetry}>
                     Retry
                 </Button>
-                {bridge && (remote || remoteEnvironments.enrolled) && (
+                {bridge && remote && (
                     <>
                         <Button variant="bordered" onPress={() => run(bridge.disconnect())}>
                             {`Use ${thisComputerName()}`}

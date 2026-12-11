@@ -1,6 +1,5 @@
 import { useRootStore } from '../../stores';
 import { browserStorage } from '../../stores/storage';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { FilesStore } from './FilesStore';
 
 import type { RootStore } from '../../stores';
@@ -21,8 +20,5 @@ export function filesStoreOf(root: RootStore): FilesStore {
 
 /** The files store of the app. */
 export function useFilesStore(): FilesStore {
-    const root = useRootStore();
-    const scope = useChatWorkspace();
-    if (scope === null) throw new Error('Workspace unavailable');
-    return scope ? scope.files : filesStoreOf(root);
+    return filesStoreOf(useRootStore());
 }

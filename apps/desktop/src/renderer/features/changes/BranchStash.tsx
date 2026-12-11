@@ -13,7 +13,6 @@ import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
-import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './BranchStash.module.css';
 import { stashFiles } from './BranchStashes';
 import { CARD_TEXT } from './cardView';
@@ -31,37 +30,22 @@ const filesWord = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}
  * The stash of the current branch as a row of the Changes sidebar, when it has one: the changes the person left on the branch when they switched away from it. A press opens the stash
  * (`openBranchStash`). The list is read when the sidebar appears and on every round of the place's facts, so a switch, a restore or a run's own git is followed.
  */
-export function BranchStashEntry({
-    facts,
-    branch,
-    workspace,
-}: {
-    facts: PlaceFacts;
-    branch: string;
-    workspace?: ChatWorkspaceScope;
-}) {
-    const context = useChatWorkspace();
-    const scope = workspace ?? context;
-    const enabled = scope === undefined || (!!scope && !!scope.target.operations?.includes('chat-git-stash-inspect'));
-    const stashes = useBranchStashes(facts, workspace);
-    const permissions = {
-        restore: () => !scope || (scope.isAvailable() && !!scope.target.operations?.includes('chat-git-stash-restore')),
-        remove: () => !scope || (scope.isAvailable() && !!scope.target.operations?.includes('chat-git-stash-delete')),
-    };
+export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch: string }) {
+    const stashes = useBranchStashes(facts);
     const { generation } = facts;
 
     useEffect(() => {
         void generation;
-        if (enabled) void stashes.load();
-    }, [stashes, generation, enabled]);
+        void stashes.load();
+    }, [stashes, generation]);
 
     const stash = stashes.of(branch);
 
-    if (!enabled || !stash) return null;
+    if (!stash) return null;
 
     return (
         <div className={styles.entry}>
-            <ListBox aria-label="Stash" size="sm" onAction={() => openBranchStash(stashes, branch, permissions)}>
+            <ListBox aria-label="Stash" size="sm" onAction={() => openBranchStash(stashes, branch)}>
                 <ListBoxItem
                     id="stash"
                     text="Stashed changes"

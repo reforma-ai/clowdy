@@ -8,12 +8,10 @@ import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
 import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
-import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
@@ -21,10 +19,8 @@ import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequest
 import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
-import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
-import { changeComparisonBase } from './changeComparisonBase';
-import { createRepositoryButton, githubBaseName, trackingOf } from './changesActions';
+import { createRepositoryButton, trackingOf } from './changesActions';
 import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubGateNote } from './GitHubGateNote';
 import { GitHubIdentityPicker } from './GitHubIdentityPicker';
@@ -64,71 +60,11 @@ type ChangesSidebarProps = {
     projectId: string;
     toggle: ReactNode;
     gitHubIdentity?: GitHubIdentity;
-    workspace?: ChatWorkspaceScope;
 };
 
 export function ChangesSidebar(props: ChangesSidebarProps) {
-    const context = useChatWorkspace();
-    const workspace = props.workspace ?? context;
-    if (workspace === null) return <Text>Workspace unavailable</Text>;
-    return workspace ? (
-        <WorkspaceSidebarActions {...props} workspace={workspace} />
-    ) : (
-        <NativeChangesSidebar {...props} />
-    );
+    return <NativeChangesSidebar {...props} />;
 }
-
-const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
-    model,
-    place,
-    toggle,
-    workspace,
-}: ChangesSidebarProps & { workspace: ChatWorkspaceScope }) {
-    const transport = useWorkspaceTransport(workspace);
-    const [baseAnchor, setBaseAnchor] = useState<Element | null>(null);
-    const status = model.facts.status.value;
-    const branch = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
-    return (
-        <Panel side="right" className={styles.sidebar} aria-label="Changes sidebar">
-            <PanelHeader className={viewStyles.pickerHeader}>
-                <BranchPicker workspace={workspace} facts={model.facts} label={headName(status) ?? 'Changes'} />
-                <PanelHeader.Actions>{toggle}</PanelHeader.Actions>
-            </PanelHeader>
-            <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {workspace.target.place.workspace &&
-                    workspace.target.operations?.includes('chat-worktree-comparison-base') &&
-                    workspace.target.operations.includes('chat-git-branches') && (
-                        <>
-                            <Button
-                                variant="filling"
-                                color="secondary"
-                                size="sm"
-                                isDisabled={model.facts.changingBase || model.facts.switching}
-                                onPress={event => setBaseAnchor(event.target)}
-                            >
-                                Change comparison base
-                            </Button>
-                            {baseAnchor && (
-                                <ComparisonBasePicker
-                                    workspace={workspace}
-                                    facts={model.facts}
-                                    selected={model.base && 'name' in model.base ? model.base.name : undefined}
-                                    anchor={baseAnchor}
-                                    onClose={() => setBaseAnchor(null)}
-                                    onPick={base => {
-                                        setBaseAnchor(null);
-                                        void changeComparisonBase(transport, model.facts, base);
-                                    }}
-                                />
-                            )}
-                        </>
-                    )}
-                {branch && <BranchStashEntry workspace={workspace} facts={model.facts} branch={branch} />}
-                <CommitBox workspace={workspace} model={model} place={place} />
-            </Scrollable>
-        </Panel>
-    );
-});
 
 const NativeChangesSidebar = observer(function NativeChangesSidebar({
     model,

@@ -17,7 +17,6 @@ import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { isPlaceReady, type Place, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { TerminalCommandsButton } from './TerminalCommands';
 import { TerminalHost } from './TerminalHost';
 import styles from './TerminalTab.module.css';
@@ -35,8 +34,7 @@ import type { TerminalSession } from './TerminalsStore';
 export function TerminalShell({ session, onEmptied }: { session: TerminalSession; onEmptied?: () => void }) {
     const ui = useProjectUi();
     const store = useTerminalsStore();
-    const scope = useChatWorkspace();
-    const hasComposer = useHasComposer() && !scope;
+    const hasComposer = useHasComposer();
     const onGone = useCallback(() => {
         store.forget(session);
 
@@ -176,9 +174,6 @@ function TerminalBar({
  * A chat whose worktree is not made yet gets a note, and no shell: there is no place to start one in.
  */
 export default function TerminalTab() {
-    const scope = useChatWorkspace();
-    const ui = useProjectUi();
-    if (scope === null) return <Text>Workspace unavailable for this chat</Text>;
     return <ReadyTerminalTab />;
 }
 
@@ -186,9 +181,8 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
     const project = useProjectState();
     const ui = useProjectUi();
     const store = useTerminalsStore();
-    const scope = useChatWorkspace();
-    const projectId = scope?.target.projectId ?? project.project.id;
-    const place = scope?.target.place ?? panelPlace(project, ui);
+    const projectId = project.project.id;
+    const place = panelPlace(project, ui);
     const folderId = place.folder.id;
     const workspaceId = place.workspace?.id;
     const ready = isPlaceReady(place);

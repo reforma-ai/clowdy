@@ -13,7 +13,6 @@ import { watchNativeActivity } from './features/native-activity/nativeActivity';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
-import { sameDaemonSelection } from './features/remote/daemonSelection';
 import { remoteEnvironments } from './features/remote/remoteStore';
 import { installationReopen, takeReopen, watchInstallationReopen } from './features/remote/reopenSettings';
 import { type Notice, RootStore } from './stores/RootStore';
@@ -48,17 +47,6 @@ const remote = remoteEnvironments.start(window.desktop?.remote ?? fixtureBridge)
 
 await remote.loaded;
 
-// The trusted boot address identifies the machine even before remote status metadata arrives.
-if (config.kind === 'daemon' && config.mode === 'enrolled-http-sse' && config.selection) {
-    remoteEnvironments.apply({
-        ...remoteEnvironments.state,
-        environments: remoteEnvironments.state?.environments ?? [],
-        activeId: null,
-        enrolled: config.selection,
-        status: remoteEnvironments.state?.status ?? { state: 'connecting' },
-    });
-}
-
 // Every move to GitHub follows the GitHub identity of the chat that asks for it, or of every chat of its place (`gitHubIdentityGate.ts`): until this computer's
 // routed chats are read, nothing runs with the person's account; a chat known to be local passes straight through.
 let windowRoot: RootStore | undefined;
@@ -76,10 +64,7 @@ const transport = guardGitHubIdentity(await createTransport(config));
 // loaded without one (the running daemon spoke another protocol) is handed the new one by a reload.
 const initialSshId = remoteEnvironments.state?.activeId;
 const stopFollowing = window.desktop?.onDaemonChange(address => {
-    if (
-        !sameDaemonSelection(config.kind === 'daemon' ? config : undefined, address) ||
-        initialSshId !== remoteEnvironments.state?.activeId
-    ) {
+    if (initialSshId !== remoteEnvironments.state?.activeId) {
         location.reload();
         return;
     }
@@ -96,10 +81,7 @@ export const root = new RootStore(transport, {
     activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
     backends,
-    canonicalLocalSpaces:
-        config.kind !== 'fixtures' &&
-        !(config.kind === 'daemon' && config.mode === 'enrolled-http-sse') &&
-        !remoteEnvironments.remote,
+    canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.remote,
 });
 const stopWatchingLinks = root.watchLinks();
 windowRoot = root;

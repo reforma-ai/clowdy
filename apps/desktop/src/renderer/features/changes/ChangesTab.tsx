@@ -1,10 +1,8 @@
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { observer } from 'mobx-react-lite';
 
 import { useProjectState, useProjectUi } from '../../stores';
 import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { ChangesView } from './ChangesView';
 
 /**
@@ -14,18 +12,6 @@ import { ChangesView } from './ChangesView';
  * note in place of the view.
  */
 export default function ChangesTab() {
-    const workspace = useChatWorkspace();
-    if (workspace !== undefined)
-        return workspace ? (
-            <ChangesView
-                key={workspace.target.chatId}
-                workspace={workspace}
-                projectId={workspace.target.projectId}
-                place={workspace.target.place}
-            />
-        ) : (
-            <PanelEmptyState title="Workspace unavailable for this chat" />
-        );
     return <LocalChangesTab />;
 }
 

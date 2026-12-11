@@ -831,7 +831,7 @@ function start(): void {
                 const address =
                     source === 'local'
                         ? await attachDaemon(context).then(info => info && daemonAddress(info))
-                        : source === 'tunnel' || source === 'enrolled'
+                        : source === 'tunnel'
                           ? remote.address()
                           : undefined;
                 if (source !== remote.source()) return;
@@ -867,8 +867,7 @@ function start(): void {
                 // a host key to trust): never to this machine's daemon, which keeps running untouched.
                 const source = remote.source();
 
-                if (source !== 'local')
-                    return source === 'tunnel' || source === 'enrolled' ? remote.windowAddress() : undefined;
+                if (source !== 'local') return source === 'tunnel' ? remote.address() : undefined;
 
                 const info = await attachDaemon(context);
 
@@ -885,7 +884,6 @@ function start(): void {
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
             backends,
-            routedWorkspace: backends,
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
         });
 

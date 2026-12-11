@@ -6,21 +6,19 @@ import { Version } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
-import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { BranchList } from './BranchList';
 import styles from './BranchPicker.module.css';
 import { newBranchStarts } from './branchChoices';
 import { openDeleteBranch } from './DeleteBranchDialog';
 import { DirtyChoiceForm } from './DirtyChoiceForm';
-import { gitFactsOf, type PlaceFacts } from './gitFacts';
+import { type PlaceFacts } from './gitFacts';
 import { NewBranchForm } from './NewBranchForm';
 import { useBranchSwitch } from './useBranchSwitch';
 
 import type { BranchSwitch } from './BranchSwitch';
 
 export interface BranchPickerProps {
-    workspace?: ChatWorkspaceScope;
     facts: PlaceFacts;
     /** The branch the place is on as the sidebar names it: the branch, or `Detached at 1a2b3c4`. */
     label: string;
@@ -36,49 +34,13 @@ export interface BranchPickerProps {
  * A chat worktree must also be merged into its base. The branches are read each time the popover opens.
  */
 export function BranchPicker(props: BranchPickerProps) {
-    const context = useChatWorkspace();
-    const workspace = props.workspace ?? context;
-    const model = useBranchSwitch(props.facts, props.workspace);
-    const transport = useWorkspaceTransport(props.workspace);
-    const ops = workspace?.target.operations;
-    const status = props.facts.status.value;
-    const committed = status?.isRepository && status.head.kind !== 'unborn';
+    const model = useBranchSwitch(props.facts);
+    const transport = usePlaceTransport();
     return (
         <BranchPickerView
             {...props}
             model={model}
-            createOnly={!!workspace}
-            canSwitch={
-                !workspace ||
-                (!!ops?.includes('chat-git-switch-local') && !!ops.includes('chat-git-branch-delete-preview'))
-            }
-            canCreate={!workspace || (!!committed && !!ops?.includes('chat-git-branch-create'))}
-            canDeleteLocal={
-                !workspace ||
-                (!!ops?.includes('chat-git-branch-delete-preview') && !!ops.includes('chat-git-branch-delete'))
-            }
-            deleteBranch={(name, remote, isCurrent) =>
-                openDeleteBranch(
-                    model,
-                    transport,
-                    name,
-                    remote,
-                    isCurrent,
-                    workspace
-                        ? {
-                              localOnly: true,
-                              canConfirm: workspace.isAvailable,
-                              refresh: () => {
-                                  if (workspace.isAvailable()) {
-                                      gitFactsOf(transport).refresh(props.facts.key);
-                                      void model.load();
-                                  }
-                              },
-                              context: `Machine ${workspace.target.machineId}, worktree ${workspace.target.place.workspace?.path ?? workspace.target.place.folder.path}`,
-                          }
-                        : undefined
-                )
-            }
+            deleteBranch={(name, remote, isCurrent) => openDeleteBranch(model, transport, name, remote, isCurrent)}
         />
     );
 }

@@ -67,32 +67,6 @@ async function failure(run: () => Promise<unknown>): Promise<FileSystemError> {
 }
 
 describe('HttpFileSystem reads', () => {
-    it('cancels an abandoned bridged file read', async () => {
-        const abort = new AbortController();
-        let rejectRead!: (reason: Error) => void;
-        const request = vi.fn(
-            () =>
-                new Promise((_resolve, reject) => {
-                    rejectRead = reject;
-                })
-        );
-        const close = vi.fn(async () => {
-            rejectRead(new DOMException('Aborted', 'AbortError'));
-        });
-        vi.stubGlobal('window', { desktop: { legacyWatch: { request, close } } });
-        try {
-            const files = new HttpFileSystem({ target: () => TARGET, fetch, route: ROUTE, folderId: 'folder' });
-            const pending = files.read('preview.png', abort.signal);
-            const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-            abort.abort();
-            await rejection;
-            expect(close).toHaveBeenCalledWith(expect.any(String));
-            expect(request).toHaveBeenCalledTimes(1);
-        } finally {
-            vi.unstubAllGlobals();
-        }
-    });
-
     it('passes an abort signal to an ordinary file read', async () => {
         const abort = new AbortController();
         const files = new HttpFileSystem({
@@ -329,55 +303,6 @@ class FakeWatchSocket {
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpFileSystem watch', () => {
-    it('falls back to the shell stream when the socket is refused and closes it on cancellation', async () => {
-        FakeWatchSocket.instances = [];
-        const events: WatchEvent[] = [];
-        const open = vi.fn(async () => undefined);
-        const close = vi.fn(async () => undefined);
-        const request = vi.fn(async () => ({ status: 200, version: null, body: new TextEncoder().encode('[]') }));
-        let reads = 0;
-        const read = vi.fn(() =>
-            ++reads === 1
-                ? Promise.resolve('data: {"type":"changes","changes":[{"type":"deleted","path":"a.txt"}]}\n\n')
-                : new Promise<string | null>(() => undefined)
-        );
-        vi.stubGlobal('window', { desktop: { legacyWatch: { open, read, close, request } } });
-        try {
-            const files = new HttpFileSystem({
-                target: () => TARGET,
-                fetch,
-                route: ROUTE,
-                folderId: 'fld 1',
-                workspaceId: 'wks 1',
-                WebSocket: FakeWatchSocket as unknown as typeof WebSocket,
-            });
-            const stop = files.watch(event => events.push(event));
-            FakeWatchSocket.instances[0]!.close();
-            await tick();
-            await tick();
-            expect(await files.list()).toEqual([]);
-            stop();
-            await tick();
-            expect(open).toHaveBeenCalledWith({
-                id: expect.any(String),
-                route: `${ROUTE}/watch`,
-                folderId: 'fld 1',
-                workspaceId: 'wks 1',
-            });
-            expect(events).toEqual([
-                { type: 'resync' },
-                { type: 'changes', changes: [{ type: 'deleted', path: 'a.txt' }] },
-            ]);
-            expect(close).toHaveBeenCalledWith(expect.any(String));
-            expect(request).toHaveBeenCalledWith(
-                expect.objectContaining({ route: `${ROUTE}/list` }),
-                expect.any(Function)
-            );
-        } finally {
-            vi.unstubAllGlobals();
-        }
-    });
-
     it('resyncs after reconnect, delivers updates and closes when cancelled', async () => {
         FakeWatchSocket.instances = [];
         const events: WatchEvent[] = [];

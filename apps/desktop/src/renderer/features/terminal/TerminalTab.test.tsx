@@ -14,7 +14,6 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
-import { ChatWorkspaceProvider, type ChatWorkspaceTarget } from '../sidePanel/workspaceTarget';
 import TerminalTab, { TerminalShell } from './TerminalTab';
 import { quoteButtonPlace, selectedBufferRows } from './terminalSelection';
 import { terminalsStoreOf } from './useTerminalsStore';
@@ -454,39 +453,4 @@ describe('a terminal selection quoted into the chat', () => {
         expect(quoteButtonPlace({ ...screen, viewportY: 10, startY: 0, endX: 4, endY: 2 })).toBeUndefined();
         expect(quoteButtonPlace({ ...screen, startY: 0, endX: 4, endY: 30 })).toBeUndefined();
     });
-});
-
-it('mounts the existing terminal on an injected worker and disposes its view on logout', async () => {
-    const transport = new FixtureTransport();
-    const project = (await transport.getRootSnapshot()).projects.find(project => project.id === FIXTURE_PROJECT_ID)!;
-    const local = vi.spyOn(store.transport, 'createTerminal');
-    const remote = vi.spyOn(transport, 'createTerminal');
-    const target: ChatWorkspaceTarget = {
-        connectionId: 'connection',
-        backendId: 'backend',
-        accountId: 'account',
-        machineId: 'remote',
-        spaceId: 'space',
-        chatId: 'chat',
-        authorization: 'full-workspace',
-        projectId: project.id,
-        place: { folder: project.folders[0] },
-        transport,
-    };
-    await draw(
-        <ChatWorkspaceProvider target={target}>
-            <Tab />
-        </ChatWorkspaceProvider>
-    );
-    expect(remote).toHaveBeenCalledOnce();
-    expect(local).not.toHaveBeenCalled();
-    expect(button('Commands')).not.toBeNull();
-    await draw(
-        <ChatWorkspaceProvider target={null}>
-            <Tab />
-        </ChatWorkspaceProvider>
-    );
-    expect(views.every(view => view.disposed)).toBe(true);
-    expect(bar()).toBeNull();
-    expect(local).not.toHaveBeenCalled();
 });

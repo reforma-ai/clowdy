@@ -19,7 +19,6 @@ import type {
 import type { FolderId, WorkspaceId } from '@clowdy/protocol';
 
 export interface HttpFileSystemOptions {
-    watchTransport?: 'socket' | 'sse';
     /** The daemon's address and the headers that go with every request, asked for each request: the daemon may be replaced while the app runs. */
     target: () => { base: string; headers: Record<string, string> };
     fetch: typeof fetch;
@@ -34,7 +33,6 @@ export interface HttpFileSystemOptions {
     WebSocket?: typeof WebSocket;
     watchStatus?: (id: symbol, status: 'connected' | 'unavailable' | 'stopped') => void;
     observeResponse?: (response: Response) => Response;
-    observeRead?: <T>(run: (progress: () => void) => Promise<T>) => Promise<T>;
 }
 
 const WATCH_RECONNECT_MIN_MS = 500;
@@ -99,54 +97,6 @@ function openWatchSocket(
     });
 }
 
-/** The shell reads legacy SSE outside Chromium's shared HTTP connection pool. */
-async function openLegacyWatch(
-    bridge: NonNullable<NonNullable<Window['desktop']>['legacyWatch']>,
-    route: string,
-    place: { folderId: string; workspaceId?: string },
-    signal: AbortSignal
-): Promise<ReadableStream<Uint8Array>> {
-    const id = crypto.randomUUID();
-    let closed = false;
-    const close = () => {
-        if (closed) return;
-        closed = true;
-        signal.removeEventListener('abort', close);
-        void bridge.close(id).catch(() => undefined);
-    };
-    signal.addEventListener('abort', close, { once: true });
-    if (signal.aborted) {
-        close();
-        throw new Error('File watch cancelled');
-    }
-    try {
-        await bridge.open({ id, route, ...place });
-        if (closed) {
-            await bridge.close(id).catch(() => undefined);
-            throw new Error('File watch cancelled');
-        }
-        const encoder = new TextEncoder();
-        return new ReadableStream<Uint8Array>({
-            async pull(controller) {
-                try {
-                    const chunk = await bridge.read(id);
-                    if (chunk === null) {
-                        close();
-                        controller.close();
-                    } else controller.enqueue(encoder.encode(chunk));
-                } catch (error) {
-                    close();
-                    controller.error(error);
-                }
-            },
-            cancel: close,
-        });
-    } catch (error) {
-        close();
-        throw error;
-    }
-}
-
 interface ErrorBody {
     error?: {
         code?: unknown;
@@ -201,8 +151,6 @@ export class HttpFileSystem implements FileSystemProvider {
     readonly capabilities = {};
 
     readonly #options: HttpFileSystemOptions;
-    readonly #legacyWatches = new Set<symbol>();
-    readonly #legacyReads = new Set<string>();
     readonly #resyncId = Symbol('file resync');
 
     constructor(options: HttpFileSystemOptions) {
@@ -286,16 +234,8 @@ export class HttpFileSystem implements FileSystemProvider {
 
         return () => {
             controller.abort();
-            this.#endLegacy(id);
             this.#options.watchStatus?.(id, 'stopped');
         };
-    }
-
-    #endLegacy(id: symbol): void {
-        this.#legacyWatches.delete(id);
-        if (this.#legacyWatches.size !== 0) return;
-        const bridge = typeof window === 'undefined' ? undefined : window.desktop?.legacyWatch;
-        if (bridge) for (const request of this.#legacyReads) void bridge.close(request).catch(() => undefined);
     }
 
     #post(action: string, body: Record<string, unknown>, path: string, signal?: AbortSignal): Promise<Response> {
@@ -326,41 +266,10 @@ export class HttpFileSystem implements FileSystemProvider {
         let response: Response;
 
         try {
-            const bridge = typeof window === 'undefined' ? undefined : window.desktop?.legacyWatch;
-            if (bridge?.request && query && (action === 'list' || action === 'file') && !init.method) {
-                const id = crypto.randomUUID();
-                const signal = init.signal;
-                if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-                const cancel = () => void bridge.close(id).catch(() => undefined);
-                signal?.addEventListener('abort', cancel, { once: true });
-                this.#legacyReads.add(id);
-                try {
-                    const run = (progress: () => void) =>
-                        bridge.request(
-                            {
-                                id,
-                                route: `${this.#options.route}/${action}`,
-                                ...this.#place(),
-                                folderId: this.#options.folderId,
-                                query,
-                            },
-                            progress
-                        );
-                    const result = await (this.#options.observeRead?.(run) ?? run(() => undefined));
-                    response = new Response(new Uint8Array(result.body), {
-                        status: result.status,
-                        headers: result.version === null ? {} : { [FS_VERSION_HEADER]: result.version },
-                    });
-                } finally {
-                    signal?.removeEventListener('abort', cancel);
-                    this.#legacyReads.delete(id);
-                }
-            } else {
-                response = await this.#options.fetch(`${base}${this.#options.route}/${action}${search}`, {
-                    ...init,
-                    headers: { ...headers, ...init.headers },
-                });
-            }
+            response = await this.#options.fetch(`${base}${this.#options.route}/${action}${search}`, {
+                ...init,
+                headers: { ...headers, ...init.headers },
+            });
         } catch (error) {
             // A request the caller gave up is not a failure of the daemon.
             if (init.signal?.aborted) throw error;
@@ -394,32 +303,7 @@ export class HttpFileSystem implements FileSystemProvider {
                 const { base, headers } = this.#options.target();
                 const token = /^Bearer (.*)$/i.exec(headers.authorization ?? '')?.[1] ?? '';
                 const address = `${base.replace(/^http/, 'ws')}${this.#options.route}/watch-socket?${new URLSearchParams(this.#place())}`;
-                let body: ReadableStream<Uint8Array>;
-                if (this.#options.watchTransport === 'sse') {
-                    const response = await this.#options.fetch(
-                        `${base}${this.#options.route}/watch?${new URLSearchParams(this.#place())}`,
-                        { headers: { ...headers, accept: 'text/event-stream' }, signal, redirect: 'error' }
-                    );
-                    if (!response.ok || !response.body) {
-                        await response.body?.cancel();
-                        throw new Error('File watch unavailable');
-                    }
-                    body = response.body;
-                } else
-                    try {
-                        body = await openWatchSocket(address, token, signal, this.#options.WebSocket ?? WebSocket);
-                    } catch (error) {
-                        const bridge = typeof window === 'undefined' ? undefined : window.desktop?.legacyWatch;
-                        if (!bridge || signal.aborted) throw error;
-                        this.#options.watchStatus?.(id, 'unavailable');
-                        body = await openLegacyWatch(
-                            bridge,
-                            `${this.#options.route}/watch`,
-                            { folderId: this.#options.folderId, workspaceId: this.#options.workspaceId },
-                            signal
-                        );
-                        this.#legacyWatches.add(id);
-                    }
+                const body = await openWatchSocket(address, token, signal, this.#options.WebSocket ?? WebSocket);
                 if (signal.aborted) {
                     await body.cancel();
                     return;

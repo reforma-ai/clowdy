@@ -5,7 +5,7 @@ import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { fitViewport } from '../../../shared/browserDevices';
@@ -13,7 +13,6 @@ import { useProjectUi, useRootStore } from '../../stores';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
@@ -29,7 +28,6 @@ import { browserPreviewRoute } from './browserPreviewRoute';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
 import { createPageFreezer } from './pageFreezer';
 import { siteIcons } from './siteIcons';
-import { isProtectedPreview, workspaceBrowserState } from './workspaceBrowserState';
 
 import type { BrowserCommand, BrowserState } from '../../../shared/browser';
 import type { FrozenPage } from './pageFreezer';
@@ -48,20 +46,13 @@ interface Draft {
 }
 
 export default function BrowserTab() {
-    const workspace = useChatWorkspace();
-    const routed = workspace !== undefined;
-    const previewOrigin = useSyncExternalStore(
-        workspace?.subscribe ?? noSubscribe,
-        workspace?.previewOrigin ?? noOrigin
-    );
     const root = useRootStore();
     const { ui, transport } = root;
     const projectUi = useProjectUi();
     const bridge = window.desktop?.browser;
-    const [windowState, setState] = useState<BrowserState>(empty);
-    const state = workspaceBrowserState(windowState, routed, workspace?.isAvailable() ? previewOrigin : undefined);
+    const [state, setState] = useState<BrowserState>(empty);
     const [initialized, setInitialized] = useState(false);
-    const [welcomeOpen, setWelcomeOpen] = useState(() => !routed && !!bridge && shouldOfferBrowserImport());
+    const [welcomeOpen, setWelcomeOpen] = useState(() => !!bridge && shouldOfferBrowserImport());
     const [value, setValue] = useState('');
     const [editing, setEditing] = useState(false);
     const host = useRef<HTMLDivElement>(null);
@@ -92,7 +83,7 @@ export default function BrowserTab() {
     // A blank tab the agent controls is not ours to fill or to load a server into.
     const blankTab = current?.url === 'about:blank' && !current.control;
     const visibleSelection = useRef(false);
-    visibleSelection.current = !!selected || (!routed && !windowState.tabs.some(tab => isProtectedPreview(tab.url)));
+    visibleSelection.current = !!selected || state.tabs.length === 0;
     const viewportFit = current?.viewport ? fitViewport(current.viewport, area) : undefined;
     // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
     const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
@@ -111,14 +102,13 @@ export default function BrowserTab() {
                   projectUi.draft
               )
             : undefined;
-    const owner =
-        !routed && !selection?.run
-            ? annotationOwner(
-                  projectUi.projectId,
-                  selection?.chat?.id ?? (selection ? null : projectUi.chatId),
-                  projectUi.draftId
-              )
-            : '';
+    const owner = !selection?.run
+        ? annotationOwner(
+              projectUi.projectId,
+              selection?.chat?.id ?? (selection ? null : projectUi.chatId),
+              projectUi.draftId
+          )
+        : '';
 
     const comments = useBrowserAnnotations(
         bridge?.annotation,
@@ -126,8 +116,7 @@ export default function BrowserTab() {
         owner && current && shownUrl && !current.control && !current.error && !current.loading
             ? { owner, projectId: projectUi.projectId, tabId: current.id }
             : undefined,
-        !routed &&
-            !owner &&
+        !owner &&
             projectUi.projectId &&
             !projectUi.runId &&
             !selection?.run &&
@@ -142,21 +131,12 @@ export default function BrowserTab() {
         viewportFit ?? { x: 0, y: 0, ...area }
     );
     useEffect(() => {
-        projectUi.setBrowserPage(!routed && shownUrl ? { url: shownUrl, title: shownTitle } : null);
+        projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
         return () => projectUi.setBrowserPage(null);
-    }, [projectUi, shownUrl, shownTitle, routed]);
+    }, [projectUi, shownUrl, shownTitle]);
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) => {
-        if (routed && (command.type === 'navigate' || command.type === 'new')) {
-            try {
-                if (!previewOrigin || !('url' in command) || new URL(command.url!).origin !== previewOrigin)
-                    throw new Error();
-            } catch {
-                toast.error({ message: 'Open a configured server to preview this worktree' });
-                return;
-            }
-        }
         void bridge?.command(command).catch(() => toast.error({ message: 'Couldn’t update the browser' }));
     };
 
@@ -253,7 +233,7 @@ export default function BrowserTab() {
             setFrozen(null);
             void bridge?.command({ type: 'bounds', bounds: null });
         }
-    }, [bridge, selected?.id, previewOrigin]);
+    }, [bridge, selected?.id]);
 
     // [+] and Cmd+T: the address bar is put in front of the new tab page, empty and ready for the address.
     const startDraft = () => {
@@ -360,10 +340,6 @@ export default function BrowserTab() {
                         onBlur={() => setEditing(false)}
                         onSubmit={() => {
                             const url = browserAddress(value);
-                            if (routed) {
-                                send(drafting ? { type: 'new', url: url ?? '' } : { type: 'navigate', url: url ?? '' });
-                                return;
-                            }
                             if (url) {
                                 if (drafting)
                                     // The tab opens now, and the draft is over even when the tab that is shown again was the one selected before it.
@@ -392,7 +368,7 @@ export default function BrowserTab() {
                             iconOnly
                             aria-label="Open in external browser"
                             tooltip="Open in external browser"
-                            isDisabled={routed || !current || !canOpenExternally(current.url)}
+                            isDisabled={!current || !canOpenExternally(current.url)}
                             onPress={() => {
                                 if (current)
                                     void bridge
@@ -514,6 +490,3 @@ export default function BrowserTab() {
         </div>
     );
 }
-
-const noSubscribe = () => () => {};
-const noOrigin = () => undefined;
