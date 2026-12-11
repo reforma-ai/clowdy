@@ -83,10 +83,58 @@ function isPlanQuota(agent: AgentInfo, window: AgentUsageWindow): boolean {
     return !isScopedWindow(agent, window) && !isSpendWindow(window);
 }
 
+const KNOWN_DURATION_MINUTES: Readonly<Record<string, number>> = {
+    session: 5 * 60,
+    'five-hour': 5 * 60,
+    'codex:primary': 5 * 60,
+    daily: 24 * 60,
+    weekly: 7 * 24 * 60,
+    'codex:secondary': 7 * 24 * 60,
+    monthly: 30 * 24 * 60,
+};
+
+function windowDuration(window: AgentUsageWindow): number | undefined {
+    if (
+        typeof window.durationMinutes === 'number' &&
+        Number.isFinite(window.durationMinutes) &&
+        window.durationMinutes > 0
+    ) {
+        return window.durationMinutes;
+    }
+
+    return KNOWN_DURATION_MINUTES[window.id];
+}
+
+function comparePlanWindows(a: AgentUsageWindow, b: AgentUsageWindow): number {
+    const durationA = windowDuration(a);
+    const durationB = windowDuration(b);
+
+    if (durationA !== undefined && durationB !== undefined && durationA !== durationB) {
+        return durationA - durationB;
+    }
+
+    if (
+        typeof a.resetsAt === 'number' &&
+        Number.isFinite(a.resetsAt) &&
+        typeof b.resetsAt === 'number' &&
+        Number.isFinite(b.resetsAt) &&
+        a.resetsAt !== b.resetsAt
+    ) {
+        return a.resetsAt - b.resetsAt;
+    }
+
+    return 0;
+}
+
+/** Plan quota windows ordered nearest/closest first (shortest period, then earliest reset), preserving order when tied or unknown. */
+function orderedPlanQuotas(agent: AgentInfo, windows: readonly AgentUsageWindow[]): AgentUsageWindow[] {
+    return windows.filter(window => isPlanQuota(agent, window)).sort(comparePlanWindows);
+}
+
 /**
- * The window a provider is summed up by: its nearest limit, the first of the plan's own windows (not a scoped one, see `isScopedWindow`).
- * The daemon lists a plan's windows shortest first, so this is the session of Claude and the 5-hour window of Codex, shown whatever its
- * percent: a session at zero is still the limit that comes next, and a weekly one that happens to be fuller is not.
+ * The window a provider is summed up by: its nearest limit among the plan's own quota windows (not a scoped one, see `isScopedWindow`),
+ * chosen by shortest window / earliest reset rather than assuming the provider listed it first.
+ * Shown whatever its percent: a session at zero is still the limit that comes next, and a weekly one that happens to be fuller is not.
  * One model's limit says little about the plan, so a scoped window is left out, and so is spend (`isSpendWindow`) unless the plan has
  * no quota to show, as when Cursor reports no plan percent: spend is then all there is.
  * Nothing when there is no measurement to show: nobody is signed in, the usage is unavailable, the read failed and kept
@@ -97,14 +145,11 @@ export function headlineWindow(agent: AgentInfo): AgentUsageWindow | undefined {
 
     if (!windows) return undefined;
 
-    const own = windows.filter(window => !isScopedWindow(agent, window));
-
-    return own.find(window => !isSpendWindow(window)) ?? own[0];
+    return orderedPlanQuotas(agent, windows)[0] ?? windows.find(window => !isScopedWindow(agent, window));
 }
 
 /**
  * The longer plan window drawn as a line under the badge: the second quota, after the nearest one (`headlineWindow`).
- * The daemon lists a plan's windows shortest first, so this is the week of Claude and of Codex.
  * Drawn only from 60% used (`USAGE_WEEKLY_MARK_PERCENT`) and when it is ahead of the nearest window. A week that is
  * behind the session says nothing the badge's number does not already say, and a quiet week is left off the chip.
  */
@@ -113,7 +158,7 @@ export function weeklyMark(agent: AgentInfo): AgentUsageWindow | undefined {
 
     if (!windows) return undefined;
 
-    const quotas = windows.filter(window => isPlanQuota(agent, window));
+    const quotas = orderedPlanQuotas(agent, windows);
     const longer = quotas[1];
 
     if (!longer || !quotas[0]) return undefined;
