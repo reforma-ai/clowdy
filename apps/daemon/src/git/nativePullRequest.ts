@@ -568,7 +568,6 @@ export class PullRequests {
         githubCom: boolean;
         address?: string;
     }> {
-        await this.#gitlab?.refresh();
         const [branch, commit, address] = await Promise.all([
             gitAnswer(cwd, ['branch', '--show-current']),
             gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
@@ -594,6 +593,7 @@ export class PullRequests {
 
         if (!(await workingTreeRoot(cwd))) return answer(cwd, { isRepository: false });
 
+        await this.#gitlab?.refresh();
         const { branch, commit, repo, githubCom, address } = await this.#target(cwd);
 
         if (!repo) return answer(cwd, { isRepository: true, access: 'no_remote' });
