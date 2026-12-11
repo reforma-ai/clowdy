@@ -77,7 +77,8 @@ export class PlaceServers {
 
     constructor(
         readonly key: ServerPlaceKey,
-        transport: Pick<Transport, 'listServers'>
+        transport: Pick<Transport, 'listServers'>,
+        private readonly permits: (action: 'start' | 'stop' | 'open') => boolean = () => true
     ) {
         this.list = new Fact(() => transport.listServers(key.projectId, serverPlaceRef(key)));
         makeAutoObservable(this, { key: false, list: false });
@@ -111,9 +112,12 @@ export class PlaceServers {
                 server,
                 pending,
                 canStart:
-                    idle && (server.status === 'stopped' || server.status === 'failed' || server.status === 'finished'),
-                canStop: idle && (server.status === 'starting' || server.status === 'running'),
+                    this.permits('start') &&
+                    idle &&
+                    (server.status === 'stopped' || server.status === 'failed' || server.status === 'finished'),
+                canStop: this.permits('stop') && idle && (server.status === 'starting' || server.status === 'running'),
                 canOpen:
+                    this.permits('open') &&
                     server.url !== null &&
                     (link ? server.status !== 'invalid' : server.status === 'running' || server.status === 'external'),
                 canShowOutput: server.terminalId !== null,
@@ -171,7 +175,8 @@ export class ServersStore {
 
     constructor(
         private readonly transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>,
-        private readonly isRemote: () => boolean = serversAreRemote
+        private readonly isRemote: () => boolean = serversAreRemote,
+        private readonly permits: (action: 'start' | 'stop' | 'open') => boolean = () => true
     ) {}
 
     /** The servers of a place, made when it is first asked for. Asking reads nothing: `observe` does. */
@@ -268,7 +273,7 @@ export class ServersStore {
 
         if (!slot) {
             slot = {
-                servers: new PlaceServers({ ...key }, this.transport),
+                servers: new PlaceServers({ ...key }, this.transport, this.permits),
                 observers: 0,
                 timer: undefined,
                 running: false,
@@ -348,11 +353,15 @@ export class ServersStore {
 const stores = new WeakMap<object, ServersStore>();
 
 /** The servers store of a transport: made on first use and kept while the app runs, so every surface of a place reads the same list. */
-export function serversOf(transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>): ServersStore {
+export function serversOf(
+    transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>,
+    isRemote?: () => boolean,
+    permits?: (action: 'start' | 'stop' | 'open') => boolean
+): ServersStore {
     let store = stores.get(transport);
 
     if (!store) {
-        store = new ServersStore(transport);
+        store = new ServersStore(transport, isRemote, permits);
         stores.set(transport, store);
     }
 

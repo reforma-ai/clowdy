@@ -6,8 +6,7 @@ import { Server, Settings } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
-import { useProjectState } from '../../stores';
-import { RoutedServerCommands } from '../servers/RoutedServerCommands';
+import { useOptionalProjectState } from '../../stores/hooks';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
@@ -20,23 +19,17 @@ import styles from './TerminalCommands.module.css';
  * a row that opens the launch file. A link is no command, so none is listed. Mounted only while the popover is open, so the list is read only then. Play shows the command's terminal at once, in this
  * tab: that is where the person is looking. A server that runs can still be opened in the browser, as Info does.
  */
-export function TerminalCommandsContent({ place, close }: { place: Place; close: () => void }) {
-    const scope = useChatWorkspace();
-    if (scope !== undefined)
-        return scope ? <RoutedServerCommands workspace={scope} /> : <Text>Workspace unavailable</Text>;
-    return <LocalTerminalCommandsContent place={place} close={close} />;
-}
-
-const LocalTerminalCommandsContent = observer(function LocalTerminalCommandsContent({
+export const TerminalCommandsContent = observer(function TerminalCommandsContent({
     place,
     close,
 }: {
     place: Place;
     close: () => void;
 }) {
-    const project = useProjectState();
-    const { explanation, servers, actions } = useServers(project.id, place);
-
+    const project = useOptionalProjectState();
+    const scope = useChatWorkspace();
+    const selectedPlace = scope?.target.place ?? place;
+    const { explanation, servers, actions } = useServers(project?.id, selectedPlace);
     const handlers: ServerHandlers = {
         start: row => {
             close();
@@ -71,7 +64,7 @@ const LocalTerminalCommandsContent = observer(function LocalTerminalCommandsCont
                     row={row}
                     handlers={handlers}
                     actions={actions}
-                    folder={placePath(place)}
+                    folder={placePath(selectedPlace)}
                     compact
                 />
             ))}
@@ -80,17 +73,19 @@ const LocalTerminalCommandsContent = observer(function LocalTerminalCommandsCont
                     {SERVERS_STALE_NOTE}
                 </GridListItem>
             )}
-            <GridListItem
-                id="edit"
-                textValue="Edit commands and links"
-                icon={<Settings />}
-                onAction={() => {
-                    close();
-                    void actions.addServer('Couldn’t open the launch file');
-                }}
-            >
-                {rows.length === 0 ? 'Add a command or link' : 'Edit commands and links'}
-            </GridListItem>
+            {actions.canEdit !== false && (
+                <GridListItem
+                    id="edit"
+                    textValue="Edit commands and links"
+                    icon={<Settings />}
+                    onAction={() => {
+                        close();
+                        void actions.addServer('Couldn’t open the launch file');
+                    }}
+                >
+                    {rows.length === 0 ? 'Add a command or link' : 'Edit commands and links'}
+                </GridListItem>
+            )}
         </GridList>
     );
 });

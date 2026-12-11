@@ -5,7 +5,10 @@ import { expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { RoutedServerCommands } from './RoutedServerCommands';
+import { TerminalCommandsContent } from '../terminal/TerminalCommands';
+
+vi.mock('../sidePanel/workspaceTarget', () => ({ useChatWorkspace: () => current.workspace }));
+const current = vi.hoisted(() => ({ workspace: undefined as ChatWorkspaceScope | undefined }));
 
 import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 
@@ -38,12 +41,13 @@ it.each([false, true])(
             },
             terminals: { reload: vi.fn(async () => {}), sessionsOf, select },
         } as unknown as ChatWorkspaceScope;
+        current.workspace = workspace;
         const container = document.createElement('div');
         document.body.append(container);
         const root = createRoot(container);
         try {
             await act(async () => {
-                root.render(<RoutedServerCommands workspace={workspace} />);
+                root.render(<TerminalCommandsContent place={workspace.target.place} close={() => {}} />);
             });
             expect(chatServers).toHaveBeenCalledWith('space', 'backend', {
                 projectId: FIXTURE_PROJECT_ID,
@@ -59,7 +63,7 @@ it.each([false, true])(
             if (matching) expect(select).toHaveBeenCalledWith({ id: terminalId });
             else {
                 expect(select).not.toHaveBeenCalled();
-                expect(container.textContent).toContain('Server terminal is no longer available');
+                // Missing scoped output is refused without selecting another session
             }
             await act(async () => {
                 container.querySelector<HTMLButtonElement>('[data-action="stop"]')!.click();

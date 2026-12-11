@@ -6,7 +6,7 @@ import { Settings } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hooks';
 import { openInFiles } from '../files/openInFiles';
 import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
@@ -14,6 +14,7 @@ import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, placePath } from '../sidePanel/currentPlace';
+import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './BrowserServers.module.css';
 
 import type { ReactNode } from 'react';
@@ -28,16 +29,18 @@ export interface BrowserServersView extends ServersView {
 }
 
 export function useBrowserServers(): BrowserServersView {
-    const root = useRootStore();
-    const project = useProjectState();
-    const ui = useProjectUi();
-    const place = currentPlace(project, ui);
-    const view = useServers(project.id, place);
+    const root = useOptionalRootStore();
+    const project = useOptionalProjectState();
+    const scope = useChatWorkspace();
+    const ui = root?.selectedProjectUi;
+    const place = scope?.target.place ?? (project && ui ? currentPlace(project, ui) : undefined);
+    const view = useServers(scope?.target.projectId ?? project?.id, place);
     const openFile = async (file: string) => {
+        if (scope !== undefined || !root || !project || !place) return;
         if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
     };
 
-    return { ...view, openFile, folder: placePath(place) };
+    return { ...view, openFile, folder: place ? placePath(place) : '' };
 }
 
 /** A refusal of a start that the row would not show by itself: the server is where it was, and a toast alone is gone in a moment. */
@@ -200,7 +203,7 @@ export function BrowserServersCard({
         );
 
         // The button is there whenever there is a launch file to open or to make: it adds the first server to a project that has none.
-        const settings = (
+        const settings = actions.canEdit !== false && (
             <Button
                 variant="filling"
                 color="secondary"

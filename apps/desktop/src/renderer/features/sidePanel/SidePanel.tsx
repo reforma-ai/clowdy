@@ -37,7 +37,8 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     const workspace = useRoutedWorkspaceState();
     const routed = Boolean(ui.routedChat);
     const enabled =
-        !routed || (workspace?.status === 'connected' && ['files', 'docs', 'terminal', 'changes'].includes(chosen));
+        !routed ||
+        (workspace?.status === 'connected' && ['files', 'docs', 'terminal', 'changes', 'browser'].includes(chosen));
 
     return (
         <aside

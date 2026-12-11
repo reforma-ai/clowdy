@@ -22,11 +22,12 @@ export interface ChatWorkspaceTarget {
     readonly transport: Transport;
     readonly bindingChatId?: string;
     readonly operations?: readonly string[];
+    readonly openPreview?: (name: string) => Promise<{ url: string }>;
 }
 
 type DraftIdentity = Pick<ChatWorkspaceTarget, 'connectionId' | 'backendId' | 'accountId'> &
     Partial<Pick<ChatWorkspaceTarget, 'machineId' | 'spaceId' | 'projectId' | 'place'>>;
-type DraftCacheIdentity = Omit<ChatWorkspaceTarget, 'transport'>;
+type DraftCacheIdentity = Omit<ChatWorkspaceTarget, 'transport' | 'openPreview'>;
 type DraftCache = { identity: DraftCacheIdentity; drafts: Map<string, TextDocumentDraft[]> };
 const draftCaches = new Map<string, DraftCache>();
 // A renderer can show only one selected place. Serialize replacement scopes of the same place so dirty snapshots cannot compete.
@@ -64,6 +65,13 @@ export function purgeRemoteFileDrafts(identity: DraftIdentity): void {
 
 export class ChatWorkspaceScope {
     #disposed = false;
+    #previewOrigin: string | undefined;
+    previewOrigin = () => this.#previewOrigin;
+    setPreviewOrigin(origin: string): void {
+        if (!this.isAvailable()) throw new Error('Workspace unavailable');
+        this.#previewOrigin = origin;
+        for (const listener of this.#listeners) listener();
+    }
     #activated = false;
     readonly #registration = new WeakRef(this);
     #leases = 0;
@@ -120,7 +128,7 @@ export class ChatWorkspaceScope {
         activeScopes.get(key)?.deref()?.dispose();
         let cache = draftCaches.get(key);
         if (!cache) {
-            const { transport: _transport, ...identity } = this.target;
+            const { transport: _transport, openPreview: _preview, ...identity } = this.target;
             cache = { identity, drafts: new Map() };
         }
         this.#draftCache = cache;

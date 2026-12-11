@@ -95,6 +95,14 @@ export function useRoutedWorkspace(
                             projectId: binding.projectId,
                             bindingChatId: binding.chatId,
                             operations: answer.operations,
+                            openPreview: bridge.openPreview
+                                ? async name => {
+                                      if (!active || ended) throw new Error('Workspace unavailable');
+                                      const result = await bridge.openPreview!(requestId, name);
+                                      if (!active || ended) throw new Error('Workspace changed');
+                                      return result;
+                                  }
+                                : undefined,
                             place: {
                                 folder: binding.folder,
                                 ...(binding.workspace && { workspace: binding.workspace }),
