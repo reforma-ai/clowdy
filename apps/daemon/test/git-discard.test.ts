@@ -1130,3 +1130,61 @@ withPosix("GitDiscard on the place's line of writes", () => {
         expect(left(path)).toEqual([]);
     });
 });
+
+test('discard admission waits inside the queue and refusal preserves selected files and staging', async () => {
+    const h = await start();
+    const path = repository();
+    const place = { folder: { id: 'admission', path }, path };
+    const discards = new GitDiscard({ store: h.store, environment: isolated() });
+    put(path, { 'a.txt': 'changed\n', 'new.txt': 'new\n' });
+    git(path, 'add', 'new.txt');
+    const before = git(path, 'diff', '--cached', '--binary');
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    const arrived = new Promise<void>(resolve => {
+        entered = resolve;
+    });
+    const first = discards.discard(place, ['a.txt'], async () => {
+        entered();
+        await held;
+    });
+    await arrived;
+    let secondAdmitted = false;
+    const refused = discards
+        .discard(place, ['new.txt'], async () => {
+            secondAdmitted = true;
+            throw new Error('revoked');
+        })
+        .catch(error => error);
+    expect(secondAdmitted).toBe(false);
+    expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('changed\n');
+    release();
+    await first;
+    expect((await refused).message).toBe('revoked');
+    expect(secondAdmitted).toBe(true);
+    expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('a\n');
+    expect(readFileSync(join(path, 'new.txt'), 'utf8')).toBe('new\n');
+    expect(git(path, 'diff', '--cached', '--binary')).toBe(before);
+});
+
+test('discard refuses a file changed while mutation admission was pending', async () => {
+    const h = await start();
+    const path = repository();
+    const place = { folder: { id: 'admission', path }, path };
+    const discards = new GitDiscard({ store: h.store, environment: isolated() });
+    put(path, { 'a.txt': 'first change\n' });
+    let validated = false;
+    await expect(
+        discards.discard(place, ['a.txt'], async () => {
+            put(path, { 'a.txt': 'changed during admission\n' });
+            return () => {
+                validated = true;
+            };
+        })
+    ).rejects.toThrow();
+    expect(validated).toBe(false);
+    expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('changed during admission\n');
+});

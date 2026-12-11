@@ -104,7 +104,10 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     headers = { 'content-type': 'application/json' };
                 }
                 const mutation =
-                    route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear';
+                    route.operation === 'chat-git-viewed-set' ||
+                    route.operation === 'chat-git-viewed-clear' ||
+                    route.operation === 'chat-git-commit' ||
+                    route.operation === 'chat-git-discard';
                 const admit = (): Promise<void> => {
                     if (!mutation || entry.admissionRequested || active.get(id) !== entry)
                         return Promise.reject(new Error('Mutation admission refused'));

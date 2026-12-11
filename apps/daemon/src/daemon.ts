@@ -6,6 +6,7 @@ import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { resolveChatBinding } from './backend/worker/binding';
 import { WorkerChats } from './backend/worker/chats';
+import { mutateChatGit } from './backend/worker/gitActions';
 import { workerGitResolver } from './backend/worker/github';
 import { readChatGit } from './backend/worker/gitReads';
 import { mutateChatViewed } from './backend/worker/gitViewed';
@@ -523,6 +524,21 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation === 'chat-git-commit' || route.operation === 'chat-git-discard') {
+                        if (!membership || !binding || !admit || typeof body !== 'string')
+                            throw new Error('Mutation context required');
+                        return mutateChatGit(
+                            services,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            body,
+                            signal,
+                            admit
+                        );
+                    }
                     if (route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear') {
                         if (!membership || !binding || !admit || typeof body !== 'string')
                             throw new Error('Mutation context required');

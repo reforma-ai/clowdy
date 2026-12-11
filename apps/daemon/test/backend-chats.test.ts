@@ -13,6 +13,10 @@ import { WorkerChats } from '../src/backend/worker/chats';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { runsOfChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { resolvePlace } from '../src/domain/places';
+import { requireProject } from '../src/domain/projects';
+import { exclusive } from '../src/domain/workspaces';
+import { writeLine } from '../src/git/commit';
 import { interactiveClient } from './backend-interactive-helper';
 import {
     cleanTempDirs,
@@ -1119,6 +1123,54 @@ test('full machine sessions resolve readable chats through exact worker links', 
     expect(
         (await read(f.alice.token, owner.id, target.replace('/binding', '/git/viewed?scope=uncommitted'))).body
     ).toEqual([]);
+    const actionTarget = (action: string) =>
+        `workspace-sessions/${owner.id}/${target.replace('/binding', `/git/${action}`)}`;
+    writeFileSync(join(resolved.body.workspace.path, 'leave-alone.txt'), 'unselected');
+    for (const action of ['commit', 'discard']) {
+        expect(
+            (
+                await f.api(
+                    f.alice.token,
+                    'POST',
+                    `workspace-sessions/${owner.id}/projects/${expectedPlace.projectId}/git/${action}`,
+                    {
+                        folderId: expectedPlace.folderId,
+                        workspaceId: expectedPlace.workspaceId,
+                        paths: ['only-first.txt'],
+                        ...(action === 'commit' && { message: 'Denied native' }),
+                    }
+                )
+            ).status
+        ).toBe(403);
+    }
+
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('commit'), {
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+                paths: ['only-first.txt'],
+                message: 'Selected routed commit',
+            })
+        ).status
+    ).toBe(409);
+    const committed = await f.api(f.alice.token, 'POST', actionTarget('commit'), {
+        expectedPlace,
+        paths: ['only-first.txt'],
+        message: 'Selected routed commit',
+    });
+    expect(committed.status).toBe(200);
+    expect(committed.body.subject).toBe('Selected routed commit');
+    const remaining = JSON.stringify((await read(f.alice.token, owner.id, gitTarget)).body);
+    expect(remaining).toContain('leave-alone.txt');
+    expect(remaining).not.toContain('only-first.txt');
+    writeFileSync(join(resolved.body.workspace.path, 'only-first.txt'), 'discard this edit');
+    expect(
+        (await f.api(f.alice.token, 'POST', actionTarget('discard'), { expectedPlace, paths: ['only-first.txt'] }))
+            .status
+    ).toBe(200);
+    expect(await Bun.file(join(resolved.body.workspace.path, 'only-first.txt')).text()).toBe('first worktree');
+    expect(await Bun.file(join(secondBinding.workspace.path, 'only-second.txt')).text()).toBe('second');
+    expect(await Bun.file(join(resolved.body.workspace.path, 'leave-alone.txt')).text()).toBe('unselected');
     const viewed = await f.api(
         f.alice.token,
         'POST',
@@ -1193,6 +1245,15 @@ test('full machine sessions resolve readable chats through exact worker links', 
     expect(
         (await f.api(f.bob.credential.token, 'POST', markTarget.replace(owner.id, granted.id), markBody)).status
     ).toBe(200);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', actionTarget('discard').replace(owner.id, granted.id), {
+                expectedPlace,
+                paths: ['leave-alone.txt'],
+            })
+        ).status
+    ).toBe(200);
+    expect(existsSync(join(resolved.body.workspace.path, 'leave-alone.txt'))).toBe(false);
     const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
         commandId: 'private-binding',
         machineId: f.machineA.id,
@@ -1219,10 +1280,49 @@ test('full machine sessions resolve readable chats through exact worker links', 
         ).status
     ).toBe(404);
     expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/git/status`)).status).toBe(404);
+    expect(
+        (
+            await f.api(
+                f.bob.credential.token,
+                'POST',
+                `workspace-sessions/${granted.id}/spaces/${f.space.id}/chats/${privateChat.body.chat.id}/git/commit`,
+                { expectedPlace, paths: ['only-first.txt'], message: 'Denied private' }
+            )
+        ).status
+    ).toBe(404);
     const other = (await open(f.bob.credential.token, f.machineB.id)).body;
     expect((await read(f.bob.credential.token, other.id)).status).toBe(404);
     expect((await read(f.bob.credential.token, other.id, gitTarget)).status).toBe(404);
+    const held = latch();
+    const entered = latch();
+    const localPlace = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, expectedPlace.projectId),
+        expectedPlace.folderId,
+        expectedPlace.workspaceId
+    );
+    const holding = exclusive(f.a.store, writeLine(localPlace), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    writeFileSync(join(resolved.body.workspace.path, 'queued.txt'), 'must survive');
+    const queuedCommit = f.api(f.bob.credential.token, 'POST', actionTarget('commit').replace(owner.id, granted.id), {
+        expectedPlace,
+        paths: ['queued.txt'],
+        message: 'Must not commit',
+    });
+    const queuedDiscard = f.api(f.bob.credential.token, 'POST', actionTarget('discard').replace(owner.id, granted.id), {
+        expectedPlace,
+        paths: ['queued.txt'],
+    });
+    await Bun.sleep(100);
     await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await queuedCommit).status).not.toBe(200);
+    expect((await queuedDiscard).status).not.toBe(200);
+    expect(await Bun.file(join(resolved.body.workspace.path, 'queued.txt')).text()).toBe('must survive');
     expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
     expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(404);
     expect(

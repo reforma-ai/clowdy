@@ -482,3 +482,25 @@ test('routed viewed mutations require strict exact-place preconditions and expli
     expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-git-viewed-set');
     expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-git-viewed-clear');
 });
+
+test('routed selected writes exclude conclude, native targets and remote operations', () => {
+    const expectedPlace = { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: 'w' };
+    for (const operation of ['chat-git-commit', 'chat-git-discard'] as const) {
+        const body = {
+            expectedPlace,
+            paths: ['a.txt'],
+            ...(operation === 'chat-git-commit' && { message: 'Selected' }),
+        };
+        expect(parseBackendWorkspaceBody(operation, JSON.stringify(body))).not.toBeNull();
+        for (const extra of [
+            { conclude: true },
+            { projectId: 'caller' },
+            { remote: 'origin' },
+            { paths: ['../x'] },
+            { paths: [] },
+        ])
+            expect(parseBackendWorkspaceBody(operation, JSON.stringify({ ...body, ...extra }))).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(operation);
+        expect(backendWorkspaceDeadlineMs(operation)).toBe(130_000);
+    }
+});

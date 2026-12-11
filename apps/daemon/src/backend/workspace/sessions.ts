@@ -298,7 +298,11 @@ export class WorkspaceSessions {
                 ),
                 events: route.transport !== 'http',
                 started: false,
-                mutation: route.operation === 'chat-git-viewed-set' || route.operation === 'chat-git-viewed-clear',
+                mutation:
+                    route.operation === 'chat-git-viewed-set' ||
+                    route.operation === 'chat-git-viewed-clear' ||
+                    route.operation === 'chat-git-commit' ||
+                    route.operation === 'chat-git-discard',
                 removeAbort: () => {
                     bodyAbort.abort();
                     request.signal.removeEventListener('abort', onAbort);

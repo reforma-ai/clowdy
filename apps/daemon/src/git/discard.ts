@@ -85,11 +85,15 @@ export class GitDiscard {
     }
 
     /** Discards the named files of the place and says what happened to each one. */
-    discard(place: Place, paths: unknown): Promise<GitDiscardResult> {
-        return exclusive(this.#store, writeLine(place), this.#stopper.signal, () => this.#discard(place, paths));
+    discard(place: Place, paths: unknown, admit?: () => Promise<void | (() => void)>): Promise<GitDiscardResult> {
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, () => this.#discard(place, paths, admit));
     }
 
-    async #discard(place: Place, paths: unknown): Promise<GitDiscardResult> {
+    async #discard(
+        place: Place,
+        paths: unknown,
+        admit?: () => Promise<void | (() => void)>
+    ): Promise<GitDiscardResult> {
         const cwd = place.path;
         // The judging is the commit's: what git lists as changed in the place right now, so nothing is touched that the person was not shown.
         const { files, gitPaths } = await selectChanged(place, paths, MAX_GIT_DISCARD_PATHS);
@@ -107,6 +111,10 @@ export class GitDiscard {
         const toUnstage = targets.filter(target => !target.head && target.index).map(target => target.path);
         const toDelete = targets.filter(target => !target.head && target.work.kind !== 'missing');
         let warning: string | undefined;
+
+        const validate = await admit?.();
+        if (admit) await this.#unchanged(root, targets);
+        validate?.();
 
         // The restore comes first: a file git cannot bring back stops the discard with nothing deleted from the disk.
         if (toRestore.length > 0) warning = await this.#restore(cwd, git, toRestore);
