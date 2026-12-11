@@ -8,6 +8,7 @@ import styles from './ChangesView.module.css';
 import { githubBaseName } from './changesActions';
 import { GitFacts } from './gitFacts';
 import { PlaceChanges } from './PlaceChanges';
+import { RoutedBranchPicker } from './RoutedBranchPicker';
 import { RoutedCommitBox } from './RoutedCommitBox';
 import { RoutedTeamGitControls } from './RoutedTeamGitControls';
 
@@ -90,6 +91,7 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
         <div className={styles.root}>
             <div className={styles.reading} style={{ flex: 1 }}>
                 <ChangesToolbar model={state.model} />
+                <RoutedBranchPicker workspace={workspace} facts={state.facts} refresh={refresh} />
                 <div role="note">
                     Changes on {workspace.target.machineId}:{' '}
                     {workspace.target.place.workspace?.path ?? workspace.target.place.folder.path}

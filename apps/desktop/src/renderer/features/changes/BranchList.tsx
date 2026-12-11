@@ -28,7 +28,15 @@ export function BranchList({
     onSwitched,
     onCreate,
     onDelete,
+    canSwitch = true,
+    canCreate = true,
+    canDeleteLocal = true,
+    localOnly = false,
 }: {
+    canSwitch?: boolean;
+    canCreate?: boolean;
+    canDeleteLocal?: boolean;
+    localOnly?: boolean;
     model: BranchSwitch;
     current: string | undefined;
     onSwitched: () => void;
@@ -104,7 +112,12 @@ export function BranchList({
         contextMenu.openAt(rect.left, rect.bottom);
     };
 
-    const deleteDisabled = model.busy || menuBranch === listing?.defaultBranch || local?.heldBy !== undefined;
+    const deleteDisabled =
+        !canDeleteLocal ||
+        (localOnly && (!local || local.name === current)) ||
+        model.busy ||
+        menuBranch === listing?.defaultBranch ||
+        local?.heldBy !== undefined;
 
     const deleteBranch = () => {
         if (!menuBranch || (!local && !remote) || deleteDisabled) return;
@@ -120,6 +133,7 @@ export function BranchList({
     };
 
     const pick = async (name: string) => {
+        if (!canSwitch) return;
         const outcome = await model.switchTo(name);
 
         if (outcome.ok && outcome.result.warning === undefined) onSwitched();
@@ -170,7 +184,7 @@ export function BranchList({
                     fullWidth
                     className={styles.action}
                     contentClassName={styles.actionContent}
-                    isDisabled={!listing}
+                    isDisabled={!listing || !canCreate}
                     onPress={onCreate}
                 >
                     <Plus aria-hidden="true" />

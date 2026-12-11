@@ -3,6 +3,7 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Version } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
@@ -14,6 +15,7 @@ import { DirtyChoiceForm } from './DirtyChoiceForm';
 import { NewBranchForm } from './NewBranchForm';
 import { useBranchSwitch } from './useBranchSwitch';
 
+import type { BranchSwitch } from './BranchSwitch';
 import type { PlaceFacts } from './gitFacts';
 
 export interface BranchPickerProps {
@@ -31,9 +33,36 @@ export interface BranchPickerProps {
  * A tree with changes is asked about first, in the same popover (`DirtyChoiceForm`): leave them on the current branch as its stash, or bring them along.
  * A chat worktree must also be merged into its base. The branches are read each time the popover opens.
  */
-export function BranchPicker({ facts, label, embeddedClose, beginPreview }: BranchPickerProps) {
-    const model = useBranchSwitch(facts);
+export function BranchPicker(props: BranchPickerProps) {
+    const model = useBranchSwitch(props.facts);
     const { transport } = useRootStore();
+    return (
+        <BranchPickerView
+            {...props}
+            model={model}
+            deleteBranch={(name, remote, isCurrent) => openDeleteBranch(model, transport, name, remote, isCurrent)}
+        />
+    );
+}
+
+/** The shared native UI, with all operations supplied by its place-scoped caller */
+export const BranchPickerView = observer(function BranchPickerView({
+    facts,
+    label,
+    embeddedClose,
+    beginPreview,
+    model,
+    deleteBranch: deleteSelectedBranch,
+    createOnly = false,
+    canCreate = true,
+    canDeleteLocal = true,
+}: BranchPickerProps & {
+    createOnly?: boolean;
+    canCreate?: boolean;
+    canDeleteLocal?: boolean;
+    model: BranchSwitch;
+    deleteBranch: (name: string, remote: boolean, isCurrent: () => boolean) => Promise<void>;
+}) {
     const [isOpen, setIsOpen] = useState(false);
     const [creating, setCreating] = useState(false);
     const [previewing, setPreviewing] = useState(false);
@@ -62,7 +91,7 @@ export function BranchPicker({ facts, label, embeddedClose, beginPreview }: Bran
         close();
         setPreviewing(true);
         try {
-            await openDeleteBranch(model, transport, name, remote, isCurrent);
+            await deleteSelectedBranch(name, remote, isCurrent);
         } finally {
             if (previewRequest.current === request) {
                 previewRequest.current = undefined;
@@ -115,6 +144,7 @@ export function BranchPicker({ facts, label, embeddedClose, beginPreview }: Bran
                 {creating ? (
                     <NewBranchForm
                         model={model}
+                        createOnly={createOnly}
                         starts={newBranchStarts(model.listing, head)}
                         onBack={() => showCreate(false)}
                         onSwitched={close}
@@ -122,6 +152,10 @@ export function BranchPicker({ facts, label, embeddedClose, beginPreview }: Bran
                 ) : (
                     <BranchList
                         model={model}
+                        canSwitch={!createOnly}
+                        canCreate={canCreate}
+                        canDeleteLocal={canDeleteLocal}
+                        localOnly={createOnly}
                         current={head?.kind === 'branch' ? head.name : undefined}
                         onSwitched={close}
                         onCreate={() => showCreate(true)}
@@ -160,4 +194,4 @@ export function BranchPicker({ facts, label, embeddedClose, beginPreview }: Bran
             </Popover>
         </PopoverTrigger>
     );
-}
+});

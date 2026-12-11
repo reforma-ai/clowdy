@@ -624,6 +624,52 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
+    chatBranchWrites(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace,
+        expectedHead: string
+    ): ReturnType<NonNullable<Transport['chatBranchWrites']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
+        const post = async <T>(name: string, body: unknown): Promise<T> => {
+            const route = `${base}/${name}`;
+            const response = await this.#fetch(this.#base + route, {
+                method: 'POST',
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as T;
+        };
+        return {
+            createGitBranch: (_project, _place, branch, create) =>
+                post('branch-create', { expectedPlace, expectedHead, branch, create }),
+            deleteGitBranch: (_project, _place, request) => {
+                if (
+                    ('remote' in request && request.remote) ||
+                    ('originCommit' in request && request.originCommit) ||
+                    ('switchTo' in request && request.switchTo) ||
+                    ('originUnmerged' in request && request.originUnmerged)
+                )
+                    return Promise.reject(new Error('Only local branch deletion is available'));
+                if (request.action === 'preview')
+                    return post('branch-delete-preview', { expectedPlace, branch: request.branch });
+                return post('branch-delete', {
+                    expectedPlace,
+                    branch: request.branch,
+                    localCommit: request.localCommit,
+                    ...(request.localUnmerged && { localUnmerged: true }),
+                });
+            },
+        };
+    }
+
     chatServers(
         spaceId: string,
         chatId: string,

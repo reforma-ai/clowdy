@@ -72,10 +72,11 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
 /** Confirm precisely the branch and tips that the daemon inspected. Reopen after any refusal to get a fresh preview. */
 export async function openDeleteBranch(
     model: BranchSwitch,
-    transport: Transport,
+    transport: Pick<Transport, 'deleteGitBranch'>,
     branch: string,
     remote: boolean,
-    isCurrent: () => boolean
+    isCurrent: () => boolean,
+    options?: { localOnly?: boolean; refresh?: () => void; canConfirm?: () => boolean; context?: string }
 ): Promise<void> {
     const { key } = model.facts;
     const place = placeRef(key);
@@ -88,6 +89,7 @@ export async function openDeleteBranch(
         });
 
     try {
+        if (options?.localOnly && remote) throw new Error('Remote deletion unavailable');
         const preview = await transport.deleteGitBranch(key.projectId, place, {
             action: 'preview',
             branch,
@@ -101,11 +103,22 @@ export async function openDeleteBranch(
             throw new Error("Couldn't inspect the branch");
         if (model.busy) throw new Error('A branch operation is running');
 
+        if (options?.localOnly && preview.switchTo) throw new Error('Cannot delete the checked-out branch');
         const choice = { origin: remote };
+        const shown = options?.localOnly ? { ...preview, originCommit: undefined, originUnmerged: undefined } : preview;
         openConfirmModal(
             {
                 title: `Delete ${display}?`,
-                message: <DeleteMessage preview={preview} choice={choice} />,
+                message: (
+                    <>
+                        <DeleteMessage preview={shown} choice={choice} />
+                        {options?.context && (
+                            <Text variant="sm" color="secondary">
+                                {options.context}
+                            </Text>
+                        )}
+                    </>
+                ),
                 confirmLabel: 'Delete branch',
                 cancelVariant: 'filled',
                 destructive: true,
@@ -124,6 +137,8 @@ export async function openDeleteBranch(
                     });
                     void (async () => {
                         try {
+                            if (options?.canConfirm && !options.canConfirm())
+                                throw new Error('Workspace changed; reopen the confirmation');
                             if (model.busy) throw new Error('A branch operation is running');
                             const result = await model.around(undefined, () =>
                                 transport.deleteGitBranch(key.projectId, place, {
@@ -147,7 +162,8 @@ export async function openDeleteBranch(
                         } catch (error) {
                             failure(error);
                         } finally {
-                            gitFactsOf(transport).refreshFolder(key);
+                            if (options?.refresh) options.refresh();
+                            else gitFactsOf(transport as Transport).refreshFolder(key);
                             void model.load();
                             progress.close();
                         }
