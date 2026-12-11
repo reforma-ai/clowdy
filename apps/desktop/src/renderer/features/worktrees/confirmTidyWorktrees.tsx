@@ -1,7 +1,7 @@
 import { Box } from '@clowdy/components/Box';
 import { Card } from '@clowdy/components/Card';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { ConfirmModalContent, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { errorMessage } from '@clowdy/lib';
@@ -115,9 +115,9 @@ function TidyConfirmation({
                             {warnings.length > 1 ? '.' : ''}
                         </Text>
                     )}
-                    <Checkbox size="sm" isSelected={deleteBranches} onChange={setDeleteBranches}>
+                    <Switch size="sm" isSelected={deleteBranches} onChange={setDeleteBranches}>
                         Also delete merged branches
-                    </Checkbox>
+                    </Switch>
                 </Box>
             }
             confirmLabel={label}
