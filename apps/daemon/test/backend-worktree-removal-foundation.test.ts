@@ -6,6 +6,7 @@ import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { BackendChats } from '../src/backend/chats';
 import { BackendMachines } from '../src/backend/machines';
+import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { BackendTasks } from '../src/backend/tasks';
 import { assertChatLifecycleMutable, BackendWorktreeRemovals } from '../src/backend/worktreeRemovals';
@@ -57,6 +58,7 @@ function fixture() {
         user,
         bob,
         worker,
+        workerToken: pair.credential.token,
         space,
         participant,
         get store() {
@@ -96,6 +98,52 @@ function fixture() {
         },
     };
 }
+
+test('worker HTTP admission uses the recorded user and exact set, with durable reconciliation after revoke', async () => {
+    const f = fixture();
+    const server = startBackend(f.store);
+    cleanup.push(() => server.stop(true));
+    const call = (token: string, suffix = '', body?: unknown) =>
+        fetch(`http://127.0.0.1:${server.port}/v1/worker/worktree-removals${suffix}`, {
+            method: body === undefined ? 'GET' : 'POST',
+            headers: {
+                authorization: `Bearer ${token}`,
+                'x-clowdy-backend-protocol': '1',
+                'content-type': 'application/json',
+            },
+            ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+    const a = f.participant('http_a');
+    f.grant();
+    const op = f.reserve([a], 'archive', f.bob.credential.principal);
+    expect((await call(f.client.token)).status).toBe(403);
+    expect(await (await call(f.workerToken)).json()).toMatchObject({ operations: [{ id: op.id }] });
+    expect((await call(f.workerToken, `/${op.id}/admit`, { participants: [a], actorUserId: f.user.id })).status).toBe(
+        400
+    );
+    expect(
+        (await call(f.workerToken, `/${op.id}/admit`, { participants: [{ ...a, localChatId: 'other' }] })).status
+    ).toBe(409);
+    f.revoke();
+    expect((await call(f.workerToken, `/${op.id}/admit`, { participants: [a] })).status).toBe(403);
+    expect((await call(f.workerToken, `/${op.id}/refuse`, {})).status).toBe(200);
+    f.grant();
+    const next = f.reserve([a], 'archive', f.bob.credential.principal);
+    expect((await call(f.workerToken, `/${next.id}/admit`, { participants: [a] })).status).toBe(200);
+    expect((await call(f.workerToken, `/${next.id}/admit`, { participants: [a] })).status).toBe(409);
+    f.revoke();
+    const outcome = {
+        journalId: 'native_journal',
+        fingerprint: next.fingerprint,
+        treeRemoved: true,
+        localDispositionComplete: true,
+        branchDeleted: false,
+    };
+    expect((await call(f.workerToken, `/${next.id}/finalize`, outcome)).status).toBe(200);
+    expect((await call(f.workerToken, `/${next.id}/finalize`, outcome)).status).toBe(200);
+    expect(await (await call(f.workerToken)).json()).toEqual({ operations: [] });
+    expect(f.chats.get(f.client.principal, f.space.id, a.chatId).chat.archivedAt).toBeNumber();
+});
 
 test('exact reservations independently authorize all participants and persist until refused or finalized', () => {
     const f = fixture();

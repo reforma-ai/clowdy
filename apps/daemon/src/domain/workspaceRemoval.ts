@@ -29,6 +29,7 @@ import { archiveStoppedChats, deleteChat, parentChain, requireChat, stoppedSubtr
 import { gitRead } from './git';
 import {
     assertChatAvailable,
+    assertWorkspaceAvailable,
     exclusive,
     isStandaloneWorktree,
     mustGit,
@@ -464,12 +465,14 @@ async function removeWorktreeAndBranch(
     store: Store,
     config: Pick<Config, 'workspacesDir'>,
     verdict: Removable,
-    afterTree?: () => void
+    afterTree?: () => void,
+    beforeTree?: () => void
 ): Promise<void> {
     const step = { log: () => undefined };
 
     const original = await lstat(verdict.listedPath).catch(() => undefined);
 
+    beforeTree?.();
     try {
         // `core.longpaths` as the checkout has it: a deep `node_modules` made by the setup is still removable on Windows.
         await mustGit(
@@ -649,6 +652,19 @@ function affectedChats(store: Store, record: WorkspaceRecord | undefined): { roo
     };
 }
 
+/** Native closure used to confirm every chat a disposition will cascade to, including descendants on another place. */
+export function worktreeRemovalSnapshot(store: Store, projectId: string, workspaceId: string) {
+    const record = getWorkspace(store.db, workspaceId);
+    if (!record || record.projectId !== projectId) throw conflict('The worktree binding changed');
+    return {
+        projectId,
+        workspaceId,
+        folderId: record.folderId,
+        path: record.path,
+        localChatIds: [...affectedChats(store, record).ids].sort(),
+    };
+}
+
 function sameIds(first: ReadonlySet<string>, second: ReadonlySet<string>): boolean {
     return first.size === second.size && [...first].every(id => second.has(id));
 }
@@ -726,6 +742,12 @@ export interface WorktreeRemoval {
 
 /** What a caller adds to a removal by path without the domain knowing about it. */
 export interface WorktreeRemovalHooks {
+    /** Internal durable admission while the exact native path and chat set are reserved. */
+    beforeEffects?: () => Promise<void>;
+    beforeTreeRemoval?: () => void;
+    afterTreeRemoved?: () => void;
+    /** Runs in the same Store transaction as archive/delete. */
+    afterLocalDisposition?: () => void;
     /** Internal daemon-only cleanup guard, never accepted from a workspace.remove command. */
     idleCleanup?: { workspaceId: string; cutoff: number; inUse: () => boolean; signal: AbortSignal };
 
@@ -865,6 +887,7 @@ export async function removeWorktree(
         }
 
         return await exclusive(store, pathKey(first?.path ?? request.path), automatic?.signal, async () => {
+            assertWorkspaceAvailable(store, request.path);
             let verdict: Removable | undefined;
             if (request.forgetMissing) {
                 const listed = await gitRead(folder.path, ['worktree', 'list', '--porcelain']);
@@ -895,7 +918,16 @@ export async function removeWorktree(
             if ((request.chatDisposition || automatic) && !sameIds(affected.ids, initial.ids)) {
                 throw conflict('The chats linked to this worktree changed. Try again');
             }
+            assertWorkspaceAvailable(store, request.path);
             if (request.chatDisposition || automatic) {
+                if (hooks.beforeEffects) {
+                    const releaseAdmission = reserveRemoval(store, project.id, request.path, affected.ids);
+                    try {
+                        await hooks.beforeEffects();
+                    } finally {
+                        releaseAdmission();
+                    }
+                }
                 if (!automatic) hooks.beforeChatDisposition?.(affected.roots);
                 for (const root of affected.roots) stoppedSubtree(store, root);
             } else if (
@@ -986,6 +1018,7 @@ export async function removeWorktree(
                         }
                         if (record && chatsOfWorkspace(store.db, record.id).length === 0)
                             deleteWorkspace(store.db, record.id);
+                        hooks.afterLocalDisposition?.();
                     });
                     release = reserveRemoval(store, project.id, request.path, new Set());
                 };
@@ -1006,7 +1039,11 @@ export async function removeWorktree(
                             }),
                             expectedBranch: request.expectedBranch,
                         },
-                        disposeChats
+                        () => {
+                            hooks.afterTreeRemoved?.();
+                            disposeChats();
+                        },
+                        hooks.beforeTreeRemoval
                     );
             } finally {
                 release();

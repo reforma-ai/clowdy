@@ -296,6 +296,20 @@ export class BackendWorktreeRemovals {
             .immediate();
     }
 
+    /** The exact enrolled worker attests the native set; authority remains the recorded initiating user. */
+    admitWorker(actor: BackendPrincipal, id: string, confirmed: RemovalParticipant[]): RemovalOperation {
+        const op = this.row(id);
+        this.worker(actor, op);
+        return this.admit({ backendId: this.store.backendId, kind: 'client', userId: op.actorUserId }, id, confirmed);
+    }
+
+    /** A pre-effect worker refusal can release intent even after the initiating user's grant was revoked. */
+    refuseWorker(actor: BackendPrincipal, id: string): RemovalOperation {
+        const op = this.row(id);
+        this.worker(actor, op);
+        return this.refuse({ backendId: this.store.backendId, kind: 'client', userId: op.actorUserId }, id);
+    }
+
     refuse(actor: BackendPrincipal, id: string): RemovalOperation {
         return this.store.db
             .transaction(() => {

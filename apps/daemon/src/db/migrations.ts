@@ -972,4 +972,22 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE chats ADD COLUMN fast INTEGER; ALTER TABLE runs ADD COLUMN fast INTEGER;');
         },
     },
+    {
+        version: 62,
+        up(db) {
+            db.run(`CREATE TABLE worktree_removal_journal (
+                operation_id TEXT PRIMARY KEY,
+                journal_id TEXT NOT NULL UNIQUE,
+                fingerprint TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                folder_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                local_chat_ids TEXT NOT NULL,
+                disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                phase TEXT NOT NULL CHECK(phase IN ('prepared','admitted','removing','tree-removed','local-disposed','completed','refused','uncertain')),
+                error TEXT
+            )`);
+        },
+    },
 ];

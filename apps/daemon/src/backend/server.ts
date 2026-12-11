@@ -18,6 +18,8 @@ import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
 import { WorkspaceSessions } from './workspace/sessions';
 import { WorkspaceTerminal } from './workspace/terminal';
+import { worktreeRemovalWorkerRequest } from './worktreeRemovalHttp';
+import { BackendWorktreeRemovals } from './worktreeRemovals';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
@@ -238,6 +240,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
     const chats = new BackendChats(store, machines, tasks);
+    const removals = new BackendWorktreeRemovals(store, machines, chats);
     const workspace = new WorkspaceSessions(store, machines, chats);
     const hub = new WorkerHub(machines, chats);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
@@ -995,6 +998,25 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
+                    if (request.method === 'GET' && url.pathname === '/v1/worker/worktree-removals')
+                        return Response.json({ operations: removals.pending(actor) });
+                    const removal = /^\/v1\/worker\/worktree-removals\/([^/]+)\/(admit|refuse|progress|finalize)$/.exec(
+                        url.pathname
+                    );
+                    if (removal && request.method === 'POST') {
+                        if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                        const body = await readBody(request);
+                        // Body streaming is asynchronous: enrollment/credential revocation must win before admission.
+                        return Response.json(
+                            worktreeRemovalWorkerRequest(
+                                removals,
+                                store.authenticate(token),
+                                removal[1]!,
+                                removal[2]!,
+                                body
+                            )
+                        );
+                    }
                     if (url.pathname === '/v1/workspace-worker/connect') {
                         if (actor.kind !== 'worker' || request.method !== 'GET') throw new BackendError('forbidden');
                         if (

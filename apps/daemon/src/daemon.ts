@@ -12,12 +12,15 @@ import { defaultWorkerOps } from './backend/worker/ops';
 import { chatPreview } from './backend/worker/preview';
 import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
+import { workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
 import { nativeTerminal } from './backend/workspace/terminal';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
+import { cancelWorkflowsOfTrees } from './commands/chat';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
+import { NativeWorktreeRemovalJournal } from './domain/worktreeRemovalJournal';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
@@ -530,6 +533,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 version: pkg.version,
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
+                removalReconcile: workerWorktreeRemovals(
+                    services.store,
+                    workerStore,
+                    new NativeWorktreeRemovalJournal({
+                        ...services,
+                        beforeChatDisposition: roots =>
+                            cancelWorkflowsOfTrees(
+                                services,
+                                roots.map(root => root.id),
+                                'The worktree of the chat that started the workflow was removed'
+                            ),
+                    }),
+                    WorkerChats.managedRootOf(config.workspacesDir)
+                ),
                 // Workspace ingress rechecks finite policy; canonical contexts enter native dispatch explicitly.
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))

@@ -14,6 +14,7 @@ import type {
 } from '@clowdy/protocol';
 import type { WorkerOps } from './ops';
 import type { TranscriptRow, WorkerMembership, WorkerStore } from './store';
+import type { WorktreeRemovalReconcile } from './worktreeRemovals';
 
 export const MAX_WORKER_MESSAGE_BYTES = 1024 * 1024;
 export const MAX_WORKER_IN_FLIGHT = 32;
@@ -59,6 +60,7 @@ export function machinePlatform(platform: NodeJS.Platform = process.platform): B
 export interface BackendWorkerOptions {
     ops?: WorkerOps;
     workspaceFetch?: WorkspaceLocalFetch;
+    removalReconcile?: WorktreeRemovalReconcile;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
     version?: string;
     /** How often memberships are read again, so a pairing made by the CLI is picked up. */
@@ -76,6 +78,8 @@ class BackendConnection {
     private delay: number;
     private stopped = false;
     private stopWorkspace?: () => void;
+    private readonly removalAbort = new AbortController();
+    private removalRunning = false;
     /** Every running operation, Git included; kept across reconnects until each one settles. */
     private inFlight = 0;
     private gitInFlight = 0;
@@ -250,12 +254,24 @@ class BackendConnection {
 
     stop(): void {
         this.stopped = true;
+        this.removalAbort.abort();
         this.stopWorkspace?.();
         this.github?.disconnect();
         if (this.timer) clearTimeout(this.timer);
         this.socket?.close(1000, 'Worker stopping');
         this.socket = null;
         this.connected = false;
+    }
+
+    reconcileRemovals(): void {
+        if (this.stopped || this.removalRunning || !this.worker.removalReconcile) return;
+        this.removalRunning = true;
+        void this.worker
+            .removalReconcile(this.membership, this.removalAbort.signal)
+            .catch(() => undefined)
+            .finally(() => {
+                this.removalRunning = false;
+            });
     }
 }
 
@@ -265,8 +281,11 @@ class BackendConnection {
  */
 export class BackendWorker {
     readonly workspaceFetch?: WorkspaceLocalFetch;
+    readonly removalReconcile?: WorktreeRemovalReconcile;
     readonly ops: WorkerOps;
-    readonly options: Required<Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch'>>;
+    readonly options: Required<
+        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'removalReconcile'>
+    >;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
     private readonly connections = new Map<string, BackendConnection>();
@@ -282,6 +301,7 @@ export class BackendWorker {
         this.platform = platform;
         this.githubResolve = options.githubResolve;
         this.workspaceFetch = options.workspaceFetch;
+        this.removalReconcile = options.removalReconcile;
         this.ops = options.ops ?? defaultWorkerOps;
         this.options = {
             version: options.version ?? '0.0.0',
@@ -317,6 +337,7 @@ export class BackendWorker {
         for (const [backendId, membership] of memberships)
             if (!this.connections.has(backendId))
                 this.connections.set(backendId, new BackendConnection(this.store, membership, this));
+        for (const connection of this.connections.values()) connection.reconcileRemovals();
     }
 
     finish(backendId: string, machineId: string, result: Extract<BackendWorkerMessage, { type: 'result' }>): void {
