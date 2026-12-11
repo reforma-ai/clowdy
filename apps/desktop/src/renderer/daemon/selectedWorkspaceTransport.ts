@@ -228,6 +228,45 @@ export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport
         },
         true
     );
+    let comparisonBase = target.place.workspace?.comparisonBase ?? null;
+    methods.command = async command => {
+        allowed('chat-worktree-comparison-base');
+        if (
+            command.type !== 'workspace.setComparisonBase' ||
+            command.projectId !== target.projectId ||
+            !expectedPlace.workspaceId ||
+            command.workspaceId !== expectedPlace.workspaceId
+        )
+            throw new TransportError('Only the bound worktree comparison base can be changed', 409);
+        if (busy) throw new TransportError('A Git operation is running', 409);
+        if (!source.chatComparisonBase) throw new TransportError('Comparison base changes unavailable', 501);
+        busy = true;
+        try {
+            const result = await source.chatComparisonBase(target.spaceId, target.chatId, {
+                expectedPlace,
+                expectedBase: comparisonBase,
+                baseBranch: command.baseBranch,
+            });
+            available();
+            if (result.ok) {
+                const base = (result.data as { baseBranch?: unknown } | null)?.baseBranch;
+                if (typeof base !== 'string')
+                    throw new TransportError('Comparison base outcome unavailable; refresh the workspace', 502);
+                comparisonBase = base;
+            }
+            return result;
+        } catch (error) {
+            if (
+                !scope.isAvailable() ||
+                !(error instanceof TransportError) ||
+                [0, 502, 503, 504].includes(error.status ?? 0)
+            )
+                throw new Error('Comparison base outcome is uncertain; refresh the workspace before trying again');
+            throw error;
+        } finally {
+            busy = false;
+        }
+    };
     const facade = new Proxy(methods, {
         get: (object, key) =>
             Reflect.get(object, key) ??

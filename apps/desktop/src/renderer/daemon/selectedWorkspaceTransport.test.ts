@@ -196,3 +196,59 @@ it.each(['leave', 'carry'] as const)(
         expect(outcome).toMatchObject({ ok: false, failure: { hint: 'Your changes are kept in the stash of source' } });
     }
 );
+
+it('changes only the bound worktree comparison base with the last confirmed metadata precondition', async () => {
+    const chatComparisonBase = vi.fn(
+        async (_space: string, _chat: string, request: import('@clowdy/protocol').BackendChatComparisonBase) => ({
+            ok: true,
+            requestId: 'request',
+            data: { baseBranch: request.baseBranch },
+        })
+    );
+    let available = true;
+    const scope = {
+        isAvailable: () => available,
+        target: {
+            projectId: 'project',
+            bindingChatId: 'native',
+            spaceId: 'space',
+            chatId: 'backend',
+            place: { folder: { id: 'folder' }, workspace: { id: 'tree', comparisonBase: 'main' } },
+            operations: ['chat-worktree-comparison-base'],
+            transport: { chatComparisonBase },
+        },
+    } as unknown as ChatWorkspaceScope;
+    const transport = selectedWorkspaceTransport(scope);
+    await expect(
+        transport.command({
+            type: 'workspace.setComparisonBase',
+            projectId: 'project',
+            workspaceId: 'wrong',
+            baseBranch: 'next',
+        })
+    ).rejects.toThrow('bound worktree');
+    const change = (baseBranch: string) =>
+        transport.command({
+            type: 'workspace.setComparisonBase',
+            projectId: 'project',
+            workspaceId: 'tree',
+            baseBranch,
+        });
+    await change('next');
+    await change('release');
+    expect(chatComparisonBase.mock.calls.map(call => call[2])).toEqual([
+        {
+            expectedPlace: { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: 'tree' },
+            expectedBase: 'main',
+            baseBranch: 'next',
+        },
+        {
+            expectedPlace: { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: 'tree' },
+            expectedBase: 'next',
+            baseBranch: 'release',
+        },
+    ]);
+    available = false;
+    await expect(change('other')).rejects.toThrow('Workspace changed');
+    expect(chatComparisonBase).toHaveBeenCalledTimes(2);
+});

@@ -193,6 +193,11 @@ export interface Transport {
         action: 'restore' | 'delete',
         request: import('@clowdy/protocol').BackendChatStashMutation
     ) => Promise<void>;
+    chatComparisonBase?: (
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatComparisonBase
+    ) => Promise<CommandResult>;
     chatSwitchDirty?: (
         spaceId: string,
         chatId: string,

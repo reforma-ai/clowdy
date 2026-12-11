@@ -670,6 +670,21 @@ export class HttpTransport implements Transport {
         return (await this.#body(response).json()) as GitStashResult;
     }
 
+    async chatComparisonBase(
+        spaceId: string,
+        chatId: string,
+        request: import('@clowdy/protocol').BackendChatComparisonBase
+    ): Promise<CommandResult> {
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/worktree/comparison-base`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as CommandResult;
+    }
+
     async chatSwitchDirty(
         spaceId: string,
         chatId: string,

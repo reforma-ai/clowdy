@@ -5,14 +5,21 @@ import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf } from './gitFacts';
 import { remoteActionsOf } from './RemoteActions';
 
+import type { CommandInput, Transport } from '../../daemon/transport';
 import type { RootStore } from '../../stores/RootStore';
 import type { PlaceFacts } from './gitFacts';
 
 /** Keep the place and its pending state alive even when the picker is closed. */
-export async function changeComparisonBase(root: RootStore, facts: PlaceFacts, baseBranch: string): Promise<void> {
-    const gitFacts = gitFactsOf(root.transport);
-    const remote = remoteActionsOf(facts, root.transport, () => gitFacts.refresh(facts.key));
-    if (remote.busy) {
+export async function changeComparisonBase(
+    source: RootStore | Transport,
+    facts: PlaceFacts,
+    baseBranch: string
+): Promise<void> {
+    const root = 'transport' in source ? (source as RootStore) : undefined;
+    const transport = root?.transport ?? (source as Transport);
+    const gitFacts = gitFactsOf(transport);
+    const remote = root ? remoteActionsOf(facts, transport, () => gitFacts.refresh(facts.key)) : undefined;
+    if (remote?.busy || facts.switching || facts.changingBase) {
         showGitFailure('Could not change base', { message: 'Wait for the current Git operation to finish' });
         return;
     }
@@ -22,11 +29,10 @@ export async function changeComparisonBase(root: RootStore, facts: PlaceFacts, b
         facts.changingBase = true;
     });
     try {
-        const result = await root.command(
-            workspaceId
-                ? { type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch }
-                : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch } }
-        );
+        const input: CommandInput = workspaceId
+            ? { type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch }
+            : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch } };
+        const result = root ? await root.command(input) : await transport.command(input);
         if (!result.ok) throw new Error(result.error.message);
         gitFacts.refresh(facts.key);
         await facts.status.refresh();

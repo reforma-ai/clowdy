@@ -2,38 +2,41 @@ import { Text } from '@clowdy/components/Text';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useMemo, useState } from 'react';
 
+import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
 import { PickerList, PickerPopover } from '../../shared/PickerPopover';
-import { useRootStore } from '../../stores';
 import styles from './BranchPicker.module.css';
 import { baseDisplayName } from './baseName';
 import { type BranchListing, branchOptions } from './branchChoices';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 
+import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 import type { PlaceFacts } from './gitFacts';
 
 export function ComparisonBasePicker({
     facts,
+    workspace,
     selected,
     anchor,
     onClose,
     onPick,
 }: {
+    workspace?: ChatWorkspaceScope;
     facts: PlaceFacts;
     selected?: string;
     anchor: Element | null;
     onClose: () => void;
     onPick: (base: string) => void;
 }) {
-    const root = useRootStore();
+    const transport = useWorkspaceTransport(workspace);
     const [listing, setListing] = useState<BranchListing | undefined>(() => {
-        const cached = cachedBranchListing(root.transport, facts.key);
+        const cached = cachedBranchListing(transport, facts.key);
         return cached?.isRepository ? cached : undefined;
     });
     const [error, setError] = useState<string>();
     const [loading, setLoading] = useState(true);
     useEffect(() => {
         let active = true;
-        readBranchListing(root.transport, facts.key)
+        readBranchListing(transport, facts.key)
             .then(result => {
                 if (!active) return;
                 if (result.isRepository) setListing(result);
@@ -51,7 +54,7 @@ export function ComparisonBasePicker({
         return () => {
             active = false;
         };
-    }, [root, facts]);
+    }, [transport, facts]);
 
     return (
         <PickerPopover
