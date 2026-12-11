@@ -22,12 +22,6 @@ type Shape = keyof typeof shapes;
 type Color = keyof typeof colors;
 const defaultShape: Shape = 'Tilted square';
 const defaultColor: Color = 'Bright primary';
-const legacyColors: Record<string, Color> = {
-    Orange: 'Bright primary',
-    Yellow: 'Bright primary',
-    Mint: 'Muted green',
-    Purple: 'Muted accent',
-};
 const key = 'clowdy:mascot-appearance';
 const fallback = JSON.stringify({ shape: defaultShape, color: defaultColor });
 const event = 'clowdy:mascot-appearance-change';
@@ -56,9 +50,7 @@ export function useMascotAppearance() {
                     : defaultShape) as Shape,
             color: (typeof parsed.color === 'string' && Object.hasOwn(colors, parsed.color)
                 ? parsed.color
-                : typeof parsed.color === 'string' && Object.hasOwn(legacyColors, parsed.color)
-                  ? legacyColors[parsed.color]
-                  : defaultColor) as Color,
+                : defaultColor) as Color,
         };
     } catch {
         return { shape: defaultShape, color: defaultColor };
