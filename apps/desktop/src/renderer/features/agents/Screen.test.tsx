@@ -3583,6 +3583,62 @@ describe('worktree cards', () => {
         expect(rowOf(key).closest('[data-worktree-card]')!.textContent).not.toContain('No chats');
     });
 
+    it('includes worktree archived chats in the main checkout archive while keeping each worktree scoped', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) chat.archivedAt = undefined;
+        const mainChat = data.chats.find(chat => chat.id === 'c-4')!;
+        mainChat.archivedAt = 10;
+        const branchChat = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        branchChat.archivedAt = 20;
+        const otherFolderChat = data.chats.find(chat => chat.id === 'c-2')!;
+        otherFolderChat.folderId = 'fld_api';
+        otherFolderChat.archivedAt = 30;
+        await restart(data);
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+
+        await openGroupArchive(workspaceKey());
+        let list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect([...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key'))).toEqual([
+            FIXTURE_WORKSPACE_CHAT_ID,
+        ]);
+
+        await act(async () =>
+            document
+                .querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        );
+        await openGroupArchive(mainKey());
+        list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect([...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key'))).toEqual([
+            FIXTURE_WORKSPACE_CHAT_ID,
+            'c-4',
+        ]);
+    });
+
+    it('shows worktree archived chats on an empty main checkout card when no main chat is archived', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) {
+            chat.archivedAt = undefined;
+            if (chat.id !== FIXTURE_WORKSPACE_CHAT_ID) chat.folderId = 'fld_api';
+        }
+        data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.archivedAt = Date.now();
+        await restart(data);
+        await draw(() => {
+            for (const draft of ui().newChatDrafts.drafts) ui().newChatDrafts.remove(draft.id);
+            ui().setGroupByWorktree(true);
+        });
+        expect(rowKeys()).toContain(`@archive:${mainKey()}`);
+        expect(rowOf(mainKey()).closest('[data-worktree-card]')!.textContent).toContain('1 archived chat');
+        await press(rowOf(`@archive:${mainKey()}`).querySelector('button')!);
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect([...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key'))).toEqual([
+            FIXTURE_WORKSPACE_CHAT_ID,
+        ]);
+    });
+
     it('starts a draft in a worktree with no chats from its own menu', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));

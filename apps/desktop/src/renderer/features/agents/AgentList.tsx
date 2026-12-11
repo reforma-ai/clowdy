@@ -448,22 +448,30 @@ export function AgentList({
     const archivedByCard = new Map<string, (Chat & { archivedAt: number })[]>();
     const belongsToSideChat = (chat: Chat) =>
         isSideChat(chat) || ancestorChats(project.chats, chat.id).some(isSideChat);
+    const addArchived = (
+        map: Map<string, (Chat & { archivedAt: number })[]>,
+        key: string | undefined,
+        archived: Chat & { archivedAt: number }
+    ) => {
+        if (!key) return;
+        const list = map.get(key) ?? [];
+        list.push(archived);
+        map.set(key, list);
+    };
     for (const chat of project.chats.values()) {
         if (chat.archivedAt === undefined || belongsToSideChat(chat)) continue;
         const archived = chat as Chat & { archivedAt: number };
         allArchived.push(archived);
-        const folderId = groupFolderOf(project.chats, folders, chat.id);
-        if (folderId) {
-            const list = archivedByFolder.get(folderId) ?? [];
-            list.push(archived);
-            archivedByFolder.set(folderId, list);
-        }
-        const folder = folderById(folders, chat.folderId);
-        const key = chat.workspace ? chatWorktreeKey(chat, cards) : worktreeKey(folder.id, folder.path);
-        if (!key) continue;
-        const list = archivedByCard.get(key) ?? [];
-        list.push(archived);
-        archivedByCard.set(key, list);
+        addArchived(archivedByFolder, groupFolderOf(project.chats, folders, chat.id), archived);
+        const workspace = chat.workspace;
+        const folder =
+            (workspace && folders.find(candidate => candidate.id === workspace.folderId)) ??
+            folderById(folders, chat.folderId);
+        const mainKey = folder && worktreeKey(folder.id, folder.path);
+        const cardKey = workspace ? chatWorktreeKey(chat, cards) : mainKey;
+        addArchived(archivedByCard, cardKey, archived);
+        // The main checkout card's archive covers the whole folder, including chats from its worktrees.
+        if (workspace && cardKey !== mainKey) addArchived(archivedByCard, mainKey, archived);
     }
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
