@@ -83,6 +83,8 @@ export interface ResolvedAgent {
     resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
+    /** The message that makes the agent compact its conversation (`AgentSpec.compact`). */
+    compact?: string;
     /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice or its supported fallback. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
@@ -704,6 +706,7 @@ export class AgentRegistry {
             ...(spec.resumeModelConfigId && { resumeModelConfigId: spec.resumeModelConfigId }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
+            ...(spec.compact && { compact: spec.compact }),
             permission: permit.permission,
         };
 

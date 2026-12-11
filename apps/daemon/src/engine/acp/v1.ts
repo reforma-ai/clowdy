@@ -18,6 +18,7 @@ import {
 } from './conversation';
 import { classifyThrown, failureEvent, processEnded } from './failure';
 import { UpdateMapper } from './mapper';
+import { COMPACT_TOOL } from './mapper-core';
 import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
 import { subagentTransport, V1Subagents } from './v1-subagents';
@@ -515,6 +516,42 @@ export class V1Layer implements ProtocolLayer {
                 );
             host.promptIs('running');
 
+            const isCompactPrompt = agent.compact !== undefined && options.prompt === agent.compact;
+            let sawCompact = false;
+            let sawOutput = false;
+            let lastUsed: number | undefined;
+            let autoCount = 0;
+
+            const observe = (event: EngineEvent): EngineEvent | undefined => {
+                if (event.type === 'tool') {
+                    if (event.name === COMPACT_TOOL) sawCompact = true;
+                    sawOutput = true;
+                } else if ((event.type === 'text' || event.type === 'thought') && event.delta !== '') {
+                    sawOutput = true;
+                } else if (event.type === 'context') {
+                    const previous = lastUsed;
+                    lastUsed = event.used;
+                    if (
+                        !isCompactPrompt &&
+                        !sawCompact &&
+                        previous !== undefined &&
+                        previous >= 50_000 &&
+                        event.used > 0 &&
+                        event.used * 2 < previous
+                    ) {
+                        return {
+                            type: 'tool',
+                            toolCallId: `compact-auto-${id}-${++autoCount}`,
+                            name: COMPACT_TOOL,
+                            input: {},
+                            state: 'done',
+                            output: JSON.stringify({ preTokens: previous, postTokens: event.used }),
+                        };
+                    }
+                }
+                return undefined;
+            };
+
             for (;;) {
                 const item = await channel.next();
 
@@ -527,7 +564,11 @@ export class V1Layer implements ProtocolLayer {
                     if (children && (item.sessionId !== id || item.update.sessionUpdate === 'subagent_update')) {
                         yield* children.update(item.sessionId, item.update, id);
                     } else {
-                        yield* mapper.update(item.update);
+                        for (const event of mapper.update(item.update)) {
+                            yield event;
+                            const auto = observe(event);
+                            if (auto) yield auto;
+                        }
                     }
                     continue;
                 }
@@ -554,13 +595,27 @@ export class V1Layer implements ProtocolLayer {
 
                 if (item.kind !== 'stop') return;
 
-                yield* mapper.stop(item.response);
+                for (const event of mapper.stop(item.response)) {
+                    yield event;
+                    const auto = observe(event);
+                    if (auto) yield auto;
+                }
 
                 if (mapper.cost !== undefined) {
                     deps.costs.set(id, mapper.cost);
                 }
 
                 const failure = stopFailure(item.response.stopReason, agent.name) ?? mapper.failure;
+
+                if (!failure && isCompactPrompt && !sawCompact && !sawOutput && !signal.aborted) {
+                    yield {
+                        type: 'tool',
+                        toolCallId: `compact-${id}`,
+                        name: COMPACT_TOOL,
+                        input: {},
+                        state: 'done',
+                    };
+                }
 
                 this.answered = !failure;
                 const prediction =

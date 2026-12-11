@@ -903,6 +903,37 @@ describe('chat.compact', () => {
         expect(updatedAt()).toBe(before);
     });
 
+    test('fills preTokens and postTokens on a compact call that reported none when context shrank', async () => {
+        const { h, claude, project } = await setup(async function* (turn) {
+            yield session(turn);
+            if (turn.number === 1) {
+                yield context(40_000, 200_000);
+                yield { type: 'done', result: 'ok' };
+                return;
+            }
+            yield context(6_000, 200_000);
+            yield { type: 'tool', toolCallId: 'compact-s1', name: 'compact', input: {}, state: 'done' };
+            yield { type: 'done', result: undefined };
+        });
+        const { chat, runId } = await start(h, project.id);
+
+        await turnEnded(h, claude, runId, 1);
+        expect(h.ok('chat.compact', { chatId: chat.id })).toEqual({ chatId: chat.id, runId });
+        await turnEnded(h, claude, runId, 2);
+
+        expect(storedStream(h, runId)).toEqual([
+            expect.objectContaining({ kind: 'user' }),
+            {
+                kind: 'tool',
+                toolCallId: 'compact-s1',
+                name: 'compact',
+                input: {},
+                state: 'done',
+                output: JSON.stringify({ preTokens: 40_000, postTokens: 6_000 }),
+            },
+        ]);
+    });
+
     test('a compact turn that meets a passing problem sends the command again, since nothing was compacted; any other turn is asked to continue', async () => {
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);

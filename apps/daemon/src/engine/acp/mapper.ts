@@ -1,6 +1,7 @@
 import { boundImageContent } from './images';
 import {
     COMPACT_TOOL,
+    COMPACTION_STATES,
     Gauges,
     isRecord,
     Message,
@@ -162,10 +163,27 @@ export class UpdateMapper {
                 return this.gauges.update(update);
             case 'session_info_update':
                 return this.compaction(update._meta);
+            case 'compaction_update':
+                return this.compactionUpdate(update);
             default:
                 // Plans, commands, modes, titles: nothing the runtime shows today.
                 return [];
         }
+    }
+
+    /** A compaction the agent reports via the standard ACP `compaction_update` notification. */
+    private compactionUpdate(update: Extract<SessionUpdate, { sessionUpdate: 'compaction_update' }>): EngineEvent[] {
+        const id = `compaction-${update.compactionId}`;
+        const fresh = !this.tools.has(id);
+        const event = this.tools.apply({
+            toolCallId: id,
+            name: COMPACT_TOOL,
+            title: 'Compact conversation',
+            status: COMPACTION_STATES[update.status] ?? 'in_progress',
+            ...(update.error && { rawOutput: update.error }),
+        });
+
+        return event ? [...(fresh ? this.close() : []), event] : [];
     }
 
     /**

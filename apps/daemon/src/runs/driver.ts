@@ -33,6 +33,7 @@ import {
     prepareWorkspace,
     samePlace,
 } from '../domain/workspaces';
+import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, EngineFailure, errorMessage } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
@@ -1451,6 +1452,8 @@ export class RunDriver {
     ): Promise<string | undefined> {
         const { runs } = this.deps;
         const native = live.native as NativeAgents;
+        const compacting = this.isCompactCommand(run.engine, live.prompt);
+        const beforeUsed = compacting ? runs.require(run.id).context?.used : undefined;
         let context: RunContext | undefined;
         let result: string | undefined;
         let answered = false;
@@ -1539,11 +1542,26 @@ export class RunDriver {
                                 this.settleFinished(run, live, writer, native);
                             }
 
+                            const toolEvent =
+                                event.name === COMPACT_TOOL &&
+                                compacting &&
+                                event.state === 'done' &&
+                                event.output === undefined &&
+                                beforeUsed !== undefined &&
+                                context?.used !== undefined &&
+                                context.used > 0 &&
+                                context.used < beforeUsed
+                                    ? {
+                                          ...event,
+                                          output: JSON.stringify({ preTokens: beforeUsed, postTokens: context.used }),
+                                      }
+                                    : event;
+
                             // The call of a command the person stopped ends failed with whatever the agent says about the kill: it was stopped, as a Stop of the run reads.
                             writer.tool(
-                                event.state === 'error' && live.stopped?.has(event.toolCallId)
-                                    ? { ...event, error: STOPPED_TOOL }
-                                    : event
+                                toolEvent.state === 'error' && live.stopped?.has(toolEvent.toolCallId)
+                                    ? { ...toolEvent, error: STOPPED_TOOL }
+                                    : toolEvent
                             );
                         } else {
                             native.stream({ ...event, agentId: event.agentId });

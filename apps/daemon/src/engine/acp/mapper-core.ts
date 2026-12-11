@@ -151,6 +151,14 @@ export function namesRuntimeTool(text: string, tool: string): boolean {
 /** The name every agent's compaction call gets, so the stream draws it as one line whatever agent ran it: Claude's adapter already calls it this. */
 export const COMPACT_TOOL = 'compact';
 
+/** The state of a tool call for each state a compaction update reports; unknown future states stay in progress. */
+export const COMPACTION_STATES: Record<string, string> = {
+    in_progress: 'in_progress',
+    completed: 'completed',
+    failed: 'failed',
+    cancelled: 'cancelled',
+};
+
 /** The title Claude's and Codex's adapters both give the call that compacts the conversation (a `think` call; Codex names it no other way). */
 const COMPACT_TITLE = 'Compact conversation';
 

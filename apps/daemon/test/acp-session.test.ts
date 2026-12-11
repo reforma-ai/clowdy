@@ -528,6 +528,54 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(events.at(-1)).toMatchObject({ type: 'done' });
     });
 
+    test.skipIf(protocol === 'v2')(
+        'synthesizes a `compact` call when an agent runs its compact command without reporting one',
+        async () => {
+            const runtime = use();
+            const resolve = runtime.registry.resolve.bind(runtime.registry);
+            runtime.registry.resolve = async id => {
+                const found = await resolve(id);
+                return found.ok ? { ...found, agent: { ...found.agent, compact: 'context 14000 1048576' } } : found;
+            };
+            const { session } = runtime.start('context 14000 1048576');
+            const events = await collect(session);
+
+            await session.close();
+
+            expect(events.filter(event => event.type === 'tool')).toEqual([
+                {
+                    type: 'tool',
+                    toolCallId: expect.stringMatching(/^compact-/),
+                    name: 'compact',
+                    input: {},
+                    state: 'done',
+                },
+            ]);
+            expect(events.at(-1)).toEqual({ type: 'done', result: undefined });
+        }
+    );
+
+    test.skipIf(protocol === 'v2')(
+        'synthesizes a `compact` call when context shrinks sharply mid-turn without an explicit compact event',
+        async () => {
+            const { session } = use().start('context 120000 1048576\ncontext 24000 1048576');
+            const events = await collect(session);
+
+            await session.close();
+
+            expect(events.filter(event => event.type === 'tool')).toEqual([
+                {
+                    type: 'tool',
+                    toolCallId: expect.stringMatching(/^compact-auto-/),
+                    name: 'compact',
+                    input: {},
+                    state: 'done',
+                    output: JSON.stringify({ preTokens: 120_000, postTokens: 24_000 }),
+                },
+            ]);
+        }
+    );
+
     test('a rate limit signal in the Claude adapter format becomes a limit event', async () => {
         const { session } = use().start('limit rejected 1900000000\nlimit allowed 1');
         const events = await collect(session);

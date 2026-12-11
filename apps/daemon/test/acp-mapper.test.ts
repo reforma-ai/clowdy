@@ -489,6 +489,24 @@ describe('compaction', () => {
 
         expect(tools(events).map(event => event.type === 'tool' && event.name)).toEqual(['Think']);
     });
+
+    test('maps standard ACP v1 `compaction_update` events to `compact` tool state', () => {
+        const { events } = run([
+            { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' },
+            { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' },
+            { sessionUpdate: 'compaction_update', compactionId: 'c2', status: 'failed', error: 'summary rejected' },
+        ]);
+
+        expect(
+            tools(events).map(
+                event => event.type === 'tool' && [event.toolCallId, event.name, event.state, event.error]
+            )
+        ).toEqual([
+            ['compaction-c1', 'compact', 'running', undefined],
+            ['compaction-c1', 'compact', 'done', undefined],
+            ['compaction-c2', 'compact', 'error', 'summary rejected'],
+        ]);
+    });
 });
 
 describe("OpenCode's compaction marker", () => {
