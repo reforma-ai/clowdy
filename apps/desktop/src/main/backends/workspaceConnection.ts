@@ -84,6 +84,11 @@ export class WorkspaceConnection {
             throw new Error('Invalid workspace identity');
     }
 
+    /** Negotiated names only; session credentials never cross this seam */
+    get operations(): readonly string[] {
+        return [...this.#operations];
+    }
+
     get address(): DaemonAddress | undefined {
         return this.#stopped ? undefined : this.#address;
     }

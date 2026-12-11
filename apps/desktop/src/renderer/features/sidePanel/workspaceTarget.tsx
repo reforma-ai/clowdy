@@ -20,6 +20,8 @@ export interface ChatWorkspaceTarget {
     readonly projectId: string;
     readonly place: Place;
     readonly transport: Transport;
+    readonly bindingChatId?: string;
+    readonly operations?: readonly string[];
 }
 
 type DraftIdentity = Pick<ChatWorkspaceTarget, 'connectionId' | 'backendId' | 'accountId'> &
@@ -176,6 +178,8 @@ export function ChatWorkspaceProvider({
               target.projectId,
               target.place,
               target.authorization,
+              target.bindingChatId,
+              target.operations,
           ])
         : target === undefined
           ? 'local'

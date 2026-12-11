@@ -172,7 +172,13 @@ export class RoutedWorkspaces {
             if (!response.ok) return unavailable(response.status >= 500 ? 'offline' : 'revoked');
             if (!binding) return unavailable('not_ready');
             if (binding.state !== 'ready') return unavailable(binding.state);
-            return { requestId, status: 'connected', address: { url: address.url, token: address.token }, binding };
+            return {
+                requestId,
+                status: 'connected',
+                address: { url: address.url, token: address.token },
+                operations: workspace.operations,
+                binding,
+            };
         } catch (error) {
             if (!current()) return { requestId, status: active.ended ?? 'cancelled' };
             return unavailable(

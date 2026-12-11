@@ -360,7 +360,11 @@ describe('enrolled workspace connection', () => {
         await vi.waitFor(() => expect(f.searchClosed()).toBe(true));
     });
     it('serves only the operations the session advertises', async () => {
-        const f = await fixture({ operations: ['health', 'snapshot'] });
+        const f = await fixture({ operations: ['health', 'snapshot', 'unknown-operation'] });
+        expect(f.connection.operations).toEqual(['health', 'snapshot']);
+        const published = f.connection.operations as string[];
+        published.push('chat-git-viewed-set');
+        expect(f.connection.operations).toEqual(['health', 'snapshot']);
         expect((await f.request('/v1/health')).status).toBe(200);
         const refused = await f.request('/v1/events');
         expect([refused.status, await refused.json()]).toEqual([501, { error: 'unsupported' }]);

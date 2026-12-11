@@ -30,7 +30,32 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
                 },
             ])
         ) as typeof reads;
-        const transport = { ...guarded, getGitPullRequest: refuse, setGitViewed: refuse, clearGitViewed: refuse };
+        const canMark =
+            target.bindingChatId &&
+            target.operations?.includes('chat-git-viewed-set') &&
+            target.operations?.includes('chat-git-viewed-clear');
+        const writes = canMark
+            ? target.transport.chatGitViewedWrites?.(target.spaceId, target.chatId, {
+                  projectId: target.projectId,
+                  chatId: target.bindingChatId!,
+                  folderId: target.place.folder.id,
+                  workspaceId: target.place.workspace?.id ?? null,
+              })
+            : undefined;
+        const guardWrite =
+            <A extends unknown[], R>(write: (...args: A) => Promise<R>) =>
+            async (...args: A): Promise<R> => {
+                if (!workspace.isAvailable()) return refuse();
+                const result = await write(...args);
+                if (!workspace.isAvailable()) return refuse();
+                return result;
+            };
+        const transport = {
+            ...guarded,
+            getGitPullRequest: refuse,
+            setGitViewed: writes ? guardWrite(writes.setGitViewed) : refuse,
+            clearGitViewed: writes ? guardWrite(writes.clearGitViewed) : refuse,
+        };
         const store = new GitFacts(transport);
         const key = {
             projectId: target.projectId,
@@ -40,6 +65,7 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
         const facts = store.of(key);
         const model = new PlaceChanges(facts, transport);
         model.readonlyTarget = true;
+        model.viewedWritable = !!writes;
         return { store, key, facts, model };
     }, [workspace]);
     useEffect(() => state?.store.observe(state.key), [state]);
@@ -57,7 +83,7 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
             <div className={styles.reading} style={{ flex: 1 }}>
                 <ChangesToolbar model={state.model} />
                 <div role="note">
-                    Read-only changes on {workspace.target.machineId}:{' '}
+                    Changes on {workspace.target.machineId}:{' '}
                     {workspace.target.place.workspace?.path ?? workspace.target.place.folder.path}
                 </div>
                 <ChangesList model={state.model} place={workspace.target.place} />

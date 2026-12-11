@@ -15,6 +15,7 @@ export type RoutedWorkspaceResult =
           requestId: string;
           status: 'connected';
           address: { url: string; token: string };
+          operations?: readonly string[];
           binding: Extract<BackendChatBinding, { state: 'ready' }>;
       }
     | { requestId: string; status: 'cancelled' | 'offline' | 'revoked' | 'pending' | 'not_ready' | 'missing' };

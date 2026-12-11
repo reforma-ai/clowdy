@@ -83,6 +83,8 @@ export function useRoutedWorkspace(
                             ...selection,
                             authorization: 'full-workspace',
                             projectId: binding.projectId,
+                            bindingChatId: binding.chatId,
+                            operations: answer.operations,
                             place: {
                                 folder: binding.folder,
                                 ...(binding.workspace && { workspace: binding.workspace }),

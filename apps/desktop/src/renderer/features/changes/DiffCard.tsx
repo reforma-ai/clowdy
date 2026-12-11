@@ -215,7 +215,7 @@ export function DiffCard({
                             size="sm"
                             className={styles.viewed}
                             isSelected={viewed}
-                            isDisabled={model.readonlyTarget}
+                            isDisabled={model.readonlyTarget && !model.viewedWritable}
                             aria-label={`Viewed ${file.path}`}
                             onChange={selected => void model.setViewed(file, selected)}
                         >

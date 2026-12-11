@@ -69,6 +69,69 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('writes viewed marks once with a pinned native binding and JSON bodies', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ path: 'a', revision: 'abc' }),
+            json({ ok: true }),
+            json({ error: 'rebind-required' }, 409),
+        ]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const expectedPlace = {
+                projectId: 'project',
+                chatId: 'native-chat',
+                folderId: 'folder',
+                workspaceId: null,
+            };
+            const writes = transport.chatGitViewedWrites('space', 'backend-chat', expectedPlace);
+            expectedPlace.chatId = 'changed-after-binding';
+            const place = { folderId: 'wrong-local' };
+            await writes.setGitViewed('wrong', place, 'all', 'a', 'abc');
+            await writes.clearGitViewed('wrong', place, 'all', 'a');
+            await expect(writes.setGitViewed('wrong', place, 'all', 'a', 'abc')).rejects.toMatchObject({ status: 409 });
+            expect(
+                calls.map(call => ({
+                    url: call.url,
+                    method: call.init.method,
+                    body: JSON.parse(String(call.init.body)),
+                }))
+            ).toEqual([
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/backend-chat/git/viewed',
+                    method: 'POST',
+                    body: {
+                        expectedPlace: { ...expectedPlace, chatId: 'native-chat' },
+                        scope: 'all',
+                        path: 'a',
+                        revision: 'abc',
+                    },
+                },
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/backend-chat/git/viewed',
+                    method: 'DELETE',
+                    body: { expectedPlace: { ...expectedPlace, chatId: 'native-chat' }, scope: 'all', path: 'a' },
+                },
+                {
+                    url: 'http://daemon/v1/spaces/space/chats/backend-chat/git/viewed',
+                    method: 'POST',
+                    body: {
+                        expectedPlace: { ...expectedPlace, chatId: 'native-chat' },
+                        scope: 'all',
+                        path: 'a',
+                        revision: 'abc',
+                    },
+                },
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('addresses all chat Git reads without local place parameters or write capabilities', async () => {
         const { fetchImpl, calls } = scriptedFetch(Array.from({ length: 6 }, () => json({ ok: true })));
         const transport = new HttpTransport({

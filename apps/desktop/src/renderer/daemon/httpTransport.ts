@@ -624,6 +624,34 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
+    chatGitViewedWrites(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace
+    ): ReturnType<NonNullable<Transport['chatGitViewedWrites']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/viewed`;
+        const write = async <T>(method: 'POST' | 'DELETE', body: unknown): Promise<T> => {
+            const response = await this.#fetch(this.#base + route, {
+                method,
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (method === 'DELETE' ? undefined : await this.#body(response).json()) as T;
+        };
+        return {
+            setGitViewed: (_project, _place, scope, path, revision) =>
+                write('POST', { expectedPlace, scope, path, revision }),
+            clearGitViewed: (_project, _place, scope, path) => write('DELETE', { expectedPlace, scope, path }),
+        };
+    }
+
     chatGitReads(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatGitReads']>> {
         const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
         const read = <T>(suffix: string, values: Record<string, string | undefined> = {}): Promise<T> => {
