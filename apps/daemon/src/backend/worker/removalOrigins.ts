@@ -1,5 +1,7 @@
 import { realpathSync } from 'node:fs';
 
+import { getChatOwner } from '../../actor';
+import { getChat } from '../../db/chats';
 import { getProject } from '../../db/projects';
 import { resolvePlace } from '../../domain/places';
 import { BackendError } from '../store';
@@ -122,13 +124,26 @@ export class WorkerRemovalOrigins {
                 throw new BackendError('forbidden');
             for (const p of operation.participants) {
                 const link = this.worker.chatOfLocal(p.localChatId);
+                if (link) {
+                    if (
+                        link.backendId !== scope.backendId ||
+                        link.chatId !== p.chatId ||
+                        link.projectId !== record.projectId ||
+                        link.folderId !== p.folderId ||
+                        (p.chatId === authority.chatId && link.gitIdentity !== identity)
+                    )
+                        throw new BackendError('forbidden');
+                    continue;
+                }
+                const nativeChat = getChat(this.store.db, p.localChatId);
+                const chatOwner = nativeChat ? getChatOwner(this.store.db, nativeChat.id) : undefined;
                 if (
-                    !link ||
-                    link.backendId !== scope.backendId ||
-                    link.chatId !== p.chatId ||
-                    link.projectId !== record.projectId ||
-                    link.folderId !== p.folderId ||
-                    (p.chatId === authority.chatId && link.gitIdentity !== identity)
+                    !nativeChat ||
+                    p.chatId !== nativeChat.id ||
+                    nativeChat.projectId !== record.projectId ||
+                    nativeChat.folderId !== p.folderId ||
+                    (chatOwner &&
+                        (chatOwner.backendId !== scope.backendId || chatOwner.userId !== operation.actorUserId))
                 )
                     throw new BackendError('forbidden');
             }

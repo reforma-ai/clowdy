@@ -1,5 +1,5 @@
 import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
-import type { AiMember, StreamItem, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
+import type { AiMember, Run, StreamItem, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -253,6 +253,16 @@ export interface BackendRequestEnvelope {
     scope: { backendId: BackendId; machineId: BackendMachineId; spaceId?: string; chatId?: string; runId?: string };
     expiresAt: number;
 }
+export interface BackendChatActivityEntry {
+    id: string;
+    spaceId: BackendSpaceId;
+    projectId: string;
+    ownerUserId?: BackendUserId;
+    runStatus: Run['status'] | null;
+    deleted?: true;
+    createdAt: number;
+    updatedAt: number;
+}
 /** Worker → backend over `GET /v1/worker/connect` (WebSocket). */
 export type BackendWorkerMessage =
     | { type: 'hello'; platform: BackendMachinePlatform; arch: string; capabilities: BackendMachineCapabilities }
@@ -262,13 +272,16 @@ export type BackendWorkerMessage =
     | { type: 'result'; id: string; ok: true; result: unknown }
     | { type: 'result'; id: string; ok: false; error: string }
     /** One transcript entry of a chat pinned to this machine, from the worker's durable outbox; sent until `transcript-ack`. */
-    | { type: 'transcript'; seq: number; chatId: string; entry: BackendTranscriptEntry };
+    | { type: 'transcript'; seq: number; chatId: string; entry: BackendTranscriptEntry }
+    /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
+    | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] };
 /** Backend → worker. */
 export type BackendServerMessage =
     | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
     | BackendRequestEnvelope
     | { type: 'result-ack'; id: string }
-    | { type: 'transcript-ack'; seq: number };
+    | { type: 'transcript-ack'; seq: number }
+    | { type: 'chat-activity-ack'; id: string };
 
 /**
  * What a worker reports of a chat it executes. Applying an entry twice changes nothing: items are upserts by id, a truncation
@@ -783,6 +796,11 @@ export interface BackendRoutes {
     };
     /** The requester only. */
     'GET /v1/machines/:id/requests/:requestId': { response: BackendMachineRequest };
+    /** Worker credential; registers or ensures a native chat in the Space's lightweight chat registry before claiming/linking tasks. */
+    'PUT /v1/spaces/:space/machine-chats/:chat': {
+        body: { projectId?: string; runStatus?: string | null };
+        response: { id: string; spaceId: BackendSpaceId; machineId: BackendMachineId; ownerUserId: BackendUserId };
+    };
     /** Worker credential; upgrades to the WebSocket that carries `BackendWorkerMessage` and `BackendServerMessage`. */
     'GET /v1/worker/connect': { response: never };
 }

@@ -744,7 +744,7 @@ test('priority and estimate persist on the backend and null clears them', async 
     expect((await call(alice.token, 'PATCH', `${base}/${created.body.id}`, { priority: 'none' })).status).toBe(400);
 });
 
-test('an ordinary local chat records its task work as private activity, holds no claim and lists its own tasks', async () => {
+test('an ordinary local chat records its task work as private activity, claims tasks natively, and lists its own tasks', async () => {
     const { call, alice, bob, space, machine, admin, url, machines } = await fixture();
     machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
@@ -764,9 +764,12 @@ test('an ordinary local chat records its task work as private activity, holds no
     expect(recorded).toHaveLength(2);
     const mine = (await tool(tools, 'task_list').execute({ mine: true }, signal)) as { tasks: { key: string }[] };
     expect(mine.tasks.map(task => task.key).sort()).toEqual([created.task.key, other.key].sort());
-    await expect(tool(tools, 'task_claim').execute({ taskId: other.key }, signal)).rejects.toThrow('holds no claim');
+    const claimed = (await tool(tools, 'task_claim').execute({ taskId: other.key }, signal)) as {
+        claim: { state: string; chatId: string };
+    };
+    expect(claimed.claim).toMatchObject({ state: 'accepted', chatId: 'cht_local' });
 
-    // Bob sees that someone works on it, not where or what.
+    // Bob sees that someone works on it and holds the claim, not where or what.
     const activity = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}/chats`)).body;
     expect(activity).toEqual([
         {
@@ -775,10 +778,10 @@ test('an ordinary local chat records its task work as private activity, holds no
             creatorUserId: machine.machine.ownerUserId,
             state: 'ready',
             runStatus: 'running',
-            claim: false,
+            claim: true,
             local: true,
         },
     ]);
     const detail = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}`)).body;
-    expect(detail.task.claim).toBeNull();
+    expect(detail.task.claim).toMatchObject({ state: 'accepted', chatId: 'cht_local' });
 });

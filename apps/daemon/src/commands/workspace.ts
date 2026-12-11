@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { getChatOwner, isOwnerVisible, LOCAL_OWNER_ACTOR } from '../actor';
 import { backendLinkOf, workerStoreFor } from '../backend/client';
+import { spaceBranchPrefix } from '../backend/worker/settings';
 import { getChat } from '../db/chats';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../db/workspaces';
 import { mergeFolderSettings } from '../domain/folderSettings';
@@ -47,11 +48,16 @@ export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.set
 
 export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'workspace.remove'> = {
     'workspace.create': async ({ store, config }, command) => {
+        const resolvedPrefix =
+            command.branchPrefix === undefined && command.branchName === undefined
+                ? await spaceBranchPrefix(config.dataDir, command.projectId)
+                : undefined;
+        const resolved = resolvedPrefix !== undefined ? { ...command, branchPrefix: resolvedPrefix } : command;
         const created = await createStandaloneWorktree(
             store,
             config,
             requireProject(store, command.projectId),
-            command
+            resolved
         );
 
         return () => created;

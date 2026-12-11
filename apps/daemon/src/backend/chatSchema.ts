@@ -4,7 +4,6 @@
  * sequence gets every change after it, in order; an item an edit removed stays as a tombstone (`body` NULL).
  */
 export const CHAT_SCHEMA = `
-    CREATE TABLE IF NOT EXISTS space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS chats (
         id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
         visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),

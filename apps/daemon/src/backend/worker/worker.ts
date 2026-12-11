@@ -6,6 +6,7 @@ import { defaultWorkerOps, refusal } from './ops';
 import { connectWorkspace, type WorkspaceLocalFetch } from './workspace';
 
 import type {
+    BackendChatActivityEntry,
     BackendMachineOp,
     BackendMachinePlatform,
     BackendRequestEnvelope,
@@ -30,7 +31,7 @@ function validMessage(value: unknown): boolean {
     const m = value as Record<string, unknown>;
     const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 300;
     if (m.type === 'welcome') return text(m.backendId) && text(m.machineId);
-    if (m.type === 'result-ack') return text(m.id);
+    if (m.type === 'result-ack' || m.type === 'chat-activity-ack') return text(m.id);
     if (m.type === 'transcript-ack') return Number.isSafeInteger(m.seq) && Number(m.seq) >= 0;
     // The ephemeral receiver validates its own scope and credentials before execution
     if (m.type === 'github.git') return text(m.id);
@@ -59,6 +60,7 @@ export function machinePlatform(platform: NodeJS.Platform = process.platform): B
 
 export interface BackendWorkerOptions {
     ops?: WorkerOps;
+    onConnected?: (backendId: string) => void;
     workspaceFetch?: WorkspaceLocalFetch;
     removalReconcile?: WorktreeRemovalReconcile;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
@@ -168,6 +170,12 @@ class BackendConnection {
             this.send({ type: 'transcript', seq: row.seq, chatId: row.chatId, entry: JSON.parse(row.entry) });
     }
 
+    sendChatActivity(id: string, entries: BackendChatActivityEntry[]): boolean {
+        if (!this.connected || entries.length === 0) return false;
+        this.send({ type: 'chat-activity', id, entries });
+        return true;
+    }
+
     private receive(message: BackendServerMessage | import('../githubChannel').EphemeralGitRequest): void {
         const { backendId, machineId } = this.membership;
         if (message.type === 'welcome') {
@@ -180,6 +188,7 @@ class BackendConnection {
             this.delay = this.worker.options.backoffMs;
             for (const result of this.store.outbox(backendId)) this.send(result);
             for (const row of this.store.transcriptOutbox(backendId)) this.sendTranscript(row);
+            this.worker.onConnected?.(backendId);
             return;
         }
         if (!this.connected) return;
@@ -198,6 +207,7 @@ class BackendConnection {
         }
         if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
         else if (message.type === 'transcript-ack') this.store.transcriptAcked(backendId, message.seq);
+        else if (message.type === 'chat-activity-ack') return;
         else if (message.type === 'request') this.request(message);
     }
 
@@ -283,8 +293,9 @@ export class BackendWorker {
     readonly workspaceFetch?: WorkspaceLocalFetch;
     readonly removalReconcile?: WorktreeRemovalReconcile;
     readonly ops: WorkerOps;
+    readonly onConnected?: BackendWorkerOptions['onConnected'];
     readonly options: Required<
-        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'removalReconcile'>
+        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'removalReconcile' | 'onConnected'>
     >;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
@@ -300,6 +311,7 @@ export class BackendWorker {
         if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
         this.platform = platform;
         this.githubResolve = options.githubResolve;
+        this.onConnected = options.onConnected;
         this.workspaceFetch = options.workspaceFetch;
         this.removalReconcile = options.removalReconcile;
         this.ops = options.ops ?? defaultWorkerOps;
@@ -348,6 +360,11 @@ export class BackendWorker {
 
     transcript(row: TranscriptRow): void {
         if (this.active) this.connections.get(row.backendId)?.sendTranscript(row);
+    }
+
+    chatActivity(backendId: string, entries: BackendChatActivityEntry[]): boolean {
+        if (!this.active || entries.length === 0) return false;
+        return this.connections.get(backendId)?.sendChatActivity(`act_${crypto.randomUUID()}`, entries) ?? false;
     }
 
     connected(backendId: string): boolean {

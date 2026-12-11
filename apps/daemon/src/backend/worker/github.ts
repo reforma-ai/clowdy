@@ -1,6 +1,8 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { getChatOwner } from '../../actor';
+import { getChat } from '../../db/chats';
 import { requireChat } from '../../domain/chats';
 import { resolvePlace } from '../../domain/places';
 import { requireProject } from '../../domain/projects';
@@ -85,11 +87,19 @@ export function workerGitResolver(
             const membership = worker.membership(scope.backendId);
             const link = worker.chatLink(scope.backendId, pinned.chatId);
             const projectId = worker.projectOf(scope.backendId, scope.spaceId);
-            if (!membership || membership.machineId !== scope.machineId || !link || link.projectId !== projectId)
+            if (!membership || membership.machineId !== scope.machineId || !projectId)
                 throw new BackendError('forbidden');
-            const project = requireProject(services.store, projectId!);
-            const chat = requireChat(services.store, link.localChatId);
-            if (chat.projectId !== project.id || !chat.folderId) throw new BackendError('forbidden');
+            if (link && link.projectId !== projectId) throw new BackendError('forbidden');
+            const project = requireProject(services.store, projectId);
+            const localChatId = link?.localChatId ?? pinned.chatId;
+            const chat = link ? requireChat(services.store, localChatId) : getChat(services.store.db, localChatId);
+            if (!chat || chat.projectId !== project.id || !chat.folderId) throw new BackendError('forbidden');
+            if (!link) {
+                const chatOwner = getChatOwner(services.store.db, chat.id);
+                if (chatOwner && (chatOwner.backendId !== scope.backendId || chatOwner.userId !== scope.actorUserId)) {
+                    throw new BackendError('forbidden');
+                }
+            }
             const root = worker
                 .folderLinks(scope.backendId, scope.spaceId)
                 .find(item => item.folderId === pinned.folderId);

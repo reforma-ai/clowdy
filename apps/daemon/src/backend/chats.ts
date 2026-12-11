@@ -537,6 +537,7 @@ export class BackendChats {
                 this.insertChat(row);
                 if (task) {
                     this.db.run('INSERT INTO chat_tasks VALUES (?,?)', [row.id, task.id]);
+                    this.db.run('INSERT OR IGNORE INTO machine_chat_tasks VALUES (?,?)', [row.id, task.id]);
                     // Durable intent bound to exactly this machine and chat; it settles with the creation.
                     this.tasks.insertClaim(task, spaceId, machineId, row.id, undefined, { kind: 'user', userId });
                     this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
@@ -582,6 +583,11 @@ export class BackendChats {
             row.updatedAt,
             row.mode,
         ]);
+        this.db.run(
+            `INSERT OR IGNORE INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt)
+            VALUES (?, ?, ?, '', ?, ?, ?, ?)`,
+            [row.id, row.spaceId, row.machineId, row.creatorUserId, row.runStatus, row.createdAt, row.updatedAt]
+        );
     }
 
     private requireUsable(chatId: string): void {
@@ -869,7 +875,39 @@ export class BackendChats {
         this.chatOf(actor, spaceId, chatId);
         assertChatLifecycleMutable(this.store, chatId);
         this.tasks.link(spaceId, chatId, printable(body.taskId, 'taskId'));
-        return this.chat(this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow);
+        const legacy = this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow | null;
+        if (legacy) return this.chat(legacy);
+        const mc = this.db.query('SELECT * FROM machine_chats WHERE id=? AND spaceId=?').get(chatId, spaceId) as {
+            id: string;
+            spaceId: string;
+            machineId: string;
+            ownerUserId: string;
+            runStatus: string | null;
+            createdAt: number;
+            updatedAt: number;
+        };
+        const taskIds = (
+            this.db.query('SELECT taskId FROM machine_chat_tasks WHERE chatId=? ORDER BY taskId').all(chatId) as {
+                taskId: string;
+            }[]
+        ).map(link => link.taskId);
+        return {
+            id: mc.id,
+            spaceId: mc.spaceId,
+            machineId: mc.machineId,
+            visibility: 'private',
+            creatorUserId: mc.ownerUserId,
+            title: '',
+            folderId: null,
+            workspace: { mode: 'root' },
+            state: 'ready',
+            runStatus: mc.runStatus,
+            mode: 'default',
+            seq: 0,
+            taskIds,
+            createdAt: mc.createdAt,
+            updatedAt: mc.updatedAt,
+        };
     }
 
     /** The chat's task list: for a reader of the chat, or the worker of its machine. */
@@ -889,33 +927,19 @@ export class BackendChats {
         this.reconcile();
         const ref = printable(taskRef, 'task');
         const { chatIds, claimChatId } = this.tasks.taskChats(spaceId, ref);
-        // A local chat stays on its machine: others see who works and how far; only its creator learns where it is.
-        const locals = this.tasks.localChats(spaceId, ref).map(
-            (local): BackendTaskChatActivity => ({
-                readable: false,
-                visibility: 'private',
-                creatorUserId: local.ownerUserId,
-                state: 'ready',
-                runStatus: local.runStatus,
-                claim: false,
-                local: true,
-                ...(local.ownerUserId === userId && {
-                    localChat: { machineId: local.machineId, localChatId: local.localChatId },
-                }),
-            })
-        );
-        return chatIds
-            .flatMap((chatId): BackendTaskChatActivity[] => {
-                const row = this.db
-                    .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
-                    .get(chatId, spaceId) as ChatRow | null;
+        const seen = new Set<string>();
+        const fromRegistry = chatIds.flatMap((chatId): BackendTaskChatActivity[] => {
+            const row = this.db
+                .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
+                .get(chatId, spaceId) as ChatRow | null;
+            if (row) {
                 if (
-                    !row ||
                     this.db
                         .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
                         .get(row.id)
                 )
                     return [];
+                seen.add(row.id);
                 const claim = row.id === claimChatId;
                 if (!this.readable(row, userId))
                     return [
@@ -942,8 +966,59 @@ export class BackendChats {
                         updatedAt: row.updatedAt,
                     },
                 ];
-            })
-            .concat(locals);
+            }
+            const mc = this.db.query('SELECT * FROM machine_chats WHERE id=? AND spaceId=?').get(chatId, spaceId) as {
+                id: string;
+                machineId: string;
+                ownerUserId: string;
+                runStatus: string | null;
+            } | null;
+            if (!mc) return [];
+            try {
+                const { machine } = this.store.spaceFor(
+                    { backendId: this.store.backendId, kind: 'worker', machineId: mc.machineId },
+                    spaceId
+                );
+                if (!machine) return [];
+            } catch (error) {
+                if (error instanceof BackendError) return [];
+                throw error;
+            }
+            seen.add(mc.id);
+            return [
+                {
+                    readable: false as const,
+                    visibility: 'private' as const,
+                    creatorUserId: mc.ownerUserId,
+                    state: 'ready' as const,
+                    runStatus: mc.runStatus,
+                    claim: mc.id === claimChatId,
+                    local: true as const,
+                    ...(mc.ownerUserId === userId && {
+                        localChat: { machineId: mc.machineId, localChatId: mc.id },
+                    }),
+                },
+            ];
+        });
+        // A local chat stays on its machine: others see who works and how far; only its creator learns where it is.
+        const locals = this.tasks
+            .localChats(spaceId, ref)
+            .filter(local => !seen.has(local.localChatId))
+            .map(
+                (local): BackendTaskChatActivity => ({
+                    readable: false,
+                    visibility: 'private',
+                    creatorUserId: local.ownerUserId,
+                    state: 'ready',
+                    runStatus: local.runStatus,
+                    claim: local.localChatId === claimChatId,
+                    local: true,
+                    ...(local.ownerUserId === userId && {
+                        localChat: { machineId: local.machineId, localChatId: local.localChatId },
+                    }),
+                })
+            );
+        return fromRegistry.concat(locals);
     }
 
     private chatOf(actor: BackendPrincipal, spaceId: string, chatId: string): void {
@@ -1066,6 +1141,10 @@ export class BackendChats {
                         chatId,
                         entry.runStatus,
                     ]);
+                    this.db.run(
+                        'UPDATE machine_chats SET runStatus=? WHERE id=? AND (runStatus IS NULL OR runStatus!=?)',
+                        [entry.runStatus, chatId, entry.runStatus]
+                    );
                     return;
                 }
                 if (entry.kind === 'truncate') {

@@ -51,8 +51,8 @@ const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
  * The task tools of a run whose project is linked to a collaboration backend Space. They carry the same names, so `clowdy task ...`
  * and MCP calls keep working, but every read and write goes to the backend with this machine's worker credential and the run's chat
  * and run IDs: agents and members read and write the same rows. The chat task list is the backend chat's. An ordinary local chat
- * (`local`) records its work on a task instead: the backend learns only that the chat works on it and its run status, never its title
- * or messages, and shows it as private activity; its creator alone learns where it is. A local chat holds no claim.
+ * (`local`) records its work on a task and claims tasks natively in the Space's lightweight chat registry (`machine_chats`):
+ * teammates see who is working on a task and run status, while titles, prompts, and transcripts stay on its machine.
  */
 export function backendTaskTools(client: BackendTaskClient, run: Run, local?: LocalTaskChat): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
@@ -411,10 +411,12 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
             z.strictObject({ taskId: taskRef }),
             async input => {
                 if (!run.chatId) throw invalid('This run has no chat');
-                if (local)
-                    throw invalid(
-                        'A local chat holds no claim on a task of the Space: task_link records its work there as private activity, and a chat started from the task in the Space claims it'
-                    );
+                if (local) {
+                    await client.request('PUT', `/machine-chats/${encodeURIComponent(client.chatId ?? run.chatId)}`, {
+                        projectId: run.projectId,
+                        runStatus: run.status,
+                    });
+                }
                 const pending = await client.request<BackendTaskClaim>(
                     'POST',
                     `/tasks/${encodeURIComponent(input.taskId)}/claims`

@@ -14,6 +14,7 @@ import {
 
 import { getChatOwner } from '../actor';
 import { backendLinkOf } from '../backend/client';
+import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
     type DelegationSnapshot,
     delegatedSnapshot,
@@ -603,7 +604,7 @@ export class ThreadService {
             const base = own.base;
             // The chat is made with the id it will have, so the branch is made of the title before the chat exists: the id is only a tie-breaker in it.
             const chatId = newId('cht');
-            const branchPrefix = readBranchPrefix(store.db);
+            const branchPrefix = cachedSpaceBranchPrefix(config.dataDir, project.id) ?? readBranchPrefix(store.db);
             const branchName =
                 own.branch ??
                 (input.title?.trim()

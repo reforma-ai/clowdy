@@ -79,15 +79,15 @@
 
 **This stage:** Prepare all surviving backend features so Stage B2 and Stage C2 can cleanly switch off `BackendChats`, `BackendWorktreeRemovals`, and `WorkspaceSessions` without breaking task claims, Space folders, resolved settings, GitHub operations, or existing data.
 
-- [ ] Complete
-  - [ ] Add lightweight backend chat registry (`machine_chats` table storing `{ id, spaceId, machineId, projectId, ownerUserId, runStatus, updatedAt }` — no messages/transcripts/titles for teammates), worker status/activity sync over `/v1/worker/connect` (replacing `local:` entries in `transcript_outbox`), and DB migration backfilling `owner_backend_id`/`owner_user_id` onto daemon `chats` and migrating active claims/rows
-  - [ ] Lift `local chat holds no claim` refusal (`backend/tasks.ts`, `runs/backend-task-tools.ts`, `runs/tools.ts`, `backend/client.ts`) and point `claim`, `requireOwnChat`, `taskChats`, and `taskActivity` at the lightweight chat registry
-  - [ ] Extract `space_folders` out of `chatSchema.ts` (`taskSchema.ts` or `spaceSchema.ts`), and move Space `branchPrefix` + `archiveRetention` reads into native `chat.create` and `retention.ts` hooks
-  - [ ] Re-key `POST /v1/spaces/:s/github/execute`, `EphemeralGitChannel`/`EphemeralGitScope`, `worker/github.ts`, and `delete_branch` leases (`NativeWorktreeRemovalJournal` / `commands/workspace.ts`) onto native daemon chats + backend registry instead of `BackendChats` / `BackendWorktreeRemovals`
+- [x] Complete
+  - [x] Add lightweight backend chat registry (`machine_chats` table storing `{ id, spaceId, machineId, projectId, ownerUserId, runStatus, updatedAt }` — no messages/transcripts/titles for teammates), worker status/activity sync over `/v1/worker/connect` (replacing `local:` entries in `transcript_outbox`), and DB migration backfilling `owner_backend_id`/`owner_user_id` onto daemon `chats` and migrating active claims/rows
+  - [x] Lift `local chat holds no claim` refusal (`backend/tasks.ts`, `runs/backend-task-tools.ts`, `runs/tools.ts`, `backend/client.ts`) and point `claim`, `requireOwnChat`, `taskChats`, and `taskActivity` at the lightweight chat registry
+  - [x] Extract `space_folders` out of `chatSchema.ts` (`taskSchema.ts` or `spaceSchema.ts`), and move Space `branchPrefix` + `archiveRetention` reads into native `chat.create` and `retention.ts` hooks
+  - [x] Re-key `POST /v1/spaces/:s/github/execute`, `EphemeralGitChannel`/`EphemeralGitScope`, `worker/github.ts`, and `delete_branch` leases (`NativeWorktreeRemovalJournal` / `commands/workspace.ts`) onto native daemon chats + backend registry instead of `BackendChats` / `BackendWorktreeRemovals`
 
 **Done when:** Backend tasks, claims, task activity, Space settings, Team GitHub leases, and native worktree origin deletion all work using native daemon chats registered in `machine_chats`.
 **Verify:** `cd apps/daemon && bun test` on `backend-tasks`, `backend-local-task-status`, `backend-github*`, `backend-settings`, `workspace-provisioning`.
-**Commits:** None yet.
+**Commits:** Pending commit on `clowdy/dev` (`@clowdy/protocol` 14 files/441 tests, `stage-c1-survivors` + `backend-settings` + `backend-github` + `workspace-provisioning` + `backend-worktree-removal-foundation` 29/29, `backend-chats` retention filter 1/1, `backend-tasks` 14 pass / 1 pre-existing `9387817f2` `GET chats/cht_a/tasks` fail, `bun run lint` clean).
 
 ---
 

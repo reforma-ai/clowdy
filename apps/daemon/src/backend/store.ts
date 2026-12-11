@@ -32,7 +32,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode =
@@ -216,6 +216,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 23 &&
             version !== 22 &&
             version !== 21 &&
             version !== 20 &&
@@ -472,6 +473,27 @@ export class BackendStore {
                         JSON.stringify({ from: 22, to: 23, backup: basename(backup) }),
                     ]);
                     this.db.exec('PRAGMA user_version=23');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 23) {
+            const backup = join(directory, `backend.v23-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 23)
+                        return;
+                    this.db.exec(TASK_SCHEMA);
+                    backfillMachineChats(this.db);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 23, to: 24, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=24');
                 })
                 .immediate();
             this.upgradeBackup ??= backup;
@@ -1059,4 +1081,29 @@ export class BackendStore {
     close(): void {
         this.db.close();
     }
+}
+
+function backfillMachineChats(db: Database): void {
+    const hasLegacyChats = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats'").get();
+    if (hasLegacyChats) {
+        db.run(`
+            INSERT OR IGNORE INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt)
+            SELECT c.id, c.spaceId, c.machineId, '', c.creatorUserId, c.runStatus, c.createdAt, c.updatedAt
+            FROM chats c
+            WHERE NOT EXISTS (SELECT 1 FROM backend_chat_dispositions d WHERE d.chatId = c.id AND d.deletedAt IS NOT NULL)
+        `);
+        db.run(`
+            INSERT OR IGNORE INTO machine_chat_tasks (chatId, taskId)
+            SELECT ct.chatId, ct.taskId FROM chat_tasks ct JOIN machine_chats mc ON mc.id = ct.chatId
+        `);
+    }
+    db.run(`
+        INSERT OR IGNORE INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt)
+        SELECT l.localChatId, l.spaceId, l.machineId, '', l.ownerUserId, l.runStatus, l.createdAt, l.updatedAt
+        FROM task_local_chats l
+    `);
+    db.run(`
+        INSERT OR IGNORE INTO machine_chat_tasks (chatId, taskId)
+        SELECT l.localChatId, l.taskId FROM task_local_chats l JOIN machine_chats mc ON mc.id = l.localChatId
+    `);
 }

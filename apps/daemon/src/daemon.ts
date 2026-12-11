@@ -5,12 +5,14 @@ import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { resolveChatBinding, resolveChatBindingStatus } from './backend/worker/binding';
+import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerChats } from './backend/worker/chats';
 import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { WorkerRemovalOrigins } from './backend/worker/removalOrigins';
 import { chatServers } from './backend/worker/servers';
+import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { previewWorkerWorktreeRemoval, workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
 import { nativeTerminal } from './backend/workspace/terminal';
@@ -416,6 +418,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let nativeWorkspaceDispatch: NativeWorkspaceDispatch | undefined;
         let backendWorker: BackendWorker | undefined;
         let backendChats: WorkerChats | undefined;
+        let backendChatActivity: WorkerChatActivity | undefined;
+        let spaceSettingsPolicies: SpaceSettingsPolicies | undefined;
         let removeInfo: (() => void) | undefined;
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
@@ -468,6 +472,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.models.stop();
                 services.fs.stop();
                 skills.stop();
+                backendChatActivity?.stop();
+                spaceSettingsPolicies?.stop();
                 backendChats?.stop();
                 backendWorker?.stop();
                 closeWorkerStore(config.dataDir);
@@ -544,9 +550,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 removalJournal,
                 services.gitSwitch
             );
+            let chatActivityRef: WorkerChatActivity | undefined;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
+                onConnected: backendId => chatActivityRef?.syncBackend(backendId),
                 ops: { ...defaultWorkerOps, ...chats.ops },
                 removalReconcile: workerWorktreeRemovals(
                     services.store,
@@ -655,11 +663,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     removalOrigins
                 ),
             });
+            const chatActivity = new WorkerChatActivity(services.store, workerStore, (backendId, entries) =>
+                worker.chatActivity(backendId, entries)
+            );
+            chatActivityRef = chatActivity;
+            const spacePolicies = new SpaceSettingsPolicies(config.dataDir);
             chats.deliver = row => worker.transcript(row);
             backendChats = chats;
+            backendChatActivity = chatActivity;
+            spaceSettingsPolicies = spacePolicies;
             backendWorker = worker;
-            archiveRetention.usePolicies(chats.policies);
+            archiveRetention.usePolicies(spacePolicies.policies);
+            spacePolicies.start();
             chats.start();
+            chatActivity.start();
             worker.start();
         }
 

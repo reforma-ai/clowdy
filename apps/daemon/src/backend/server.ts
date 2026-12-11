@@ -127,7 +127,8 @@ class WorkerHub {
     readonly sockets = new Map<string, ServerWebSocket<WorkerSocketData>>();
     constructor(
         private readonly machines: BackendMachines,
-        private readonly chats: BackendChats
+        private readonly chats: BackendChats,
+        private readonly tasks: BackendTasks
     ) {}
 
     online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
@@ -207,6 +208,13 @@ class WorkerHub {
         } else if (message.type === 'transcript') {
             this.chats.ingest(machineId, message.chatId, message.entry);
             this.send(socket, { type: 'transcript-ack', seq: message.seq });
+        } else if (message.type === 'chat-activity') {
+            if (!Array.isArray(message.entries) || message.entries.length > 500) {
+                socket.close(4002, 'Invalid message');
+                return;
+            }
+            this.tasks.upsertMachineChats(machineId, message.entries);
+            this.send(socket, { type: 'chat-activity-ack', id: message.id });
         }
     }
 }
@@ -265,7 +273,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         (pin, machineId, userId) => workspace.assertRemovalPin(pin, machineId, userId),
         { github, available: !!githubIssuer }
     );
-    const hub = new WorkerHub(machines, chats);
+    const hub = new WorkerHub(machines, chats, tasks);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
     const machineOf = (chatId: string) =>
         (store.db.query('SELECT machineId FROM chats WHERE id=?').get(chatId) as { machineId: string }).machineId;
@@ -278,14 +286,25 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 const { pullRequest, chatId, folderId, ...selection } = body;
                 if (typeof chatId !== 'string' || typeof folderId !== 'string') throw new BackendError('invalid');
                 const validateTarget = () => {
-                    const { chat } = chats.get(actor, spaceId, chatId);
-                    if (
-                        chat.machineId !== selection.machineId ||
-                        chat.folderId !== folderId ||
-                        (selection.operation !== 'clone' && chat.state !== 'ready') ||
-                        chat.state === 'failed'
-                    )
-                        throw new BackendError('forbidden');
+                    const legacy = store.db
+                        .query('SELECT machineId FROM chats WHERE id=? AND spaceId=?')
+                        .get(chatId, spaceId) as { machineId: string } | null;
+                    if (legacy) {
+                        const { chat } = chats.get(actor, spaceId, chatId);
+                        if (
+                            chat.machineId !== selection.machineId ||
+                            chat.folderId !== folderId ||
+                            (selection.operation !== 'clone' && chat.state !== 'ready') ||
+                            chat.state === 'failed'
+                        )
+                            throw new BackendError('forbidden');
+                    } else {
+                        const native = store.db
+                            .query('SELECT machineId, ownerUserId FROM machine_chats WHERE id=? AND spaceId=?')
+                            .get(chatId, spaceId) as { machineId: string; ownerUserId: string } | null;
+                        if (!native || native.ownerUserId !== actor.userId || native.machineId !== selection.machineId)
+                            throw new BackendError('forbidden');
+                    }
                     const folder = chats.folders(actor, spaceId).find(folder => folder.id === folderId);
                     const remote = folder?.git?.url;
                     const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
@@ -751,6 +770,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 tasks.recordLocalChat(actor, space, task, execution, body),
         ],
         [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/machine-chats\/([^/]+)$/,
+            ({ actor, params: [space, chat], body, execution }) =>
+                tasks.registerMachineChat(actor, space, chat, body, execution),
+        ],
+        [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/archive$/,
             ({ actor, params: [space], query }) =>
@@ -895,6 +920,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             const execution: BackendExecution = {
                 chatId: header(request, 'x-clowdy-chat'),
                 runId: header(request, 'x-clowdy-run'),
+                ownerUserId: header(request, 'x-clowdy-chat-owner'),
             };
             return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
         }
