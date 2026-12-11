@@ -1,11 +1,17 @@
 import { z } from 'zod';
 
+import { commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { parseGitScope } from './git';
 import { isTerminalSize } from './terminals';
 
 /** Explicit workspace surface. Adding a route requires policy review on both peers. */
 export type BackendWorkspaceOperation =
+    | 'workspace-command'
+    | 'projects-info'
+    | 'chat-workspace'
+    | 'agent-inventory'
+    | 'agent-models'
     | 'health'
     | 'snapshot'
     | 'events'
@@ -71,6 +77,12 @@ export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
  */
 export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     ...BACKEND_WORKSPACE_BASE_OPERATIONS,
+    'workspace-command',
+    'projects-info',
+    'chat-workspace',
+    'agent-inventory',
+    'agent-models',
+
     'fs-find',
     'fs-search',
     'fs-folder',
@@ -125,7 +137,15 @@ export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 
 /** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
 export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
-const JSON_BODIES = ['fs-folder', 'fs-move', 'fs-copy', 'fs-delete', 'fs-search', 'terminal-create'] as const;
+const JSON_BODIES = [
+    'workspace-command',
+    'fs-folder',
+    'fs-move',
+    'fs-copy',
+    'fs-delete',
+    'fs-search',
+    'terminal-create',
+] as const;
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
     if (operation === 'fs-write' || operation === 'terminal-stream') return 'bytes';
     return (JSON_BODIES as readonly string[]).includes(operation) ? 'json' : 'none';
@@ -133,6 +153,8 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'workspace-command',
+    'agent-models',
     'fs-search',
     'fs-find',
     'project-worktrees',
@@ -223,6 +245,11 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('workspace-command', 'POST', '/v1/commands'),
+    shape('projects-info', 'GET', '/v1/projects/info', { project: id }),
+    shape('chat-workspace', 'GET', `/v1/chats/${ID_TEXT}/workspace`),
+    shape('agent-inventory', 'GET', '/v1/agents'),
+    shape('agent-models', 'GET', `/v1/agents/${ID_TEXT}/models`),
     shape('health', 'GET', '/v1/health'),
     shape('snapshot', 'GET', '/v1/snapshot'),
     shape('events', 'GET', '/v1/events', { cursor, projectId: id }, [], 'sse'),
@@ -300,7 +327,64 @@ export function classifyBackendWorkspaceRoute(
 const at$ = { folderId: z.string().refine(id), workspaceId: z.string().refine(id).optional() };
 const named$ = z.string().refine(namedPath);
 const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BACKEND_WORKSPACE_BATCH);
+/** Reviewed ordinary local workspace actions; privileged consent and configuration are excluded. */
+export const BACKEND_WORKSPACE_COMMAND_TYPES = [
+    'project.add',
+    'project.update',
+    'project.reorder',
+    'workspace.open',
+    'workspace.create',
+    'workspace.setComparisonBase',
+    'chat.create',
+    'chat.rename',
+    'chat.setMode',
+    'chat.setModel',
+    'chat.setArchived',
+    'chat.delete',
+    'chat.send',
+    'chat.edit',
+    'chat.fork',
+    'chat.removeQueued',
+    'chat.moveQueued',
+    'chat.sendQueued',
+    'task.create',
+    'task.update',
+    'task.delete',
+    'task.archive',
+    'task.unarchive',
+    'task.comment.add',
+    'task.comment.edit',
+    'task.comment.delete',
+    'run.cancel',
+    'run.cancelQuestion',
+    'run.setArchived',
+    'run.stopAgents',
+    'run.stopBackground',
+    'run.answer',
+] as const;
+const workspaceCommand = commandSchema.refine(command => {
+    if (!(BACKEND_WORKSPACE_COMMAND_TYPES as readonly string[]).includes(command.type)) return false;
+    // These fields extend into backend membership, browser capture, attachments or cross-chat handoffs.
+    const value = command as unknown as Record<string, unknown>;
+    return (
+        [
+            'backend',
+            'aiMember',
+            'annotationDraft',
+            'annotations',
+            'annotationRevision',
+            'browserContext',
+            'handoffs',
+            'handoffDoc',
+            'assigneeUserId',
+            'attachmentIds',
+            'reply',
+        ].every(key => value[key] === undefined) && !(command.type === 'chat.delete' && command.removeWorkspace)
+    );
+});
+
 const BODIES = {
+    'workspace-command': workspaceCommand,
     'terminal-create': z
         .strictObject({
             projectId: z.string().refine(id),
@@ -339,6 +423,12 @@ export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, 
         value = JSON.parse(raw);
     } catch {
         return null;
+    }
+    if (operation === 'workspace-command') {
+        const option = commandSchema.options.find(
+            option => option.shape.type.value === (value as { type?: unknown } | null)?.type
+        );
+        if (!option?.strict().safeParse(value).success) return null;
     }
     const parsed = schema.safeParse(value);
     return parsed.success ? JSON.stringify(parsed.data) : null;

@@ -17,6 +17,8 @@ import {
 import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
+import { workerStoreFor } from '../backend/client';
+import { localWorkspaceCommand } from '../backend/workspace/commands';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
@@ -549,6 +551,18 @@ export function createRoutes(context: RouteContext): Route[] {
                         requestId
                     );
                 }
+
+                if (
+                    request.headers.get('x-clowdy-local-workspace-command') === '1' &&
+                    !localWorkspaceCommand(store, workerStoreFor(services.config.dataDir), JSON.stringify(body))
+                )
+                    return failure(
+                        'unauthorized',
+                        'This action is not available from a machine session',
+                        undefined,
+                        requestId,
+                        403
+                    );
 
                 // A fork or an edit waits for the agent's process, and a delete that removes a worktree for git: either may outlast the idle timeout of a connection that sends nothing meanwhile.
                 if (waitsForAgent(parsed.data)) {

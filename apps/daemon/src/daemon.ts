@@ -526,7 +526,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     }
                     return fetch(`http://127.0.0.1:${info.port}${route.target}`, {
                         method: route.method,
-                        headers: { ...headers, authorization: `Bearer ${config.token}` },
+                        headers: {
+                            ...headers,
+                            authorization: `Bearer ${config.token}`,
+                            ...(route.operation === 'workspace-command' && { 'x-clowdy-local-workspace-command': '1' }),
+                        },
                         ...(body && { body, duplex: 'half' }),
                         redirect: 'error',
                         signal,

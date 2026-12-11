@@ -9,6 +9,7 @@ import { BackendStore } from '../src/backend/store';
 import { startHarness } from './helpers';
 
 import type { BackendWorkspaceSession } from '@clowdy/protocol';
+import type { DaemonOptions } from '../src/daemon';
 
 /** What a test opened, closed by `closeFixtures`. Each importing test file registers its own hooks (`afterEach`). */
 export const cleanup: (() => unknown)[] = [];
@@ -18,13 +19,13 @@ export async function closeFixtures(): Promise<void> {
 }
 
 /** A disposable backend and a disposable native daemon enrolled in it as a machine. */
-export async function fixture() {
+export async function fixture(daemon: DaemonOptions = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'workspace-sessions-'));
     const store = new BackendStore(dir);
     const { admin, client, user, team } = store.bootstrap()!;
     const server = startBackend(store);
     const url = `http://127.0.0.1:${server.port}`;
-    const h = await startHarness();
+    const h = await startHarness({}, daemon);
     cleanup.push(
         () => rmSync(dir, { recursive: true, force: true }),
         () => store.close(),

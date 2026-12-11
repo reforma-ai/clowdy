@@ -219,6 +219,17 @@ test('a worker from before negotiation keeps the base operations, and newer ones
             post({ folderId: 'fld_1', paths: ['a'] })
         ),
         await f.remote(f.client.token, old.session.id, 'projects/prj_1/git/status?folderId=fld_1'),
+        await f.remote(
+            f.client.token,
+            old.session.id,
+            'commands',
+            'POST',
+            post({
+                type: 'project.add',
+                requestId: 'old-worker-command',
+                name: 'Refused',
+            })
+        ),
     ];
     for (const response of refused) {
         expect(response.status).toBe(400);

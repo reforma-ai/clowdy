@@ -127,6 +127,10 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/tasks/CLO-759/detail', 'task-detail'],
         ['GET', '/v1/tasks/tsk_1/comments?limit=20&cursor=1700000000000.cmt_01ABC', 'task-comments'],
         ['GET', '/v1/projects/prj_1/archived-tasks?limit=20', 'archived-tasks'],
+        ['GET', '/v1/projects/info', 'projects-info'],
+        ['GET', '/v1/chats/cht_1/workspace', 'chat-workspace'],
+        ['GET', '/v1/agents', 'agent-inventory'],
+        ['GET', '/v1/agents/codex/models', 'agent-models'],
         ['GET', '/v1/projects/prj_1/git?folderId=fld_1', 'git-folder'],
         ['GET', '/v1/projects/prj_1/git/head?folderId=fld_1', 'git-head'],
         ['GET', '/v1/projects/prj_1/git/status?folderId=fld_1&workspaceId=wsp_1', 'git-status'],
@@ -175,10 +179,7 @@ describe('standard project operations', () => {
         ['POST', '/v1/projects/prj_1/git/commit'],
         ['POST', '/v1/projects/prj_1/git/viewed'],
         ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1&path=a'],
-        ['GET', '/v1/projects/info'],
-        ['GET', '/v1/chats/cht_1/workspace'],
         ['GET', '/v1/projects/prj_1/attachments/att_1'],
-        ['POST', '/v1/commands'],
         ['GET', '/v1/servers'],
         ['GET', '/v1/terminals'],
         ['GET', '/v1/machines'],
@@ -282,4 +283,30 @@ test('terminal management admits only native project selection and validated ter
         'terminal-list',
         'terminal-close',
     ]);
+});
+
+describe('ordinary workspace command admission', () => {
+    test('preserves request identity and native project validation shape', () => {
+        const raw = '{"type":"project.add","requestId":"ordinary-123","name":"Example"}';
+        expect(classifyBackendWorkspaceRoute('POST', '/v1/commands', 'http')?.operation).toBe('workspace-command');
+        expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', raw)!)).toEqual(JSON.parse(raw));
+    });
+    test.each([
+        { type: 'agent.add', id: 'other', name: 'Other', command: 'sh', args: [] },
+        { type: 'run.decide', runId: 'run_1', approvalId: 'approval_1', decision: 'allow_once' },
+        { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },
+        { type: 'chat.send', chatId: 'chat_1', text: 'hello', attachmentIds: ['a'] },
+        { type: 'chat.create', projectId: 'prj_1', annotationDraft: { draftId: 'd', screenshotIds: [] } },
+        { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
+        { type: 'chat.delete', chatId: 'chat_1', removeWorkspace: true },
+        { type: 'settings.setBranchPrefix', prefix: 'other' },
+    ])('refuses out of scope $type', command => {
+        expect(
+            parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...command, requestId: 'ordinary-123' }))
+        ).toBeNull();
+    });
+    test('does not allow model probing or extra query keys on commands', () => {
+        expect(classifyBackendWorkspaceRoute('GET', '/v1/agents/codex/models?probe=1', 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', '/v1/commands?target=elsewhere', 'http')).toBeNull();
+    });
 });
