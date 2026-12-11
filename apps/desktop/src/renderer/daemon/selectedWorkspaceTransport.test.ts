@@ -123,3 +123,76 @@ it('inspects immutable stash state without recovery and pins HEAD for explicit s
     await expect(transport.deleteGitStash('project', place, stash)).rejects.toThrow('Workspace changed');
     expect(chatStashMutate).toHaveBeenCalledTimes(2);
 });
+
+it.each(['leave', 'carry'] as const)(
+    'uses native dirty choice and pins both revisions for %s without retrying partial failure',
+    async policy => {
+        const { BranchSwitch } = await import('../features/changes/BranchSwitch');
+        const { PlaceFacts } = await import('../features/changes/gitFacts');
+        const { TransportError } = await import('./transport');
+        let head = 'original';
+        const chatSwitchDirty = vi.fn(async () => {
+            throw new TransportError('Switch failed after saving', 409, undefined, {
+                reason: 'stash_switch_failed',
+                branch: 'source',
+            });
+        });
+        const chatSwitchLocal = vi.fn();
+        const workspace = {
+            isAvailable: () => true,
+            target: {
+                projectId: 'project',
+                bindingChatId: 'native',
+                spaceId: 'space',
+                chatId: 'backend',
+                place: { folder: { id: 'folder' } },
+                operations: [
+                    'chat-git-status',
+                    'chat-git-branches',
+                    'chat-git-branch-delete-preview',
+                    'chat-git-switch-local',
+                    'chat-git-switch-dirty',
+                ],
+                transport: {
+                    chatSwitchDirty,
+                    chatSwitchLocal,
+                    chatGitReads: () => ({
+                        getGitStatus: async () => ({
+                            isRepository: true,
+                            head: { kind: 'branch', name: 'source', commit: head },
+                            entries: [{ path: 'a' }],
+                        }),
+                        getGitBranches: async () => ({ isRepository: true, local: [{ name: 'target' }], remote: [] }),
+                    }),
+                    chatBranchWrites: () => ({
+                        deleteGitBranch: async () => ({ state: 'preview', branch: 'target', localCommit: 'tip' }),
+                    }),
+                },
+            },
+        } as unknown as ChatWorkspaceScope;
+        const transport = selectedWorkspaceTransport(workspace);
+        const facts = new PlaceFacts({ projectId: 'project', folderId: 'folder' }, transport);
+        const model = new BranchSwitch(facts, transport, vi.fn());
+        const first = await model.switchTo('target');
+        expect(first.ok).toBe(false);
+        expect(model.choice?.branch).toBe('target');
+        expect(chatSwitchDirty).not.toHaveBeenCalled();
+        expect(chatSwitchLocal).not.toHaveBeenCalled();
+        head = 'changed-during-confirmation';
+        const outcome = await model.choose(policy);
+        expect(chatSwitchDirty.mock.calls).toEqual([
+            [
+                'space',
+                'backend',
+                {
+                    expectedPlace: { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: null },
+                    branch: 'target',
+                    expectedHead: 'original',
+                    targetCommit: 'tip',
+                    dirtyPolicy: policy,
+                },
+            ],
+        ]);
+        expect(outcome).toMatchObject({ ok: false, failure: { hint: 'Your changes are kept in the stash of source' } });
+    }
+);

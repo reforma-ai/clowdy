@@ -40,9 +40,14 @@ export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport
     const methods: Partial<Transport> = {};
     let busy = false;
     // The dispatcher erases heterogeneous call tuples after each method is explicitly registered.
-    const register = (name: keyof Transport, operation: string, action: (...args: any[]) => any, mutation = false) => {
+    const register = (
+        name: keyof Transport,
+        operation: string | ((args: unknown[]) => string),
+        action: (...args: any[]) => any,
+        mutation = false
+    ) => {
         (methods as Record<string, unknown>)[name] = async (...args: unknown[]) => {
-            allowed(operation);
+            allowed(typeof operation === 'string' ? operation : operation(args));
             exact(args[0], args[1]);
             // Server actions have their own per-entry pending state; they do not share the Git write latch.
             const gitWrite = mutation && name !== 'startServer' && name !== 'stopServer';
@@ -168,22 +173,51 @@ export function selectedWorkspaceTransport(scope: ChatWorkspaceScope): Transport
         },
         true
     );
+    const dirtyChoices = new Map<string, { head: string; tip: string }>();
     register(
         'switchGitBranch',
-        'chat-git-switch-local',
+        args => (args[4] ? 'chat-git-switch-dirty' : 'chat-git-switch-local'),
         async (_project, _ref, branch, create, dirtyPolicy) => {
-            if (create || dirtyPolicy) throw new Error('Only clean local switching is available');
+            if (create) throw new TransportError('Create-and-switch is unavailable', 409);
+            if (dirtyPolicy !== undefined && dirtyPolicy !== 'leave' && dirtyPolicy !== 'carry')
+                throw new TransportError('Invalid dirty policy', 400);
             const current = await status();
-            if (current.entries.length || current.merging || current.rebasing || current.head.kind === 'unborn')
-                throw new Error('Commit or discard changes before switching');
+            if (current.merging || current.rebasing || current.head.kind === 'unborn')
+                throw new TransportError('Finish the current Git operation before switching', 409);
             allowed('chat-git-branches');
             const listing = await reads?.getGitBranches(target.projectId, place);
             if (!listing?.isRepository || !listing.local.some(local => local.name === branch))
                 throw new Error('Select an existing local branch');
             allowed('chat-git-branch-delete-preview');
             const preview = await branches()?.deleteGitBranch(target.projectId, place, { action: 'preview', branch });
-            if (preview?.state !== 'preview' || !preview.localCommit || !source.chatSwitchLocal)
-                throw new Error('Local branch tip unavailable');
+            if (preview?.state !== 'preview' || !preview.localCommit) throw new Error('Local branch tip unavailable');
+            if (dirtyPolicy) {
+                allowed('chat-git-switch-dirty');
+                const pinned = dirtyChoices.get(branch) ?? { head: current.head.commit, tip: preview.localCommit };
+                dirtyChoices.delete(branch);
+                if (!source.chatSwitchDirty) throw new TransportError('Dirty switching unavailable', 501);
+                return source.chatSwitchDirty(target.spaceId, target.chatId, {
+                    expectedPlace,
+                    branch,
+                    expectedHead: pinned.head,
+                    targetCommit: pinned.tip,
+                    dirtyPolicy,
+                });
+            }
+            if (current.entries.length) {
+                if (!target.operations?.includes('chat-git-switch-dirty') || !source.chatSwitchDirty)
+                    throw new TransportError('Commit or discard changes before switching', 409);
+                dirtyChoices.clear();
+                dirtyChoices.set(branch, { head: current.head.commit, tip: preview.localCommit });
+                throw new TransportError(
+                    'Choose what happens to your changes',
+                    409,
+                    `${current.entries.length} files changed`,
+                    { reason: 'dirty_choice_required' }
+                );
+            }
+            dirtyChoices.clear();
+            if (!source.chatSwitchLocal) throw new TransportError('Clean switching unavailable', 501);
             allowed('chat-git-switch-local');
             return source.chatSwitchLocal(target.spaceId, target.chatId, {
                 expectedPlace,
