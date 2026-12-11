@@ -63,6 +63,7 @@ async function setup() {
     const requests: string[] = [];
     let onGet: (() => void) | undefined;
     let headStatus = 200;
+    let withoutLength = false;
     let redirect = false;
     const server = Bun.serve({
         port: 0,
@@ -78,8 +79,20 @@ async function setup() {
                 return new Response(null, { status: 404 });
             if (redirect) return new Response(null, { status: 302, headers: { location: '/arbitrary-destination' } });
             if (request.method === 'HEAD')
-                return new Response(null, { status: headStatus, headers: { 'content-length': String(file.length) } });
+                return new Response(null, {
+                    status: headStatus,
+                    headers: withoutLength ? {} : { 'content-length': String(file.length) },
+                });
             onGet?.();
+            if (withoutLength)
+                return new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            controller.enqueue(new Uint8Array(file));
+                            controller.close();
+                        },
+                    })
+                );
             return new Response(new Uint8Array(file), {
                 headers: { 'content-length': String(file.length), 'content-type': 'image/png' },
             });
@@ -148,6 +161,9 @@ async function setup() {
         onGet: (action: () => void) => {
             onGet = action;
         },
+        omitLength: () => {
+            withoutLength = true;
+        },
         denyHead: () => {
             headStatus = 403;
         },
@@ -173,6 +189,17 @@ test('a full routed PNG above inline limit reaches native attachments once and d
     expect(f.requests.length).toBe(before);
     expect(f.rows()).toHaveLength(1);
     expect(f.engine.turns).toHaveLength(1);
+});
+
+test('a streamed upload without a length header still verifies bytes and reaches the native chat', async () => {
+    const f = await setup();
+    f.omitLength();
+    const ref = f.ref('streamed-screenshot');
+    expect(await f.send([ref])).toEqual({ queued: true });
+    const [row] = f.rows();
+    expect(new Uint8Array(readFileSync(join(f.h.config.dataDir, 'attachments', row.id, row.name)))).toEqual(
+        new Uint8Array(f.files.get(ref.id)!)
+    );
 });
 
 test('hash mismatch and multi-file partial staging failure remove every unclaimed native upload', async () => {

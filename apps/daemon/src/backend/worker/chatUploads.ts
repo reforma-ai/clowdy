@@ -74,6 +74,7 @@ export async function stageChatUploads(
             {
                 method,
                 headers: {
+                    'accept-encoding': 'identity',
                     authorization: `Bearer ${membership.token}`,
                     'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                 },
@@ -86,8 +87,9 @@ export async function stageChatUploads(
             current();
             if (!response.ok || response.status !== 200)
                 throw new Error(`The routed upload is unavailable (${response.status})`);
-            const length = response.headers.get('content-length');
-            if (!length || !/^\d+$/.test(length) || Number(length) !== ref.size)
+            const length = method === 'GET' ? response.headers.get('content-length') : null;
+            // HEAD rechecks authorization. Only GET carries bytes for the size and hash checks.
+            if (length !== null && (!/^\d+$/.test(length) || Number(length) !== ref.size))
                 throw new Error('The routed upload length changed');
             return response;
         } catch (error) {
