@@ -1,5 +1,6 @@
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
+import { chatOfRun, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace } from '../features/backends/backendActions';
 import { linkedSharedChats, linkedSpaceChoice } from '../features/backends/linkedSharedChats';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
@@ -7,7 +8,8 @@ import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSourc
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
-import { sideChatsOf } from '../features/sideChats/sideChatsStore';
+import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
+import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
@@ -37,6 +39,27 @@ export type SyncStatus = 'connected' | 'reconnecting';
 export interface Notice {
     level: 'info' | 'warn' | 'error';
     text: string;
+}
+
+/** Resolves the active chat key for per-chat side panel memory, matching what the Agents screen displays. */
+function resolveChatPanelKey(project: ProjectState | undefined, ui: ProjectUi): string | null {
+    if (ui.draft) return ui.draftId ? `draft:${ui.draftId}` : 'draft';
+    if (!project) return ui.chatId ? `chat:${ui.chatId}` : null;
+
+    if (ui.runId !== null) {
+        const run = project.runs.get(ui.runId);
+        const owner = run ? chatOfRun(project.chats.values(), run) : undefined;
+        if (owner && owner.archivedAt === undefined && !isSideChat(owner)) return `chat:${owner.id}`;
+    }
+
+    if (ui.chatId !== null) {
+        const remembered = project.chats.get(ui.chatId);
+        if (remembered && remembered.archivedAt === undefined && !isSideChat(remembered))
+            return `chat:${remembered.id}`;
+    }
+
+    const first = visibleChats([...project.chats.values()], ui.chatOrder)[0];
+    return first ? `chat:${first.id}` : 'draft';
 }
 
 /** The person's order: the personal space first, then by `position`, then by when the project was added. */
@@ -225,7 +248,14 @@ export class RootStore {
             storage,
             initialUi,
             projectId => this.projectState(projectId)?.tasks,
-            () => this.browserSettings.enabled
+            () => this.browserSettings.enabled,
+            {
+                placeKey: (projectId, ui) => {
+                    const project = this.projectState(projectId);
+                    return project && project.project.folders.length > 0 ? placeKey(panelPlace(project, ui)) : null;
+                },
+                chatKey: (projectId, ui) => resolveChatPanelKey(this.projectState(projectId), ui),
+            }
         );
         this.activity = new ActivityStore({
             projects: () => this.projects,

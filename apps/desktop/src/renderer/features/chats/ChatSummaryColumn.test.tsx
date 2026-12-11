@@ -17,6 +17,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { gitFactsOf } from '../changes/gitFacts';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { useSidePanel } from '../sidePanel/useSidePanel';
@@ -140,6 +141,7 @@ const changeUi = (change: () => void) => act(async () => change());
 
 beforeEach(async () => {
     alwaysShowInfo.setEnabled(false);
+    panelMemory.setMode('space');
     store = new RootStore(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }), {
         storage: memoryStorage(),
     });
@@ -154,6 +156,8 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
+    alwaysShowInfo.setEnabled(true);
+    panelMemory.setMode('place');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });

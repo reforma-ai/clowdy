@@ -1,5 +1,7 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
@@ -9,6 +11,7 @@ import { PressesHotkey } from '../../hotkeys';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
+import { PANEL_MEMORY_OPTIONS, panelMemory } from '../sidePanel/panelMemoryPreference';
 import { panelOrder } from '../sidePanel/panelOrder';
 import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
 
@@ -19,6 +22,23 @@ export function PanelOrderSettings() {
     return (
         <SettingsLayout.Section title="Side panel">
             <SettingsLayout.Card divided>
+                <SettingsLayout.Row
+                    title="Remember right panel tab"
+                    description="Choose where Clowdy remembers which right panel tab is open"
+                >
+                    <Select
+                        aria-label="Remember right panel tab"
+                        size="sm"
+                        items={PANEL_MEMORY_OPTIONS}
+                        selectedKey={panelMemory.mode}
+                        onSelectionChange={(key: unknown) => {
+                            const choice = PANEL_MEMORY_OPTIONS.find(option => option.id === key);
+                            if (choice) panelMemory.setMode(choice.id);
+                        }}
+                    >
+                        {option => <ListBoxItem id={option.id} text={option.label} />}
+                    </Select>
+                </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Always show chat info"
                     description="Show chat info when no other side panel is open"
