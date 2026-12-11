@@ -13,6 +13,10 @@ const ProjectContext = createContext<ProjectState | null>(null);
 export const RootStoreProvider = RootStoreContext.Provider;
 export const ProjectProvider = ProjectContext.Provider;
 
+export function useOptionalRootStore(): RootStore | null {
+    return use(RootStoreContext);
+}
+
 export function useRootStore(): RootStore {
     const root = use(RootStoreContext);
 

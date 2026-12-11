@@ -5,7 +5,7 @@ import { Vsc } from '@clowdy/icons/14';
 import { turnScope } from '@clowdy/protocol';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { ChangesList, type ChangesListHandle } from './ChangesList';
 import { ChangesSidebar } from './ChangesSidebar';
@@ -98,9 +98,9 @@ export function ChangesView({
     place: Place;
     chat?: Pick<Chat, 'id' | 'lastRun'>;
 }) {
-    const root = useRootStore();
+    const transport = useWorkspaceTransport();
     const facts = useGitFacts(projectId, place);
-    const model = useMemo(() => (facts ? placeChangesOf(root.transport, facts) : undefined), [root.transport, facts]);
+    const model = useMemo(() => (facts ? placeChangesOf(transport, facts) : undefined), [transport, facts]);
     const sidebar = usePanelRef();
     const list = useRef<ChangesListHandle>(null);
     const id = useId();

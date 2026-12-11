@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 
-import { useRootStore } from '../../stores';
+import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { type GitFacts, type GitPlaceKey, gitFactsOf, type PlaceFacts } from './gitFacts';
 
 import type { ProjectId } from '@clowdy/protocol';
+import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 
 /** The git facts of the app. */
-export function useGitFactsStore(): GitFacts {
-    return gitFactsOf(useRootStore().transport);
+export function useGitFactsStore(workspace?: ChatWorkspaceScope): GitFacts {
+    return gitFactsOf(useWorkspaceTransport(workspace));
 }
 
 /**
@@ -19,8 +20,12 @@ export function useGitFactsStore(): GitFacts {
  * tab, which lists files the facts do not keep and reads them again for each round) would be as old as the last round. A reader that comes to a place somebody reads already asks
  * for a round when none is on its way, as it had one when it was the first to look.
  */
-export function useGitFacts(projectId: ProjectId | undefined, place: Place | undefined): PlaceFacts | undefined {
-    const store = useGitFactsStore();
+export function useGitFacts(
+    projectId: ProjectId | undefined,
+    place: Place | undefined,
+    workspace?: ChatWorkspaceScope
+): PlaceFacts | undefined {
+    const store = useGitFactsStore(workspace);
     const key: GitPlaceKey | undefined =
         projectId && place && isPlaceReady(place)
             ? { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) }
