@@ -51,6 +51,8 @@ interface RemovalOriginAuthority {
     folderId: string;
     repository: string;
     revision: number;
+    identity?: 'personal';
+    configurationPin?: string;
 }
 interface PinnedParticipant extends RemovalParticipant {
     snapshot: string;
@@ -105,6 +107,7 @@ export interface WorkerRemovalPreview {
         origin?: { branch: string; commit: string; url: string };
     };
     originIdentity?: 'team' | 'personal' | null;
+    personalOrigin?: true;
 }
 interface PublicPreview {
     id: string;
@@ -165,14 +168,48 @@ export class BackendWorktreeRemovals {
     private originAuthority(
         actor: BackendPrincipal,
         machineId: string,
-        participant: { spaceId: string; chatId: string; folderId: string },
+        participant: {
+            spaceId: string;
+            chatId: string;
+            folderId: string;
+            identity?: 'personal';
+            configurationPin?: string;
+        },
         origin: NonNullable<RemovalOptions['expectedOrigin']>,
         revision?: number
     ): RemovalOriginAuthority {
-        if (!this.originPolicy?.available) throw new BackendError('forbidden');
         const chat = this.chats.get(actor, participant.spaceId, participant.chatId).chat;
         const folder = this.chats.folders(actor, participant.spaceId).find(f => f.id === participant.folderId);
         const configured = folder?.git?.url;
+        if (participant.identity === 'personal') {
+            const remote = parseRemote(origin.url);
+            const mapped = configured ? parseRemote(configured) : undefined;
+            const configurationPin = createHash('sha256')
+                .update(JSON.stringify(configured ?? null))
+                .digest('hex');
+            if (
+                !folder ||
+                !remote ||
+                chat.machineId !== machineId ||
+                chat.folderId !== participant.folderId ||
+                (configured &&
+                    (!mapped ||
+                        `${mapped.host}/${mapped.owner}/${mapped.name}`.toLowerCase() !==
+                            `${remote.host}/${remote.owner}/${remote.name}`.toLowerCase())) ||
+                (participant.configurationPin && configurationPin !== participant.configurationPin)
+            )
+                throw new BackendError('forbidden');
+            return {
+                spaceId: participant.spaceId,
+                chatId: participant.chatId,
+                folderId: participant.folderId,
+                identity: 'personal',
+                configurationPin,
+                repository: `${remote.host}/${remote.owner}/${remote.name}`,
+                revision: 0,
+            };
+        }
+        if (!this.originPolicy?.available) throw new BackendError('forbidden');
         const repository = isGitHubComRemote(origin.url) && parseRemote(origin.url);
         const mapped = configured && isGitHubComRemote(configured) && parseRemote(configured);
         if (
@@ -216,8 +253,15 @@ export class BackendWorktreeRemovals {
     }
 
     /** Durable one-shot network admission. A lost response must never authorize another push. */
-    startOrigin(worker: BackendPrincipal, id: string, evidence: { journalId: string; fingerprint: string }) {
+    startOrigin(
+        worker: BackendPrincipal,
+        id: string,
+        evidence: { journalId: string; fingerprint: string },
+        identity: 'team' | 'personal' = 'team'
+    ) {
         const context = this.assertOriginCurrent(worker, id, evidence);
+        if ((context.authority.identity ?? 'team') !== identity)
+            throw conflict('The confirmed origin identity changed');
         const previous = context.operation.outcome;
         if (previous && 'originOutcome' in previous && previous.originOutcome && previous.originOutcome !== 'pending')
             throw conflict('Origin deletion was already admitted');
@@ -264,7 +308,18 @@ export class BackendWorktreeRemovals {
         if (attested.originIdentity !== undefined) {
             const origin = attested.confirmation?.origin;
             if (!origin) originUnavailable = 'not-present';
-            else if (attested.originIdentity !== 'team') originUnavailable = 'personal-identity';
+            else if (attested.originIdentity === 'personal' && attested.personalOrigin) {
+                try {
+                    originAuthority = this.originAuthority(
+                        actor,
+                        machineId,
+                        { ...first, identity: 'personal' },
+                        origin
+                    );
+                } catch {
+                    originUnavailable = 'not-authorized';
+                }
+            } else if (attested.originIdentity !== 'team') originUnavailable = 'personal-identity';
             else if (!isGitHubComRemote(origin.url)) originUnavailable = 'unsupported-provider';
             else if (!this.originPolicy?.available) originUnavailable = 'issuer-unavailable';
             else {
@@ -310,6 +365,7 @@ export class BackendWorktreeRemovals {
                                 branch: attested.confirmation.origin.branch,
                                 commit: attested.confirmation.origin.commit,
                                 repository: originAuthority.repository,
+                                ...(originAuthority.identity === 'personal' && { identity: 'personal' as const }),
                             },
                         }),
                     ...(originUnavailable && { originUnavailable }),
@@ -543,7 +599,12 @@ export class BackendWorktreeRemovals {
     }
 
     /** Reconciliation reads never authorize execution or replay. */
-    pending(actor: BackendPrincipal, supportsOptions = false, supportsOrigin = false): RemovalOperation[] {
+    pending(
+        actor: BackendPrincipal,
+        supportsOptions = false,
+        supportsOrigin = false,
+        supportsPersonal = false
+    ): RemovalOperation[] {
         if (actor.backendId !== this.store.backendId || actor.kind !== 'worker') throw new BackendError('forbidden');
         return (
             this.store.db
@@ -556,7 +617,8 @@ export class BackendWorktreeRemovals {
             .filter(
                 operation =>
                     (supportsOptions || !operation.scope.options) &&
-                    (supportsOrigin || !operation.scope.options?.expectedOrigin)
+                    (supportsOrigin || !operation.scope.options?.expectedOrigin) &&
+                    (supportsPersonal || operation.scope.originAuthority?.identity !== 'personal')
             );
     }
 
@@ -605,7 +667,8 @@ export class BackendWorktreeRemovals {
             (!options.deleteBranch ||
                 options.expectedOrigin.branch !== options.expectedBranch?.name ||
                 !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(options.expectedOrigin.commit) ||
-                !isGitHubComRemote(options.expectedOrigin.url) ||
+                (!isGitHubComRemote(options.expectedOrigin.url) &&
+                    input.scope.originAuthority?.identity !== 'personal') ||
                 /[\r\n\0]/.test(options.expectedOrigin.url) ||
                 /^https?:\/\/[^/]*@/i.test(options.expectedOrigin.url) ||
                 !input.scope.originAuthority)

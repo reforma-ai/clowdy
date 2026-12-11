@@ -65,7 +65,8 @@ export function worktreeRemovalWorkerRequest(
     action: string,
     body: unknown,
     supportsOptions = false,
-    supportsOrigin = false
+    supportsOrigin = false,
+    supportsPersonal = false
 ) {
     if (actor.kind !== 'worker') throw new BackendError('forbidden');
     if (!id.safeParse(operationId).success) throw new BackendError('invalid');
@@ -73,6 +74,8 @@ export function worktreeRemovalWorkerRequest(
         throw new BackendError('conflict', 'This worker does not support the confirmed removal choices');
     if (service.get(actor, operationId).scope.options?.expectedOrigin && !supportsOrigin)
         throw new BackendError('conflict', 'This worker does not support confirmed origin deletion');
+    if (service.get(actor, operationId).scope.originAuthority?.identity === 'personal' && !supportsPersonal)
+        throw new BackendError('conflict', 'This worker does not support confirmed Personal origin deletion');
     switch (action) {
         case 'admit': {
             const parsed = schemas.admit.safeParse(body);
@@ -141,6 +144,7 @@ const workerPreview = z.strictObject({
         })
         .optional(),
     originIdentity: z.enum(['team', 'personal']).nullable().optional(),
+    personalOrigin: z.literal(true).optional(),
 });
 const confirmation = z.strictObject({
     previewId: id,
@@ -167,7 +171,7 @@ export async function worktreeRemovalSessionRequest(
     if (status && request.method === 'GET')
         return Response.json(service.status(store.authenticate(token), status[1]!, pin.machineId));
     const chat =
-        /^spaces\/([A-Za-z0-9_-]{1,200})\/chats\/([A-Za-z0-9_-]{1,200})\/worktree\/(removal-preview|removal-options-preview|removal-origin-preview|removals)$/.exec(
+        /^spaces\/([A-Za-z0-9_-]{1,200})\/chats\/([A-Za-z0-9_-]{1,200})\/worktree\/(removal-preview|removal-options-preview|removal-origin-preview|removal-personal-origin-preview|removals)$/.exec(
             rest
         );
     if (!chat || request.method !== 'POST') throw new BackendError('invalid');
@@ -190,14 +194,17 @@ export async function worktreeRemovalSessionRequest(
             )
         );
     }
-    const origin = chat[3] === 'removal-origin-preview';
+    const personal = chat[3] === 'removal-personal-origin-preview';
+    const origin = personal || chat[3] === 'removal-origin-preview';
     const extended = origin || chat[3] === 'removal-options-preview';
     const canonical = parseBackendWorkspaceBody(
-        origin
-            ? 'chat-worktree-removal-origin-preview'
-            : extended
-              ? 'chat-worktree-removal-options-preview'
-              : 'chat-worktree-removal-preview',
+        personal
+            ? 'chat-worktree-removal-personal-origin-preview'
+            : origin
+              ? 'chat-worktree-removal-origin-preview'
+              : extended
+                ? 'chat-worktree-removal-options-preview'
+                : 'chat-worktree-removal-preview',
         JSON.stringify(body)
     );
     if (canonical === null) throw new BackendError('invalid');
@@ -226,6 +233,8 @@ export async function worktreeRemovalSessionRequest(
         (origin && parsed.data.removable && parsed.data.originIdentity === undefined)
     )
         throw new BackendError('conflict', 'The machine does not support origin confirmation');
+    if ((!personal && parsed.data.personalOrigin) || (personal && parsed.data.removable && !parsed.data.personalOrigin))
+        throw new BackendError('conflict', 'The machine does not support Personal origin confirmation');
     return Response.json(
         service.preview(
             store.authenticate(token),
@@ -240,6 +249,22 @@ export async function worktreeRemovalSessionRequest(
 
 export function removalOriginEvidence(body: unknown): { journalId: string; fingerprint: string } {
     const parsed = z.strictObject({ journalId: evidence.journalId, fingerprint: evidence.fingerprint }).safeParse(body);
+    if (!parsed.success) throw new BackendError('invalid');
+    return parsed.data;
+}
+
+export function personalOriginAdmission(body: unknown): {
+    journalId: string;
+    fingerprint: string;
+    stage: 'check' | 'start';
+} {
+    const parsed = z
+        .strictObject({
+            journalId: evidence.journalId,
+            fingerprint: evidence.fingerprint,
+            stage: z.enum(['check', 'start']),
+        })
+        .safeParse(body);
     if (!parsed.success) throw new BackendError('invalid');
     return parsed.data;
 }

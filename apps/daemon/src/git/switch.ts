@@ -590,11 +590,21 @@ export class GitSwitch {
         project: Project,
         place: Place,
         pin: NativeWorktreeRemovalOrigin,
-        beforeEffect: () => void
+        beforeEffect: () => void,
+        admit?: () => Promise<() => void>
     ): Promise<void> {
         return this.withConfirmedOriginBranch(project, place, pin, async validate => {
             const env = await this.environment.of(place.path);
-            await this.#deleteOriginPinned(place.path, pin.branch, pin.commit, env, beforeEffect, pin.url, validate);
+            await this.#deleteOriginPinned(
+                place.path,
+                pin.branch,
+                pin.commit,
+                env,
+                beforeEffect,
+                pin.url,
+                validate,
+                admit
+            );
         });
     }
 
@@ -606,7 +616,8 @@ export class GitSwitch {
         env: Record<string, string>,
         beforeEffect?: () => void,
         expectedUrl?: string,
-        validatePolicy?: () => Promise<void>
+        validatePolicy?: () => Promise<void>,
+        admit?: () => Promise<() => void>
     ): Promise<void> {
         const validate = async () => {
             await validatePolicy?.();
@@ -622,6 +633,9 @@ export class GitSwitch {
         const ref = `refs/heads/${branch}`;
         await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, async (config, scoped, remote) => {
             await validate();
+            const current = admit ? await admit() : undefined;
+            if (admit) await validate();
+            current?.();
             beforeEffect?.();
             await this.#runDeletion(
                 cwd,

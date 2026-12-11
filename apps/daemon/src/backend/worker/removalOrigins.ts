@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 
 import { getProject } from '../../db/projects';
+import { resolvePlace } from '../../domain/places';
 import { BackendError } from '../store';
 
 import type {
@@ -8,6 +9,7 @@ import type {
     NativeWorktreeRemovalOrigin,
     NativeWorktreeRemovalRecord,
 } from '../../domain/worktreeRemovalJournal';
+import type { GitSwitch } from '../../git/switch';
 import type { Store } from '../../store';
 import type { EphemeralGitScope } from '../githubChannel';
 import type { MappedTeamGit } from '../githubOperations';
@@ -28,8 +30,13 @@ export class WorkerRemovalOrigins {
     constructor(
         private store: Store,
         private worker: WorkerStore,
-        private journal: NativeWorktreeRemovalJournal
+        private journal: NativeWorktreeRemovalJournal,
+        private nativeGit?: Pick<GitSwitch, 'deleteConfirmedOriginBranch'>
     ) {}
+
+    get personalAvailable(): boolean {
+        return this.nativeGit !== undefined;
+    }
 
     async run(
         operation: RemovalOperation,
@@ -53,13 +60,13 @@ export class WorkerRemovalOrigins {
         }
     }
 
-    place(scope: EphemeralGitScope): { projectId: string; folderId: string } {
-        this.resolve(scope);
+    place(scope: EphemeralGitScope, identity: 'team' | 'personal' = 'team'): { projectId: string; folderId: string } {
+        this.resolve(scope, identity);
         const record = this.active.get(scope.removal!.operationId)!.record;
         return { projectId: record.projectId, folderId: record.folderId };
     }
 
-    resolve(scope: EphemeralGitScope): MappedTeamGit {
+    resolve(scope: EphemeralGitScope, identity: 'team' | 'personal' = 'team'): MappedTeamGit {
         const removal = scope.removal;
         const registered = removal && this.active.get(removal.operationId);
         if (!registered || !removal || scope.operation !== 'delete_branch') throw new BackendError('forbidden');
@@ -80,6 +87,7 @@ export class WorkerRemovalOrigins {
                 scope.machineId !== membership.machineId ||
                 scope.actorUserId !== operation.actorUserId ||
                 !authority ||
+                (authority.identity ?? 'team') !== identity ||
                 scope.spaceId !== authority.spaceId ||
                 scope.chatId !== authority.chatId ||
                 scope.folderId !== authority.folderId ||
@@ -120,7 +128,7 @@ export class WorkerRemovalOrigins {
                     link.chatId !== p.chatId ||
                     link.projectId !== record.projectId ||
                     link.folderId !== p.folderId ||
-                    (p.chatId === authority.chatId && link.gitIdentity !== 'team')
+                    (p.chatId === authority.chatId && link.gitIdentity !== identity)
                 )
                     throw new BackendError('forbidden');
             }
@@ -136,5 +144,51 @@ export class WorkerRemovalOrigins {
                 registered.beforeEffect();
             },
         };
+    }
+
+    async personal(
+        operation: RemovalOperation,
+        record: NativeWorktreeRemovalRecord,
+        membership: WorkerMembership,
+        origin: NativeWorktreeRemovalOrigin,
+        beforeEffect: () => void,
+        admit: (stage: 'check' | 'start') => Promise<unknown>
+    ): Promise<void> {
+        const authority = operation.scope.originAuthority;
+        if (!this.nativeGit || authority?.identity !== 'personal') throw new BackendError('forbidden');
+        const nativeGit = this.nativeGit;
+        const scope: EphemeralGitScope = {
+            backendId: membership.backendId,
+            machineId: membership.machineId,
+            actorUserId: operation.actorUserId,
+            spaceId: authority.spaceId,
+            chatId: authority.chatId,
+            folderId: authority.folderId,
+            repository: authority.repository,
+            operation: 'delete_branch',
+            removal: {
+                operationId: operation.id,
+                journalId: record.journalId,
+                fingerprint: operation.fingerprint,
+                origin,
+            },
+        };
+        await this.run(operation, record, membership, origin, beforeEffect, async () => {
+            const mapping = this.resolve(scope, 'personal');
+            await admit('check');
+            this.resolve(scope, 'personal');
+            const project = getProject(this.store.db, record.projectId);
+            if (!project) throw new BackendError('forbidden');
+            const place = resolvePlace(this.store, project, record.folderId);
+            await nativeGit.deleteConfirmedOriginBranch(project, place, origin, mapping.beforeEffect!, async () => {
+                const current = () => {
+                    if (this.resolve(scope, 'personal').cwd !== mapping.cwd) throw new BackendError('forbidden');
+                };
+                current();
+                await admit('start');
+                current();
+                return current;
+            });
+        });
     }
 }

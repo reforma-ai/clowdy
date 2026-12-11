@@ -539,7 +539,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         'The worktree of the chat that started the workflow was removed'
                     ),
             });
-            const removalOrigins = new WorkerRemovalOrigins(services.store, workerStore, removalJournal);
+            const removalOrigins = new WorkerRemovalOrigins(
+                services.store,
+                workerStore,
+                removalJournal,
+                services.gitSwitch
+            );
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
@@ -558,7 +563,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     if (
                         route.operation === 'chat-worktree-removal-preview' ||
                         route.operation === 'chat-worktree-removal-options-preview' ||
-                        route.operation === 'chat-worktree-removal-origin-preview'
+                        route.operation === 'chat-worktree-removal-origin-preview' ||
+                        route.operation === 'chat-worktree-removal-personal-origin-preview'
                     ) {
                         if (!membership || !binding || typeof body !== 'string')
                             throw new Error('Worktree removal preview context unavailable');

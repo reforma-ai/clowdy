@@ -68,12 +68,10 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
             return;
         }
         let live = true;
-        const mode = target.operations?.includes('chat-worktree-removal-origin-preview')
-            ? 'origin'
-            : target.operations?.includes('chat-worktree-removal-options-preview')
-              ? 'options'
-              : undefined;
-        port.preview(expectedPlace, mode)
+        const previewMode = (['personal-origin', 'origin', 'options'] as const).find(mode =>
+            target.operations?.includes(`chat-worktree-removal-${mode}-preview`)
+        );
+        port.preview(expectedPlace, previewMode)
             .then(value => {
                 if (!live || !workspace.isAvailable()) return;
                 if (JSON.stringify(value.expectedPlace) !== JSON.stringify(expectedPlace))
@@ -191,6 +189,11 @@ function Removal({ workspace }: { workspace: ChatWorkspaceScope }) {
                             Remove from origin ({preview.choices.deleteOrigin.repository}:{' '}
                             {preview.choices.deleteOrigin.branch})
                         </Switch>
+                    )}
+                    {choice.deleteBranch && deleteOrigin && preview?.choices?.deleteOrigin?.identity === 'personal' && (
+                        <Text variant="sm" color="secondary">
+                            Uses the Git credentials on the enrolled machine
+                        </Text>
                     )}
                     {preview && !preview.choices && (
                         <Text variant="sm">Only clean worktrees can be removed here. The branch is kept.</Text>

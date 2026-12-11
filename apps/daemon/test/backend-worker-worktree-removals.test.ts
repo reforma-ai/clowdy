@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
@@ -22,10 +22,13 @@ import { insertWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { exclusive, pathKey } from '../src/domain/workspaces';
 import { NativeWorktreeRemovalJournal } from '../src/domain/worktreeRemovalJournal';
+import { GitSwitch } from '../src/git/switch';
+import { WriteEnvironment } from '../src/git/writeEnv';
 import { cleanTempDirs, git, latch, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
 import type { Project } from '@clowdy/protocol';
 import type { TeamGitHubIssuer } from '../src/backend/github';
+import type { GitNetwork } from '../src/github/gitTransport';
 import type { runProgram } from '../src/process/run';
 
 afterAll(cleanTempDirs);
@@ -132,7 +135,7 @@ async function setup(
         ],
     });
     const journal = new NativeWorktreeRemovalJournal(h.daemon.services);
-    const origins = new WorkerRemovalOrigins(h.store, worker, journal);
+    const origins = new WorkerRemovalOrigins(h.store, worker, journal, h.daemon.services.gitSwitch);
     const reconcile = workerWorktreeRemovals(h.store, worker, journal, h.config.workspacesDir, origins);
     const membership = worker.membership(backend.backendId)!;
     return {
@@ -248,9 +251,10 @@ test('worker rechecks a granted actor revoked while native removal is queued', a
     }
 });
 
-async function publicFixture(granted = false, backendOptions: Parameters<typeof startBackend>[1] = {}) {
+async function publicFixture(granted = false, backendOptions: Parameters<typeof startBackend>[1] = {}, shared = true) {
     const f = await setup('archive', granted, backendOptions);
     f.removals.refuse(f.actor, f.operation.id);
+    if (!shared) f.machines.update(f.client.principal, f.pair.machine.id, { teamId: null }, false);
     const membership = f.worker.membership(f.backend.backendId)!;
     f.worker.saveMembership({ ...membership, url: f.serverUrl });
     const current = f.worker.membership(f.backend.backendId)!;
@@ -260,6 +264,7 @@ async function publicFixture(granted = false, backendOptions: Parameters<typeof 
                 'chat-worktree-removal-preview',
                 'chat-worktree-removal-options-preview',
                 'chat-worktree-removal-origin-preview',
+                'chat-worktree-removal-personal-origin-preview',
             ].includes(route.operation) ||
             !init.binding ||
             typeof init.body !== 'string'
@@ -1122,6 +1127,278 @@ test('origin preview hides unsupported providers and missing actor push authorit
         expect(denied.choices.deleteOrigin).toBeUndefined();
         expect(f.issuerCalls).toHaveLength(0);
         expect(f.pushes).toBe(0);
+    } finally {
+        await f.close();
+    }
+});
+
+async function personalOriginFixture(
+    options: {
+        provider?: 'github.com' | 'gitlab.com';
+        granted?: boolean;
+        shared?: boolean;
+        gate?: ReturnType<typeof latch>;
+        entered?: ReturnType<typeof latch>;
+    } = {}
+) {
+    const f = await publicFixture(options.granted, {}, options.shared ?? true);
+    const provider = options.provider ?? 'github.com';
+    const url = `https://${provider}/acme/repo.git`;
+    const bare = join(f.root, 'personal-origin.git');
+    git(f.root, 'clone', '--bare', f.repo, bare);
+    git(f.repo, 'remote', 'add', 'origin', url);
+    const tip = git(f.path, 'rev-parse', 'HEAD');
+    git(f.repo, 'update-ref', 'refs/remotes/origin/selected', tip);
+    f.worker.db.run('UPDATE chat_links SET gitIdentity=? WHERE localChatId=?', ['personal', f.chat.id]);
+    f.backend.db.run('UPDATE space_folders SET gitUrl=? WHERE id=?', [url, 'portable']);
+    let credentials = 0;
+    let pushes = 0;
+    const network: GitNetwork = {
+        async run(target, kind, env, use) {
+            expect(target).toEqual({ cwd: realpathSync(f.repo), remote: 'origin' });
+            expect(kind).toBe('write');
+            credentials++;
+            options.entered?.release();
+            if (options.gate) await options.gate.wait();
+            // Stand in for the machine's existing configured credential route, with no live remote or secret.
+            return use(['-c', 'protocol.file.allow=always'], { ...env, GIT_ALLOW_PROTOCOL: 'file' }, bare);
+        },
+    };
+    const gitSwitch = new GitSwitch({
+        store: f.h.store,
+        network,
+        environment: new WriteEnvironment({
+            env: () => ({
+                PATH: process.env.PATH,
+                HOME: f.root,
+                GIT_CONFIG_GLOBAL: '/dev/null',
+                GIT_CONFIG_NOSYSTEM: '1',
+            }),
+        }),
+    });
+    const native = {
+        deleteConfirmedOriginBranch: async (...args: Parameters<GitSwitch['deleteConfirmedOriginBranch']>) => {
+            // The real native service owns queues, credential awaits, admission and the conditional push.
+            const beforeEffect = args[3];
+            args[3] = () => {
+                pushes++;
+                beforeEffect();
+            };
+            await gitSwitch.deleteConfirmedOriginBranch(...args);
+        },
+    };
+    const origins = new WorkerRemovalOrigins(f.h.store, f.worker, f.journal, native);
+    const reconcile = workerWorktreeRemovals(f.h.store, f.worker, f.journal, f.h.config.workspacesDir, origins);
+    const preview = async () => {
+        const response = await f.call(`${f.base()}/removal-personal-origin-preview`, 'POST', {
+            expectedPlace: f.expectedPlace,
+        });
+        expect(response.status).toBe(200);
+        return await response.json();
+    };
+    const confirm = async () => {
+        const answer = await preview();
+        expect(answer.choices.deleteOrigin).toEqual({
+            branch: 'selected',
+            commit: tip,
+            repository: `${provider}/acme/repo`,
+            identity: 'personal',
+        });
+        const response = await f.call(`${f.base()}/removals`, 'POST', {
+            previewId: answer.previewId,
+            disposition: 'archive',
+            deleteBranch: true,
+            deleteOrigin: true,
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as { id: string };
+    };
+    return {
+        ...f,
+        bare,
+        tip,
+        url,
+        preview,
+        confirm,
+        get credentials() {
+            return credentials;
+        },
+        get pushes() {
+            return pushes;
+        },
+        reconcile: () => reconcile(f.worker.membership(f.backend.backendId)!, new AbortController().signal),
+        async close() {
+            gitSwitch.stop();
+            await f.close();
+        },
+    };
+}
+
+test.each([
+    ['github.com', false, false],
+    ['gitlab.com', true, true],
+] as const)(
+    'Personal enrolled origin removal uses native %s credentials on its authorized machine',
+    async (provider, granted, shared) => {
+        const f = await personalOriginFixture({ provider, granted, shared });
+        try {
+            expect(f.session.operations).toContain('chat-worktree-removal-personal-origin-preview');
+            const operation = await f.confirm();
+            const old = await (
+                await f.call('worker/worktree-removals', 'GET', undefined, f.pair.credential.token, {
+                    'x-clowdy-worktree-removal-version': '3',
+                })
+            ).json();
+            expect(old.operations).toEqual([]);
+            const modern = await (
+                await f.call('worker/worktree-removals', 'GET', undefined, f.pair.credential.token, {
+                    'x-clowdy-worktree-removal-version': '4',
+                })
+            ).json();
+            const participants = modern.operations[0].participants.map(
+                ({ snapshot: _snapshot, ...p }: { snapshot: string }) => p
+            );
+            expect(
+                (
+                    await f.call(
+                        `worker/worktree-removals/${operation.id}/admit`,
+                        'POST',
+                        { participants },
+                        f.pair.credential.token,
+                        { 'x-clowdy-worktree-removal-version': '3' }
+                    )
+                ).status
+            ).toBe(409);
+            await f.reconcile();
+            expect(
+                await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)).json()
+            ).toMatchObject({ state: 'finalized', originOutcome: 'deleted', branchOutcome: 'deleted' });
+            expect(git(f.bare, 'branch', '--format=%(refname:short)', '--list', 'selected')).toBe('');
+            expect(f.credentials).toBe(1);
+            expect(f.pushes).toBe(1);
+            expect(existsSync(f.other)).toBe(true);
+        } finally {
+            await f.close();
+        }
+    }
+);
+
+test('Personal identity changes before removal refuse without any local or origin mutation', async () => {
+    const f = await personalOriginFixture();
+    try {
+        const operation = await f.confirm();
+        f.worker.db.run('UPDATE chat_links SET gitIdentity=? WHERE localChatId=?', ['team', f.chat.id]);
+        await f.reconcile();
+        expect(
+            await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)).json()
+        ).toMatchObject({ state: 'refused' });
+        expect(existsSync(f.path)).toBe(true);
+        expect(git(f.bare, 'rev-parse', 'refs/heads/selected')).toBe(f.tip);
+        expect(f.credentials).toBe(0);
+        expect(f.pushes).toBe(0);
+    } finally {
+        await f.close();
+    }
+});
+
+test('Personal admission rechecks full grant after native credential authorization awaited', async () => {
+    const gate = latch();
+    const entered = latch();
+    const f = await personalOriginFixture({ provider: 'gitlab.com', granted: true, gate, entered });
+    try {
+        const operation = await f.confirm();
+        const running = f.reconcile();
+        await entered.wait();
+        f.machines.revokeWorkspace(f.client.principal, f.pair.machine.id, f.member.user.id);
+        gate.release();
+        await running;
+        expect(
+            f.removals.get(
+                { backendId: f.backend.backendId, kind: 'worker', machineId: f.pair.machine.id },
+                operation.id
+            )
+        ).toMatchObject({ state: 'finalized', outcome: { originOutcome: 'failed', branchOutcome: 'deleted' } });
+        expect(git(f.bare, 'rev-parse', 'refs/heads/selected')).toBe(f.tip);
+        expect(f.pushes).toBe(0);
+        expect(existsSync(f.other)).toBe(true);
+    } finally {
+        gate.release();
+        await f.close();
+    }
+});
+
+test('Personal origin deletion conditionally preserves an advanced ref and never retries a rejected push', async () => {
+    const f = await personalOriginFixture({ provider: 'gitlab.com' });
+    try {
+        const operation = await f.confirm();
+        git(f.bare, 'config', 'user.name', 'Fixture');
+        git(f.bare, 'config', 'user.email', 'fixture@example.test');
+        const advanced = git(
+            f.bare,
+            'commit-tree',
+            git(f.bare, 'rev-parse', 'HEAD^{tree}'),
+            '-p',
+            f.tip,
+            '-m',
+            'Advanced'
+        );
+        git(f.bare, 'update-ref', 'refs/heads/selected', advanced);
+        await f.reconcile();
+        expect(
+            await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)).json()
+        ).toMatchObject({ state: 'started', originOutcome: 'uncertain', progress: 'reconciliation-required' });
+        expect(git(f.bare, 'rev-parse', 'refs/heads/selected')).toBe(advanced);
+        await f.reconcile();
+        expect(f.pushes).toBe(1);
+        expect(f.credentials).toBe(1);
+    } finally {
+        await f.close();
+    }
+});
+
+test('Personal identity is rechecked after native credential awaits and never switches execution identity', async () => {
+    const gate = latch();
+    const entered = latch();
+    const f = await personalOriginFixture({ gate, entered });
+    try {
+        const operation = await f.confirm();
+        const running = f.reconcile();
+        await entered.wait();
+        f.worker.db.run('UPDATE chat_links SET gitIdentity=? WHERE localChatId=?', ['team', f.chat.id]);
+        gate.release();
+        await running;
+        expect(
+            await (await f.call(`workspace-sessions/${f.session.id}/worktree-removals/${operation.id}`)).json()
+        ).toMatchObject({ state: 'finalized', originOutcome: 'failed' });
+        expect(git(f.bare, 'rev-parse', 'refs/heads/selected')).toBe(f.tip);
+        expect(f.credentials).toBe(1);
+        expect(f.pushes).toBe(0);
+    } finally {
+        gate.release();
+        await f.close();
+    }
+});
+
+test('Team origin on the Personal-capable route still refuses without an App issuer and never falls back', async () => {
+    const f = await personalOriginFixture();
+    try {
+        f.worker.db.run('UPDATE chat_links SET gitIdentity=? WHERE localChatId=?', ['team', f.chat.id]);
+        const preview = await f.preview();
+        expect(preview.choices).toMatchObject({ originUnavailable: 'issuer-unavailable' });
+        expect(preview.choices.deleteOrigin).toBeUndefined();
+        expect(
+            (
+                await f.call(`${f.base()}/removals`, 'POST', {
+                    previewId: preview.previewId,
+                    disposition: 'archive',
+                    deleteBranch: true,
+                    deleteOrigin: true,
+                })
+            ).status
+        ).toBe(409);
+        expect(f.credentials).toBe(0);
+        expect(f.pushes).toBe(0);
+        expect(existsSync(f.path)).toBe(true);
     } finally {
         await f.close();
     }

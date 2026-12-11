@@ -199,7 +199,7 @@ export interface Transport {
     ) => {
         preview: (
             expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace,
-            mode?: 'options' | 'origin'
+            mode?: 'options' | 'origin' | 'personal-origin'
         ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalPreview>;
         confirm: (
             request: import('@clowdy/protocol').BackendChatWorktreeRemovalConfirm

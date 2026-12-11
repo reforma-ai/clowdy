@@ -4,6 +4,7 @@ import {
     BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER,
     BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION,
     BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
+    BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION,
     INTERACTIVE_SUBPROTOCOL,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
 } from '@clowdy/protocol';
@@ -26,6 +27,7 @@ import { BackendTasks } from './tasks';
 import { WorkspaceSessions } from './workspace/sessions';
 import { WorkspaceTerminal } from './workspace/terminal';
 import {
+    personalOriginAdmission,
     removalOriginEvidence,
     worktreeRemovalSessionRequest,
     worktreeRemovalWorkerRequest,
@@ -1020,9 +1022,26 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
                     const removalVersion = request.headers.get(BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER);
-                    const supportsRemovalOrigin = removalVersion === BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION;
+                    const supportsRemovalPersonal = removalVersion === BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION;
+                    const supportsRemovalOrigin =
+                        supportsRemovalPersonal || removalVersion === BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION;
                     const supportsRemovalOptions =
                         supportsRemovalOrigin || removalVersion === BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION;
+                    const personalOrigin = /^\/v1\/worker\/worktree-removals\/([^/]+)\/personal-origin-admit$/.exec(
+                        url.pathname
+                    );
+                    if (personalOrigin && request.method === 'POST') {
+                        if (actor.kind !== 'worker' || !supportsRemovalPersonal) throw new BackendError('forbidden');
+                        const { stage, ...evidence } = personalOriginAdmission(await readBody(request));
+                        const current = store.authenticate(token);
+                        if (stage === 'start') removals.startOrigin(current, personalOrigin[1]!, evidence, 'personal');
+                        else if (
+                            removals.assertOriginCurrent(current, personalOrigin[1]!, evidence).authority.identity !==
+                            'personal'
+                        )
+                            throw new BackendError('conflict');
+                        return Response.json({ ok: true });
+                    }
                     const originRemoval = /^\/v1\/worker\/worktree-removals\/([^/]+)\/origin-delete$/.exec(
                         url.pathname
                     );
@@ -1070,7 +1089,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     }
                     if (request.method === 'GET' && url.pathname === '/v1/worker/worktree-removals')
                         return Response.json({
-                            operations: removals.pending(actor, supportsRemovalOptions, supportsRemovalOrigin),
+                            operations: removals.pending(
+                                actor,
+                                supportsRemovalOptions,
+                                supportsRemovalOrigin,
+                                supportsRemovalPersonal
+                            ),
                         });
                     const removal = /^\/v1\/worker\/worktree-removals\/([^/]+)\/(admit|refuse|progress|finalize)$/.exec(
                         url.pathname
@@ -1087,7 +1111,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 removal[2]!,
                                 body,
                                 supportsRemovalOptions,
-                                supportsRemovalOrigin
+                                supportsRemovalOrigin,
+                                supportsRemovalPersonal
                             )
                         );
                     }
@@ -1109,7 +1134,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
                         if (
                             rest &&
-                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removal-options-preview|removal-origin-preview|removals)$/.test(
+                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removal-options-preview|removal-origin-preview|removal-personal-origin-preview|removals)$/.test(
                                 rest
                             ) ||
                                 /^worktree-removals\/[A-Za-z0-9_-]{1,200}$/.test(rest))

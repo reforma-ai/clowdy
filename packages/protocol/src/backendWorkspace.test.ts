@@ -63,6 +63,25 @@ describe('workspace route boundary', () => {
         expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-options-preview'])).not.toContain(
             'chat-worktree-removal-origin-preview'
         );
+        const personal = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-personal-origin-preview';
+        expect(classifyBackendWorkspaceRoute('POST', personal, 'http')?.operation).toBe(
+            'chat-worktree-removal-personal-origin-preview'
+        );
+        expect(
+            parseBackendWorkspaceBody(
+                'chat-worktree-removal-personal-origin-preview',
+                JSON.stringify({ expectedPlace })
+            )
+        ).toBe(JSON.stringify({ expectedPlace }));
+        expect(
+            parseBackendWorkspaceBody(
+                'chat-worktree-removal-personal-origin-preview',
+                JSON.stringify({ expectedPlace, identity: 'personal' })
+            )
+        ).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-origin-preview'])).not.toContain(
+            'chat-worktree-removal-personal-origin-preview'
+        );
         expect(negotiateBackendWorkspaceOperations(BACKEND_WORKSPACE_BASE_OPERATIONS)).not.toContain(
             'chat-worktree-removal-preview'
         );

@@ -3,6 +3,7 @@ import {
     BACKEND_PROTOCOL_VERSION,
     BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER,
     BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
+    BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION,
     parseBackendWorkspaceBody,
 } from '@clowdy/protocol';
 
@@ -87,7 +88,8 @@ export async function previewWorkerWorktreeRemoval(
             };
         });
     const participants = attest();
-    const originPreview = route.operation === 'chat-worktree-removal-origin-preview';
+    const personalOrigin = route.operation === 'chat-worktree-removal-personal-origin-preview';
+    const originPreview = personalOrigin || route.operation === 'chat-worktree-removal-origin-preview';
     const extended = originPreview || route.operation === 'chat-worktree-removal-options-preview';
     const preview = await previewWorktreeRemoval(store, snapshot.projectId, snapshot.workspaceId, extended);
     context.assertCurrent();
@@ -115,6 +117,7 @@ export async function previewWorkerWorktreeRemoval(
         ...(originPreview && {
             originIdentity: worker.chatLink(membership.backendId, route.target.split('/')[5]!)?.gitIdentity ?? null,
         }),
+        ...(personalOrigin && { personalOrigin: true }),
     };
     return Response.json(result);
 }
@@ -151,7 +154,9 @@ export function workerWorktreeRemovals(
                     authorization: `Bearer ${membership.token}`,
                     'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                     'content-type': 'application/json',
-                    [BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER]: BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
+                    [BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER]: origins?.personalAvailable
+                        ? BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION
+                        : BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
                 },
                 ...(body !== undefined && { body: JSON.stringify(body) }),
                 signal: AbortSignal.any([
@@ -187,6 +192,8 @@ export function workerWorktreeRemovals(
                     link.projectId !== snapshot.projectId ||
                     link.chatId !== expected.chatId ||
                     link.folderId !== expected.folderId ||
+                    (operation.scope.originAuthority?.chatId === expected.chatId &&
+                        link.gitIdentity !== (operation.scope.originAuthority.identity ?? 'team')) ||
                     expected.projectId !== snapshot.projectId ||
                     expected.workspaceId !== snapshot.workspaceId
                 )
@@ -347,12 +354,29 @@ export function workerWorktreeRemovals(
                             },
                             origins
                                 ? (origin, beforeEffect) =>
-                                      origins.run(operation, pinned, membership, origin, beforeEffect, () =>
-                                          request(`/${encodeURIComponent(operation.id)}/origin-delete`, {
-                                              journalId: pinned.journalId,
-                                              fingerprint: operation.fingerprint,
-                                          })
-                                      )
+                                      operation.scope.originAuthority?.identity === 'personal'
+                                          ? origins.personal(
+                                                operation,
+                                                pinned,
+                                                membership,
+                                                origin,
+                                                beforeEffect,
+                                                stage =>
+                                                    request(
+                                                        `/${encodeURIComponent(operation.id)}/personal-origin-admit`,
+                                                        {
+                                                            stage,
+                                                            journalId: pinned.journalId,
+                                                            fingerprint: operation.fingerprint,
+                                                        }
+                                                    )
+                                            )
+                                          : origins.run(operation, pinned, membership, origin, beforeEffect, () =>
+                                                request(`/${encodeURIComponent(operation.id)}/origin-delete`, {
+                                                    journalId: pinned.journalId,
+                                                    fingerprint: operation.fingerprint,
+                                                })
+                                            )
                                 : undefined
                         );
                     }
