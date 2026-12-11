@@ -77,9 +77,28 @@ const isOp = (op: unknown): op is BackendMachineOp => typeof op === 'string' && 
  * Pairing, sharing and durable requests of the machines of one backend. Who may use a machine is decided here for every
  * request, and again before each delivery, so a revoked membership or share stops requests that were still waiting.
  */
+export const MACHINE_REQUEST_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const MACHINE_CLEANUP_INTERVAL_MS = 60_000;
+
 export class BackendMachines {
     /** Called after requests may have reached a final state, so the chat service settles what waits on them. */
     onSettled: () => void = () => {};
+
+    private nextCleanup = 0;
+
+    private cleanup(): void {
+        const now = Date.now();
+        if (now < this.nextCleanup) return;
+        this.db.run('DELETE FROM pairings WHERE expiresAt<?', [now]);
+        this.db.run(
+            `DELETE FROM machine_requests WHERE state IN ('completed','failed','expired') AND updatedAt<?
+             AND NOT EXISTS (SELECT 1 FROM chat_commands
+                 WHERE chat_commands.requestId=machine_requests.id
+                 AND chat_commands.actorUserId=machine_requests.requesterUserId)`,
+            [now - MACHINE_REQUEST_RETENTION_MS]
+        );
+        this.nextCleanup = now + MACHINE_CLEANUP_INTERVAL_MS;
+    }
 
     constructor(private readonly store: BackendStore) {}
 
@@ -95,6 +114,8 @@ export class BackendMachines {
 
     /** The owner always; a team machine's members, or only the allowed ones when it is restricted. */
     private canUse(machine: MachineRow, userId: string): boolean {
+        // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
+        if (!this.store.isActiveUser(machine.ownerUserId)) return false;
         if (machine.ownerUserId === userId) return true;
         if (!machine.teamId || !this.store.isMember(machine.teamId, userId)) return false;
         return (
@@ -122,6 +143,7 @@ export class BackendMachines {
             if (!machine) throw new BackendError('not_found', 'Machine not found');
             return machine;
         }
+        this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         if (machine.ownerUserId !== userId) throw new BackendError('forbidden', 'Only the owner manages the machine');
         return machine;
@@ -158,10 +180,12 @@ export class BackendMachines {
     }
 
     createPairing(actor: BackendPrincipal, ownerUserId?: unknown): BackendPairing {
+        this.cleanup();
         let owner: string;
         if (actor.backendId === this.store.backendId && actor.kind === 'admin') {
             owner = printable(ownerUserId, 'ownerUserId');
             if (!this.db.query('SELECT 1 FROM users WHERE id=?').get(owner)) throw new BackendError('not_found');
+            if (!this.store.isActiveUser(owner)) throw new BackendError('forbidden', 'The account is disabled');
         } else owner = this.client(actor);
         const code = randomBytes(16).toString('base64url');
         const expiresAt = Date.now() + PAIRING_TTL;
@@ -191,9 +215,15 @@ export class BackendMachines {
                 // Same answer for an unknown, spent and expired code.
                 if (!pairing) throw new BackendError('unauthorized', 'The pairing code is not valid');
                 const owner = pairing.ownerUserId;
-                const existing = this.db
+                if (!this.store.isActiveUser(owner)) throw new BackendError('unauthorized');
+                let existing = this.db
                     .query('SELECT * FROM machines WHERE machineKey=?')
                     .get(machineKey) as MachineRow | null;
+                if (existing?.revokedAt && existing.ownerUserId !== owner) {
+                    // Preserve the former account's identity and history; the new account gets a fresh record.
+                    this.db.run('UPDATE machines SET machineKey=? WHERE id=?', [crypto.randomUUID(), existing.id]);
+                    existing = null;
+                }
                 let machineId: string;
                 if (existing && !existing.revokedAt && existing.ownerUserId !== owner)
                     throw new BackendError(
@@ -252,6 +282,7 @@ export class BackendMachines {
     get(actor: BackendPrincipal, machineId: string, online: boolean): BackendMachineView {
         if (actor.backendId === this.store.backendId && actor.kind === 'admin')
             return this.view(this.owned(actor, machineId), null, online);
+        this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         return this.view(machine, userId, online);
     }
@@ -336,9 +367,8 @@ export class BackendMachines {
     setSpaceGrant(actor: BackendPrincipal, machineId: string, spaceId: unknown, granted: unknown): void {
         const machine = this.owned(actor, machineId);
         if (typeof spaceId !== 'string' || typeof granted !== 'boolean') throw new BackendError('invalid');
-        const space = this.db.query('SELECT teamId FROM spaces WHERE id=?').get(spaceId) as { teamId: string } | null;
-        // A Space outside the owner's teams is not disclosed.
-        if (!space || !this.store.isMember(space.teamId, machine.ownerUserId)) throw new BackendError('not_found');
+        // A Space the owner does not reach is not disclosed, and a grant never reaches past the owner's own access.
+        if (!this.store.access.canUseSpace(spaceId, machine.ownerUserId)) throw new BackendError('not_found');
         if (granted) this.db.run('INSERT OR IGNORE INTO machine_grants VALUES (?,?)', [machineId, spaceId]);
         else
             this.db
@@ -390,6 +420,7 @@ export class BackendMachines {
     }
 
     expire(machineId: string): void {
+        this.cleanup();
         // Only a request never put on a connection expires: one that was delivered may already run on the worker.
         const { changes } = this.db.run(
             "UPDATE machine_requests SET state='expired', updatedAt=? WHERE machineId=? AND state='pending' AND expiresAt<?",
@@ -403,14 +434,15 @@ export class BackendMachines {
         if (!this.canUse(machine, userId)) return 'not_found';
         if (BACKEND_MACHINE_OPS[op].access === 'owner' && machine.ownerUserId !== userId) return 'forbidden';
         if (spaceId) {
-            const space = this.db.query('SELECT teamId FROM spaces WHERE id=?').get(spaceId) as {
-                teamId: string;
-            } | null;
-            if (!space || !this.store.isMember(space.teamId, userId)) return 'not_found';
+            if (!this.store.access.canUseSpace(spaceId, userId)) return 'not_found';
             const granted = this.db
                 .query('SELECT 1 FROM machine_grants WHERE machineId=? AND spaceId=?')
                 .get(machine.id, spaceId);
-            if (!granted || !this.store.isMember(space.teamId, machine.ownerUserId)) return 'forbidden';
+            if (!granted || !this.store.access.canUseSpace(spaceId, machine.ownerUserId)) return 'forbidden';
+            const space = this.db.query('SELECT archivedAt FROM spaces WHERE id=?').get(spaceId) as {
+                archivedAt: number | null;
+            };
+            if (op !== 'chat.cancel' && space.archivedAt !== null) return 'conflict';
         }
         return null;
     }
@@ -422,6 +454,7 @@ export class BackendMachines {
         body: Record<string, unknown>,
         internal = false
     ): BackendMachineRequest {
+        this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         const id = printable(body.requestId, 'requestId', 300);
         if (!isOp(body.op)) throw new BackendError('invalid', 'Unknown operation');

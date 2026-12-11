@@ -1,0 +1,228 @@
+@reference '@clowdy/styles/rulesets';
+
+.page {
+    --form-column: max(420px, 0.4 * (100vw - 3 * var(--spacing-40)));
+
+    display: grid;
+    grid-template-columns: var(--form-column) minmax(0, 1fr);
+    gap: var(--spacing-40);
+    min-height: 100dvh;
+    padding: var(--spacing-40);
+    background: var(--color-surface);
+}
+
+.card {
+    display: grid;
+    /* The last row stands where Reforma keeps its one-line footer, so the form centres at the same height. */
+    grid-template-rows: auto 1fr var(--spacing-16);
+    gap: var(--spacing-40);
+    min-width: 0;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding-bottom: var(--spacing-40);
+}
+
+.brandIcon {
+    flex-shrink: 0;
+    width: var(--spacing-32);
+    height: var(--spacing-32);
+    background: center / contain no-repeat url('../../../assets/icon-light.svg');
+}
+
+:global([data-theme='dark']) .brandIcon {
+    background-image: url('../../../assets/icon-dark.svg');
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--spacing-30);
+    /* As Reforma's form: at least 420px, wider for a longer line up to 500px. */
+    min-width: min(100%, 420px);
+    max-width: min(100%, 500px);
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+    animation: enter 180ms ease-out both;
+}
+
+@keyframes enter {
+    from {
+        opacity: 0;
+        transform: translateX(12px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .body {
+        animation: none;
+    }
+}
+
+.heading {
+    @ruleset typography-heading-1;
+}
+
+.caption {
+    @ruleset typography-text-xl;
+    margin-top: var(--spacing-xl);
+    color: var(--color-secondary-muted-text);
+}
+
+.link {
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+}
+
+.forgot {
+    @ruleset typography-text-md;
+    justify-self: end;
+    color: var(--color-secondary-muted-text);
+}
+
+/* A link or a button inside a caption line. */
+.captionLink {
+    @ruleset typography-text-lg;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-secondary-muted-text);
+    text-decoration: underline;
+    cursor: pointer;
+    transition: color var(--transition-duration);
+}
+
+.link:hover,
+.captionLink:hover,
+.forgot:hover {
+    color: var(--color-text);
+}
+
+.presentation {
+    --dot-field-figure: var(--color-primary-300);
+    position: fixed;
+    inset: 0 0 0 calc(var(--form-column) + 2 * var(--spacing-40));
+    pointer-events: none;
+    overflow: hidden;
+    background: var(--color-surface);
+}
+
+:global([data-theme='dark']) .presentation {
+    --dot-field-figure: var(--color-secondary-800);
+}
+
+.pattern {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.form {
+    display: grid;
+    gap: var(--spacing-20);
+}
+
+.field {
+    position: relative;
+    display: grid;
+    gap: var(--spacing-sm);
+}
+
+/* Room for the error line under the field, which sits out of the flow as in Reforma. */
+.fieldWithError {
+    margin-bottom: var(--spacing-16);
+}
+
+.fieldError {
+    @ruleset typography-text-sm;
+    position: absolute;
+    top: 100%;
+    margin-top: var(--spacing-8);
+    color: var(--color-danger);
+}
+
+/* An error that is not about one field. */
+.formError {
+    @ruleset typography-text-lg;
+    color: var(--color-danger);
+}
+
+.social {
+    display: grid;
+    gap: var(--spacing-12);
+}
+
+.divider {
+    @ruleset typography-text-xl;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-12);
+    color: var(--color-secondary-muted-text);
+}
+
+.divider::before,
+.divider::after {
+    content: '';
+    height: 1px;
+    flex: 1;
+    background: var(--color-surface-border);
+}
+
+.providerIcon {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+}
+
+:global([data-theme='dark']) .providerIcon[data-provider='github'] {
+    filter: invert(1);
+}
+
+.actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-xs) var(--spacing-lg);
+    margin: 0;
+}
+
+.facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 959px) {
+    .page {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .presentation {
+        display: none;
+    }
+    .brand {
+        justify-self: center;
+        text-align: center;
+    }
+}
+
+@media (max-width: 480px) {
+    .page {
+        padding: var(--spacing-24);
+    }
+    .brand {
+        padding-bottom: 0;
+    }
+}

@@ -1,0 +1,515 @@
+import {
+    INTERACTIVE_CLOSE,
+    INTERACTIVE_HIGH_WATER_BYTES,
+    INTERACTIVE_LIMITS,
+    INTERACTIVE_VERSION,
+    interactiveClientFrameSchema,
+    interactiveError,
+    MAX_INTERACTIVE_BUFFERED_BYTES,
+} from '@clowdy/protocol';
+
+import type {
+    InteractiveErrorCode,
+    InteractiveLane,
+    InteractiveLimits,
+    InteractiveMethod,
+    InteractiveOutcome,
+    InteractiveReady,
+    InteractiveRequest,
+    InteractiveResync,
+    InteractiveSubscribe,
+} from '@clowdy/protocol';
+
+/**
+ * One session of the interactive socket (`packages/protocol/src/interactive.ts`), apart from the socket itself and from whoever answers its
+ * routes: the daemon's socket gives it its validated route dispatch and its change feed, and a backend may give it its own. The session
+ * owns the order of requests, their permits, deadlines and cancellation, the subscriptions and the bounds of the send buffer; it never
+ * decides what a request may do. The host does: `admit` names the routes it serves on the socket, `dispatch` runs one as the same request
+ * over HTTP would run, with the credential the socket was opened with.
+ */
+
+export interface InteractiveSocket {
+    /** Bun's `ServerWebSocket.send`: bytes sent, -1 when queued behind backpressure, 0 when dropped. */
+    send(text: string): number;
+    bufferedAmount(): number;
+    close(code: number, reason: string): void;
+}
+
+export interface InteractiveFeedRow {
+    cursor: number;
+    /** The event as JSON, sent on as it is. */
+    json: string;
+}
+
+/** A change feed a session follows, as `GET /v1/events` does. */
+export interface InteractiveFeed {
+    head(): number;
+    /** Why the feed cannot go on from `cursor`; `undefined` when it can. */
+    refusal(cursor: number): InteractiveResync['details'] | undefined;
+    rows(after: number, projectId: string | undefined, limit: number): InteractiveFeedRow[];
+    /** Resolves when something may have been added, after at most `ms`, or at once when `signal` aborts. */
+    wait(ms: number, signal: AbortSignal): Promise<void>;
+}
+
+export interface InteractiveHost {
+    /** The target's HTTP contract major, for `ready`. */
+    protocol: number;
+    /** The lanes the target runs this route on over the socket; `undefined` for a route it serves only over HTTP, or not at all. */
+    admit(method: InteractiveMethod, pathname: string): readonly InteractiveLane[] | undefined;
+    /** Runs the request as its HTTP twin would, authenticated as the socket is. */
+    dispatch(request: Request): Promise<Response>;
+    /** Whether the socket's credential is still good; asked before each route starts. A session whose credential stopped being good closes. */
+    authorize?(): boolean;
+    feed?: InteractiveFeed;
+    limits?: Partial<InteractiveLimits>;
+    /** The base every request's path is resolved against; never sent by the client. */
+    origin?: string;
+}
+
+interface Pending {
+    id: string;
+    frame: InteractiveRequest;
+    url: URL;
+    pool: 'foreground' | 'background';
+    controller: AbortController;
+    timer: ReturnType<typeof setTimeout>;
+    started: boolean;
+    done: boolean;
+}
+
+interface Subscription {
+    id: string;
+    projectId?: string;
+    position: number;
+    controller: AbortController;
+}
+
+const FEED_BATCH = 200;
+const FEED_IDLE_MS = 15_000;
+
+/** Reads a route's answer up to `limit` bytes; `undefined` when it is longer. */
+async function readCapped(response: Response, limit: number): Promise<string | undefined> {
+    if (!response.body) return '';
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for await (const chunk of response.body) {
+        total += chunk.byteLength;
+        if (total > limit) {
+            await response.body.cancel().catch(() => undefined);
+            return undefined;
+        }
+        chunks.push(chunk);
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+function isJson(response: Response): boolean {
+    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    return type === 'application/json';
+}
+
+export class InteractiveSession {
+    readonly limits: InteractiveLimits;
+    private readonly origin: string;
+    private readonly requests = new Map<string, Pending>();
+    private readonly subscriptions = new Map<string, Subscription>();
+    private readonly queues: Record<InteractiveLane, Pending[]> = { control: [], interactive: [], background: [] };
+    private readonly running = { foreground: 0, background: 0 };
+    private readonly drained = new Set<() => void>();
+    private closed = false;
+
+    constructor(
+        private readonly socket: InteractiveSocket,
+        private readonly host: InteractiveHost,
+        readonly id: string = crypto.randomUUID()
+    ) {
+        this.limits = { ...INTERACTIVE_LIMITS, ...host.limits };
+        this.origin = host.origin ?? 'http://127.0.0.1';
+    }
+
+    /** Requests waiting or running, for tests and diagnostics. */
+    get pending(): number {
+        return this.requests.size;
+    }
+
+    open(): void {
+        const ready: InteractiveReady = {
+            v: INTERACTIVE_VERSION,
+            type: 'ready',
+            session: this.id,
+            protocol: this.host.protocol,
+            limits: this.limits,
+        };
+        this.send(JSON.stringify(ready));
+    }
+
+    message(raw: string | Buffer | ArrayBuffer | Uint8Array): void {
+        if (this.closed) return;
+        if (typeof raw !== 'string') return this.close(INTERACTIVE_CLOSE.policy, 'Frames are JSON text');
+        if (Buffer.byteLength(raw) > this.limits.maxRequestBytes)
+            return this.close(INTERACTIVE_CLOSE.tooLarge, 'Frame too large');
+        let value: unknown;
+        try {
+            value = JSON.parse(raw);
+        } catch {
+            return this.close(INTERACTIVE_CLOSE.policy, 'Frames are JSON envelopes');
+        }
+        if (typeof value !== 'object' || value === null || Array.isArray(value))
+            return this.close(INTERACTIVE_CLOSE.policy, 'Frames are JSON envelopes');
+        const envelope = value as Record<string, unknown>;
+        if (envelope.v !== INTERACTIVE_VERSION)
+            return this.close(INTERACTIVE_CLOSE.unsupported, `Envelope version ${INTERACTIVE_VERSION} only`);
+        const parsed = interactiveClientFrameSchema.safeParse(value);
+        if (!parsed.success) {
+            const id = typeof envelope.id === 'string' && envelope.id.length <= 64 ? envelope.id : undefined;
+            return this.error(
+                'invalid_frame',
+                'The frame is not valid',
+                'not_started',
+                id,
+                parsed.error.issues.map(issue => ({ path: issue.path.join('.'), message: issue.message }))
+            );
+        }
+        const frame = parsed.data;
+        if (frame.type === 'cancel') return this.cancel(frame.id);
+        if (frame.type === 'unsubscribe') return this.unsubscribe(frame.id);
+        if (this.requests.has(frame.id) || this.subscriptions.has(frame.id))
+            return this.error(
+                'duplicate_id',
+                'Another open request or subscription has this id',
+                'not_started',
+                frame.id
+            );
+        if (frame.type === 'subscribe') return this.subscribe(frame);
+        this.request(frame);
+    }
+
+    /** The socket can take more: start what waits and let subscriptions go on. */
+    drain(): void {
+        if (this.closed) return;
+        for (const wake of [...this.drained]) wake();
+        this.pump();
+    }
+
+    /** The socket closed: stop every route and subscription. Nothing more is sent. */
+    closedBySocket(): void {
+        this.shutdown();
+    }
+
+    close(code: number, reason: string): void {
+        if (this.closed) return;
+        this.shutdown();
+        this.socket.close(code, reason);
+    }
+
+    private shutdown(): void {
+        if (this.closed) return;
+        this.closed = true;
+        for (const pending of this.requests.values()) {
+            pending.done = true;
+            clearTimeout(pending.timer);
+            pending.controller.abort(new DOMException('The session closed', 'AbortError'));
+        }
+        this.requests.clear();
+        for (const queue of Object.values(this.queues)) queue.length = 0;
+        for (const subscription of this.subscriptions.values()) subscription.controller.abort();
+        this.subscriptions.clear();
+        for (const wake of [...this.drained]) wake();
+    }
+
+    private send(text: string): boolean {
+        if (this.closed) return false;
+        if (this.socket.send(text) === 0) {
+            // Bun drops a frame once the buffer passes its own limit; a client that far behind does not read.
+            if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES)
+                this.close(INTERACTIVE_CLOSE.slowConsumer, 'The client does not read');
+            else this.close(INTERACTIVE_CLOSE.goingAway, 'The connection dropped a frame');
+            return false;
+        }
+        if (this.socket.bufferedAmount() > MAX_INTERACTIVE_BUFFERED_BYTES) {
+            this.close(INTERACTIVE_CLOSE.slowConsumer, 'The client does not read');
+            return false;
+        }
+        return true;
+    }
+
+    private error(
+        code: InteractiveErrorCode,
+        message: string,
+        outcome: InteractiveOutcome,
+        id?: string,
+        details?: unknown
+    ): void {
+        this.send(JSON.stringify(interactiveError(code, message, outcome, id, details)));
+    }
+
+    private request(frame: InteractiveRequest): void {
+        if (this.requests.size >= this.limits.maxPending)
+            return this.error('overloaded', 'Too many requests are open on this socket', 'not_started', frame.id);
+        let url: URL;
+        try {
+            url = new URL(frame.path, this.origin);
+        } catch {
+            return this.error('invalid_frame', 'The path is not valid', 'not_started', frame.id);
+        }
+        if (url.origin !== this.origin || frame.path.includes('#') || frame.path.startsWith('//'))
+            return this.error('invalid_frame', 'The path is not valid', 'not_started', frame.id);
+        if (frame.method === 'GET' && frame.body !== undefined)
+            return this.error('invalid_frame', 'A GET request takes no body', 'not_started', frame.id);
+        const lanes = this.host.admit(frame.method, url.pathname);
+        if (!lanes)
+            return this.error(
+                'unsupported_route',
+                `${frame.method} ${url.pathname} is not served on this socket`,
+                'not_started',
+                frame.id
+            );
+        if (!lanes.includes(frame.lane))
+            return this.error(
+                'unsupported_lane',
+                `${frame.method} ${url.pathname} does not run on the ${frame.lane} lane`,
+                'not_started',
+                frame.id,
+                { lanes }
+            );
+        const timeoutMs = Math.min(frame.timeoutMs ?? this.limits.defaultTimeoutMs, this.limits.maxTimeoutMs);
+        const pending: Pending = {
+            id: frame.id,
+            frame,
+            url,
+            pool: frame.lane === 'background' ? 'background' : 'foreground',
+            controller: new AbortController(),
+            timer: setTimeout(() => this.expire(pending), timeoutMs),
+            started: false,
+            done: false,
+        };
+        this.requests.set(frame.id, pending);
+        this.queues[frame.lane].push(pending);
+        this.pump();
+    }
+
+    private expire(pending: Pending): void {
+        if (pending.done) return;
+        this.end(pending, 'timeout', 'The request took longer than its time limit');
+    }
+
+    private cancel(id: string): void {
+        const pending = this.requests.get(id);
+        if (!pending) return;
+        this.end(pending, 'canceled', 'The request was canceled');
+    }
+
+    /** Ends an open request without its answer: taken out of its queue when it waits, told through its signal when it runs. */
+    private end(pending: Pending, code: 'timeout' | 'canceled', message: string): void {
+        if (!pending.started) {
+            const queue = this.queues[pending.frame.lane];
+            const index = queue.indexOf(pending);
+            if (index >= 0) queue.splice(index, 1);
+        } else {
+            pending.controller.abort(new DOMException(message, code === 'timeout' ? 'TimeoutError' : 'AbortError'));
+        }
+        this.finish(
+            pending,
+            JSON.stringify(interactiveError(code, message, pending.started ? 'unknown' : 'not_started', pending.id))
+        );
+    }
+
+    private finish(pending: Pending, text: string): void {
+        if (pending.done) return;
+        pending.done = true;
+        clearTimeout(pending.timer);
+        // The id may be used again at once, even while a canceled route still runs: its answer is dropped, its permit held until it ends.
+        if (this.requests.get(pending.id) === pending) this.requests.delete(pending.id);
+        this.send(text);
+    }
+
+    private next(): Pending | undefined {
+        if (this.running.foreground < this.limits.maxForeground) {
+            const pending = this.queues.control.shift() ?? this.queues.interactive.shift();
+            if (pending) return pending;
+        }
+        if (this.running.background < this.limits.maxBackground) return this.queues.background.shift();
+        return undefined;
+    }
+
+    /** Starts what the permits allow, while the client keeps reading what it was sent. */
+    private pump(): void {
+        while (!this.closed && this.socket.bufferedAmount() <= INTERACTIVE_HIGH_WATER_BYTES) {
+            const pending = this.next();
+            if (!pending) return;
+            void this.run(pending);
+        }
+    }
+
+    private async run(pending: Pending): Promise<void> {
+        if (this.host.authorize && !this.host.authorize()) {
+            this.finish(
+                pending,
+                JSON.stringify(
+                    interactiveError('revoked', 'The credential is no longer valid', 'not_started', pending.id)
+                )
+            );
+            this.close(INTERACTIVE_CLOSE.revoked, 'The credential is no longer valid');
+            return;
+        }
+        pending.started = true;
+        this.running[pending.pool]++;
+        const { frame } = pending;
+        try {
+            const request = new Request(pending.url, {
+                method: frame.method,
+                signal: pending.controller.signal,
+                ...(frame.body !== undefined && {
+                    body: JSON.stringify(frame.body),
+                    headers: { 'content-type': 'application/json' },
+                }),
+            });
+            const response = await this.host.dispatch(request);
+            if (pending.done) {
+                await response.body?.cancel().catch(() => undefined);
+                return;
+            }
+            if (response.body && !isJson(response)) {
+                await response.body.cancel().catch(() => undefined);
+                this.finish(
+                    pending,
+                    JSON.stringify(
+                        interactiveError(
+                            'unsupported_response',
+                            'The route did not answer with JSON',
+                            'completed',
+                            pending.id,
+                            { status: response.status }
+                        )
+                    )
+                );
+                return;
+            }
+            const text = await readCapped(response, this.limits.maxResponseBytes);
+            if (text === undefined) {
+                this.finish(
+                    pending,
+                    JSON.stringify(
+                        interactiveError(
+                            'response_too_large',
+                            'The answer is larger than the socket carries',
+                            'completed',
+                            pending.id,
+                            { status: response.status, limit: this.limits.maxResponseBytes }
+                        )
+                    )
+                );
+                return;
+            }
+            this.finish(
+                pending,
+                `{"v":${INTERACTIVE_VERSION},"type":"response","id":${JSON.stringify(pending.id)},"status":${response.status},"body":${text.trim() === '' ? 'null' : text}}`
+            );
+        } catch (error) {
+            if (!pending.done) {
+                console.error(`[clowdy] interactive ${frame.method} ${pending.url.pathname} failed:`, error);
+                this.finish(
+                    pending,
+                    JSON.stringify(
+                        interactiveError('internal', 'The target failed to handle the request', 'unknown', pending.id)
+                    )
+                );
+            }
+        } finally {
+            this.running[pending.pool]--;
+            this.pump();
+        }
+    }
+
+    private subscribe(frame: InteractiveSubscribe): void {
+        const feed = this.host.feed;
+        if (!feed) return this.error('unsupported_route', 'This target has no change feed', 'not_started', frame.id);
+        if (this.subscriptions.size >= this.limits.maxSubscriptions)
+            return this.error('overloaded', 'Too many subscriptions are open on this socket', 'not_started', frame.id);
+        const cursor = frame.cursor ?? feed.head();
+        const refusal = feed.refusal(cursor);
+        if (refusal) {
+            const resync: InteractiveResync = {
+                v: INTERACTIVE_VERSION,
+                type: 'resync',
+                id: frame.id,
+                details: refusal,
+            };
+            this.send(JSON.stringify(resync));
+            return;
+        }
+        const subscription: Subscription = {
+            id: frame.id,
+            projectId: frame.projectId,
+            position: cursor,
+            controller: new AbortController(),
+        };
+        this.subscriptions.set(frame.id, subscription);
+        this.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribed', id: frame.id, cursor }));
+        void this.follow(feed, subscription);
+    }
+
+    private unsubscribe(id: string): void {
+        const subscription = this.subscriptions.get(id);
+        if (!subscription) return;
+        subscription.controller.abort();
+        this.subscriptions.delete(id);
+        this.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'unsubscribed', id }));
+    }
+
+    private waitForDrain(signal: AbortSignal): Promise<void> {
+        return new Promise(resolve => {
+            const wake = () => {
+                this.drained.delete(wake);
+                signal.removeEventListener('abort', wake);
+                resolve();
+            };
+            this.drained.add(wake);
+            signal.addEventListener('abort', wake, { once: true });
+        });
+    }
+
+    /** Sends the feed from the subscription's cursor at the pace the client reads it; ends with `resync` when the pruner passes it. */
+    private async follow(feed: InteractiveFeed, subscription: Subscription): Promise<void> {
+        const { signal } = subscription.controller;
+        const prefix = `{"v":${INTERACTIVE_VERSION},"type":"event","id":${JSON.stringify(subscription.id)},"event":`;
+        try {
+            while (!signal.aborted && !this.closed) {
+                if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES) {
+                    await this.waitForDrain(signal);
+                    continue;
+                }
+                const refusal = feed.refusal(subscription.position);
+                if (refusal?.reason === 'pruned') {
+                    this.subscriptions.delete(subscription.id);
+                    const resync: InteractiveResync = {
+                        v: INTERACTIVE_VERSION,
+                        type: 'resync',
+                        id: subscription.id,
+                        details: refusal,
+                    };
+                    this.send(JSON.stringify(resync));
+                    return;
+                }
+                const rows = feed.rows(subscription.position, subscription.projectId, FEED_BATCH);
+                if (rows.length === 0) {
+                    await feed.wait(FEED_IDLE_MS, signal);
+                    continue;
+                }
+                for (const row of rows) {
+                    if (signal.aborted || !this.send(`${prefix}${row.json}}`)) return;
+                    subscription.position = row.cursor;
+                    // Stop mid-batch when the client falls behind; the loop waits for the drain and goes on from this cursor.
+                    if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES) break;
+                }
+                // Let requests and other subscriptions run between batches.
+                await new Promise(resolve => setImmediate(resolve));
+            }
+        } catch (error) {
+            if (signal.aborted || this.closed) return;
+            console.error('[clowdy] interactive subscription failed:', error);
+            this.subscriptions.delete(subscription.id);
+            this.error('internal', 'The change feed failed', 'not_started', subscription.id);
+        }
+    }
+}

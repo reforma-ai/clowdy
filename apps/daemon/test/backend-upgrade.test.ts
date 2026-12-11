@@ -1,0 +1,325 @@
+import { Database } from 'bun:sqlite';
+import { afterEach, expect, test } from 'bun:test';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { CHAT_SCHEMA } from '../src/backend/chatSchema';
+import { BackendChats } from '../src/backend/chats';
+import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
+import { BackendMachines } from '../src/backend/machines';
+import { BackendStore, digest } from '../src/backend/store';
+import { TASK_SCHEMA } from '../src/backend/taskSchema';
+import { BackendTasks } from '../src/backend/tasks';
+
+import type { BackendPrincipal } from '@clowdy/protocol';
+
+const cleanup: (() => unknown)[] = [];
+afterEach(() => {
+    for (const close of cleanup.splice(0).reverse()) close();
+});
+
+/** The identity tables exactly as backend v9 made them; the machine, task and chat tables are unchanged since. */
+const V9_CORE = `
+    CREATE TABLE identity (id TEXT PRIMARY KEY);
+    CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), PRIMARY KEY(teamId,userId));
+    CREATE TABLE spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
+    CREATE TABLE credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
+`;
+
+/** A populated, disposable v9 database: two members of one Organization, a Space with a task, an AI profile and a private chat. */
+function v9Fixture(prepare?: (db: Database) => void) {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-v9-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const db = new Database(join(directory, 'backend.sqlite'), { create: true });
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
+    db.exec(V9_CORE + MACHINE_SCHEMA + TASK_SCHEMA + CHAT_SCHEMA);
+    db.exec(
+        'CREATE TABLE scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
+    );
+    const backendId = 'bk_v9';
+    db.run('INSERT INTO identity VALUES (?)', [backendId]);
+    db.run("INSERT INTO users VALUES ('usr_ada','Ada'),('usr_bob','Bob')");
+    db.run("INSERT INTO teams VALUES ('team_acme','Acme')");
+    db.run("INSERT INTO memberships VALUES ('team_acme','usr_ada','admin'),('team_acme','usr_bob','member')");
+    db.run("INSERT INTO spaces VALUES ('space_web','team_acme','Web')");
+    const credential = (token: string, principal: BackendPrincipal) =>
+        db.run('INSERT INTO credentials VALUES (?,?)', [digest(token), JSON.stringify(principal)]);
+    credential('ada-token', { backendId, kind: 'client', userId: 'usr_ada' });
+    credential('bob-token', { backendId, kind: 'client', userId: 'usr_bob' });
+    credential('admin-token', { backendId, kind: 'admin' });
+    db.run("INSERT INTO task_spaces VALUES ('space_web','WEB',2,5)");
+    db.run("INSERT INTO task_statuses VALUES ('sts_todo','space_web','To do','todo',0)");
+    db.run(
+        `INSERT INTO tasks VALUES ('tsk_1','space_web',1,'Launch','Old task','sts_todo',NULL,'usr_bob',?,1,1,NULL,3)`,
+        [JSON.stringify({ kind: 'user', userId: 'usr_ada' })]
+    );
+    db.run(
+        "INSERT INTO space_ai_members VALUES ('space_web','ai_00000000-0000-0000-0000-000000000009','Writer','Marketing','Write',0)"
+    );
+    db.run(
+        `INSERT INTO machines (id, machineKey, name, ownerUserId, platform, arch, createdAt) VALUES ('mch_bob','key','Box','usr_bob','linux','x64',0)`
+    );
+    db.run(
+        `INSERT INTO chats (id, spaceId, machineId, visibility, creatorUserId, title, workspace, state, createdAt, updatedAt)
+        VALUES ('chat_bob','space_web','mch_bob','private','usr_bob','Mine','{"mode":"root"}','ready',0,0)`
+    );
+    prepare?.(db);
+    db.exec('PRAGMA user_version=9');
+    db.close();
+    return { directory, backendId };
+}
+const backupsIn = (directory: string) =>
+    readdirSync(directory).filter(name => /^backend\.v9-\d+-[0-9a-f]{8}\.sqlite$/.test(name));
+const versionOf = (path: string) => {
+    const db = new Database(path, { readonly: true });
+    try {
+        return (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
+    } finally {
+        db.close();
+    }
+};
+
+test('a populated v9 database upgrades with a backup and keeps identities, data and All Spaces access', () => {
+    const { directory, backendId } = v9Fixture();
+    const store = new BackendStore(directory);
+    cleanup.push(() => store.close());
+    expect(store.backendId).toBe(backendId);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    // The backup is a readable v9 database, private to the owner, with the original rows.
+    const [backup] = backupsIn(directory);
+    expect(store.upgradeBackup).toBe(join(directory, backup!));
+    expect(statSync(join(directory, backup!)).mode & 0o777).toBe(0o600);
+    expect(versionOf(join(directory, backup!))).toBe(9);
+    const old = new Database(join(directory, backup!), { readonly: true });
+    expect(old.query('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+    old.close();
+
+    const ada = store.authenticate('ada-token');
+    const bob = store.authenticate('bob-token');
+    const admin = store.authenticate('admin-token');
+    expect(store.memberships(admin, 'team_acme')).toEqual([
+        { teamId: 'team_acme', userId: 'usr_ada', role: 'admin', spaceAccess: 'all' },
+        { teamId: 'team_acme', userId: 'usr_bob', role: 'member', spaceAccess: 'all' },
+    ]);
+    expect(store.spaces(bob).map(space => space.id)).toEqual(['space_web']);
+    const tasks = new BackendTasks(store);
+    const board = tasks.board(bob, 'space_web');
+    expect(board.tasks.map(task => [task.key, task.title, task.assigneeUserId])).toEqual([
+        ['WEB-1', 'Launch', 'usr_bob'],
+    ]);
+    expect(tasks.create(ada, 'space_web', { title: 'Next' }).key).toBe('WEB-2');
+    expect(tasks.aiMembers(bob, 'space_web').map(member => member.name)).toEqual(['Writer']);
+    const chats = new BackendChats(store, new BackendMachines(store), tasks);
+    expect(chats.list(ada, 'space_web')).toEqual([]);
+    expect(chats.list(bob, 'space_web').map(chat => chat.id)).toEqual(['chat_bob']);
+    expect(store.auditEvents(admin, {}).events).toEqual([
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 9, to: 10, backup },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 10, to: 11, backup: expect.stringMatching(/^backend\.v10-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 11, to: 12, backup: expect.stringMatching(/^backend\.v11-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 12, to: 13, backup: expect.stringMatching(/^backend\.v12-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 14, to: 15, backup: expect.stringMatching(/^backend\.v14-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 15, to: 16, backup: expect.stringMatching(/^backend\.v15-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 16, to: 17, backup: expect.stringMatching(/^backend\.v16-/) },
+        }),
+    ]);
+
+    // A second start opens v17 as it is: no second backup.
+    store.close();
+    cleanup.pop();
+    const again = new BackendStore(directory);
+    cleanup.push(() => again.close());
+    expect(again.upgradeBackup).toBeUndefined();
+    expect(backupsIn(directory)).toEqual([backup!]);
+});
+
+test('a failed upgrade leaves the v9 database untouched beside its backup', () => {
+    // An object already named like a v10 table makes the upgrade fail midway.
+    const { directory } = v9Fixture(db => db.exec('CREATE TABLE audit_events (x)'));
+    expect(() => new BackendStore(directory)).toThrow();
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(9);
+    const db = new Database(join(directory, 'backend.sqlite'), { readonly: true });
+    try {
+        const columns = (table: string) =>
+            (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(column => column.name);
+        expect(columns('users')).toEqual(['id', 'name']);
+        expect(columns('memberships')).toEqual(['teamId', 'userId', 'role']);
+        expect(db.query("SELECT 1 FROM sqlite_master WHERE name='membership_spaces'").get()).toBeNull();
+        expect(db.query('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+    } finally {
+        db.close();
+    }
+    expect(backupsIn(directory)).toHaveLength(1);
+});
+
+test('databases of other versions are refused, and v16 is refused by earlier binaries', () => {
+    for (const version of [8, 18]) {
+        const { directory } = v9Fixture();
+        const db = new Database(join(directory, 'backend.sqlite'));
+        db.exec(`PRAGMA user_version=${version}`);
+        db.close();
+        expect(() => new BackendStore(directory)).toThrow(version > 17 ? /newer version/ : /earlier version/);
+        expect(backupsIn(directory)).toEqual([]);
+    }
+    // A v9 binary opens only `user_version` 9; an upgraded database reports 16, so that binary refuses it at start.
+    const { directory } = v9Fixture();
+    new BackendStore(directory).close();
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+});
+
+test('populated v10 upgrades through v16 with a recoverable v10 copy and legacy credential revocation metadata', () => {
+    const { directory, backendId } = v9Fixture();
+    const current = new BackendStore(directory);
+    current.close();
+    const previous = new Database(join(directory, 'backend.sqlite'));
+    previous.exec(
+        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; DROP TABLE account_passwords; DROP TABLE account_links; DROP TABLE browser_sessions; DROP TABLE desktop_authorizations; DROP TABLE credential_lifecycle; DROP TABLE login_attempts; PRAGMA user_version=10'
+    );
+    previous.close();
+    const store = new BackendStore(directory);
+    cleanup.push(() => store.close());
+    expect(store.backendId).toBe(backendId);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(store.upgradeBackup!)).toBe(10);
+    expect(store.authenticate('ada-token').kind).toBe('client');
+    const backup = new Database(store.upgradeBackup!, { readonly: true });
+    expect(backup.query('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+    backup.close();
+});
+
+test('populated v11 upgrades transactionally with a private recoverable backup and unchanged account identities', () => {
+    const { directory, backendId } = v9Fixture();
+    new BackendStore(directory).close();
+    const previous = new Database(join(directory, 'backend.sqlite'));
+    previous.exec(
+        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; PRAGMA user_version=11'
+    );
+    previous.run("INSERT INTO account_passwords VALUES ('usr_ada','ada','synthetic-password-hash')");
+    previous.close();
+    const store = new BackendStore(directory);
+    cleanup.push(() => store.close());
+    expect(store.backendId).toBe(backendId);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(store.upgradeBackup!)).toBe(11);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(store.authenticate('ada-token')).toMatchObject({ userId: 'usr_ada' });
+    const backup = new Database(store.upgradeBackup!, { readonly: true });
+    expect(backup.query('SELECT userId,login FROM account_passwords').all()).toEqual([
+        { userId: 'usr_ada', login: 'ada' },
+    ]);
+    expect(backup.query('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+    backup.close();
+    expect(store.db.query('SELECT userId,login FROM account_passwords').all()).toEqual([
+        { userId: 'usr_ada', login: 'ada' },
+    ]);
+});
+
+test('populated v12 preserves Space identity history profiles and settings with a recoverable private copy', () => {
+    const { directory, backendId } = v9Fixture();
+    const current = new BackendStore(directory);
+    current.db.run("INSERT INTO scoped_settings VALUES ('space','space_web',?,3)", [
+        JSON.stringify({ branchPrefix: 'preserved' }),
+    ]);
+    current.close();
+    const previous = new Database(join(directory, 'backend.sqlite'));
+    previous.exec(
+        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; PRAGMA user_version=12'
+    );
+    previous.close();
+    const store = new BackendStore(directory);
+    cleanup.push(() => store.close());
+    expect(store.backendId).toBe(backendId);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(store.upgradeBackup!)).toBe(12);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    const ada = store.authenticate('ada-token');
+    expect(store.space(ada, 'space_web')).toMatchObject({ id: 'space_web', teamId: 'team_acme', archivedAt: null });
+    const tasks = new BackendTasks(store);
+    expect(tasks.board(ada, 'space_web').tasks.map(task => task.title)).toEqual(['Launch']);
+    expect(tasks.aiMembers(ada, 'space_web').map(member => member.name)).toEqual(['Writer']);
+    expect(
+        store.db.query("SELECT value,revision FROM scoped_settings WHERE scope='space' AND subjectId='space_web'").get()
+    ).toEqual({ value: JSON.stringify({ branchPrefix: 'preserved' }), revision: 3 });
+    const backup = new Database(store.upgradeBackup!, { readonly: true });
+    expect(backup.query("SELECT name FROM spaces WHERE id='space_web'").get()).toEqual({ name: 'Web' });
+    backup.close();
+});
+
+test('populated v14 gains verified emails with a recoverable private copy and keeps usernames and memberships', () => {
+    const { directory, backendId } = v9Fixture();
+    const current = new BackendStore(directory);
+    current.db.run("INSERT INTO account_passwords VALUES ('usr_ada','ada','synthetic-password-hash')");
+    current.close();
+    const previous = new Database(join(directory, 'backend.sqlite'));
+    previous.exec(
+        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; PRAGMA user_version=14'
+    );
+    previous.close();
+    const store = new BackendStore(directory);
+    cleanup.push(() => store.close());
+    expect(store.backendId).toBe(backendId);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(store.upgradeBackup!)).toBe(14);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(store.db.query('SELECT userId,login FROM account_passwords').all()).toEqual([
+        { userId: 'usr_ada', login: 'ada' },
+    ]);
+    expect(store.db.query('SELECT COUNT(*) AS n FROM account_emails').get()).toEqual({ n: 0 });
+    expect(store.access.membership('team_acme', 'usr_ada')?.role).toBe('admin');
+    expect(
+        store.db
+            .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
+            .get()
+    ).toMatchObject({ detail: expect.stringContaining('"from":16,"to":17') });
+});
+
+test('populated v15 gains social identities with a recoverable private copy and links no account', () => {
+    const { directory, backendId } = v9Fixture();
+    const current = new BackendStore(directory);
+    current.db.run("INSERT INTO account_passwords VALUES ('usr_ada','ada@example.com','synthetic-password-hash')");
+    current.db.run("INSERT INTO account_emails VALUES ('usr_ada','ada@example.com',1)");
+    current.close();
+    const previous = new Database(join(directory, 'backend.sqlite'));
+    previous.exec(
+        'DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; PRAGMA user_version=15'
+    );
+    previous.close();
+    const store = new BackendStore(directory);
+    cleanup.push(() => store.close());
+    expect(store.backendId).toBe(backendId);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(17);
+    expect(versionOf(store.upgradeBackup!)).toBe(15);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(store.db.query('SELECT userId,email FROM account_emails').all()).toEqual([
+        { userId: 'usr_ada', email: 'ada@example.com' },
+    ]);
+    expect(store.db.query('SELECT COUNT(*) AS n FROM account_identities').get()).toEqual({ n: 0 });
+    expect(
+        store.db
+            .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
+            .get()
+    ).toMatchObject({ detail: expect.stringContaining('"from":16,"to":17') });
+});

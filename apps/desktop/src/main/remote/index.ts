@@ -1,8 +1,6 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { safeStorage } from 'electron';
 
-import { DirectSecrets } from './directSecrets';
 import { freeLoopbackPort, getLoopback, holdLoopbackPort } from './probe';
 import { RemoteService, type RemoteServiceDeps } from './service';
 import { nodeSshRunner, sshPaths } from './ssh';
@@ -50,7 +48,6 @@ export async function createRemoteService({
 
     return new RemoteService({
         store,
-        secrets: new DirectSecrets(path.join(dir, 'secrets'), safeStorage),
         known: new KnownHosts(path.join(dir, 'known_hosts')),
         runner: nodeSshRunner(),
         paths: sshPaths(path.join(dir, 'known_hosts'), platform),

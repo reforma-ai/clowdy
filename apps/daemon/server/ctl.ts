@@ -6,6 +6,7 @@
  *   ctl health <dataDir>                                           the daemon's `/v1/health` as `key=value` lines; exit 1 when it does not answer
  *   ctl wait <dataDir> <seconds> [--version v] [--not-pid n]       health, once it answers (as that version, from another process)
  *   ctl backup <dataDir> <destFile> [--file <name>]                `VACUUM INTO` a new file, checked after (`clowdy.db`, or the backend's `backend.sqlite`)
+ *   ctl schema-version <dataDir> [--file <name>]                   the database's `PRAGMA user_version`, read without changing the file
  *   ctl backend-unit <home> <serverDir> <envFile>                  the backend role's systemd unit, on stdout
  *   ctl backend-health <dataDir>                                   the backend role's `endpoint.json`, once its process answers on that URL
  *   ctl backend-wait <dataDir> <seconds> [--not-pid n]             the same, polled
@@ -37,6 +38,7 @@ const USAGE = `Usage: ctl unit <home> <serverDir> <envFile>
        ctl health <dataDir>
        ctl wait <dataDir> <seconds> [--version <v>] [--not-pid <pid>]
        ctl backup <dataDir> <destFile> [--file <name>]
+       ctl schema-version <dataDir> [--file <name>]
        ctl backend-unit <home> <serverDir> <envFile>
        ctl backend-health <dataDir>
        ctl backend-wait <dataDir> <seconds> [--not-pid <pid>]`;
@@ -309,6 +311,30 @@ export async function backupDatabase(dataDir: string, dest: string, file = 'clow
     renameSync(partial, dest);
 }
 
+/**
+ * The schema version (`PRAGMA user_version`) of `<dataDir>/<file>`, without changing it: what the installer compares to know whether a release
+ * migrated the database and an older one can still open it. Opened without `create`, so a missing file is an error, not a new empty database.
+ */
+export async function schemaVersion(dataDir: string, file = 'clowdy.db'): Promise<number> {
+    const { Database } = await import('bun:sqlite');
+    if (file !== 'clowdy.db' && file !== 'backend.sqlite') throw new Error(`not a Clowdy database: ${file}`);
+
+    const source = join(dataDir, file);
+
+    if (!existsSync(source)) throw new Error(`no database at ${source}`);
+
+    // Not read-only, for the same reason as the backup: a database in WAL mode needs its -shm file even to read.
+    const db = new Database(source, { create: false });
+
+    try {
+        db.run('PRAGMA busy_timeout = 10000');
+
+        return (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
+    } finally {
+        db.close();
+    }
+}
+
 function flag(args: string[], name: string): string | undefined {
     const at = args.indexOf(name);
 
@@ -335,20 +361,22 @@ export async function main(argv: string[]): Promise<number> {
             return 0;
         }
         case 'unit': {
-            const [home, serverDir, envFile] = args;
+            const [home, serverDir, envFile, dataDir, ...writablePaths] = args;
 
             if (!home || !serverDir || !envFile) break;
 
-            process.stdout.write(renderUnit({ home, serverDir, envFile }));
+            process.stdout.write(
+                renderUnit({ home, serverDir, envFile, dataDir, writablePaths: writablePaths.filter(Boolean) })
+            );
 
             return 0;
         }
         case 'backend-unit': {
-            const [home, serverDir, envFile] = args;
+            const [home, serverDir, envFile, dataDir] = args;
 
             if (!home || !serverDir || !envFile) break;
 
-            process.stdout.write(renderBackendUnit({ home, serverDir, envFile }));
+            process.stdout.write(renderBackendUnit({ home, serverDir, envFile, dataDir }));
 
             return 0;
         }
@@ -423,6 +451,21 @@ export async function main(argv: string[]): Promise<number> {
                 await backupDatabase(dataDir, dest, flag(args, '--file'));
             } catch (error) {
                 console.error(`backup failed: ${(error as Error).message}`);
+
+                return 1;
+            }
+
+            return 0;
+        }
+        case 'schema-version': {
+            const [dataDir] = args;
+
+            if (!dataDir) break;
+
+            try {
+                process.stdout.write(`${await schemaVersion(dataDir, flag(args, '--file'))}\n`);
+            } catch (error) {
+                console.error(`cannot read the schema version: ${(error as Error).message}`);
 
                 return 1;
             }

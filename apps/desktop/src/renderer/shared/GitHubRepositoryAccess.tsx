@@ -221,9 +221,16 @@ export function GitHubRepositoryAccess({
         <Box gap="sm" align={outlined ? 'start' : 'stretch'} role="group" aria-label="GitHub repository access">
             {modeField}
             {error && (
-                <Text variant="xs" color="danger" role="alert">
-                    {error}
-                </Text>
+                <Box gap="xs">
+                    {outlined && (
+                        <Text variant="xs" weight="medium">
+                            GitHub access problem
+                        </Text>
+                    )}
+                    <Text variant="xs" color="danger" select="text" role="alert">
+                        {error}
+                    </Text>
+                </Box>
             )}
             {access?.state === 'invalid_remote' && (
                 <Text variant="xs" color="warning">
@@ -288,7 +295,7 @@ export function GitHubRepositoryAccess({
     return outlined ? (
         <>
             {!app && children}
-            <Card variant="bordered" size="sm" padding="md">
+            <Card variant="bordered" size="sm" padding="md" fullWidth>
                 {content}
             </Card>
         </>

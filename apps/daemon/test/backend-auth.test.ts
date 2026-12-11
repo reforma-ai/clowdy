@@ -1,0 +1,365 @@
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { BackendAuth } from '../src/backend/auth';
+import { BackendStore, digest } from '../src/backend/store';
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+    for (const close of cleanup.splice(0).reverse()) close();
+});
+function fixture() {
+    const dir = mkdtempSync(join(tmpdir(), 'backend-auth-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = new BackendStore(dir);
+    cleanup.push(() => store.close());
+    const local = store.bootstrap()!;
+    return { store, local, auth: new BackendAuth(store) };
+}
+// Break: let setup links remain reusable or retain the old member credential.
+test('token-only account setup consumes its link and revokes previous credentials', async () => {
+    const { store, local, auth } = fixture();
+    const token = auth.setupLink(local.admin.principal, local.user.id);
+    await auth.setup(token, 'alice', 'a long synthetic password');
+    expect(() => store.authenticate(local.client.token)).toThrow();
+    await expect(auth.setup(token, 'alice', 'another synthetic password')).rejects.toThrow();
+    const session = await auth.login('ALICE', 'a long synthetic password', 'http://localhost:1234');
+    expect(auth.session(session.token, session.proof, 'http://localhost:1234').userId).toBe(local.user.id);
+    expect(() => auth.session(session.token, session.proof, 'http://localhost:4321')).toThrow();
+});
+
+// Break: issue a credential before consent, or allow a completed/cancelled transaction again.
+test('desktop authorization requires independent proof and consent and can only complete once', async () => {
+    const { store, local, auth } = fixture();
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const state = 'a'.repeat(43);
+    const flow = auth.start(state);
+    expect(auth.poll(flow.id, flow.pollSecret, state)).toEqual({ status: 'pending' });
+    expect(() => auth.poll(flow.id, 'incorrect', state)).toThrow();
+    expect(() => auth.authorize(local.user.id, flow.id, state, false, flow.verificationCode)).toThrow();
+    auth.authorize(local.user.id, flow.id, state, true, flow.verificationCode);
+    const result = auth.poll(flow.id, flow.pollSecret, state);
+    expect(result.status).toBe('complete');
+    if (result.status !== 'complete') throw new Error('Expected completed authorization');
+    expect(store.authenticate(result.credential.token).kind).toBe('client');
+    expect(() => auth.poll(flow.id, flow.pollSecret, state)).toThrow();
+    const canceled = auth.start(state);
+    auth.poll(canceled.id, canceled.pollSecret, state, true);
+    expect(() => auth.authorize(local.user.id, canceled.id, state, true, canceled.verificationCode)).toThrow();
+    auth.revokeAll(local.user.id);
+    expect(() => store.authenticate(result.credential.token)).toThrow();
+});
+
+// Break: recovery leaves existing browser sessions alive or disabled users can log in.
+test('recovery revokes browser sessions and disabled accounts cannot sign in', async () => {
+    const { store, local, auth } = fixture();
+    const origin = 'http://localhost:1234';
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const first = await auth.login('alice', 'a long synthetic password', origin);
+    const second = await auth.login('alice', 'a long synthetic password', origin);
+    auth.revoke(local.user.id, first.id);
+    expect(() => auth.session(first.token, first.proof, origin)).toThrow();
+    expect(auth.session(second.token, second.proof, origin).userId).toBe(local.user.id);
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a replacement password');
+    expect(() => auth.session(second.token, second.proof, origin)).toThrow();
+    const other = store.createUser(local.admin.principal, 'Synthetic other');
+    await auth.setup(auth.setupLink(local.admin.principal, other.user.id), 'other', 'a long synthetic password');
+    store.setUserDisabled(local.admin.principal, other.user.id, true);
+    await expect(auth.login('other', 'a long synthetic password', origin)).rejects.toThrow();
+});
+
+// Break: let /auth accept foreign Origins, missing CSRF, or cookies from another port.
+test('HTTP browser boundary isolates origin and cookies and enforces CSRF without widening native API', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+        fetch(origin + path, {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json', ...headers },
+            body: JSON.stringify(body),
+        });
+    expect(
+        (
+            await post(
+                '/auth/login',
+                { login: 'alice', password: 'a long synthetic password' },
+                { origin: 'http://evil.invalid' }
+            )
+        ).status
+    ).toBe(403);
+    const response = await post('/auth/login', { login: 'alice', password: 'a long synthetic password' });
+    expect(response.status).toBe(200);
+    const cookie = response.headers.get('set-cookie')!.split(';')[0]!;
+    const session = (await response.json()) as { csrf: string; proof: string };
+    expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+    // A cookie alone, as leaked to or tossed by another service on the same host, authenticates nothing.
+    expect((await fetch(origin + '/auth/session', { headers: { origin, cookie } })).status).toBe(401);
+    const tossed = `${cookie.split('=')[0]}=tossed; ${cookie}`;
+    const headers = { origin, cookie: tossed, 'x-clowdy-proof': session.proof };
+    expect((await fetch(origin + '/auth/session', { headers })).status).toBe(200);
+    expect((await post('/auth/logout', {}, { cookie, 'x-clowdy-proof': session.proof })).status).toBe(403);
+    expect(
+        (await fetch(origin + '/v1/identity', { headers: { origin, cookie, 'x-clowdy-backend-protocol': '1' } })).status
+    ).toBe(403);
+    const second = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => second.stop(true));
+    expect(
+        (
+            await fetch(`http://127.0.0.1:${second.port}/auth/session`, {
+                headers: {
+                    origin: `http://127.0.0.1:${second.port}`,
+                    cookie,
+                    'x-clowdy-proof': session.proof,
+                },
+            })
+        ).status
+    ).toBe(401);
+    const rotated = (await (await fetch(origin + '/auth/session', { headers })).json()) as { csrf: string };
+    expect(
+        (await post('/auth/logout', {}, { cookie, 'x-clowdy-proof': session.proof, 'x-clowdy-csrf': rotated.csrf }))
+            .status
+    ).toBe(200);
+    expect((await fetch(origin + '/auth/session', { headers })).status).toBe(401);
+});
+
+// Break: ignore expiry or accept an individual credential after revocation.
+test('expiry and individual credential revocation deny access independently', async () => {
+    const { store, local, auth } = fixture();
+    const state = 'x'.repeat(43);
+    const first = auth.start(state);
+    auth.authorize(local.user.id, first.id, state, true, first.verificationCode);
+    const completed = auth.poll(first.id, first.pollSecret, state);
+    if (completed.status !== 'complete') throw new Error('Expected complete');
+    const credentials = auth.credentials(local.user.id) as { id: string }[];
+    for (const entry of credentials) auth.revokeCredential(local.user.id, entry.id);
+    expect(() => store.authenticate(completed.credential.token)).toThrow();
+    const second = auth.start(state);
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const session = await auth.login('alice', 'a long synthetic password', 'http://localhost:1');
+    const now = Date.now();
+    const clock = spyOn(Date, 'now').mockReturnValue(now + 8 * 86400000);
+    try {
+        expect(() => auth.poll(second.id, second.pollSecret, state)).toThrow();
+        expect(() => auth.session(session.token, session.proof, 'http://localhost:1')).toThrow();
+    } finally {
+        clock.mockRestore();
+    }
+});
+
+// Break: remove the login reservation before asynchronous password verification.
+test('login throttling persists across service instances and rejects oversized inputs', async () => {
+    const { store, local, auth } = fixture();
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    for (let i = 0; i < 8; i++)
+        await expect(auth.login('alice', 'an incorrect password', 'http://localhost:1')).rejects.toThrow();
+    await expect(
+        new BackendAuth(store).login('alice', 'a long synthetic password', 'http://localhost:1')
+    ).rejects.toThrow();
+    await expect(auth.login('x'.repeat(1000), 'a long synthetic password', 'http://localhost:1')).rejects.toThrow();
+    await expect(auth.login('alice', 'x'.repeat(1000), 'http://localhost:1')).rejects.toThrow();
+});
+
+// Break: let throttled attempts look like wrong passwords, or let desktop starts grow without a bound.
+test('throttled logins and desktop starts return 429 without naming accounts and purge expired rows', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const post = (path: string, body: unknown, headers: Record<string, string>) =>
+        fetch(origin + path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify(body),
+        });
+    const statuses: number[] = [];
+    for (const login of ['alice', 'nobody-here'])
+        for (let i = 0; i < 10; i++)
+            statuses.push((await post('/auth/login', { login, password: 'an incorrect password' }, { origin })).status);
+    for (const offset of [0, 10]) {
+        expect(statuses.slice(offset, offset + 8)).toEqual(Array(8).fill(401));
+        expect(statuses.slice(offset + 8, offset + 10)).toEqual([429, 429]);
+    }
+    const body = await (await post('/auth/login', { login: 'alice', password: 'x'.repeat(12) }, { origin })).json();
+    expect(body).toEqual({ error: 'rate_limited' });
+    const native = { 'x-clowdy-backend-protocol': '1' };
+    const state = 'b'.repeat(43);
+    store.db.run('DELETE FROM login_attempts');
+    const starts: number[] = [];
+    for (let i = 0; i < 62; i++) starts.push((await post('/auth/desktop/start', { state }, native)).status);
+    expect(starts.filter(status => status === 200)).toHaveLength(60);
+    expect(starts.slice(60)).toEqual([429, 429]);
+    expect((store.db.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(60);
+    const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000);
+    try {
+        auth.start(state);
+    } finally {
+        clock.mockRestore();
+    }
+    expect((store.db.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(1);
+});
+
+// Break: authorize without the code, keep the code in plain text, or let wrong codes go on without a bound.
+test('desktop consent needs the verification code and drops the request after five wrong codes', async () => {
+    const { store, local, auth } = fixture();
+    const state = 'v'.repeat(43);
+    const flow = auth.start(state);
+    expect(flow.verificationCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    const stored = store.db.query('SELECT code FROM desktop_authorizations WHERE id=?').get(flow.id) as {
+        code: string;
+    };
+    expect(stored.code).not.toContain(flow.verificationCode.replace('-', ''));
+    const wrong = flow.verificationCode.startsWith('A') ? 'BBBB-BBBB' : 'AAAA-AAAA';
+    for (const code of [undefined, '', wrong, 'x'.repeat(40)])
+        expect(() => auth.authorize(local.user.id, flow.id, state, true, code)).toThrow();
+    // Four wrong so far: the right one, typed loosely, still works.
+    auth.authorize(local.user.id, flow.id, state, true, ` ${flow.verificationCode.toLowerCase().replace('-', ' ')} `);
+    expect(auth.poll(flow.id, flow.pollSecret, state).status).toBe('complete');
+
+    const guessed = auth.start(state);
+    for (let i = 0; i < 5; i++) expect(() => auth.authorize(local.user.id, guessed.id, state, true, wrong)).toThrow();
+    expect(() => auth.authorize(local.user.id, guessed.id, state, true, guessed.verificationCode)).toThrow();
+    expect(() => auth.poll(guessed.id, guessed.pollSecret, state)).toThrow();
+});
+
+// Break: let a credential revoke another one, let admin or worker credentials use it, or accept a browser Origin.
+test('a member credential revokes only itself; admin, worker and browser requests are refused', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    const call = (path: string, token: string, method = 'GET', headers: Record<string, string> = {}) =>
+        fetch(origin + path, {
+            method,
+            headers: { authorization: `Bearer ${token}`, 'x-clowdy-backend-protocol': '1', ...headers },
+        }).then(response => response.status);
+    const revoke = (token: string, headers?: Record<string, string>) =>
+        call('/v1/session/revoke', token, 'POST', headers);
+    const other = store.issue({ backendId: store.backendId, kind: 'client', userId: local.user.id });
+    const worker = store.issue({ backendId: store.backendId, kind: 'worker', machineId: 'synthetic-machine' });
+
+    expect(await revoke(local.client.token, { origin })).toBe(403);
+    expect(await revoke(local.admin.token)).toBe(403);
+    expect(await revoke(worker.token)).toBe(403);
+    expect(await call('/v1/identity', local.client.token)).toBe(200);
+
+    expect(await revoke(local.client.token)).toBe(200);
+    expect(await call('/v1/identity', local.client.token)).toBe(401);
+    expect(await revoke(local.client.token)).toBe(401);
+    expect(await call('/v1/identity', other.token)).toBe(200);
+    expect(await call('/v1/identity', local.admin.token)).toBe(200);
+    expect(await call('/v1/identity', worker.token)).toBe(200);
+    expect(
+        store.db.query('SELECT count(*) AS n FROM credential_lifecycle WHERE hash=?').get(digest(local.client.token))
+    ).toEqual({ n: 0 });
+    expect(
+        await fetch(origin + '/v1/session/revoke', {
+            method: 'POST',
+            headers: { 'x-clowdy-backend-protocol': '1' },
+        }).then(r => r.status)
+    ).toBe(401);
+});
+
+// Break: answer a refused consent with 401, which the page reads as a lost session.
+test('a refused desktop consent answers 409 and the browser session stays valid', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const login = await fetch(`${origin}/auth/login`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+    });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const { proof } = (await login.json()) as { csrf: string; proof: string };
+    const headers = { origin, cookie, 'x-clowdy-proof': proof };
+    let csrf = '';
+    const authorize = (body: object) =>
+        fetch(`${origin}/auth/desktop/authorize`, {
+            method: 'POST',
+            headers: { ...headers, 'x-clowdy-csrf': csrf, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        }).then(response => response.status);
+    csrf = ((await (await fetch(`${origin}/auth/session`, { headers })).json()) as { csrf: string }).csrf;
+    const state = 's'.repeat(43);
+    const live = auth.start(state);
+    const cancelled = auth.start(state);
+    auth.poll(cancelled.id, cancelled.pollSecret, state, true);
+
+    expect(
+        await authorize({
+            id: live.id,
+            state,
+            consent: true,
+            code: 'AAAA-AAAA' === live.verificationCode ? 'BBBB-BBBB' : 'AAAA-AAAA',
+        })
+    ).toBe(409);
+    expect(await authorize({ id: live.id, state, consent: false, code: live.verificationCode })).toBe(409);
+    expect(await authorize({ id: cancelled.id, state, consent: true, code: cancelled.verificationCode })).toBe(409);
+    expect(await authorize({ id: 'missing', state, consent: true, code: live.verificationCode })).toBe(409);
+    // Still signed in: the session answers, and its fresh CSRF value authorizes with the right code.
+    const session = await fetch(`${origin}/auth/session`, { headers });
+    expect(session.status).toBe(200);
+    csrf = ((await session.json()) as { csrf: string }).csrf;
+    expect(await authorize({ id: live.id, state, consent: true, code: live.verificationCode })).toBe(200);
+});
+
+// Break: mark every session current, mark none, or leak a session secret into the list.
+test('the session list marks only the session of the request as current', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const signIn = async () => {
+        const login = await fetch(`${origin}/auth/login`, {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+        });
+        const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+        const { proof } = (await login.json()) as { proof: string };
+        return { origin, cookie, 'x-clowdy-proof': proof };
+    };
+    const list = async (headers: Record<string, string>) =>
+        (await (await fetch(`${origin}/auth/sessions`, { headers })).json()) as Record<string, unknown>[];
+    const first = await signIn();
+    const second = await signIn();
+    const seenByFirst = await list(first);
+    const seenBySecond = await list(second);
+
+    expect(seenByFirst).toHaveLength(2);
+    expect(seenByFirst.filter(row => row.current)).toHaveLength(1);
+    expect(seenBySecond.filter(row => row.current)).toHaveLength(1);
+    // Each browser sees its own session as current, and the two are different rows.
+    expect(seenByFirst.find(row => row.current)!.id).not.toBe(seenBySecond.find(row => row.current)!.id);
+    expect(Object.keys(seenByFirst[0]!).sort()).toEqual(['current', 'expiresAt', 'id']);
+});
+
+test('credential reset ends browser sessions and approved desktop authorizations', async () => {
+    const { store, local, auth } = fixture();
+    const origin = 'http://localhost:1234';
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const session = await auth.login('alice', 'a long synthetic password', origin);
+    const flow = auth.start('r'.repeat(43));
+    auth.authorize(local.user.id, flow.id, 'r'.repeat(43), true, flow.verificationCode);
+    const old = store.issue({ backendId: store.backendId, kind: 'client', userId: local.user.id });
+    const reset = store.resetCredential(local.admin.principal, local.user.id);
+    expect(() => auth.session(session.token, session.proof, origin)).toThrow();
+    expect(() => auth.poll(flow.id, flow.pollSecret, 'r'.repeat(43))).toThrow();
+    expect(() => store.authenticate(old.token)).toThrow();
+    expect(store.authenticate(reset.credential.token).kind).toBe('client');
+    expect((await auth.login('alice', 'a long synthetic password', origin)).userId).toBe(local.user.id);
+});

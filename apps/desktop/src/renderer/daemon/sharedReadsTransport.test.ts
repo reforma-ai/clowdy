@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 
 /** A fetch whose answers the test gives, in the order the requests came. */
@@ -22,7 +23,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 describe('reads several views ask for at once', () => {
     it('share one request while it is under way, each view with its own copy, and ask again once it has answered', async () => {
         const { calls, fetchImpl } = heldFetch();
-        const transport = new HttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
 
         const first = transport.getProjectsInfo('prj_a');
         const second = transport.getProjectsInfo('prj_a');
@@ -49,19 +50,35 @@ describe('reads several views ask for at once', () => {
 
     it('do not join a read that started before a write: what is asked after a change is read after it', async () => {
         const { calls, fetchImpl } = heldFetch();
-        const transport = new HttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
 
         void transport.getProjectWorktrees('prj_a');
         void transport.command({ type: 'workspace.remove' } as never).catch(() => undefined);
         void transport.getProjectWorktrees('prj_a');
         await settle();
 
-        expect(calls.map(call => call.method)).toEqual(['GET', 'POST', 'GET']);
+        // Writes bypass metadata admission and can overtake the earlier read.
+        // The post-write read must still be a separate request.
+        expect(calls.map(call => call.method).sort()).toEqual(['GET', 'GET', 'POST']);
+    });
+
+    it('shares concurrent git status reads and gives each caller its own answer', async () => {
+        const { calls, fetchImpl } = heldFetch();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const first = transport.getGitStatus('prj_a', { folderId: 'folder' });
+        const second = transport.getGitStatus('prj_a', { folderId: 'folder' });
+        await settle();
+        expect(calls).toHaveLength(1);
+        calls[0]?.answer(json({ repository: false }));
+        const [a, b] = await Promise.all([first, second]);
+        expect(a).toEqual({ repository: false });
+        expect(b).toEqual(a);
+        expect(b).not.toBe(a);
     });
 
     it('never share a fresh read, which a removal acts on', async () => {
         const { calls, fetchImpl } = heldFetch();
-        const transport = new HttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
 
         void transport.getProjectWorktrees('prj_a', { fresh: true });
         void transport.getProjectWorktrees('prj_a', { fresh: true });
@@ -75,7 +92,7 @@ describe('reads several views ask for at once', () => {
 
     it('fail every view that waited when the daemon refuses, and the next ask asks again', async () => {
         const { calls, fetchImpl } = heldFetch();
-        const transport = new HttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
 
         const first = transport.getProjectSnapshot('prj_a');
         const second = transport.getProjectSnapshot('prj_a');

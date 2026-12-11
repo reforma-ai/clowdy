@@ -6,8 +6,22 @@ import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
 /** Makes a one-time code on the backend, for a machine of the signed-in member. */
-export function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
-    return store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+export async function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
+    const assertContext = () => {
+        const current = store.connectionOf(connection.id);
+        if (
+            !current ||
+            !isConnected(current) ||
+            current.backendId !== connection.backendId ||
+            current.user?.id !== connection.user?.id ||
+            current.url !== connection.url
+        )
+            throw new Error('Backend account changed; try enrollment again');
+    };
+    assertContext();
+    const pairing = await store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+    assertContext();
+    return pairing;
 }
 
 /**
@@ -15,6 +29,7 @@ export function createPairing(store: Backends, connection: BackendConnection): P
  * its membership and nothing is asked. Answers the machine's id.
  */
 export async function pairThisComputer(store: Backends, connection: BackendConnection): Promise<string> {
+    if (connection.ssh) throw new Error('Machine enrollment requires an independently reachable backend address');
     const { transport } = store;
 
     if (!transport) throw new Error('This app is not connected to a daemon');
@@ -192,7 +207,10 @@ export async function prepareLocalSpace(
     const backendId = connection?.backendId;
     const membership = membershipOn(store.worker.memberships, backendId ?? null);
     if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
-    const teams = await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams');
+    // Only an Organization administrator makes Spaces; an older backend lists no role and lets any member make one.
+    const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
+        team => team.role !== 'member'
+    );
     if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
     assertCurrentConnection(store, connection);
     const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {

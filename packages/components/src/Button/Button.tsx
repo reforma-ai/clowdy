@@ -51,8 +51,8 @@ export interface ButtonProps extends RACButtonProps {
     disabledReason?: ReactNode;
     isPressed?: boolean;
     tabIndex?: number;
-    /** Where the pending spinner goes: over the hidden label, before the label it keeps, or nowhere (the label stays as it is and the caller animates it). */
-    spinnerPlacement?: 'center' | 'start' | 'none';
+    /** Where the pending spinner goes: over the hidden label, before or at the trailing edge beside the label it keeps, or nowhere (the label stays as it is and the caller animates it). */
+    spinnerPlacement?: 'center' | 'start' | 'end' | 'none';
 }
 
 export function Button(props: ButtonProps) {
@@ -132,6 +132,9 @@ export function Button(props: ButtonProps) {
 
                 <Show when={isPending && spinnerPlacement === 'center'}>
                     <Spinner size="inherit" className={styles.spinner} aria-hidden="true" />
+                </Show>
+                <Show when={isPending && spinnerPlacement === 'end'}>
+                    <Spinner size="inherit" className={styles.endSpinner} aria-hidden="true" />
                 </Show>
             </>
         )

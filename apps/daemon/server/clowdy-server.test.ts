@@ -469,12 +469,18 @@ describe('closing the data folder', () => {
         mkdirSync(join(home, '.config/clowdy'), { recursive: true });
         writeFileSync(join(home, '.config/clowdy/server.env'), `CLOWDY_DATA_DIR=${data}\n`);
 
+        chmodSync(join(home, '.config/clowdy'), 0o700);
+        chmodSync(join(home, '.config/clowdy/server.env'), 0o600);
         expect(sh('cmd_prepare_data').code).toBe(0);
         expect(statSync(data).mode & 0o777).toBe(0o700);
 
+        chmodSync(join(home, '.config/clowdy/server.env'), 0o644);
+        expect(sh('cmd_prepare_data').code).not.toBe(0);
+        chmodSync(join(home, '.config/clowdy/server.env'), 0o600);
+        expect(sh('chmod() { return 1; }; cmd_prepare_data').code).not.toBe(0);
         chmodSync(home, 0o755);
         writeFileSync(join(home, '.config/clowdy/server.env'), `CLOWDY_DATA_DIR=${home}\n`);
-        sh('cmd_prepare_data');
+        expect(sh('cmd_prepare_data').code).not.toBe(0);
         expect(statSync(home).mode & 0o777).toBe(0o755);
     });
 });
@@ -569,6 +575,9 @@ describe.skipIf(Bun.which('sha256sum') === null)('the checksum of a package', ()
         const ok = sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ${sum}`);
         const bad = sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ${'0'.repeat(64)}`);
 
+        expect(sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ''`).code).not.toBe(0);
+        expect(sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' '' 1`).code).toBe(0);
+        expect(sh(`chmod() { return 1; }; secure_data_dir`).code).not.toBe(0);
         expect(ok.out).toBe('checksum:  verified\n');
         expect(bad.code).not.toBe(0);
         expect(bad.err).toContain('checksum mismatch');
@@ -600,81 +609,17 @@ describe('the machine', () => {
     });
 });
 
-describe('direct access settings', () => {
-    test.each(['0.0.0.0', '::', '::ffff:0.0.0.0', '::ffff:0:0', '0:0:0:0:0:ffff:0:0'])(
-        'direct-enable refuses %s before it writes settings',
-        host => {
-            const result = sh(`BUN='${process.execPath}'; cmd_direct_enable '${host}' 49152`);
-
-            expect(result.code).toBe(1);
-            expect(result.err).toContain('specific IP');
-            expect(existsSync(join(home, '.config/clowdy/server.env'))).toBe(false);
-        }
-    );
-
-    test('direct-enable refuses a host or port that is more than one value, and leaves the file as it was', () => {
-        const settings = join(home, '.config/clowdy/server.env');
-
-        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
-        writeFileSync(settings, 'CLOWDY_ENGINE=fake\n');
-
-        const host = sh(`BUN='${process.execPath}'; cmd_direct_enable "$(printf '127.0.0.1\\nEVIL=owned')" 49152`);
-        const port = sh(`BUN='${process.execPath}'; cmd_direct_enable 127.0.0.1 '49152;touch'`);
-
-        expect(host.code).toBe(1);
-        expect(port.code).toBe(1);
-        expect(readFileSync(settings, 'utf8')).toBe('CLOWDY_ENGINE=fake\n');
-    });
-
-    test('direct-enable accepts one unicast address and does not print the token', () => {
-        const settings = join(home, '.config/clowdy/server.env');
-        const result = sh(`BUN='${process.execPath}'; flock() { :; }; cmd_direct_enable 100.64.0.1 49152`);
-
-        expect(result.code).toBe(0);
-        expect(result.out).not.toMatch(/[0-9a-f]{64}/);
-        expect(readFileSync(settings, 'utf8')).toContain('CLOWDY_DIRECT_HOST=100.64.0.1\nCLOWDY_DIRECT_PORT=49152\n');
-        expect(statSync(settings).mode & 0o777).toBe(0o600);
-    });
-
-    test('enable, rotate and disable preserve unrelated settings and keep the token private', () => {
+test.each(['direct-enable', 'direct-disable', 'token-rotate', 'token-show'])(
+    'retired %s command leaves saved settings and credentials untouched',
+    command => {
         const settings = join(home, '.config/clowdy/server.env');
         mkdirSync(join(home, '.config/clowdy'), { recursive: true });
-        writeFileSync(settings, 'CLOWDY_ENGINE=fake\n');
-        const enable = sh('flock() { :; }; write_direct_settings enable 127.0.0.1 4321');
-        expect(enable.code).toBe(0);
-        const first = readFileSync(settings, 'utf8');
-        const token = /CLOWDY_TOKEN=([a-f0-9]{64})/.exec(first)?.[1];
-        expect(token).toMatch(/^[a-f0-9]{64}$/);
-        expect(enable.out).not.toContain(token!);
-        expect(statSync(settings).mode & 0o777).toBe(0o600);
-        expect(first).toContain('CLOWDY_DIRECT_HOST=127.0.0.1\nCLOWDY_DIRECT_PORT=4321\n');
-        expect(sh('flock() { :; }; write_direct_settings rotate').code).toBe(0);
-        const second = readFileSync(settings, 'utf8');
-        expect(second).not.toContain(token!);
-        expect(second).toContain('CLOWDY_DIRECT_HOST=127.0.0.1\nCLOWDY_DIRECT_PORT=4321\n');
-        expect(sh('flock() { :; }; write_direct_settings disable').code).toBe(0);
-        const disabled = readFileSync(settings, 'utf8');
-        expect(disabled).not.toContain('CLOWDY_DIRECT_');
-        expect(disabled).toContain('CLOWDY_ENGINE=fake\n');
-        expect(disabled).toMatch(/CLOWDY_TOKEN=[a-f0-9]{64}\n/);
-    });
-
-    test('refuses a malformed existing token without changing the file', () => {
-        const settings = join(home, '.config/clowdy/server.env');
-        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
-        writeFileSync(settings, 'CLOWDY_TOKEN=bad\n');
-        const result = sh('flock() { :; }; write_direct_settings enable 127.0.0.1 4321');
-        expect(result.code).toBe(1);
-        expect(readFileSync(settings, 'utf8')).toBe('CLOWDY_TOKEN=bad\n');
-    });
-
-    test('refuses ambiguous systemd assignments when disabling', () => {
-        const settings = join(home, '.config/clowdy/server.env');
-        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
-        const original = ' CLOWDY_DIRECT_HOST=127.0.0.1\nCLOWDY_DIRECT_PORT=4321\n';
-        writeFileSync(settings, original);
-        const result = sh('flock() { :; }; write_direct_settings disable');
-        expect(result.code).toBe(1);
-        expect(readFileSync(settings, 'utf8')).toBe(original);
-    });
-});
+        const saved = 'CLOWDY_DIRECT_HOST=192.0.2.1\nCLOWDY_DIRECT_PORT=4321\nCLOWDY_TOKEN=legacy-token\n';
+        writeFileSync(settings, saved);
+        const result = sh(`main ${command}`);
+        expect(result.code).not.toBe(0);
+        expect(result.out).not.toContain('legacy-token');
+        expect(result.err).not.toContain('legacy-token');
+        expect(readFileSync(settings, 'utf8')).toBe(saved);
+    }
+);

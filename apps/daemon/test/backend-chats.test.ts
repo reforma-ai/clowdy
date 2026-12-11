@@ -13,6 +13,7 @@ import { WorkerChats } from '../src/backend/worker/chats';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { runsOfChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { interactiveClient } from './backend-interactive-helper';
 import {
     cleanTempDirs,
     GateEngine,
@@ -68,7 +69,7 @@ function localUserTexts(harness: Harness, localChatId: string): string[] {
  * One disposable backend; Alice's machine A (shared with the team, a gate engine the test releases) and Bob's personal
  * machine B (the scripted fake engine), each a real daemon with its own data and workspaces folders.
  */
-async function fixture(engineA: AgentEngine = new GateEngine()) {
+async function fixture(engineA: AgentEngine = new GateEngine(), interactive = false) {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-chats-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     let store = new BackendStore(directory);
@@ -80,12 +81,33 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
         server.stop(true);
         store.close();
     });
+    const sockets = new Map<string, Awaited<ReturnType<typeof interactiveClient>>>();
+    cleanup.push(() => {
+        for (const client of sockets.values()) client.socket.close();
+    });
     const api = async <T = any>(
         token: string,
         method: string,
         path: string,
         body?: unknown
     ): Promise<{ status: number; body: T }> => {
+        if (interactive && store.authenticate(token).kind === 'client') {
+            let socket = sockets.get(token);
+            if (!socket || socket.socket.readyState !== WebSocket.OPEN) {
+                socket = await interactiveClient(url, token);
+                sockets.set(token, socket);
+            }
+            const frame = await socket.request(
+                method,
+                `/v1/${path}`,
+                body === undefined
+                    ? undefined
+                    : method === 'POST' && /\/chats$/.test(path)
+                      ? { gitIdentities: { [folder.id]: 'personal' }, ...(body as object) }
+                      : body
+            );
+            return { status: frame.status, body: frame.body as T };
+        }
         const response = await fetch(`${url}/v1/${path}`, {
             method,
             headers: {
@@ -114,7 +136,7 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
     const folder = (
         await api<BackendFolder>(alice.token, 'POST', `spaces/${space.id}/folders`, {
             name: 'app',
-            gitUrl: origin,
+            gitUrl: 'https://example.test/app.git',
         })
     ).body;
 
@@ -129,6 +151,13 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
     };
     const machineA = await pair(a, alice.token);
     const machineB = await pair(b, bob.credential.token);
+    workerStoreFor(a.config.dataDir).mapFolder(store.backendId, space.id, folder.id, origin);
+    workerStoreFor(b.config.dataDir).mapFolder(
+        store.backendId,
+        space.id,
+        folder.id,
+        makeRepo(tempDir('bob-origin'), 'app')
+    );
     expect((await api(alice.token, 'PATCH', `machines/${machineA.id}`, { teamId: team.id })).status).toBe(200);
     await api(alice.token, 'POST', `machines/${machineA.id}/spaces`, { spaceId: space.id, granted: true });
     await api(bob.credential.token, 'POST', `machines/${machineB.id}/spaces`, { spaceId: space.id, granted: true });
@@ -194,6 +223,8 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
         },
         /** Stops the backend and starts it again on the same database and port. */
         async restartBackend(between: () => Promise<void>) {
+            for (const client of sockets.values()) client.socket.close();
+            sockets.clear();
             server.stop(true);
             store.close();
             await between();
@@ -204,7 +235,7 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
 }
 
 test('two members continue one team chat on its machine, in order, without duplicate turns, with durable history', async () => {
-    const f = await fixture();
+    const f = await fixture(new GateEngine(), true);
     const created = await f.api<{ chat: BackendChat; command: BackendChatCommand }>(
         f.alice.token,
         'POST',
@@ -957,3 +988,37 @@ test('shared history is safe: retries must match, an edit never drops a teammate
     });
     expect(kept.body.chat.visibility).toBe('private');
 }, 90_000);
+
+test('transcript ingest drops entries after the machine Space grant is revoked', async () => {
+    const f = await fixture();
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'grant-ingest',
+        machineId: f.machineA.id,
+        text: 'before revocation',
+    });
+    expect(created.status).toBe(200);
+    const chatId = created.body.chat.id;
+    await until(async () => (await f.chatOf(f.alice.token, chatId)).chat.state === 'ready', 'chat ready');
+    const chats = new BackendChats(f.store, new BackendMachines(f.store), new BackendTasks(f.store));
+    const entry = {
+        kind: 'item' as const,
+        item: { id: 'grant-entry', runId: 'fixture', seq: 100, body: { kind: 'assistant', text: 'before' } },
+    };
+    chats.ingest(f.machineA.id, chatId, entry as never);
+    expect(
+        (await f.itemsOf(f.alice.token, chatId)).items.some((item: BackendChatItem) => item.itemId === 'grant-entry')
+    ).toBe(true);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/spaces`, {
+                spaceId: f.space.id,
+                granted: false,
+            })
+        ).status
+    ).toBe(200);
+    const before = await f.itemsOf(f.alice.token, chatId);
+    chats.ingest(f.machineA.id, chatId, { ...entry, item: { ...entry.item, id: 'revoked-entry' } } as never);
+    chats.ingest(f.machineA.id, chatId, { kind: 'status', runStatus: 'failed' });
+    chats.ingest(f.machineA.id, chatId, { kind: 'truncate', runId: 'fixture', fromSeq: 0 });
+    expect(await f.itemsOf(f.alice.token, chatId)).toEqual(before);
+});

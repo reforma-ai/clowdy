@@ -4,6 +4,7 @@ import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID, withFi
 import { fixtureServersOptions } from './fixtureServers';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 
 import type { FixtureServersOptions } from './fixtureServers';
@@ -31,7 +32,7 @@ describe('the servers routes of the HTTP transport', () => {
 
         return {
             calls,
-            transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 'fixture', fetch: fetchImpl }),
+            transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 'fixture', fetch: fetchImpl }),
         };
     };
 

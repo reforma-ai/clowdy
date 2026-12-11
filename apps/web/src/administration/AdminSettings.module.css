@@ -1,0 +1,28 @@
+.card {
+    --settings-inset: 20px;
+    background: var(--color-surface);
+    border: 0;
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    min-width: 0;
+}
+
+.row {
+    min-height: 80px;
+    gap: 16px 24px;
+}
+
+.row > :first-child {
+    gap: 6px;
+}
+
+@media (max-width: 639px) {
+    .row {
+        align-items: flex-start;
+    }
+
+    .row[data-control-width] > :nth-child(2) {
+        width: 100%;
+        flex-basis: 100%;
+    }
+}

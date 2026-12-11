@@ -743,3 +743,42 @@ test('priority and estimate persist on the backend and null clears them', async 
     expect(cleared.body.estimate).toBeUndefined();
     expect((await call(alice.token, 'PATCH', `${base}/${created.body.id}`, { priority: 'none' })).status).toBe(400);
 });
+
+test('an ordinary local chat records its task work as private activity, holds no claim and lists its own tasks', async () => {
+    const { call, alice, bob, space, machine, admin, url, machines } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
+    const recorded: string[] = [];
+    const tools = backendTaskTools(
+        new BackendTaskClient(link, { chatId: 'cht_local', runId: 'run_local' }),
+        run('cht_local', 'run_local'),
+        { record: taskId => recorded.push(taskId), taskIds: () => [...recorded] }
+    );
+    const created = (await tool(tools, 'task_create').execute({ title: 'Local work' }, signal)) as {
+        task: { key: string };
+        linked?: false;
+    };
+    expect(created.linked).toBeUndefined();
+    const other = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Other' })).body as BackendTask;
+    await tool(tools, 'task_link').execute({ taskId: other.key }, signal);
+    expect(recorded).toHaveLength(2);
+    const mine = (await tool(tools, 'task_list').execute({ mine: true }, signal)) as { tasks: { key: string }[] };
+    expect(mine.tasks.map(task => task.key).sort()).toEqual([created.task.key, other.key].sort());
+    await expect(tool(tools, 'task_claim').execute({ taskId: other.key }, signal)).rejects.toThrow('holds no claim');
+
+    // Bob sees that someone works on it, not where or what.
+    const activity = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}/chats`)).body;
+    expect(activity).toEqual([
+        {
+            readable: false,
+            visibility: 'private',
+            creatorUserId: machine.machine.ownerUserId,
+            state: 'ready',
+            runStatus: 'running',
+            claim: false,
+            local: true,
+        },
+    ]);
+    const detail = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}`)).body;
+    expect(detail.task.claim).toBeNull();
+});

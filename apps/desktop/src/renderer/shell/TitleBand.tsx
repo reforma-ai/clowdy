@@ -51,7 +51,7 @@ export function TitleBand() {
                         >
                             <ChevronRight />
                         </Button>
-                        {root.projectScreenReady && !root.selectedProject?.backendOnly && <SearchButton />}
+                        {root.projectScreenReady && !root.sharedChatsShown && <SearchButton />}
                         <RemoteIndicator />
                     </div>
                     {spaceSwitcher.mode === 'tabs' && (

@@ -11,13 +11,9 @@ import { BUILD, mockBridge, press, settle, stateOf, type } from './testing';
 const field = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const errors = () => [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent);
 const submit = () => press(document.body.querySelector('button[type="submit"]'));
-const open = async (props: Parameters<typeof openEnvironmentDialog>[0], direct = false) => {
+const open = async (props: Parameters<typeof openEnvironmentDialog>[0]) => {
     act(() => openEnvironmentDialog(props));
     await settle();
-    if (!props.environment && !direct) {
-        await press([...document.body.querySelectorAll('button')].find(button => button.textContent === 'SSH'));
-        await settle();
-    }
 };
 
 beforeEach(() => {
@@ -33,44 +29,6 @@ afterEach(async () => {
 });
 
 describe('Add environment', () => {
-    it('offers direct connection with a masked token and saves its target', async () => {
-        const bridge = mockBridge(stateOf(null));
-        await open({ bridge }, true);
-        expect(field('API key').type).toBe('password');
-        expect(field('Identity file')).toBeNull();
-        const guide = document.body.querySelector<HTMLAnchorElement>(
-            'a[href$="#direct-connections-on-a-trusted-network"]'
-        );
-        expect(guide?.textContent).toContain('Direct connection setup');
-        await type(field('Host'), '10.1.2.3');
-        await type(field('Port'), '8080');
-        await submit();
-        expect(errors()).toContain('Enter the server token');
-        await type(field('API key'), 'a'.repeat(64));
-        await submit();
-        expect(bridge.save).toHaveBeenCalledWith({
-            id: undefined,
-            name: '10.1.2.3',
-            host: '10.1.2.3',
-            port: 8080,
-            transport: 'direct',
-            token: 'a'.repeat(64),
-        });
-    });
-
-    it.each([
-        ['', 'Enter the port and server token'],
-        ['a'.repeat(64), 'Enter the port'],
-    ])('identifies missing direct fields', async (token, message) => {
-        const bridge = mockBridge(stateOf(null));
-        await open({ bridge }, true);
-        await type(field('Host'), '10.1.2.3');
-        await type(field('API key'), token);
-        await submit();
-        expect(errors()).toContain(message);
-        expect(bridge.save).not.toHaveBeenCalled();
-    });
-
     it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
@@ -204,30 +162,12 @@ describe('Add environment', () => {
 });
 
 describe('Edit environment', () => {
-    it('requires the token again after a direct destination changes', async () => {
+    it('does not edit a retired Direct record as SSH', async () => {
         const bridge = mockBridge(stateOf(null));
-        const environment = {
-            id: 'env_build',
-            name: 'Direct',
-            host: '127.0.0.1',
-            port: 4321,
-            transport: 'direct' as const,
-        };
-        await open({ bridge, environment });
-        await type(field('Host'), '127.0.0.2');
-        await submit();
+        await open({ bridge, environment: { id: 'old', name: 'Old', host: 'host', transport: 'direct' } });
+        expect(Modal.opened).toHaveLength(0);
         expect(bridge.save).not.toHaveBeenCalled();
-        expect(errors()).toContain('Enter the server token');
-        await type(field('API key'), 'b'.repeat(64));
-        await submit();
-        expect(bridge.save).toHaveBeenCalledWith({
-            id: environment.id,
-            name: 'Direct',
-            host: '127.0.0.2',
-            port: 4321,
-            transport: 'direct',
-            token: 'b'.repeat(64),
-        });
+        expect(bridge.connect).not.toHaveBeenCalled();
     });
 
     it('is filled in from the environment, and saves it under the same id', async () => {

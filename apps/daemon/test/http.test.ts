@@ -1,9 +1,12 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { SSE_EVENT } from '@clowdy/protocol';
 
+import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { isAllowedOrigin, isLoopbackHost, tokenMatches } from '../src/http/guard';
-import { cleanTempDirs, command, Harness, startHarness } from './helpers';
+import { cleanTempDirs, command, Harness, restartHarness, startHarness } from './helpers';
 
 import type { ClowdyEvent, StreamItemBody } from '@clowdy/protocol';
 
@@ -46,6 +49,87 @@ function rawRequest(port: number, host: string, path = '/v1/health'): Promise<st
 }
 
 describe('auth', () => {
+    test('history cursor replays updates and truncation with reused sequence numbers', async () => {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+        await Bun.sleep(150);
+        const first = appendItem(h.store, runId, { kind: 'note', text: 'before' });
+        const removed = appendItem(h.store, runId, { kind: 'note', text: 'removed' });
+        const page = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        updateItem(h.store, runId, first.seq, { kind: 'note', text: 'updated' });
+        cutStream(h.store, h.run(runId), removed.seq);
+        const replacement = appendItem(h.store, runId, { kind: 'note', text: 'replacement' });
+        const delta = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${page.cursor}`)).json();
+        expect(delta.changes).toEqual([
+            { item: { ...first, body: { kind: 'note', text: 'updated' } } },
+            { fromSeq: removed.seq },
+            { item: replacement },
+        ]);
+        expect(delta.reset).toBeUndefined();
+        expect(delta.more).toBe(false);
+        await h.stop();
+        h = await restartHarness(h);
+        const resumed = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${delta.cursor}`)).json();
+        expect(resumed).toMatchObject({ changes: [], cursor: delta.cursor, more: false });
+        const foreign = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=foreign:0`)).json();
+        expect(foreign.reset.map((row: { id: string }) => row.id)).toContain(replacement.id);
+    });
+
+    test('history recovery coalesces retained changes into one finite snapshot and resets beyond the retained horizon', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+        await Bun.sleep(150);
+        const row = appendItem(h.store, runId, { kind: 'note', text: 'before' });
+        const page = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        h.store.tx(() => {
+            for (let i = 0; i < 201; i++) updateItem(h.store, runId, row.seq, { kind: 'note', text: 'changed' });
+        });
+        const batch = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${page.cursor}`)).json();
+        expect(batch.changes).toHaveLength(1);
+        expect(batch.more).toBe(false);
+        expect(batch.reset).toBeUndefined();
+        updateItem(h.store, runId, row.seq, { kind: 'note', text: 'concurrent' });
+        const next = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${batch.cursor}`)).json();
+        expect(next.changes[0].item.body.text).toBe('concurrent');
+        expect(batch.changes[0].item.body.text).toBe('changed');
+        h.store.tx(() => {
+            for (let i = 0; i < 9800; i++) updateItem(h.store, runId, row.seq, { kind: 'note', text: 'final' });
+        });
+        const expired = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${page.cursor}`)).json();
+        expect(expired.reset.find((entry: { id: string }) => entry.id === row.id).body.text).toBe('final');
+    });
+
+    test('oversized incremental recovery fails explicitly without a full snapshot reset', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+        await Bun.sleep(150);
+        const page = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        for (let i = 0; i < 9; i++) appendItem(h.store, runId, { kind: 'note', text: 'x'.repeat(1024 * 1024) });
+        const response = await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${page.cursor}`);
+        expect(response.status).toBe(503);
+        expect((await response.json()).reset).toBeUndefined();
+    });
+
+    test('migration preserves existing history and starts its first cursor without replaying old data', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Keep this history' });
+        await Bun.sleep(150);
+        const before = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
+        await h.stop();
+        const db = new Database(join(h.config.dataDir, 'clowdy.db'));
+        db.run('DROP TABLE history_changes; DROP TABLE history_state; PRAGMA user_version = 59');
+        db.close();
+        h = await restartHarness(h);
+        expect(await (await h.fetch(`/v1/runs/${runId}/items`)).json()).toEqual(before);
+        const page = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        const delta = await (await h.fetch(`/v1/runs/${runId}/items?history=changes&cursor=${page.cursor}`)).json();
+        expect(delta).toMatchObject({ changes: [], more: false, cursor: page.cursor });
+    });
+
     test('health is open and describes the daemon', async () => {
         const response = await fetch(`${h.url}/v1/health`);
 
@@ -371,6 +455,38 @@ describe('commands endpoint', () => {
 });
 
 describe('items endpoints', () => {
+    test('latest history is bounded, retains old decisions and exposes every older row', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+        await Bun.sleep(150);
+        const question = appendItem(h.store, runId, {
+            kind: 'question',
+            questionId: 'old-question',
+            title: 'Choose',
+            options: [],
+        });
+        for (let index = 0; index < 450; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: String(index) + 'x'.repeat(4096) });
+        }
+        const all = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
+        const latest = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        expect(latest.items).toEqual([question, ...all.slice(-200)]);
+        expect(latest.before).toBe(all.at(-200).seq);
+        const fullBytes = Buffer.byteLength(JSON.stringify(all));
+        const latestBytes = Buffer.byteLength(JSON.stringify(latest));
+        expect(latestBytes).toBeLessThan(fullBytes / 2);
+        console.info('Isolated history bytes', { fullBytes, latestBytes });
+        const older = await (await h.fetch(`/v1/runs/${runId}/items?history=page&before=${latest.before}`)).json();
+        const oldest = await (await h.fetch(`/v1/runs/${runId}/items?history=page&before=${older.before}`)).json();
+        expect([
+            ...oldest.items,
+            ...older.items,
+            ...latest.items.filter((i: { id: string }) => i.id !== question.id),
+        ]).toEqual(all);
+        expect(oldest.before).toBeUndefined();
+    });
+
     test('run and chat items come in seq order and honour ?after', async () => {
         const { id } = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: id });

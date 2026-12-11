@@ -24,7 +24,7 @@ export function isAllowedOrigin(origin: string, extra: readonly string[] = []): 
 }
 
 /** Compares in constant time regardless of where the strings differ. */
-export function tokenMatches(authorization: string | null, token: string | { digest: string }): boolean {
+export function tokenMatches(authorization: string | null, token: string): boolean {
     const match = /^Bearer (.+)$/i.exec(authorization ?? '');
 
     if (!match) {
@@ -33,10 +33,7 @@ export function tokenMatches(authorization: string | null, token: string | { dig
 
     const digest = (value: string) => createHash('sha256').update(value).digest();
 
-    return timingSafeEqual(
-        digest(match[1]),
-        typeof token === 'string' ? digest(token) : Buffer.from(token.digest, 'hex')
-    );
+    return timingSafeEqual(digest(match[1]), digest(token));
 }
 
 /** A client that names another protocol major is refused; one that names none is accepted. */

@@ -26,6 +26,7 @@ export interface BackendEndpoint {
     port: number;
     url: string;
     pid: number;
+    networkUrl?: string;
     /** The bundle version the backend was built into; absent for one run from the sources, or by an older build. */
     version?: string;
 }
@@ -111,7 +112,25 @@ export function parseEndpoint(text: string | undefined): BackendEndpoint | undef
 
     const version = typeof raw.version === 'string' && /^[\w.+-]{1,64}$/.test(raw.version) ? raw.version : undefined;
 
-    return { backendId, port, url, pid: pid as number, ...(version && { version }) };
+    let networkUrl: string | undefined;
+    if (typeof raw.networkUrl === 'string') {
+        try {
+            const advertised = new URL(raw.networkUrl);
+            if (
+                advertised.protocol === 'https:' &&
+                !advertised.username &&
+                !advertised.password &&
+                advertised.pathname === '/' &&
+                !advertised.search &&
+                !advertised.hash &&
+                !['localhost', '127.0.0.1', '[::1]', '0.0.0.0', '[::]'].includes(advertised.hostname)
+            )
+                networkUrl = advertised.origin;
+        } catch {
+            /* Invalid advertisement leaves remote enrollment unavailable */
+        }
+    }
+    return { backendId, port, url, pid: pid as number, ...(version && { version }), ...(networkUrl && { networkUrl }) };
 }
 
 /** The member credential of `local-credentials.json`. The administrative one is read by nobody here. */
@@ -177,11 +196,14 @@ export function backendEnvironment(env: NodeJS.ProcessEnv, dataDir: string): Rec
     }
 
     result.CLOWDY_BACKEND_DATA_DIR = dataDir;
-    // The backend of this app serves this computer only.
+    result.CLOWDY_BACKEND_LOCAL = '1';
+    // Local mode keeps the private endpoint; opt-in TLS comes only from its data folder's network.json.
+    // Web pages ship with the server package, not Desktop.
     delete result.CLOWDY_BACKEND_HOST;
     delete result.CLOWDY_BACKEND_TLS_CERT;
     delete result.CLOWDY_BACKEND_TLS_KEY;
     delete result.CLOWDY_BACKEND_ALLOWED_HOSTS;
+    delete result.CLOWDY_BACKEND_WEB_DIR;
 
     return result;
 }

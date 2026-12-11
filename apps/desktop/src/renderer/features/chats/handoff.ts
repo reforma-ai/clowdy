@@ -105,6 +105,8 @@ export async function startHandoff({
         // Someone else was loading it: `load` leaves that to them, so wait for the answer.
         if (stream.status === 'loading') await when(() => stream.status !== 'loading');
 
+        if (stream.olderBefore !== undefined) await stream.reload();
+
         if (!stillOpen()) return false;
 
         if (stream.status !== 'ready') {

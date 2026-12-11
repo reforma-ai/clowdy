@@ -2,6 +2,7 @@ import type { ArchiveRetention } from './archiveRetention';
 import type {
     ChatId,
     FolderId,
+    StreamItem,
     Task,
     TaskComment,
     WorkflowCall,
@@ -15,6 +16,28 @@ import type { GitRemoteAction } from './git';
 export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
+
+/** A consistent history snapshot page with an independent change cursor. Missing before means the beginning was reached.
+ * Latest pages also carry older decision cards so unresolved interactions stay accessible.
+ * The cursor is independent of item sequence numbers and survives daemon restart.
+ */
+export interface HistoryPage {
+    items: StreamItem[];
+    before?: number;
+    cursor?: string;
+    eventCursor?: number;
+}
+
+/** One atomic recovery snapshot, coalesced and bounded to 8 MiB for retained cursors.
+ * A successful daemon response always has more=false; overload is an explicit error. */
+export interface HistoryChanges {
+    changes: Array<{ item: StreamItem } | { fromSeq: number }>;
+    cursor: string;
+    eventCursor?: number;
+    more: boolean;
+    /** Present only when the cursor is unavailable; replaces the cached history. */
+    reset?: StreamItem[];
+}
 
 export type AnnotationDraftState = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
 
@@ -54,6 +77,8 @@ export interface RunPromptSuggestion {
  *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
+ * GET  /v1/runs/:id/items?history=changes&cursor=CURSOR -> HistoryChanges
+ * GET  /v1/runs/:id/items?history=page&before=SEQ -> HistoryPage (before optional, latest by default)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
  * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
@@ -455,18 +480,6 @@ export interface Health {
     cpuLoad?: number;
 }
 
-/** Incoming access state; credentials are never included in a status response. */
-export type LocalDirectStatus =
-    | { status: 'off' }
-    | { status: 'on'; host: string; port: number }
-    | { status: 'failed'; host: string; port: number; reason: string }
-    | { status: 'managed-by-env'; host: string; port: number };
-
-/** Returned only by enable and rotate, once per generated key. */
-export interface LocalDirectKey {
-    key: string;
-}
-
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */
 export interface DaemonInfo {
     pid: number;
@@ -474,8 +487,6 @@ export interface DaemonInfo {
     token: string;
     protocol: number;
     startedAt: number;
-    /** Address of an already configured direct listener, without credentials; null when it is disabled. */
-    directAddress?: { host: string; port: number } | null;
 }
 
 export interface TaskDetail {

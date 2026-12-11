@@ -509,6 +509,72 @@ describe('GitFacts', () => {
         expect(place.pr).toBeUndefined();
     });
 
+    it('keeps one quiet status read in flight while an agent keeps working', async () => {
+        const daemon = stub();
+        facts = new GitFacts(daemon.transport);
+        facts.observe(KEY);
+        await settle();
+        daemon.holdBack();
+        facts.watch(KEY);
+        facts.watch(KEY);
+        await vi.advanceTimersByTimeAsync(12_000);
+        facts.watch(KEY);
+        expect(daemon.calls.status).toBe(2);
+        expect(facts.of(KEY).status.loading).toBe(false);
+        daemon.release();
+        await settle();
+    });
+
+    it('backs off failed agent polling while keeping stale data and explicit refresh available', async () => {
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+        const daemon = stub();
+        facts = new GitFacts(daemon.transport);
+        facts.observe(KEY);
+        await settle();
+        daemon.failWith({ status: 'Offline' });
+        facts.watch(KEY);
+        await settle();
+        const timer = setInterval(() => facts!.watch(KEY), 4_000);
+        await vi.advanceTimersByTimeAsync(60_000);
+        clearInterval(timer);
+        random.mockRestore();
+        // Initial read plus four failed polls in a minute, rather than sixteen.
+        expect(daemon.calls.status).toBe(5);
+        expect(facts.of(KEY).status.stale).toBe(true);
+        expect(facts.of(KEY).status.value?.isRepository).toBe(true);
+        daemon.failWith({});
+        facts.refresh(KEY);
+        await settle();
+        expect(daemon.calls.status).toBe(6);
+        expect(facts.of(KEY).status.stale).toBe(false);
+        facts.watch(KEY);
+        await settle();
+        expect(daemon.calls.status).toBe(7);
+    });
+
+    it('does not start another round when a superseded quiet read ends after explicit refresh', async () => {
+        const daemon = stub();
+        facts = new GitFacts(daemon.transport);
+        facts.observe(KEY);
+        await settle();
+        let finish: (value: GitStatus) => void = () => undefined;
+        vi.spyOn(daemon.transport, 'getGitStatus').mockImplementationOnce(
+            () =>
+                new Promise<GitStatus>(resolve => {
+                    finish = resolve;
+                })
+        );
+        facts.watch(KEY);
+        daemon.answers.status = { isRepository: false };
+        facts.refresh(KEY);
+        await settle();
+        const generation = facts.of(KEY).generation;
+        finish(statusOf());
+        await settle();
+        expect(facts.of(KEY).generation).toBe(generation);
+        expect(facts.of(KEY).isRepository).toBe(false);
+    });
+
     it('keeps the newer answer when an older read comes in last', async () => {
         const answers: GitStatus[] = [statusOf(), { ...statusOf(), entries: [] } as GitStatus];
         const resolvers: Array<(status: GitStatus) => void> = [];

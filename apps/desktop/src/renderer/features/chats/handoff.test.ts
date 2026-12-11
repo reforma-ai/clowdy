@@ -74,6 +74,7 @@ describe('startHandoff', () => {
             { kind: 'assistant', text: 'Answer', done: true }
         );
         data.items['r-orch-1'] = list;
+        Object.assign(transport, { getHistory: async () => ({ items: list.slice(-1), before: 2 }) });
         saveDraft(key, plainTextToDoc('Keep these words'));
         const draft = ui().newChatDrafts.findPlace(null, null)!;
         ui().newChatDrafts.updateDoc(draft.id, draftOf(key));

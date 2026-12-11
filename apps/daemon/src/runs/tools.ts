@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getDelegationSnapshot, readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
+import { getChat } from '../db/chats';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
@@ -17,6 +18,7 @@ import { workflowTools } from './workflow-tools';
 import { worktreeTools } from './worktree-tools';
 
 import type { ChatMode, Run } from '@clowdy/protocol';
+import type { BackendTaskLink } from '../backend/client';
 import type { TaskChannel } from '../engine/acp/catalog';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
@@ -44,20 +46,28 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
     );
 }
 
+/**
+ * The task tools of a run in a project linked to a Space. A routed chat acts as the backend chat it executes, so its claims bind to
+ * that execution. An ordinary local chat of this project acts as itself: it records its work on tasks as private activity only.
+ */
+function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolDefinition[] {
+    const workers = workerStoreFor(deps.config.dataDir);
+    const routed = run.chatId ? workers.chatOfLocal(run.chatId) : undefined;
+    const client = new BackendTaskClient(link, { chatId: routed?.chatId ?? run.chatId, runId: run.id });
+    const own = run.chatId && !routed ? getChat(deps.store.db, run.chatId) : undefined;
+    const membership = workers.linkOf(run.projectId)?.membership;
+    if (!own || own.projectId !== run.projectId || !membership) return backendTaskTools(client, run);
+    const chatId = own.id;
+    return backendTaskTools(client, run, {
+        record: taskId => workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId),
+        taskIds: () => workers.localTasks(membership.backendId, chatId),
+    });
+}
+
 function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {
     // A project linked to a collaboration backend Space has its canonical tasks there: the same tool names call the backend.
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
-    const tasks = link
-        ? backendTaskTools(
-              new BackendTaskClient(link, {
-                  // A routed chat acts as the backend chat it executes, so its claims bind to that execution.
-                  chatId:
-                      (run.chatId && workerStoreFor(deps.config.dataDir).chatOfLocal(run.chatId)?.chatId) ?? run.chatId,
-                  runId: run.id,
-              }),
-              run
-          )
-        : orchestratorTaskTools(deps, run);
+    const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
 
     return [
         defineTool(

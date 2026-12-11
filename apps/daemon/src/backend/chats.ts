@@ -1,5 +1,6 @@
-import { BACKEND_CHAT_ATTACHMENT_BYTES } from '@clowdy/protocol';
+import { BACKEND_CHAT_ATTACHMENT_BYTES, BACKEND_LOCAL_CHAT_PREFIX } from '@clowdy/protocol';
 
+import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { REVOKED, UNDELIVERED_EARLIER } from './machines';
 import { BackendError, nameOf } from './store';
 
@@ -14,6 +15,7 @@ import type {
     BackendPrincipal,
     BackendSpace,
     BackendTask,
+    BackendTaskChatActivity,
     BackendTranscriptEntry,
     StreamItem,
 } from '@clowdy/protocol';
@@ -150,25 +152,29 @@ export class BackendChats {
     }
 
     createFolder(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendFolder {
-        this.member(actor, spaceId);
         const name = nameOf(body.name as string);
         let gitUrl: string | null = null;
         if (body.gitUrl !== undefined) {
-            // A URL or scp-style remote, never an option to git and never a credential-bearing URL.
-            if (
-                typeof body.gitUrl !== 'string' ||
-                !body.gitUrl ||
-                body.gitUrl.length > 2000 ||
-                body.gitUrl.startsWith('-') ||
-                /\s/.test(body.gitUrl) ||
-                /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(body.gitUrl.replace(/^ssh:\/\/git@/i, 'ssh://'))
-            )
-                throw invalid('The Git URL must be a remote without credentials');
+            if (!isRemoteGitUrl(body.gitUrl))
+                throw invalid('The Git URL must be an HTTPS or SSH remote without credentials');
             gitUrl = body.gitUrl;
         }
-        const row = { id: newId('fld'), spaceId, name, gitUrl };
-        this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [row.id, spaceId, name, gitUrl, Date.now()]);
-        return this.folder(row);
+        return this.db
+            .transaction(() => {
+                const { space } = this.member(actor, spaceId);
+                this.store.assertTeamAdmin(actor, space.teamId);
+                this.store.assertSpaceWritable(spaceId);
+                const row = { id: newId('fld'), spaceId, name, gitUrl };
+                this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
+                    row.id,
+                    spaceId,
+                    name,
+                    gitUrl,
+                    Date.now(),
+                ]);
+                return this.folder(row);
+            })
+            .immediate();
     }
 
     // Chats
@@ -378,6 +384,8 @@ export class BackendChats {
     }
 
     preflightCreate(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {
+        this.member(actor, spaceId);
+        this.store.assertSpaceWritable(spaceId);
         printable(body.commandId, 'commandId');
         const machineId = printable(body.machineId, 'machineId');
         const identities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
@@ -410,6 +418,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): { chat: BackendChat; command: BackendChatCommand } {
         const { space, userId } = this.member(actor, spaceId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const machineId = printable(body.machineId, 'machineId');
         const gitIdentities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
@@ -562,6 +571,7 @@ export class BackendChats {
 
     send(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const attachments = attachmentsOf(body.attachments);
         const text = attachments && body.text === '' ? '' : messageText(body.text);
@@ -587,6 +597,7 @@ export class BackendChats {
     /** Rewrites the chat from one of the caller's own messages, as the daemon's `chat.edit` does. */
     edit(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
         const text = messageText(body.text);
@@ -641,6 +652,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): { chat: BackendChat; command: BackendChatCommand } {
         const { row: source, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
         const visibility = body.visibility ?? source.visibility;
@@ -724,6 +736,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
         return this.db
@@ -825,6 +838,89 @@ export class BackendChats {
         return this.tasks.chatTasks(spaceId, chatId);
     }
 
+    /**
+     * Its creator shares a private chat with the Space's team, earlier history included. Only that way round: a team chat may hold
+     * other members' messages, so it never becomes one person's again. Repeating the share returns the team chat.
+     */
+    share(actor: BackendPrincipal, spaceId: string, chatId: string): BackendChat {
+        return this.db
+            .transaction(() => {
+                const { row, userId } = this.readRow(actor, spaceId, chatId);
+                if (row.visibility === 'team') return this.chat(row);
+                if (row.creatorUserId !== userId)
+                    throw new BackendError('forbidden', 'Only its creator shares a private chat');
+                this.store.assertSpaceWritable(spaceId);
+                this.db.run(
+                    "UPDATE chats SET visibility='team', updatedAt=? WHERE id=? AND visibility='private' AND creatorUserId=?",
+                    [Date.now(), chatId, userId]
+                );
+                return this.chat(this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow);
+            })
+            .immediate();
+    }
+
+    /**
+     * The chats working on a task as a member sees them. A chat the member reads comes whole (ID, title, machine, state); another
+     * member's private chat comes as who works in it, its state and run status only, so the task shows that work goes on without
+     * its title, messages or history.
+     */
+    taskActivity(actor: BackendPrincipal, spaceId: string, taskRef: string): BackendTaskChatActivity[] {
+        const { userId } = this.member(actor, spaceId);
+        this.tasks.prepare(actor, spaceId);
+        this.reconcile();
+        const ref = printable(taskRef, 'task');
+        const { chatIds, claimChatId } = this.tasks.taskChats(spaceId, ref);
+        // A local chat stays on its machine: others see who works and how far; only its creator learns where it is.
+        const locals = this.tasks.localChats(spaceId, ref).map(
+            (local): BackendTaskChatActivity => ({
+                readable: false,
+                visibility: 'private',
+                creatorUserId: local.ownerUserId,
+                state: 'ready',
+                runStatus: local.runStatus,
+                claim: false,
+                local: true,
+                ...(local.ownerUserId === userId && {
+                    localChat: { machineId: local.machineId, localChatId: local.localChatId },
+                }),
+            })
+        );
+        return chatIds
+            .flatMap((chatId): BackendTaskChatActivity[] => {
+                const row = this.db
+                    .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
+                    .get(chatId, spaceId) as ChatRow | null;
+                if (!row) return [];
+                const claim = row.id === claimChatId;
+                if (!this.readable(row, userId))
+                    return [
+                        {
+                            readable: false as const,
+                            visibility: 'private' as const,
+                            creatorUserId: row.creatorUserId,
+                            state: row.state,
+                            runStatus: row.runStatus,
+                            claim,
+                        },
+                    ];
+                return [
+                    {
+                        readable: true as const,
+                        chatId: row.id,
+                        title: row.title,
+                        machineId: row.machineId,
+                        visibility: row.visibility,
+                        creatorUserId: row.creatorUserId,
+                        state: row.state,
+                        runStatus: row.runStatus,
+                        claim,
+                        updatedAt: row.updatedAt,
+                    },
+                ];
+            })
+            .concat(locals);
+    }
+
     private chatOf(actor: BackendPrincipal, spaceId: string, chatId: string): void {
         if (actor.kind === 'worker') this.tasks.requireOwnChat(actor, spaceId, chatId);
         else this.readRow(actor, spaceId, chatId);
@@ -898,10 +994,25 @@ export class BackendChats {
      */
     ingest(machineId: string, chatId: unknown, entry: BackendTranscriptEntry): void {
         if (typeof chatId !== 'string' || !entry || typeof entry !== 'object') return;
-        const chat = this.db.query('SELECT id, machineId FROM chats WHERE id=?').get(chatId) as {
-            machineId: string;
-        } | null;
+        // A machine's own local chat reports only its run status for the tasks it recorded; no item of it is ever kept.
+        if (chatId.startsWith(BACKEND_LOCAL_CHAT_PREFIX)) {
+            if (entry.kind === 'status')
+                this.tasks.localChatStatus(machineId, chatId.slice(BACKEND_LOCAL_CHAT_PREFIX.length), entry.runStatus);
+            return;
+        }
+        const chat = this.db
+            .query(
+                'SELECT chats.machineId, chats.spaceId, machines.ownerUserId FROM chats JOIN machines ON machines.id=chats.machineId WHERE chats.id=?'
+            )
+            .get(chatId) as { machineId: string; spaceId: string; ownerUserId: string } | null;
         if (!chat || chat.machineId !== machineId) return;
+        // The machine writes for its owner: once the owner no longer reaches the Space, nothing more enters its chats.
+        try {
+            this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, chat.spaceId);
+        } catch (error) {
+            if (error instanceof BackendError) return;
+            throw error;
+        }
         this.db
             .transaction(() => {
                 const next = () => {

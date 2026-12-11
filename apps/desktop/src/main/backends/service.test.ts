@@ -2,13 +2,16 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { WebSocketServer } from 'ws';
 
-import { callBackend } from './client';
+import { BackendPool, callBackend } from './client';
 import { BackendSecrets } from './secrets';
 import { BackendInputError, BackendService, checkBackendPath, checkBackendUrl } from './service';
 import { ConnectionStore } from './store';
 
+import type { Socket } from 'node:net';
 import type { BackendConnection } from '../../shared/backends';
 import type { SecureStorage } from '../remote/directSecrets';
 import type { DaemonCall, LocalBackendResult } from './localBackend';
@@ -29,6 +32,7 @@ interface Fake {
     seen: { method?: string; url?: string; auth?: string; protocol?: string; body: string }[];
     /** Overrides the answer to the next requests: status and body. */
     answer: { status: number; body: unknown } | undefined;
+    webStatus?: number;
     stop(): Promise<void>;
 }
 
@@ -53,6 +57,11 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
             response.end(JSON.stringify(value));
         };
 
+        if (request.method === 'HEAD' && request.url === '/') {
+            response.writeHead(fake.webStatus ?? 200, { 'content-type': 'text/html; charset=utf-8' });
+            return response.end();
+        }
+
         if (fake.answer) return send(fake.answer.status, fake.answer.body);
 
         if (request.headers.authorization === `Bearer ${CLIENT}`) {
@@ -70,6 +79,8 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
                     { id: 'u1', name: 'Alice' },
                 ]);
 
+            if (request.url === '/v1/spaces/same') return send(200, { id: 'same', teamId: 'org', name: 'Same' });
+            if (request.url === '/v1/teams') return send(200, [{ id: 'org', name: 'Same' }]);
             if (request.url === '/v1/redirect') {
                 response.writeHead(302, { location: 'http://127.0.0.1:1/' });
 
@@ -85,9 +96,45 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
 
         send(401, { error: 'unauthorized', message: 'Bad credential' });
     });
+    const sockets = new WebSocketServer({ server: fake.server });
+    sockets.on('connection', (socket, upgrade) => {
+        socket.send(JSON.stringify({ v: 1, type: 'ready', protocol: 1, session: 'test', limits: {} }));
+        socket.on('message', raw => {
+            const frame = JSON.parse(String(raw));
+            if (frame.type !== 'request') return;
+            const request = Readable.from(
+                frame.body === undefined ? [] : [JSON.stringify(frame.body)]
+            ) as IncomingMessage;
+            request.method = frame.method;
+            request.url = frame.path;
+            request.headers = upgrade.headers;
+            let status = 200;
+            const response = {
+                writeHead(code: number) {
+                    status = code;
+                },
+                end(text?: string) {
+                    socket.send(
+                        JSON.stringify({
+                            v: 1,
+                            type: 'response',
+                            id: frame.id,
+                            status,
+                            body: text ? JSON.parse(text) : null,
+                        })
+                    );
+                },
+            };
+            fake.server.emit('request', request, response);
+        });
+    });
     await new Promise<void>(resolve => fake.server.listen(0, '127.0.0.1', resolve));
     fake.url = `http://127.0.0.1:${(fake.server.address() as { port: number }).port}`;
-    fake.stop = () => new Promise(resolve => fake.server.close(() => resolve()));
+    fake.stop = () => {
+        for (const socket of sockets.clients) socket.terminate();
+        sockets.close();
+        return new Promise(resolve => fake.server.close(() => resolve()));
+    };
 
     return fake;
 }
@@ -132,15 +179,20 @@ function fakeDaemon(memberships: { backendId: string; machineId: string }[] = []
     return { call, calls, memberships };
 }
 
-async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeDaemon()) {
+async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeDaemon(), pool?: BackendPool) {
     const store = new ConnectionStore(dir);
 
     await store.load();
 
+    const opened: string[] = [];
     const instance = new BackendService({
+        openBrowser: async url => {
+            opened.push(url);
+        },
         store,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         daemon: async () => daemon.call,
+        ...(pool && { pool }),
         startLocal: async () =>
             result ??
             (local
@@ -158,7 +210,7 @@ async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeD
                 : { kind: 'unavailable', detail: 'This version has no local backend yet' }),
     });
 
-    return { instance, store };
+    return { instance, store, opened };
 }
 
 describe('checkBackendPath', () => {
@@ -270,7 +322,18 @@ describe('callBackend', () => {
 describe('BackendService', () => {
     test('lists the local connection first, with the member the credential names', async () => {
         const local = await backend('local-backend');
-        const { instance } = await service(local);
+        const { instance } = await service(local, {
+            kind: 'running',
+            launched: false,
+            endpoint: {
+                backendId: 'local-backend',
+                port: Number(new URL(local.url).port),
+                url: local.url,
+                pid: 1,
+                networkUrl: 'https://studio.example:8443',
+            },
+            credentials: { token: CLIENT, userId: 'u1', userName: 'Alice' },
+        });
 
         expect((await instance.list())[0]).toMatchObject({ id: 'local', status: 'starting' });
 
@@ -282,6 +345,7 @@ describe('BackendService', () => {
                 kind: 'local',
                 name: 'This computer',
                 url: local.url,
+                networkUrl: 'https://studio.example:8443',
                 backendId: 'local-backend',
                 user: { id: 'u1', name: 'Alice' },
                 ca: null,
@@ -392,6 +456,92 @@ describe('BackendService', () => {
         expect((await instance.list())[1]).toMatchObject({ status: 'unreachable' });
         expect(changes).toEqual(['unauthorized', 'connected', 'unreachable']);
     });
+
+    test('requests of a saved connection reuse interactive sessions and sign-out closes them', async () => {
+        const remote = await backend();
+        const { instance } = await service();
+        const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const open = new Set<Socket>();
+        let connections = 0;
+
+        remote.server.on('connection', socket => {
+            connections++;
+            open.add(socket);
+            socket.on('close', () => open.delete(socket));
+        });
+
+        for (let index = 0; index < 3; index++) {
+            await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
+        }
+        await instance.request({ connectionId: id, method: 'POST', path: '/v1/tasks', body: { title: 'x' } });
+        // Saved foreground and background sessions are reused for subsequent calls.
+        expect(connections).toBe(2);
+        expect(open.size).toBe(2);
+
+        await instance.signOut(id);
+        expect(remote.seen.at(-1)).toMatchObject({
+            method: 'POST',
+            url: '/v1/session/revoke',
+            auth: `Bearer ${CLIENT}`,
+        });
+        expect(connections).toBe(3);
+
+        const end = Date.now() + 2000;
+
+        while (open.size > 0 && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5));
+        expect(open.size).toBe(0);
+    });
+
+    test('a request refused because its lane is full leaves the connection status as it was', async () => {
+        const remote = await backend();
+        const { instance } = await service(
+            undefined,
+            undefined,
+            undefined,
+            new BackendPool({ lanes: { read: { sockets: 0, queue: 0 } } })
+        );
+        const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const sent = remote.seen.length;
+
+        expect(await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' })).toMatchObject({
+            ok: false,
+            status: 0,
+            error: 'busy',
+        });
+        expect((await instance.list())[1]).toMatchObject({ status: 'connected' });
+        expect(await instance.request({ connectionId: id, method: 'POST', path: '/v1/tasks' })).toMatchObject({
+            ok: true,
+        });
+        expect(remote.seen.slice(sent).map(seen => seen.url)).toEqual(['/v1/tasks']);
+    });
+
+    test('a background check refused as busy keeps the status it had, at start and on retry', async () => {
+        const remote = await backend();
+        const lanes = { background: { sockets: 0, queue: 0 } };
+        const first = await service(undefined, undefined, undefined, new BackendPool({ lanes }));
+        const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const sent = remote.seen.length;
+
+        expect(await first.instance.retry(id)).toMatchObject({ status: 'connected' });
+
+        const second = await service(undefined, undefined, undefined, new BackendPool({ lanes }));
+
+        await second.instance.start();
+        expect((await second.instance.list())[1]).toMatchObject({ status: 'starting' });
+        expect(remote.seen.slice(sent)).toEqual([]);
+    });
+
+    test.each([401, 403])(
+        'an HTTP %i identity refusal remains unauthorized even if its error is busy',
+        async status => {
+            const remote = await backend();
+            const { instance } = await service();
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status, body: { error: 'busy' } };
+            expect(await instance.retry(id)).toMatchObject({ status: 'unauthorized' });
+        }
+    );
 
     test('a request on an unknown connection, a bad method or a refused path throws before anything is sent', async () => {
         const remote = await backend();
@@ -582,4 +732,86 @@ describe('BackendService', () => {
             expect(down.store.get(second.id)).toBeDefined();
         });
     });
+});
+
+describe('registered administration navigation', () => {
+    test('opens each same-named backend at its own registered origin without credentials', async () => {
+        const first = await backend('first');
+        const second = await backend('second');
+        const { instance, opened } = await service();
+        const a = await instance.addRemote({ name: 'Same', url: first.url, token: CLIENT });
+        const b = await instance.addRemote({ name: 'Same', url: second.url, token: CLIENT });
+        await instance.openAdministration(b.id);
+        await instance.openAdministration(a.id);
+        expect(opened).toEqual([second.url + '/', first.url + '/']);
+        expect(opened.join()).not.toContain(CLIENT);
+        await expect(instance.openAdministration('https://evil.test')).rejects.toThrow();
+    });
+
+    test('checks Space and Organization IDs and refuses changed backend identity and denied scope', async () => {
+        const fake = await backend();
+        const { instance, opened } = await service();
+        const connection = await instance.addRemote({ name: 'Same', url: fake.url, token: CLIENT });
+        await instance.openAdministration(connection.id, { organizationId: 'org', spaceId: 'same' });
+        await instance.openAdministration(connection.id, { organizationId: 'org' });
+        expect(opened.splice(0)).toEqual([
+            fake.url + '/?organization=org&page=space&space=same',
+            fake.url + '/?organization=org&page=overview',
+        ]);
+        // Identity is rechecked for each action; a refusal never opens a browser.
+        fake.answer = { status: 401, body: { error: 'unauthorized' } };
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow();
+        fake.answer = {
+            status: 200,
+            body: { backendId: 'other', protocol: 1, principal: { kind: 'client', userId: 'u1' } },
+        };
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow('another backend');
+        fake.answer = {
+            status: 200,
+            body: { backendId: 'remote-backend', protocol: 1, principal: { kind: 'client', userId: 'other' } },
+        };
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow('another account');
+        fake.answer = undefined;
+        await expect(
+            instance.openAdministration(connection.id, { organizationId: 'wrong', spaceId: 'same' })
+        ).rejects.toThrow();
+        expect(opened).toEqual([]);
+    });
+
+    test('local unavailable backend never opens administration', async () => {
+        const { instance, opened } = await service();
+        await expect(instance.openAdministration('local')).rejects.toThrow('unavailable');
+        expect(opened).toEqual([]);
+    });
+});
+
+test('connected local backend keeps administration in native settings', async () => {
+    const local = await backend('local-backend');
+    const { instance, opened } = await service(local);
+    await instance.start();
+    await expect(instance.openAdministration('local')).rejects.toThrow('native settings');
+    expect(opened).toEqual([]);
+});
+
+test.each([404, 403, 302, 503])(
+    'administration does not open a browser when the registered web root returns %s',
+    async status => {
+        const fake = await backend();
+        const { instance, opened } = await service();
+        const connection = await instance.addRemote({ name: 'Same', url: fake.url, token: CLIENT });
+        fake.webStatus = status;
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow('does not provide web administration');
+        expect(opened).toEqual([]);
+        expect(fake.seen.at(-1)).toMatchObject({ method: 'HEAD', url: '/', auth: undefined });
+    }
+);
+
+test('offline registered backend does not open a browser', async () => {
+    const fake = await backend();
+    const { instance, opened } = await service();
+    const connection = await instance.addRemote({ name: 'Same', url: fake.url, token: CLIENT });
+    await fake.stop();
+    fakes.splice(fakes.indexOf(fake), 1);
+    await expect(instance.openAdministration(connection.id)).rejects.toThrow();
+    expect(opened).toEqual([]);
 });

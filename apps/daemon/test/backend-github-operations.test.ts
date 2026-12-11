@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { BackendGitHub } from '../src/backend/github';
-import { createTeamPullRequest, runTeamGit } from '../src/backend/githubOperations';
+import { checkTeamPush, createTeamPullRequest, runTeamGit } from '../src/backend/githubOperations';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore } from '../src/backend/store';
 
@@ -34,7 +34,14 @@ for (const operation of ['clone', 'fetch', 'push'] as const)
             command = [name, ...args];
             expect(JSON.stringify([args, options.env])).not.toContain('fixture-secret');
             expect(args).toContain('credential.helper=');
-            return { code: 0, stdout: 'fixture-secret', stderr: 'fixture-secret', timedOut: false };
+            expect(args).toContain('http.curloptResolve=');
+            expect(args).toContain('core.sshCommand=');
+            return {
+                code: 0,
+                stdout: args.includes('ls-remote') ? 'ref: refs/heads/main\tHEAD\n' : 'fixture-secret',
+                stderr: 'fixture-secret',
+                timedOut: false,
+            };
         };
         expect(
             await runTeamGit(
@@ -221,4 +228,133 @@ test('team fetch removes a deleted remote base instead of leaving a stale worktr
         throw error;
     });
     expect(Bun.spawnSync(['git', 'show-ref', '--verify', 'refs/remotes/origin/deleted'], { cwd }).exitCode).not.toBe(0);
+});
+
+test.each([
+    ['feature', 'feature', 0, true],
+    ['other', 'feature', 0, false],
+    ['', 'feature', 1, false],
+])('team workspace policy for HEAD %s and workspace %s', async (head, expected, code, allowed) => {
+    const program: typeof runProgram = async () => ({ code, stdout: head, stderr: '', timedOut: false });
+    const result = checkTeamPush(directory(), expected, program);
+    if (allowed) expect(await result).toBe('feature');
+    else await expect(result).rejects.toMatchObject({ code: 'forbidden' });
+});
+
+test.each(['feature', 'main'])('private repository team push to %s checks authenticated remote HEAD', async branch => {
+    const cwd = directory();
+    git(cwd, 'init');
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/org/private.git');
+    const operations: string[] = [];
+    const program: typeof runProgram = async (_name, args) => {
+        expect(args.some(arg => arg.startsWith('credential.helper=!sh '))).toBe(true);
+        const operation = args.includes('ls-remote') ? 'read' : 'push';
+        operations.push(operation);
+        return {
+            code: 0,
+            stdout: operation === 'read' ? 'ref: refs/heads/main\tHEAD\n' : '',
+            stderr: '',
+            timedOut: false,
+        };
+    };
+    const result = runTeamGit(
+        {
+            operation: 'push',
+            repository: 'org/private',
+            token: 'private-repository-token',
+            mapping: { cwd, pushBranch: branch },
+            credentialDirectory: join(cwd, 'credentials'),
+        },
+        program
+    );
+    if (branch === 'main') {
+        await expect(result).rejects.toMatchObject({ code: 'forbidden' });
+        expect(operations).toEqual(['read']);
+    } else {
+        await result;
+        expect(operations).toEqual(['read', 'push']);
+    }
+});
+
+test('team fetch refuses custom TLS trust before the Git operation', async () => {
+    const cwd = directory();
+    git(cwd, 'init');
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    git(cwd, 'config', 'http.sslCAInfo', '/fixture/team-ca');
+    let executed = false;
+    await expect(
+        runTeamGit(
+            {
+                operation: 'fetch',
+                repository: 'org/repo',
+                token: 'fixture-secret',
+                mapping: { cwd },
+                credentialDirectory: join(cwd, 'credentials'),
+            },
+            async () => {
+                executed = true;
+                return { code: 0, stdout: '', stderr: '', timedOut: false };
+            }
+        )
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(executed).toBe(false);
+});
+
+test('team fetch refuses a repository proxy before the Git operation', async () => {
+    const cwd = directory();
+    git(cwd, 'init');
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    git(cwd, 'config', 'http.proxy', 'http://127.0.0.1:1');
+    let executed = false;
+    await expect(
+        runTeamGit(
+            {
+                operation: 'fetch',
+                repository: 'org/repo',
+                token: 'fixture-secret',
+                mapping: { cwd },
+                credentialDirectory: join(cwd, 'credentials'),
+            },
+            async () => {
+                executed = true;
+                return { code: 0, stdout: '', stderr: '', timedOut: false };
+            }
+        )
+    ).rejects.toThrow();
+    expect(executed).toBe(false);
+});
+
+test("team fetch keeps the operator's own CA and proxy settings", async () => {
+    const cwd = directory();
+    git(cwd, 'init');
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    const global = join(cwd, 'operator.gitconfig');
+    writeFileSync(global, '[http]\n\tsslCAInfo = /fixture/operator-ca\n');
+    const saved = { global: process.env.GIT_CONFIG_GLOBAL, proxy: process.env.HTTPS_PROXY };
+    process.env.GIT_CONFIG_GLOBAL = global;
+    process.env.HTTPS_PROXY = 'http://proxy.fixture:3128';
+    let env: Record<string, string> | undefined;
+    try {
+        await runTeamGit(
+            {
+                operation: 'fetch',
+                repository: 'org/repo',
+                token: 'fixture-secret',
+                mapping: { cwd },
+                credentialDirectory: join(cwd, 'credentials'),
+            },
+            async (_name, _args, options) => {
+                env = options.env as Record<string, string>;
+                return { code: 0, stdout: '', stderr: '', timedOut: false };
+            }
+        );
+    } finally {
+        for (const [key, value] of [
+            ['GIT_CONFIG_GLOBAL', saved.global],
+            ['HTTPS_PROXY', saved.proxy],
+        ] as const)
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+    }
+    expect(env?.HTTPS_PROXY).toBe('http://proxy.fixture:3128');
 });

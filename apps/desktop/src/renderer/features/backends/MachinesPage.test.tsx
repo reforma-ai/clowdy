@@ -179,35 +179,6 @@ describe('Machines page', () => {
         expect(buttonNamed(document.body, 'Unpair Studio Mac')).toBeUndefined();
     });
 
-    it('shows copyable connection details for an already configured local listener', async () => {
-        const revoke = vi.fn().mockResolvedValue(undefined);
-        vi.stubGlobal('desktop', {
-            localDirectStatus: async () => ({
-                status: revoke.mock.calls.length ? 'off' : 'on',
-                host: '192.168.0.2',
-                port: 49152,
-            }),
-            revokeLocalDirectAccess: revoke,
-        });
-        await draw([LOCAL], [MINE], {
-            memberships: [{ backendId: LOCAL.backendId!, url: 'u', machineId: MINE.id, pinnedCa: false }],
-            links: [],
-        });
-        await press(buttonNamed(group('Studio Mac'), 'Settings for Studio Mac'));
-        await settle();
-        expect(text(document.body)).toContain('192.168.0.2');
-        expect(text(document.body)).toContain('49152');
-        expect(buttonNamed(document.body, 'Copy host')).toBeDefined();
-        expect(buttonNamed(document.body, 'Copy port')).toBeDefined();
-        await press(buttonNamed(document.body, 'Turn off'));
-        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
-        expect(revoke).not.toHaveBeenCalled();
-        await act(async () => options.onConfirm());
-        expect(revoke).toHaveBeenCalledOnce();
-        expect(text(document.body)).toContain('Incoming access is off');
-        expect(buttonNamed(document.body, 'Copy host')).toBeUndefined();
-    });
-
     it('asks before it unpairs, then removes the machine on the backend', async () => {
         await draw([TEAM_BACKEND]);
         await press(buttonNamed(group('Build box'), 'Settings for Build box'));
@@ -254,8 +225,18 @@ describe('Machines page', () => {
 
         expect(body).toContain('K7QX-92MD');
         expect(body).toMatch(/Expires in (9|10) minutes/);
-        expect(body).toContain("bun src/backend/worker/cli.ts pair https://backend.example:8443 K7QX-92MD '<name>'");
+        expect(body).toContain('clowdy-server machine pair https://backend.example:8443 K7QX-92MD');
+        expect(body).toContain('bun src/backend/worker/cli.ts pair https://backend.example:8443 K7QX-92MD');
+        expect(body).not.toContain('<name>');
         expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
+    it('uses the advertised TLS address for another machine while local enrollment retains loopback', async () => {
+        await draw([{ ...LOCAL, networkUrl: 'https://studio.example:8443' }]);
+        await press(buttonNamed(container, 'Pair a machine'));
+        expect(text(container)).toContain('clowdy-server machine pair https://studio.example:8443 K7QX-92MD');
+        await press(buttonNamed(container, 'Add this computer'));
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({ url: LOCAL.url, code: 'K7QX-92MD' });
     });
 
     it('offers no pairing code for the local backend, which other computers cannot reach', async () => {

@@ -1,0 +1,30 @@
+{
+    "name": "@clowdy/web",
+    "private": true,
+    "license": "Apache-2.0",
+    "version": "0.0.0",
+    "description": "Clowdy web pages served by the collaboration backend",
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "lint": "biome check",
+        "lint:fix": "biome check --write",
+        "typecheck": "tsc --noEmit",
+        "clean": "rm -rf node_modules/{*,.*} .turbo dist 2>/dev/null || true",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@clowdy/components": "workspace:*",
+        "@clowdy/icons": "workspace:*",
+        "@clowdy/protocol": "workspace:*",
+        "@clowdy/styles": "workspace:*",
+        "react": "^19.2.8",
+        "react-aria-components": "1.22.1",
+        "react-dom": "^19.2.8",
+        "react-router-dom": "7.18.7"
+    },
+    "devDependencies": {
+        "@clowdy/config-typescript": "workspace:*"
+    }
+}

@@ -1,0 +1,41 @@
+{
+  "revision": "b94cc6e8584ff764bc589e07b8fc3a500888f430",
+  "platform": "darwin arm64",
+  "seed": 745,
+  "path": "real daemon harness; empty disposable stores; native Bun WebSocket; production HttpTransport",
+  "results": [
+    {
+      "target": 0,
+      "snapshot": {
+        "n": 9,
+        "p50": 102.4,
+        "p95": 310.8,
+        "max": 310.8
+      },
+      "link": {
+        "connections": 1,
+        "peakOpen": 1,
+        "bytesUp": 1414,
+        "bytesDown": 5984
+      }
+    },
+    {
+      "target": 1,
+      "snapshot": {
+        "n": 9,
+        "p50": 101.7,
+        "p95": 303.1,
+        "max": 303.1
+      },
+      "link": {
+        "connections": 1,
+        "peakOpen": 1,
+        "bytesUp": 1414,
+        "bytesDown": 5984
+      }
+    },
+    {
+      "reconnectAndIndependentTargetMs": 459.37879200000043
+    }
+  ]
+}

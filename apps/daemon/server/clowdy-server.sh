@@ -5,15 +5,19 @@
 # Layout (CLOWDY_SERVER_DIR, default ~/.local/share/clowdy/server):
 #   releases/<version>/   one unpacked package each (bun/, daemon/, system-skills/, rg, lib/, bin/, VERSION)
 #   current               link to the release the service runs; an upgrade swaps it in one step
-#   state                 previous=<version> and backup=<file> of the last upgrade, for `rollback`
+#   state                 previous=<version>, and the database copies of the last upgrade with the release each was taken under, for
+#                         `rollback`: backup=<file> and backup_from=<version> (the daemon's), backend_backup=<file>, backend_backup_from=<version>
+#                         and backend_schema=<n> (the backend's, and the schema version its database had then)
 #   roles                 the roles this host runs: `daemon` (agents, and the machine connection to paired backends), `backend` (the
 #                         collaboration backend), or both; `daemon` when the file is missing
 # The daemon keeps its data where it always does (~/.local/share/clowdy/daemon, or CLOWDY_DATA_DIR): this script never touches it except for
 # `backup`, `upgrade` (a backup first), `rollback --restore-backup` and `uninstall --purge`. The backend keeps its own, never the daemon's
-# (~/.local/share/clowdy/backend, or CLOWDY_BACKEND_DATA_DIR in its settings file), touched the same way except `rollback --restore-backup`.
+# (~/.local/share/clowdy/backend, or CLOWDY_BACKEND_DATA_DIR in its settings file), touched the same way, and by a failed upgrade that has to
+# put its copy back. A database is replaced only while its service is stopped, and only after what it holds was copied aside.
 #
 # Written for POSIX sh (dash, busybox ash, bash); `local` is the one extension, which all three have.
 set -eu
+umask 077
 
 PROG=clowdy-server
 UNIT=clowdy-daemon.service
@@ -180,6 +184,7 @@ normalize_roles() {
 
 roles_set() {
     mkdir -p "$SERVER_DIR"
+    chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     printf '%s\n' "$1" >"$ROLES_FILE.$$"
     mv -f "$ROLES_FILE.$$" "$ROLES_FILE"
 }
@@ -233,6 +238,25 @@ backend_active() {
     have_systemd && [ "$(sc is-active "$BACKEND_UNIT" 2>/dev/null || true)" = active ]
 }
 
+# The backend is meant to run: running, starting, restarting after a crash or failed too often; everything but stopped. Such a unit may start
+# again by itself, so its database is touched only after it is stopped.
+backend_wanted() {
+    have_systemd || return 1
+    case $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true) in
+    inactive | unknown | '') return 1 ;;
+    esac
+}
+
+# Stops the backend and confirms it: true only when systemd reports the unit stopped (or failed, which also means no process), so its database
+# can be replaced.
+stop_backend() {
+    sc stop "$BACKEND_UNIT" || true
+    case $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true) in
+    inactive | failed) return 0 ;;
+    esac
+    return 1
+}
+
 service_active() {
     have_systemd && [ "$(sc is-active "$UNIT" 2>/dev/null || true)" = active ]
 }
@@ -248,10 +272,19 @@ service_wanted() {
 # ---- one command at a time -------------------------------------------------------------------------------------------------------------------
 
 STAGING=
+# Set while an upgrade holds the backend stopped for its copy, to the release it ran: an exit before the upgrade hands it on starts it again there.
+BACKEND_HELD=
 
-# What a command that stops leaves behind: its unpacking folder.
+# What a command that stops leaves behind: its unpacking folder, and a backend it stopped.
 cleanup() {
     [ -z "$STAGING" ] || rm -rf "$STAGING"
+    if [ -n "$BACKEND_HELD" ]; then
+        if [ "$(current_version || true)" = "$BACKEND_HELD" ]; then
+            sc_start start "$BACKEND_UNIT" >/dev/null 2>&1 || warn "$BACKEND_UNIT is stopped: \`$PROG backend start\`"
+        else
+            warn "$BACKEND_UNIT is stopped, and \`current\` no longer points at $BACKEND_HELD: see \`$PROG status\` before you start it"
+        fi
+    fi
 }
 
 # install, upgrade, rollback and uninstall change the same folders and the same service, so a second one at the same time is refused rather
@@ -264,6 +297,7 @@ acquire_lock() {
     [ ! -L "$SERVER_DIR/.lock" ] || die 'installation refused: lock is a link'
     [ ! -e "$SERVER_DIR/.lock" ] || [ -f "$SERVER_DIR/.lock" ] || die 'installation refused: invalid lock file'
     mkdir -p "$SERVER_DIR"
+    chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     exec 9>>"$SERVER_DIR/.lock"
     flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
 }
@@ -344,6 +378,7 @@ state_get() {
 state_set() {
     local tmp="$SERVER_DIR/state.$$"
     mkdir -p "$SERVER_DIR"
+    chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     { [ -f "$SERVER_DIR/state" ] && grep -v "^$1=" "$SERVER_DIR/state" || true; printf '%s=%s\n' "$1" "$2"; } >"$tmp"
     mv -f "$tmp" "$SERVER_DIR/state"
 }
@@ -364,6 +399,32 @@ backup_state_set() {
 backup_state_clear() {
     state_clear backup
     state_clear backup_from
+}
+
+# The backend's copy of the last upgrade, the release it was taken under, and its schema version (`PRAGMA user_version`): a database whose
+# version has moved since was migrated by the newer release, and the release of the copy cannot open it.
+backend_backup_state_set() {
+    state_set backend_backup "$1"
+    state_set backend_backup_from "$2"
+    state_set backend_schema "$3"
+}
+
+backend_backup_state_clear() {
+    state_clear backend_backup
+    state_clear backend_backup_from
+    state_clear backend_schema
+}
+
+# A backup file name in `dir` that no file has: <kind>-<UTC time>-<tail>.db, with a retry number when an earlier one in the same second took it.
+backup_name() {
+    local dir="$1" kind="$2" tail="$3" stamp name suffix=0
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    name=$dir/$kind-$stamp-$tail.db
+    while [ -e "$name" ] || [ -L "$name" ]; do
+        suffix=$((suffix + 1))
+        name=$dir/$kind-$stamp-retry-$(printf '%08d' "$suffix")-$tail.db
+    done
+    printf '%s' "$name"
 }
 
 # What this machine is called in a package name.
@@ -441,17 +502,19 @@ prune_releases() {
     done
 }
 
-# The pre-upgrade backups older than the two newest go, except the one `rollback --restore-backup` would put back. Backups the person made
-# (`backup`) are never deleted here.
+# The pre-upgrade backups older than the two newest go, except the ones `rollback --restore-backup` would put back. Backups the person made
+# (`backup`), the copies a rollback or a failed upgrade kept (`before-rollback-*`, `failed-upgrade-*`) and the backend's own copy of a schema
+# upgrade (`backend.v9-*.sqlite`, beside its database) are never deleted here.
 prune_backups() {
-    local dir="$1/backups" count=0 name keep
+    local dir="$1/backups" count=0 name keep keep_backend
     [ -d "$dir" ] || return 0
     keep=$(state_get backup)
+    keep_backend=$(state_get backend_backup)
     # The names are ours (a UTC time stamp and a version, no white space), so the newest sort first in reverse order; the folder is the one place
     # a path can hold spaces, which is why the loop is over names inside it.
     for name in $(cd "$dir" && ls -1r pre-upgrade-*.db 2>/dev/null || true); do
         count=$((count + 1))
-        [ "$count" -le 2 ] || [ "$dir/$name" = "$keep" ] || rm -f "$dir/$name"
+        [ "$count" -le 2 ] || [ "$dir/$name" = "$keep" ] || [ "$dir/$name" = "$keep_backend" ] || rm -f "$dir/$name"
     done
 }
 
@@ -487,7 +550,7 @@ describe_wait_failure() {
 # Writes the unit that the release at `dir` describes; true when the file changed.
 write_unit() {
     local dir="$1" text current_text=
-    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE")
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE" "$(data_dir)" "$(env_file_get CLOWDY_PROJECTS_DIR)" "$(env_file_get CLOWDY_WORKSPACES_DIR)")
     [ ! -f "$UNIT_DIR/$UNIT" ] || current_text=$(cat "$UNIT_DIR/$UNIT")
     [ "$text" != "$current_text" ] || return 1
     mkdir -p "$UNIT_DIR"
@@ -500,7 +563,7 @@ write_unit() {
 write_backend_unit() {
     local dir="$1" text current_text=
     # Called in conditions, where `set -e` is off: a release whose helper cannot render the unit must not leave an empty one.
-    text=$("$dir/bun/bun" "$dir/lib/ctl.js" backend-unit "$HOME" "$SERVER_DIR" "$BACKEND_ENV_FILE") && [ -n "$text" ] ||
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" backend-unit "$HOME" "$SERVER_DIR" "$BACKEND_ENV_FILE" "$(backend_data_dir)") && [ -n "$text" ] ||
         die "the release at $dir cannot write the backend unit"
     [ ! -f "$UNIT_DIR/$BACKEND_UNIT" ] || current_text=$(cat "$UNIT_DIR/$BACKEND_UNIT")
     [ "$text" != "$current_text" ] || return 1
@@ -512,7 +575,19 @@ write_backend_unit() {
 
 # The backend's folder holds its credentials (`local-credentials.json`) and every team's tasks: private, and never a folder of the daemon's or
 # the home folder. Run by the backend unit before every start, which does not start when this fails.
+# Startup cannot repair configuration outside the unit's writable data paths.
+check_private_env() {
+    local file="$1" mode parent
+    [ -e "$file" ] || return 0
+    parent=$(dirname "$file")
+    mode=$(stat -c %a "$parent" 2>/dev/null || stat -f %Lp "$parent") || die "cannot inspect credential directory"
+    [ "$mode" = 700 ] || die "credential directory $parent must be private (0700)"
+    mode=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file") || die "cannot inspect credential file"
+    [ "$mode" = 600 ] || die "credential file $file must be private (0600)"
+}
+
 secure_backend_data_dir() {
+    check_private_env "$BACKEND_ENV_FILE"
     local data daemon_data
     data=$(backend_data_dir)
     daemon_data=$(data_dir)
@@ -534,7 +609,7 @@ secure_backend_data_dir() {
     "${data%/}"/*) die "your home folder is inside $data: give the backend a folder of its own" ;;
     esac
     mkdir -p "$data"
-    chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
+    chmod 700 "$data" 2>/dev/null || die "could not make $data private (0700)"
 }
 
 # A port that is free now, from the bundled Bun; nothing when it cannot tell.
@@ -546,8 +621,10 @@ free_port() {
 # here once: paired machines keep the URL they paired with, and a backend that picked a new port at every start would leave them offline.
 write_backend_env_template() {
     local port
-    [ ! -e "$BACKEND_ENV_FILE" ] || return 0
     mkdir -p "$(dirname "$BACKEND_ENV_FILE")"
+    chmod 700 "$(dirname "$BACKEND_ENV_FILE")" || die "could not make credential directory private"
+    [ ! -f "$BACKEND_ENV_FILE" ] || chmod 600 "$BACKEND_ENV_FILE" || die "could not make credentials private"
+    [ ! -e "$BACKEND_ENV_FILE" ] || return 0
     port=$(free_port)
     case $port in '' | *[!0-9]*) port= ;; esac
     [ -n "$port" ] || warn "could not pick a port for the backend: set CLOWDY_BACKEND_PORT in $BACKEND_ENV_FILE, or paired machines lose it at every restart"
@@ -663,21 +740,24 @@ start_roles() {
 # the folder is closed to everyone else before every start (the unit's ExecStartPre; the files inside keep the modes the daemon gives them,
 # `daemon.json` 0600). Only a folder that is plainly the daemon's own: never the root or the home folder, whatever CLOWDY_DATA_DIR says.
 secure_data_dir() {
+    check_private_env "$ENV_FILE"
     local data
     data=$(data_dir)
     case $data in
-    '' | / | "$HOME" | "$HOME"/) return 0 ;;
+    '' | / | "$HOME" | "$HOME"/) die 'refusing unsafe data directory' ;;
     /*) ;;
-    *) return 0 ;;
+    *) die 'data directory must be absolute' ;;
     esac
     mkdir -p "$data"
-    chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
+    chmod 700 "$data" 2>/dev/null || die "could not make $data private (0700)"
 }
 
 # An environment file the account edits: it survives upgrades, the unit does not. Mode 0600, because API keys go there.
 write_env_template() {
-    [ ! -e "$ENV_FILE" ] || return 0
     mkdir -p "$(dirname "$ENV_FILE")"
+    chmod 700 "$(dirname "$ENV_FILE")" || die "could not make credential directory private"
+    [ ! -f "$ENV_FILE" ] || chmod 600 "$ENV_FILE" || die "could not make credentials private"
+    [ ! -e "$ENV_FILE" ] || return 0
     (
         umask 077
         cat >"$ENV_FILE" <<'EOF'
@@ -733,35 +813,37 @@ Commands:
                                Install this package for the current user; --roles daemon (the default), backend or daemon,backend
   roles                        The roles of this host and their services
   roles set <list> [--force]   Start the roles added and stop the roles left out (their data stays)
-  direct-enable <bind-ip> <port>  Enable direct access and create a token if needed
-  direct-disable               Disable direct access
-  token-rotate                 Replace the direct access token
-  token-show                   Print the token for the operator
   status                       The service, and what the running daemon answers (version, protocol, active runs)
   start | stop | restart       Control the service
   logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon)
   run                          Run the daemon in the foreground, for a host without systemd or a container
-  upgrade <tarball> [--force] [--sha256 <hex>]
-                               Install a newer package beside this one and switch to it, with a database backup first;
-                               refused (exit 3) while runs are active, or when health is unknown
+  upgrade <tarball> [--force] [--sha256 <hex>] [--allow-unverified-package]
+                               Install a newer package beside this one and switch to it, with database backups first;
+                               refused (exit 3) while runs are active, or when health is unknown; with the backend role an
+                               older package is refused unless --force (use rollback)
   rollback [--restore-backup] [--force]
-                               Switch back to the previous release; --restore-backup also puts back the database as it was before the upgrade
+                               Switch back to the previous release; refused when the newer one upgraded the backend database.
+                               --restore-backup also puts back the daemon's database, and the backend's when it was upgraded,
+                               as they were before the upgrade: what was written since is kept only in before-rollback-*.db copies
   backup [<file>]              A consistent copy of the database, while the daemon runs
   uninstall [--purge --yes]    Remove the services and the releases; --purge also removes the daemon's and the backend's data
   --version                    The version of this package
 
-The backend role (the collaboration backend: users, teams, Spaces, tasks, machine pairing):
+The backend role (the collaboration backend: accounts, Organizations, Spaces, tasks, machine pairing):
   backend status | start | stop | restart | run | logs [-f] [-n <lines>] | backup [<file>]
-  backend admin <command>      The backend's administrative CLI: users, user-create <name>, teams, team-create <name>,
-                               member-set <team> <user> <role>, pairing-create <user>, machines, machine-grant <machine> <space>, ...
+  backend admin <command>      The backend's administrative CLI, signed in as the backend's administrator:
+                               users, user-create <name>, user-disable <user>, user-enable <user>, credential-reset <user>,
+                               teams, org-create <name> <admin user>, memberships <org>,
+                               member-set <org> <user> <admin|member> [all|<space>,<space>...], member-remove <org> <user>,
+                               audit [<org>], pairing-create <user>, machines, machine-grant <machine> <space>, ...
 
 The daemon's machine connection (pairs this host with backends, as an execution machine):
   machine pair <url> <code> [name] [--ca <pem>] | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
 
 Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back,
-5 the old version did not start either.
+Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back
+(with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
 
 Files: releases under $SERVER_DIR
        roles: $(roles_get)
@@ -1194,10 +1276,11 @@ cmd_roles() {
 
 # Unpacks `tarball` beside the installed releases and upgrades to it.
 cmd_upgrade() {
-    local tarball='' force=0 sha=''
+    local tarball='' force=0 sha='' unverified=0
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
+        --allow-unverified-package) unverified=1 ;;
         --sha256)
             [ $# -ge 2 ] || usage_error 'upgrade: --sha256 needs a value'
             sha=$2
@@ -1216,7 +1299,7 @@ cmd_upgrade() {
     [ -n "$(current_version || true)" ] || die "nothing is installed: unpack the package and run its install.sh"
 
     acquire_lock
-    verify_checksum "$tarball" "$sha"
+    verify_checksum "$tarball" "$sha" "$unverified"
 
     mkdir -p "$SERVER_DIR/releases"
     STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
@@ -1230,13 +1313,14 @@ cmd_upgrade() {
 
 # Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
 verify_checksum() {
-    local tarball="$1" given="$2" expected actual
+    local tarball="$1" given="$2" unverified="${3:-0}" expected actual
     if [ -n "$given" ]; then
         expected=$given
     elif [ -f "$tarball.sha256" ]; then
         expected=$(awk '{print $1; exit}' "$tarball.sha256")
     else
-        warn "no $(basename "$tarball").sha256 beside the package: its checksum was not verified"
+        [ "$unverified" = 1 ] || die "checksum required: provide --sha256 or a .sha256 file; --allow-unverified-package accepts an unverified package"
+        warn "installing an unverified package by explicit operator request"
         return 0
     fi
     command -v sha256sum >/dev/null 2>&1 || die 'sha256sum is missing, so the checksum cannot be verified'
@@ -1281,15 +1365,34 @@ refuse_runs() {
 PREVIOUS_BEFORE=
 BACKUP_BEFORE=
 BACKUP_FROM_BEFORE=
-# What a failed upgrade has to put back: which services ran, and whether their units were rewritten.
+BACKEND_BACKUP_BEFORE=
+BACKEND_BACKUP_FROM_BEFORE=
+BACKEND_SCHEMA_STATE_BEFORE=
+# What a failed upgrade has to put back: which services ran, whether their units were rewritten, whether the backend was stopped for its copy,
+# and that copy with the schema version the database had when it was taken.
 DAEMON_WAS_ACTIVE=0
 BACKEND_WAS_ACTIVE=0
+BACKEND_STOPPED=0
 BACKEND_RESTARTED=0
 BACKEND_UNIT_CHANGED=0
+BACKEND_BACKUP=
+BACKEND_SCHEMA_BEFORE=
+
+# Before the switch: the backend that was stopped for its copy starts again on the release it ran, the release this attempt placed goes, and
+# the command stops with `message`. Nothing else has changed yet.
+abort_upgrade() {
+    local message="$1" new_ver="$2" placed="$3"
+    if [ "$BACKEND_STOPPED" = 1 ]; then
+        BACKEND_HELD=
+        sc_start start "$BACKEND_UNIT" || warn "could not start $BACKEND_UNIT again: \`$PROG backend start\`"
+    fi
+    [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+    die "$message"
+}
 
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
-    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp suffix unit_changed=0 data placed
+    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' unit_changed=0 data placed
     local daemon_role=0 backend_role=0 backend_data backend_pid='' backend_backup=''
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
@@ -1300,9 +1403,20 @@ upgrade_from_dir() {
     fi
     has_role daemon && daemon_role=1
     has_role backend && backend_role=1
-    [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
     data=$(data_dir)
     backend_data=$(backend_data_dir)
+    # A newer backend may have migrated its database, which an older one refuses: going back is `rollback`, which knows the copy to put back.
+    # --force tries anyway; an older backend that refuses the database fails its health check and the upgrade is rolled back, database untouched.
+    if [ "$backend_role" = 1 ] && [ "$force" != 1 ] && [ -f "$backend_data/backend.sqlite" ] &&
+        [ "$(ctl compare-versions "$old_ver" "$new_ver" 2>/dev/null || true)" = 1 ]; then
+        die "$new_ver is older than the installed $old_ver, and an older backend may not open the database $old_ver upgraded: go back with \`$PROG rollback\` (\`rollback --restore-backup\` puts back the copy taken before the upgrade), or run this again with --force to try it, which goes back to $old_ver when the backend refuses the database"
+    fi
+    if [ "$backend_role" = 1 ] && [ "$force" = 1 ] && [ -f "$backend_data/backend.sqlite" ] && ! backend_wanted &&
+        [ "$(ctl compare-versions "$old_ver" "$new_ver" 2>/dev/null || true)" = 1 ]; then
+        warn "the backend is stopped, so nothing checks that $new_ver opens its database: if it refuses it at its next start, go back with \`$PROG rollback\`"
+    fi
+    [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
+    trap cleanup EXIT
 
     place_release "$src" "$new_ver"
     placed=$PLACED
@@ -1312,39 +1426,17 @@ upgrade_from_dir() {
     [ "$daemon_role" = 0 ] || ! service_active || was_active=1
     DAEMON_WAS_ACTIVE=$was_active
     BACKEND_WAS_ACTIVE=0
+    BACKEND_STOPPED=0
+    BACKEND_RESTARTED=0
     BACKEND_UNIT_CHANGED=0
-    if [ "$backend_role" = 1 ]; then
-        backend_active && BACKEND_WAS_ACTIVE=1
-        read_backend_health && backend_pid=$(backend_value pid)
-        # The backend never migrates its database (a release with another schema refuses it and the upgrade is rolled back), so this copy is
-        # for recovery by hand, not for `rollback --restore-backup`.
-        if [ -f "$backend_data/backend.sqlite" ]; then
-            stamp=$(date -u +%Y%m%dT%H%M%SZ)
-            backend_backup=$backend_data/backups/pre-upgrade-$stamp-from-$old_ver.db
-            suffix=0
-            while [ -e "$backend_backup" ] || [ -L "$backend_backup" ]; do
-                suffix=$((suffix + 1))
-                backend_backup=$backend_data/backups/pre-upgrade-$stamp-retry-$(printf '%08d' "$suffix")-from-$old_ver.db
-            done
-            if ! ctl backup "$backend_data" "$backend_backup" --file backend.sqlite; then
-                [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
-                die "the backend database could not be backed up, so nothing was changed"
-            fi
-            say "backup:    $backend_backup (backend)"
-        fi
-    fi
+    BACKEND_BACKUP=
+    BACKEND_SCHEMA_BEFORE=
 
     # A consistent copy of the database before anything changes. A new version may migrate it, and an old one cannot read a migrated database.
     if [ "$daemon_role" = 0 ]; then
         :
     elif [ -f "$data/clowdy.db" ]; then
-        stamp=$(date -u +%Y%m%dT%H%M%SZ)
-        backup_file=$data/backups/pre-upgrade-$stamp-from-$old_ver.db
-        suffix=0
-        while [ -e "$backup_file" ] || [ -L "$backup_file" ]; do
-            suffix=$((suffix + 1))
-            backup_file=$data/backups/pre-upgrade-$stamp-retry-$(printf '%08d' "$suffix")-from-$old_ver.db
-        done
+        backup_file=$(backup_name "$data/backups" pre-upgrade "from-$old_ver")
         if ! ctl backup "$data" "$backup_file"; then
             [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
             die "the database could not be backed up, so nothing was changed"
@@ -1355,14 +1447,48 @@ upgrade_from_dir() {
     fi
 
     [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
+
+    # The backend is stopped before its copy, so the copy is the very database the new release opens: a release that migrates it and then fails
+    # gets the copy put back without losing a write. Paired machines reconnect when it is back. A newer release migrates the database at its
+    # first start (and writes a copy of its own beside it), so this copy and its schema version are what `rollback --restore-backup` needs.
+    if [ "$backend_role" = 1 ]; then
+        backend_wanted && BACKEND_WAS_ACTIVE=1
+        read_backend_health && backend_pid=$(backend_value pid)
+        if [ -f "$backend_data/backend.sqlite" ]; then
+            if [ "$BACKEND_WAS_ACTIVE" = 1 ]; then
+                BACKEND_STOPPED=1
+                BACKEND_HELD=$old_ver
+                stop_backend || abort_upgrade "could not stop $BACKEND_UNIT for its backup, so nothing was changed" "$new_ver" "$placed"
+                say "backend:   stopped for its backup"
+            elif [ -n "$backend_pid" ]; then
+                warn "a backend runs outside the service (pid $backend_pid): its copy is taken while it writes, and it keeps running $old_ver until you restart it"
+            fi
+            BACKEND_SCHEMA_BEFORE=$(ctl schema-version "$backend_data" --file backend.sqlite) ||
+                abort_upgrade "the backend database could not be read, so nothing was changed" "$new_ver" "$placed"
+            backend_backup=$(backup_name "$backend_data/backups" pre-upgrade "from-$old_ver")
+            ctl backup "$backend_data" "$backend_backup" --file backend.sqlite ||
+                abort_upgrade "the backend database could not be backed up, so nothing was changed" "$new_ver" "$placed"
+            BACKEND_BACKUP=$backend_backup
+            say "backup:    $backend_backup (backend, schema $BACKEND_SCHEMA_BEFORE)"
+        fi
+    fi
+
     PREVIOUS_BEFORE=$(state_get previous)
     BACKUP_BEFORE=$(state_get backup)
     BACKUP_FROM_BEFORE=$(state_get backup_from)
+    BACKEND_BACKUP_BEFORE=$(state_get backend_backup)
+    BACKEND_BACKUP_FROM_BEFORE=$(state_get backend_backup_from)
+    BACKEND_SCHEMA_STATE_BEFORE=$(state_get backend_schema)
     state_set previous "$old_ver"
     if [ -n "$backup_file" ]; then
         backup_state_set "$backup_file" "$old_ver"
     else
         backup_state_clear
+    fi
+    if [ -n "$backend_backup" ]; then
+        backend_backup_state_set "$backend_backup" "$old_ver" "$BACKEND_SCHEMA_BEFORE"
+    else
+        backend_backup_state_clear
     fi
     switch_current "$new_ver"
     say "release:   $old_ver -> $new_ver"
@@ -1392,44 +1518,88 @@ upgrade_from_dir() {
         fi
         if [ "$BACKEND_WAS_ACTIVE" = 1 ]; then
             BACKEND_RESTARTED=1
+            BACKEND_HELD=
             sc_start restart "$BACKEND_UNIT" || true
             if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
                 say "backend:   healthy on $new_ver (pid $(backend_value pid))"
             else
-                warn "the new backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); a release with another backend schema refuses the existing database"
+                warn "the new backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure))"
                 roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
                 exit $?
             fi
         elif [ "$backend_role" = 1 ]; then
-            say "backend:   was not running, left stopped (start it with \`$PROG backend start\`)"
+            say "backend:   was not running, left stopped (start it with \`$PROG backend start\`; $new_ver upgrades its database at that start if its schema is newer)"
         fi
     else
         say "No systemd here: restart the roles in the foreground to use the new release (\`$PROG run\`, \`$PROG backend run\`)"
     fi
+    BACKEND_HELD=
     prune_releases
     [ "$daemon_role" = 0 ] || prune_backups "$data"
     [ "$backend_role" = 0 ] || prune_backups "$backend_data"
     say "Upgraded to $new_ver. The previous release $old_ver is kept: \`$PROG rollback\` goes back."
 }
 
-# The new daemon did not start: the old release is back in place, and the database too when the old one cannot read it. Never returns 0.
+# The backend is stopped after a failed upgrade. When the new release changed the schema of its database (it migrated it), the old release cannot
+# open it: the database as the new release left it is copied aside, and the copy taken before the upgrade goes in its place. A database that
+# cannot be copied aside stays as it is, and false is returned: nothing is replaced without a copy.
+recover_backend_database() {
+    local new_ver="$1" data now kept
+    data=$(backend_data_dir)
+    [ -n "$BACKEND_BACKUP" ] && [ -f "$BACKEND_BACKUP" ] || return 0
+    if [ ! -f "$data/backend.sqlite" ]; then
+        put_back_database "$BACKEND_BACKUP" "$data" backend.sqlite || return 1
+        say "backend:   database put back from $BACKEND_BACKUP"
+        return 0
+    fi
+    now=$(ctl schema-version "$data" --file backend.sqlite 2>/dev/null || true)
+    [ "$now" != "$BACKEND_SCHEMA_BEFORE" ] || return 0
+    kept=$(backup_name "$data/backups" failed-upgrade "to-$new_ver")
+    if ! ctl backup "$data" "$kept" --file backend.sqlite; then
+        warn "the backend database that $new_ver left (schema ${now:-unknown}) could not be copied aside, so it was not replaced: $BACKEND_BACKUP is the copy from before the upgrade"
+        return 1
+    fi
+    say "kept:      $kept (the backend database as $new_ver left it; what was written there since the upgrade is only in it)"
+    put_back_database "$BACKEND_BACKUP" "$data" backend.sqlite || return 1
+    say "backend:   $new_ver had changed the database (schema $BACKEND_SCHEMA_BEFORE -> ${now:-unknown}): put back $BACKEND_BACKUP"
+}
+
+# The new daemon or backend did not start: the old release is back in place, and the databases too when the old one cannot read them. Never
+# returns 0.
 roll_back_failed_upgrade() {
-    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" placed="$5" data
+    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" placed="$5" data backend_ok=1
     data=$(data_dir)
     warn "going back to $old_ver"
+    BACKEND_HELD=
+    # The backend stops before `current` moves: nothing may hold its database while it is checked and put back.
+    if [ "$BACKEND_RESTARTED" = 1 ] && ! stop_backend; then
+        warn "$BACKEND_UNIT did not stop, so its database is left as $new_ver made it"
+        backend_ok=0
+    fi
     switch_current "$old_ver"
     # What `rollback` knew before this attempt stays true.
     if [ -n "$PREVIOUS_BEFORE" ]; then state_set previous "$PREVIOUS_BEFORE"; else state_clear previous; fi
     if [ -n "$BACKUP_BEFORE" ]; then backup_state_set "$BACKUP_BEFORE" "$BACKUP_FROM_BEFORE"; else backup_state_clear; fi
+    if [ -n "$BACKEND_BACKUP_BEFORE" ]; then
+        backend_backup_state_set "$BACKEND_BACKUP_BEFORE" "$BACKEND_BACKUP_FROM_BEFORE" "$BACKEND_SCHEMA_STATE_BEFORE"
+    else
+        backend_backup_state_clear
+    fi
     if [ "$unit_changed" = 1 ] || [ "$BACKEND_UNIT_CHANGED" = 1 ]; then
         [ "$unit_changed" = 0 ] || write_unit "$SERVER_DIR/releases/$old_ver" || true
         [ "$BACKEND_UNIT_CHANGED" = 0 ] || write_backend_unit "$SERVER_DIR/releases/$old_ver" || true
         sc daemon-reload
     fi
-    # The backend's database was not changed by the new release (it refuses another schema rather than migrating), so only a restart, and
-    # only when it was restarted onto the new release: a daemon that failed first leaves it running the old one.
-    if [ "$BACKEND_RESTARTED" = 1 ]; then
-        sc_start restart "$BACKEND_UNIT" || true
+    # A backend that started on the new release may have migrated its database; one stopped for its copy only has to start again.
+    if [ "$BACKEND_RESTARTED" = 1 ] && [ "$backend_ok" = 1 ]; then
+        recover_backend_database "$new_ver" || backend_ok=0
+    fi
+    if [ "$backend_ok" = 0 ]; then
+        # Not started on a database that the old release would refuse: it stays down until it is put right by hand.
+        warn "the backend is not started again on $old_ver: see \`$PROG backend logs\` and the copies in $(backend_data_dir)/backups"
+        BACKEND_WAS_ACTIVE=failed
+    elif [ "$BACKEND_RESTARTED" = 1 ] || [ "$BACKEND_STOPPED" = 1 ]; then
+        sc_start start "$BACKEND_UNIT" || true
         if wait_backend_healthy "$HEALTH_WAIT"; then
             say "backend:   healthy again on $old_ver"
         else
@@ -1468,18 +1638,28 @@ roll_back_failed_upgrade() {
     return "$EXIT_ROLLBACK_FAILED"
 }
 
-# Puts a backup in place of the database of a daemon that is stopped. The write-ahead files belong to the database being replaced.
+# Puts a backup in place of the database of a role that is stopped: the daemon's `clowdy.db`, or the backend's `backend.sqlite` when a third
+# argument names it. The write-ahead files belong to the database being replaced. The caller copies that database aside first. False, with the
+# reason on stderr, when the copy cannot be put in place; the database is then as it was.
+put_back_database() {
+    local backup_file="$1" data="$2" file="${3:-clowdy.db}"
+    [ -f "$backup_file" ] || { warn "no backup file $backup_file"; return 1; }
+    if ! cp "$backup_file" "$data/$file.restoring" || ! chmod 600 "$data/$file.restoring"; then
+        rm -f "$data/$file.restoring"
+        warn "could not copy $backup_file into $data (is the disk full?): $data/$file is as it was"
+        return 1
+    fi
+    rm -f "$data/$file-wal" "$data/$file-shm"
+    mv -f "$data/$file.restoring" "$data/$file" || { warn "could not put $backup_file in place of $data/$file"; return 1; }
+}
+
 restore_database() {
-    local backup_file="$1" data="$2"
-    [ -f "$backup_file" ] || die "no backup file $backup_file"
-    cp "$backup_file" "$data/clowdy.db.restoring"
-    chmod 600 "$data/clowdy.db.restoring"
-    rm -f "$data/clowdy.db-wal" "$data/clowdy.db-shm"
-    mv -f "$data/clowdy.db.restoring" "$data/clowdy.db"
+    put_back_database "$@" || die "the database copy was not put back"
 }
 
 cmd_rollback() {
     local force=0 restore=0 previous current target backup_file backup_from data was_active=0 old_pid=0 switch=1 backend_pid='' backend_failed=0
+    local backend_data backend_backup backend_from backend_schema now kept from restore_daemon=0 restore_backend=0 backend_was_active=0
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
@@ -1496,23 +1676,62 @@ cmd_rollback() {
     [ -n "$previous" ] && [ -d "$SERVER_DIR/releases/$previous" ] || die 'there is no previous release to go back to'
     backup_file=$(state_get backup)
     backup_from=$(state_get backup_from)
+    backend_backup=$(state_get backend_backup)
+    backend_from=$(state_get backend_backup_from)
+    backend_schema=$(state_get backend_schema)
     data=$(data_dir)
+    backend_data=$(backend_data_dir)
     target=$previous
     if [ "$restore" = 1 ]; then
-        [ -n "$backup_file" ] && [ -f "$backup_file" ] || die 'there is no database backup of the last upgrade to restore'
+        # The daemon's copy goes back whenever there is one. The backend's goes back only when the newer release upgraded the database since
+        # (its schema version moved) and the older one cannot open it: a backend database that it can open keeps what was written since.
+        has_role daemon && [ -n "$backup_file" ] && [ -f "$backup_file" ] && restore_daemon=1
+        if has_role backend && [ -n "$backend_backup" ] && [ -f "$backend_backup" ]; then
+            if [ ! -f "$backend_data/backend.sqlite" ]; then
+                restore_backend=1
+            else
+                now=$(ctl schema-version "$backend_data" --file backend.sqlite) ||
+                    die "the schema version of the backend database could not be read, so it is not known whether its copy has to go back"
+                if [ "$now" != "$backend_schema" ]; then
+                    restore_backend=1
+                else
+                    say "backend:   its database keeps schema $now, which $backend_from opens: it stays as it is"
+                fi
+            fi
+        fi
+        if [ "$restore_daemon$restore_backend" = 00 ]; then
+            [ -z "$now" ] || die "nothing to put back: the backend database was not upgraded since its copy, so \`$PROG rollback\` goes back without it"
+            die 'there is no database backup of the last upgrade to restore'
+        fi
+        from=$backup_from
+        [ "$restore_daemon" = 1 ] || from=$backend_from
         # A rollback that was made without the copy and left the old release unable to open the database: the release is the right one already.
-        if [ -n "$backup_from" ] && [ "$backup_from" = "$current" ]; then
+        if [ -n "$from" ] && [ "$from" = "$current" ]; then
             switch=0
             target=$current
-        elif [ -n "$backup_from" ] && [ "$backup_from" != "$previous" ]; then
-            die "the database copy $backup_file was taken under $backup_from, which is neither the running release ($current) nor the previous one ($previous)"
+        elif [ -n "$from" ] && [ "$from" != "$previous" ]; then
+            die "the database copy of the last upgrade was taken under $from, which is neither the running release ($current) nor the previous one ($previous)"
         fi
+        [ "$restore_backend" = 0 ] || [ -z "$backend_from" ] || [ "$backend_from" = "$target" ] ||
+            die "the backend's database copy $backend_backup was taken under $backend_from, not $target"
     fi
     check_release_dir "$SERVER_DIR/releases/$target"
-    [ "$restore" = 0 ] || has_role daemon || die "--restore-backup puts back the daemon's database, and the daemon is not one of this host's roles"
     # A release from before roles has no backend: the backend unit would start nothing.
     ! has_role backend || [ -f "$SERVER_DIR/releases/$target/daemon/backend.js" ] ||
         die "$target has no backend role: leave it out first (\`$PROG roles set daemon\`), or stay on $current"
+    # The release the backend copy was taken under opened a database of that schema version. When the version has moved since, the newer release
+    # migrated the database and the older one refuses it: going back then means putting the copy back, which loses what was written since.
+    if has_role backend && [ "$restore_backend" = 0 ] && [ "$switch" = 1 ] && [ -n "$backend_schema" ] &&
+        [ "$backend_from" = "$target" ] && [ -f "$backend_data/backend.sqlite" ]; then
+        now=$(ctl schema-version "$backend_data" --file backend.sqlite) ||
+            die "rollback refused: the schema version of the backend database could not be read, so it is not known whether $target can open it"
+        if [ "$now" != "$backend_schema" ]; then
+            if [ -n "$backend_backup" ] && [ -f "$backend_backup" ]; then
+                die "rollback refused: $current upgraded the backend database (schema $backend_schema -> $now), and $target cannot open it. \`$PROG rollback --restore-backup\` goes back with the copy taken before the upgrade ($backend_backup): what was written since is lost from the database, and kept only in a before-rollback copy. Or stay on $current"
+            fi
+            die "rollback refused: $current upgraded the backend database (schema $backend_schema -> $now), $target cannot open it, and the copy taken before the upgrade is gone. Stay on $current"
+        fi
+    fi
     refuse_active_runs "$force" rollback
 
     ! has_role daemon || ! service_wanted || was_active=1
@@ -1520,19 +1739,43 @@ cmd_rollback() {
         old_pid=$(health_value pid)
     fi
     # A copy cannot be put under a daemon that is running outside the service: it would be writing to the file that is replaced.
-    if [ "$restore" = 1 ] && [ "$was_active" = 0 ] && [ "$old_pid" != 0 ]; then
+    if [ "$restore_daemon" = 1 ] && [ "$was_active" = 0 ] && [ "$old_pid" != 0 ]; then
         die "a daemon runs outside the service (pid $old_pid): stop it first, then run this again"
+    fi
+    has_role backend && backend_wanted && backend_was_active=1
+    # Nor under a backend outside the service.
+    if [ "$restore_backend" = 1 ] && [ "$backend_was_active" = 0 ] && read_backend_health; then
+        die "a backend runs outside the service (pid $(backend_value pid)): stop it first, then run this again"
     fi
 
     if [ "$switch" = 1 ]; then
         say "Rolling back $current -> $previous"
     else
-        say "Putting back the database copy of $backup_from, on $current"
+        say "Putting back the database copy of $from, on $current"
     fi
-    if [ "$restore" = 0 ]; then
+    if [ "$restore" = 0 ] && has_role daemon; then
         warn "if $current migrated the database, $previous may not be able to open it: then run \`$PROG rollback --restore-backup\`, which puts back the copy taken before the upgrade (changes made since are lost)"
     fi
-    if [ "$restore" = 1 ]; then
+    if [ "$restore_backend" = 1 ]; then
+        # Stopped first, and copied aside while nothing writes: the database replaced here stays recoverable as it was.
+        if have_systemd && ! stop_backend; then
+            die "$BACKEND_UNIT did not stop, so its database was not replaced and nothing was rolled back"
+        fi
+        if [ -f "$backend_data/backend.sqlite" ]; then
+            kept=$(backup_name "$backend_data/backups" before-rollback "from-$current")
+            if ! ctl backup "$backend_data" "$kept" --file backend.sqlite; then
+                [ "$backend_was_active" = 0 ] || sc_start start "$BACKEND_UNIT" || true
+                die "the backend database could not be copied first, so it was not replaced and nothing was rolled back"
+            fi
+            say "kept:      $kept (the backend database as it was; what was written since the upgrade is only in it)"
+        fi
+        if ! put_back_database "$backend_backup" "$backend_data" backend.sqlite; then
+            [ "$backend_was_active" = 0 ] || sc_start start "$BACKEND_UNIT" || true
+            die "the backend's database copy was not put back, and nothing was rolled back"
+        fi
+        say "database:  restored the backend's from $backend_backup"
+    fi
+    if [ "$restore_daemon" = 1 ]; then
         # Stopped first, also when it is restarting after a crash: nothing may hold the database while it is replaced.
         ! have_systemd || sc stop "$UNIT" || true
         mkdir -p "$data/backups"
@@ -1546,16 +1789,28 @@ cmd_rollback() {
     if [ "$switch" = 1 ]; then
         switch_current "$previous"
         state_set previous "$current"
-        # The copy stays: it is the way back when the release that was rolled back to cannot open the database.
-        [ "$restore" = 0 ] || backup_state_clear
+        # The copies stay: they are the way back when the release that was rolled back to cannot open a database.
+        if [ "$restore" = 1 ]; then
+            backup_state_clear
+            backend_backup_state_clear
+        fi
     else
         backup_state_clear
+        backend_backup_state_clear
     fi
     if have_systemd && has_role backend; then
         if write_backend_unit "$SERVER_DIR/releases/$target"; then
             sc daemon-reload
         fi
-        if [ "$switch" = 1 ] && backend_active; then
+        if [ "$restore_backend" = 1 ] && [ "$backend_was_active" = 1 ]; then
+            sc_start start "$BACKEND_UNIT" || true
+            if wait_backend_healthy "$HEALTH_WAIT"; then
+                say "backend:   healthy on $target (pid $(backend_value pid))"
+            else
+                warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+                backend_failed=1
+            fi
+        elif [ "$switch" = 1 ] && backend_active; then
             read_backend_health && backend_pid=$(backend_value pid)
             sc_start restart "$BACKEND_UNIT" || true
             if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
@@ -1566,14 +1821,15 @@ cmd_rollback() {
             fi
         fi
     fi
-    if ! has_role daemon; then
+    # The daemon keeps running when nothing of its own changes: no other release, and no copy of its database put back.
+    if ! has_role daemon || { [ "$switch" = 0 ] && [ "$restore_daemon" = 0 ]; }; then
         :
     elif have_systemd; then
         if write_unit "$SERVER_DIR/releases/$target"; then
             sc daemon-reload
         fi
         if [ "$was_active" = 1 ]; then
-            if [ "$restore" = 1 ]; then
+            if [ "$restore_daemon" = 1 ]; then
                 sc_start start || true
             else
                 sc_start restart || true
@@ -1714,69 +1970,6 @@ cmd_uninstall() {
     say "Your projects (~/Clowdy) are untouched. Lingering, if it was switched on, stays on: loginctl disable-linger $(id -un)"
 }
 
-# Rewrite only our settings, atomically, without putting the token in a process argument.
-write_direct_settings() {
-    local mode=$1 host=${2:-} port=${3:-} token= tmp
-    acquire_lock
-    mkdir -p "$(dirname "$ENV_FILE")"
-    [ ! -L "$ENV_FILE" ] || die 'settings file must not be a symlink'
-    umask 077
-    tmp=$(mktemp "${ENV_FILE}.XXXXXX") || die 'cannot create settings file'
-    if [ -f "$ENV_FILE" ]; then
-        if grep -Eq '^[[:space:]]+(CLOWDY_DIRECT_HOST|CLOWDY_DIRECT_PORT|CLOWDY_TOKEN)[[:space:]]*=' "$ENV_FILE" || grep -Eq '^(CLOWDY_DIRECT_HOST|CLOWDY_DIRECT_PORT|CLOWDY_TOKEN)[[:space:]]+=' "$ENV_FILE"; then
-            rm -f "$tmp"
-            die 'remove whitespace around direct settings keys before continuing'
-        fi
-        awk '!/^CLOWDY_DIRECT_HOST=/ && !/^CLOWDY_DIRECT_PORT=/ && !/^CLOWDY_TOKEN=/' "$ENV_FILE" >"$tmp"
-    fi
-    token=$(env_file_get CLOWDY_TOKEN)
-    if [ "$mode" = enable ] && [ -n "$token" ] && ! printf '%s' "$token" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$'; then
-        rm -f "$tmp"
-        die 'existing CLOWDY_TOKEN is malformed; rotate it explicitly'
-    fi
-    if [ "$mode" = rotate ] || { [ "$mode" = enable ] && [ -z "$token" ]; }; then
-        token=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-        [ "${#token}" -eq 64 ] || { rm -f "$tmp"; die 'could not generate token'; }
-    fi
-    if [ "$mode" = rotate ]; then
-        host=$(env_file_get CLOWDY_DIRECT_HOST)
-        port=$(env_file_get CLOWDY_DIRECT_PORT)
-    fi
-    [ -z "$token" ] || printf 'CLOWDY_TOKEN=%s\n' "$token" >>"$tmp"
-    if [ "$mode" != disable ]; then
-        [ -z "$host" ] || printf 'CLOWDY_DIRECT_HOST=%s\nCLOWDY_DIRECT_PORT=%s\n' "$host" "$port" >>"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$ENV_FILE"
-    say 'Settings saved. Restart the daemon to apply them.'
-}
-
-cmd_direct_enable() {
-    [ $# -eq 2 ] || usage_error 'direct-enable needs a bind IP and port'
-    # The same rule as the daemon: one specific address. ::ffff:0:0 is 0.0.0.0 written as IPv6 and listens on every interface.
-    "$BUN" -e '
-const net = require("node:net");
-const [host, port] = process.argv.slice(1);
-let canonical = host;
-try {
-    if (net.isIP(host) === 6) canonical = new URL("http://[" + host + "]").hostname.slice(1, -1);
-} catch (error) {
-    process.exit(1);
-}
-if (
-    !net.isIP(host) ||
-    host.includes("%") ||
-    canonical === "0.0.0.0" ||
-    canonical === "::" ||
-    canonical === "::ffff:0:0" ||
-    !/^[0-9]+$/.test(port) ||
-    +port < 1 ||
-    +port > 65535
-) process.exit(1);
-' "$1" "$2" || die 'bind address must be a specific IP and port must be 1 to 65535'
-    write_direct_settings enable "$1" "$2"
-}
-
 # ---- main -------------------------------------------------------------------------------------------------------------------------------------
 
 main() {
@@ -1788,10 +1981,6 @@ main() {
     shift
     case $command in
     install) cmd_install "$@" ;;
-    direct-enable) cmd_direct_enable "$@" ;;
-    direct-disable) [ $# -eq 0 ] || usage_error 'direct-disable takes no arguments'; write_direct_settings disable ;;
-    token-rotate) [ $# -eq 0 ] || usage_error 'token-rotate takes no arguments'; write_direct_settings rotate ;;
-    token-show) [ $# -eq 0 ] || usage_error 'token-show takes no arguments'; env_file_get CLOWDY_TOKEN; printf '\n' ;;
     status) cmd_status "$@" ;;
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;

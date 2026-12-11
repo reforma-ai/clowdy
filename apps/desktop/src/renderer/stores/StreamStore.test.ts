@@ -435,3 +435,188 @@ describe('StreamStore', () => {
         });
     });
 });
+
+it('opens a bounded window and recovers reused sequences with a full snapshot', async () => {
+    const store = new StreamStore({
+        getHistory: async () => ({ items: [item(3, 'latest')], before: 3 }),
+        getItems: async () => [item(1, 'edited')],
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+    expect(texts(stream.items)).toEqual(['latest']);
+    expect(stream.olderBefore).toBe(3);
+    await stream.reload();
+    expect(texts(stream.items)).toEqual(['edited']);
+    expect(stream.olderBefore).toBeUndefined();
+});
+
+it('replays truncation over an older page without resurrecting removed items', async () => {
+    let answer!: (page: { items: StreamItem[]; before?: number }) => void;
+    const store = new StreamStore({
+        getHistory: async (_runId: string, before?: number) =>
+            before === undefined
+                ? { items: [item(3, 'latest')], before: 3 }
+                : new Promise(resolve => {
+                      answer = resolve;
+                  }),
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+    const older = stream.loadOlder();
+    stream.truncate(2);
+    answer({ items: [item(2, 'removed')] });
+    await older;
+    expect(stream.items).toEqual([]);
+    expect(stream.olderBefore).toBeUndefined();
+    expect(stream.loadingOlder).toBe(false);
+});
+
+it('merges older pages in order without replacing a decision already updated live', async () => {
+    const store = new StreamStore({
+        getHistory: async (_runId: string, before?: number) =>
+            before === undefined
+                ? { items: [item(1, 'decision'), item(3, 'latest')], before: 3 }
+                : { items: [item(1, 'outdated'), item(2, 'older')] },
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+    stream.upsert(item(1, 'updated'));
+    await stream.loadOlder();
+    expect(texts(stream.items)).toEqual(['updated', 'older', 'latest']);
+    expect(stream.olderBefore).toBeUndefined();
+});
+
+it('reloads a loading stream revived by a hold after eviction', async () => {
+    let answer!: (items: StreamItem[]) => void;
+    let first = true;
+    const store = new StreamStore({
+        getItems: async () => {
+            if (first) {
+                first = false;
+                return new Promise(resolve => {
+                    answer = resolve;
+                });
+            }
+            return [item(2, 'current')];
+        },
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    const initial = stream.load();
+    store.forget(['r1']);
+    const release = store.hold(stream);
+    await stream.load();
+    answer([item(1, 'stale')]);
+    await initial;
+    expect(stream.status).toBe('ready');
+    expect(texts(stream.items)).toEqual(['current']);
+    release();
+});
+
+it('resync keeps older pages and applies journal edits while rejecting covered feed replay', async () => {
+    const transport = {
+        getHistory: async () => ({ items: [item(3, 'latest')], before: 3, cursor: 'epoch:1', eventCursor: 10 }),
+        getHistoryChanges: async () => ({
+            changes: [{ fromSeq: 3 }, { item: { ...item(3, 'replacement'), id: 'new3' } }],
+            cursor: 'epoch:3',
+            eventCursor: 20,
+            more: false,
+        }),
+    } as unknown as Transport;
+    const store = new StreamStore(transport);
+    const stream = store.of('r1');
+    store.hold(stream);
+    await stream.load();
+    await store.reloadAll();
+    store.applyItem(item(3, 'stale'), 15);
+    store.applyTruncation('r1', 3, 16);
+    expect(texts(stream.items)).toEqual(['replacement']);
+    expect(stream.olderBefore).toBe(3);
+    store.applyItem(item(4, 'live'), 21);
+    expect(texts(stream.items)).toEqual(['replacement', 'live']);
+});
+
+it('keeps cached history and its cursor when a recovery batch fails, then retries from that cursor', async () => {
+    let fail = true;
+    const seen: (string | undefined)[] = [];
+    const transport = {
+        getHistory: async () => ({ items: [item(1, 'kept')], cursor: 'epoch:1', eventCursor: 10 }),
+        getHistoryChanges: async (_runId: string, cursor?: string) => {
+            seen.push(cursor);
+            if (fail) throw new Error('Disconnected');
+            return { changes: [{ item: item(1, 'updated') }], cursor: 'epoch:2', eventCursor: 11, more: false };
+        },
+    } as unknown as Transport;
+    const store = new StreamStore(transport);
+    const stream = store.of('r1');
+    store.hold(stream);
+    await stream.load();
+    await expect(store.reloadAll()).rejects.toThrow('History recovery failed');
+    expect(texts(stream.items)).toEqual(['kept']);
+    fail = false;
+    await store.reloadAll();
+    expect(seen).toEqual(['epoch:1', 'epoch:1']);
+    expect(texts(stream.items)).toEqual(['updated']);
+});
+
+it('rejects a moving recovery horizon without fetching further pages or changing history', async () => {
+    let calls = 0;
+    const transport = {
+        getHistory: async () => ({ items: [item(1, 'kept')], cursor: 'epoch:1' }),
+        getHistoryChanges: async () => {
+            calls++;
+            return { changes: [{ item: item(1, 'partial') }], cursor: 'epoch:2', more: true };
+        },
+    } as unknown as Transport;
+    const store = new StreamStore(transport);
+    const stream = store.of('r1');
+    store.hold(stream);
+    await stream.load();
+    await expect(store.reloadAll()).rejects.toThrow();
+    expect(calls).toBe(1);
+    expect(texts(stream.items)).toEqual(['kept']);
+});
+
+it('coalesces repeated large feed updates while a recovery waits', async () => {
+    let finish!: (value: unknown) => void;
+    const transport = {
+        getHistory: async () => ({ items: [item(1, 'kept')], cursor: 'epoch:1', eventCursor: 1 }),
+        getHistoryChanges: () =>
+            new Promise(resolve => {
+                finish = resolve;
+            }),
+    } as unknown as Transport;
+    const store = new StreamStore(transport);
+    const stream = store.of('r1');
+    store.hold(stream);
+    await stream.load();
+    const recovery = store.reloadAll();
+    for (let i = 0; i < 100; i++) store.applyItem(item(2, 'x'.repeat(100000)), i + 2);
+    finish({ changes: [], cursor: 'epoch:1', eventCursor: 1, more: false });
+    await recovery;
+    expect(stream.items).toHaveLength(2);
+    expect(stream.status).toBe('ready');
+});
+
+it.each(['count', 'bytes'])('fails recovery explicitly when queued feed changes exceed its %s bound', async bound => {
+    let finish!: (value: unknown) => void;
+    const transport = {
+        getHistory: async () => ({ items: [item(1, 'kept')], cursor: 'epoch:1', eventCursor: 1 }),
+        getHistoryChanges: () =>
+            new Promise(resolve => {
+                finish = resolve;
+            }),
+    } as unknown as Transport;
+    const store = new StreamStore(transport);
+    const stream = store.of('r1');
+    store.hold(stream);
+    await stream.load();
+    const recovery = store.reloadAll();
+    if (bound === 'count') {
+        for (let i = 2; i < 1030; i++) store.applyItem(item(i, 'new'), i);
+    } else store.applyItem(item(2, 'x'.repeat(9 * 1024 * 1024)), 2);
+    finish({ changes: [], cursor: 'epoch:2', eventCursor: 2000, more: false });
+    await expect(recovery).rejects.toThrow();
+    expect(stream.status).toBe('failed');
+    expect(texts(stream.items)).toEqual(['kept']);
+    expect(stream.error).toContain('queue exceeded');
+});

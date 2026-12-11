@@ -1,0 +1,3939 @@
+{
+  "revision": "62271e511b6268bc14c6cfef2e545d99a8337197",
+  "dirty": true,
+  "platform": "darwin arm64",
+  "startedAt": "2026-12-11T01:40:27.350Z",
+  "samples": 9,
+  "seed": 745,
+  "backendMode": "pool",
+  "rendererMode": "native sockets (production two-session HttpTransport), synthetic routes",
+  "open": "page",
+  "renderer": [
+    {
+      "name": "rtt0-idle",
+      "shape": {
+        "rttMs": 0
+      },
+      "gitMs": 250,
+      "loaded": false,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 5.9,
+            "p95": 7.5,
+            "max": 7.5
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.6,
+            "p95": 1,
+            "max": 1
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 3.8,
+            "p95": 5.5,
+            "max": 5.5
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.2,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 4.9,
+            "p95": 16.4,
+            "max": 16.4
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 9,
+            "max": 9
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 9.7,
+            "p95": 16.6,
+            "max": 16.6
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 6.1,
+            "max": 6.1
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 8.8,
+            "p95": 9.5,
+            "max": 9.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.3,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 7.2,
+            "p95": 7.7,
+            "max": 7.7
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 9,
+        "p50": 2,
+        "p95": 3,
+        "max": 3
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 31.3,
+        "p95": 43.3,
+        "max": 43.3
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 12.1,
+        "p95": 12.1,
+        "max": 12.1
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1292966,
+        "inFlight": 0,
+        "peakInFlight": 2,
+        "bytesByKind": {
+          "health": 396,
+          "items": 1292237,
+          "command": 333
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 9651,
+        "bytesDown": 1298762
+      }
+    },
+    {
+      "name": "rtt50-idle",
+      "shape": {
+        "rttMs": 50
+      },
+      "gitMs": 250,
+      "loaded": false,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 54.6,
+            "p95": 103.5,
+            "max": 103.5
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 52.5,
+            "p95": 102.3,
+            "max": 102.3
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.3,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 53.4,
+            "p95": 155.8,
+            "max": 155.8
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 103.5,
+            "max": 103.5
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 58.8,
+            "p95": 160.7,
+            "max": 160.7
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 103.2,
+            "max": 103.2
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 56.1,
+            "p95": 56.7,
+            "max": 56.7
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 55,
+            "p95": 55.6,
+            "max": 55.6
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 9,
+        "p50": 25,
+        "p95": 27,
+        "max": 27
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 79.3,
+        "p95": 180.6,
+        "max": 180.6
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 153.9,
+        "p95": 153.9,
+        "max": 153.9
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1292975,
+        "inFlight": 0,
+        "peakInFlight": 2,
+        "bytesByKind": {
+          "health": 396,
+          "items": 1292237,
+          "command": 342
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 9660,
+        "bytesDown": 1298780
+      }
+    },
+    {
+      "name": "rtt100-idle",
+      "shape": {
+        "rttMs": 100
+      },
+      "gitMs": 250,
+      "loaded": false,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 103.4,
+            "p95": 205.2,
+            "max": 205.2
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.6,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 102,
+            "p95": 203.2,
+            "max": 203.2
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 102.8,
+            "p95": 307.5,
+            "max": 307.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 205.6,
+            "max": 205.6
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 107.8,
+            "p95": 312,
+            "max": 312
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 205,
+            "max": 205
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 106.1,
+            "p95": 106.3,
+            "max": 106.3
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 104.7,
+            "p95": 106,
+            "max": 106
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 9,
+        "p50": 51,
+        "p95": 52,
+        "max": 52
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 129.4,
+        "p95": 333.5,
+        "max": 333.5
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 304.5,
+        "p95": 304.5,
+        "max": 304.5
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1292984,
+        "inFlight": 0,
+        "peakInFlight": 2,
+        "bytesByKind": {
+          "health": 396,
+          "items": 1292237,
+          "command": 351
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 9669,
+        "bytesDown": 1298798
+      }
+    },
+    {
+      "name": "rtt100-loaded",
+      "shape": {
+        "rttMs": 100
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 103,
+            "p95": 204.3,
+            "max": 204.3
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.4,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 102,
+            "p95": 202.4,
+            "max": 202.4
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 103.8,
+            "p95": 305.5,
+            "max": 305.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 203.5,
+            "max": 203.5
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 108.1,
+            "p95": 310.2,
+            "max": 310.2
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 203,
+            "max": 203
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 103,
+            "p95": 103,
+            "max": 103
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 102.7,
+            "p95": 104.7,
+            "max": 104.7
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 18,
+            "p50": 353.2,
+            "p95": 954.1,
+            "max": 954.1
+          },
+          "schedulerQueue": {
+            "n": 18,
+            "p50": 0.1,
+            "p95": 0.4,
+            "max": 0.4
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 18,
+            "p50": 353,
+            "p95": 986.1,
+            "max": 986.1
+          },
+          "schedulerQueue": {
+            "n": 18,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 6,
+            "p50": 353.2,
+            "p95": 987.4,
+            "max": 987.4
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 3,
+            "p50": 353,
+            "p95": 796.6,
+            "max": 796.6
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 9,
+        "p50": 51,
+        "p95": 51,
+        "max": 51
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 128.9,
+        "p95": 332,
+        "max": 332
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 303.2,
+        "p95": 303.2,
+        "max": 303.2
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 45,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1323734,
+        "inFlight": 0,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 30732,
+          "health": 396,
+          "items": 1292237,
+          "command": 369
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 17858,
+        "bytesDown": 1391308
+      }
+    },
+    {
+      "name": "rtt200-idle",
+      "shape": {
+        "rttMs": 200
+      },
+      "gitMs": 250,
+      "loaded": false,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 203.6,
+            "p95": 403.8,
+            "max": 403.8
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.4,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 202.1,
+            "p95": 401.8,
+            "max": 401.8
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.3,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 203.7,
+            "p95": 607,
+            "max": 607
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 404,
+            "max": 404
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 207.9,
+            "p95": 611.4,
+            "max": 611.4
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 403.6,
+            "max": 403.6
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 203.8,
+            "p95": 205.2,
+            "max": 205.2
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 203.9,
+            "p95": 204.5,
+            "max": 204.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 9,
+        "p50": 101,
+        "p95": 101,
+        "max": 101
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 228.8,
+        "p95": 632.1,
+        "max": 632.1
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 605.4,
+        "p95": 605.4,
+        "max": 605.4
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1292984,
+        "inFlight": 0,
+        "peakInFlight": 2,
+        "bytesByKind": {
+          "health": 396,
+          "items": 1292237,
+          "command": 351
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 9669,
+        "bytesDown": 1298798
+      }
+    },
+    {
+      "name": "rtt500-idle",
+      "shape": {
+        "rttMs": 500
+      },
+      "gitMs": 250,
+      "loaded": false,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 5,
+            "p50": 505.3,
+            "p95": 1004,
+            "max": 1004
+          },
+          "schedulerQueue": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 5,
+            "p50": 0.6,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "ttfb": {
+            "n": 5,
+            "p50": 503.3,
+            "p95": 1001.9,
+            "max": 1001.9
+          },
+          "body": {
+            "n": 5,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "server": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 5,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 2,
+            "p50": 503.6,
+            "p95": 1507,
+            "max": 1507
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0,
+            "p95": 1003.9,
+            "max": 1003.9
+          },
+          "rows": {
+            "n": 2,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 5,
+            "p50": 508.5,
+            "p95": 1512.5,
+            "max": 1512.5
+          },
+          "schedulerQueue": {
+            "n": 5,
+            "p50": 0.2,
+            "p95": 1003.6,
+            "max": 1003.6
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 2,
+            "p50": 503.9,
+            "p95": 508.6,
+            "max": 508.6
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 1,
+            "p50": 507.4,
+            "p95": 507.4,
+            "max": 507.4
+          },
+          "schedulerQueue": {
+            "n": 1,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 1,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 5,
+        "p50": 251,
+        "p95": 252,
+        "max": 252
+      },
+      "sendToEvent": {
+        "n": 5,
+        "p50": 530.4,
+        "p95": 1533.6,
+        "max": 1533.6
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 1503.6,
+        "p95": 1503.6,
+        "max": 1503.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 5,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "health": 5,
+          "command": 5,
+          "items": 5
+        },
+        "preflights": 0,
+        "bytesOut": 654560,
+        "inFlight": 0,
+        "peakInFlight": 2,
+        "bytesByKind": {
+          "health": 220,
+          "items": 654145,
+          "command": 195
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 5995,
+        "bytesDown": 658244
+      }
+    },
+    {
+      "name": "rtt100-loaded-git10s",
+      "shape": {
+        "rttMs": 100
+      },
+      "gitMs": 10000,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 104.4,
+            "p95": 205,
+            "max": 205
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.6,
+            "p95": 1,
+            "max": 1
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 102,
+            "p95": 202.5,
+            "max": 202.5
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 103.5,
+            "p95": 308,
+            "max": 308
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 205.4,
+            "max": 205.4
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 108,
+            "p95": 312.1,
+            "max": 312.1
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 204.6,
+            "max": 204.6
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 106.2,
+            "p95": 106.4,
+            "max": 106.4
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 102.9,
+            "p95": 106.1,
+            "max": 106.1
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 5,
+            "p50": 20069.1,
+            "p95": 30019.6,
+            "max": 30019.6
+          },
+          "schedulerQueue": {
+            "n": 5,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 5,
+            "p50": 20057.2,
+            "p95": 30019.1,
+            "max": 30019.1
+          },
+          "schedulerQueue": {
+            "n": 5,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 1,
+            "p50": 10102.7,
+            "p95": 10102.7,
+            "max": 10102.7
+          },
+          "schedulerQueue": {
+            "n": 1,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 1,
+            "p50": 30042.8,
+            "p95": 30042.8,
+            "max": 30042.8
+          },
+          "schedulerQueue": {
+            "n": 1,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 9,
+        "p50": 51,
+        "p95": 52,
+        "max": 52
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 129.4,
+        "p95": 334.3,
+        "max": 334.3
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 304.5,
+        "p95": 304.5,
+        "max": 304.5
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {
+        "git-status:TransportError": 1,
+        "worktrees:TransportError": 1,
+        "git-head:TransportError": 1
+      },
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 15,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1301580,
+        "inFlight": 3,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "health": 396,
+          "items": 1292237,
+          "command": 432,
+          "metadata": 8515
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 12470,
+        "bytesDown": 1670366
+      }
+    },
+    {
+      "name": "rtt100-loaded-git30s",
+      "shape": {
+        "rttMs": 100
+      },
+      "gitMs": 30000,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 103.7,
+            "p95": 202.7,
+            "max": 202.7
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.6,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 102,
+            "p95": 201.6,
+            "max": 201.6
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 102.9,
+            "p95": 304.9,
+            "max": 304.9
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.3,
+            "p95": 202.7,
+            "max": 202.7
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 107.7,
+            "p95": 309.7,
+            "max": 309.7
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 202.2,
+            "max": 202.2
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 104.6,
+            "p95": 105.1,
+            "max": 105.1
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 103.8,
+            "p95": 105.5,
+            "max": 105.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 9,
+        "p50": 51,
+        "p95": 51,
+        "max": 51
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 129.4,
+        "p95": 331.7,
+        "max": 331.7
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 302.9,
+        "p95": 302.9,
+        "max": 302.9
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {
+        "git-status:TransportError": 6,
+        "git-head:TransportError": 6,
+        "worktrees:TransportError": 2,
+        "projects-info:TransportError": 1
+      },
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 8,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1296556,
+        "inFlight": 1,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "health": 396,
+          "items": 1292237,
+          "command": 432,
+          "metadata": 3491
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 12470,
+        "bytesDown": 1662721
+      }
+    },
+    {
+      "name": "rtt100-jitter40-loaded",
+      "shape": {
+        "rttMs": 100,
+        "jitterMs": 40
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 148.6,
+            "p95": 223.4,
+            "max": 223.4
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.6,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 147.1,
+            "p95": 222.1,
+            "max": 222.1
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.3,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 148.2,
+            "p95": 401.2,
+            "max": 401.2
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 228.8,
+            "max": 228.8
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 160.4,
+            "p95": 400.8,
+            "max": 400.8
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 228.4,
+            "max": 228.4
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 139.2,
+            "p95": 177,
+            "max": 177
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 159.4,
+            "p95": 174.4,
+            "max": 174.4
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 19,
+            "p50": 411,
+            "p95": 971.3,
+            "max": 971.3
+          },
+          "schedulerQueue": {
+            "n": 19,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 20,
+            "p50": 410.8,
+            "p95": 811.1,
+            "max": 1026.3
+          },
+          "schedulerQueue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 7,
+            "p50": 403.3,
+            "p95": 1027.3,
+            "max": 1027.3
+          },
+          "schedulerQueue": {
+            "n": 7,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 3,
+            "p50": 410.6,
+            "p95": 833,
+            "max": 833
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 9,
+        "p50": 79,
+        "p95": 86,
+        "max": 86
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 182.2,
+        "p95": 412.1,
+        "max": 412.1
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 389.6,
+        "p95": 389.6,
+        "max": 389.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 49,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1325577,
+        "inFlight": 0,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 32494,
+          "health": 396,
+          "items": 1292237,
+          "command": 450
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 18634,
+        "bytesDown": 1403881
+      }
+    },
+    {
+      "name": "rtt200-jitter100-loaded",
+      "shape": {
+        "rttMs": 200,
+        "jitterMs": 100
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 327.5,
+            "p95": 443.3,
+            "max": 443.3
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.5,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 326.5,
+            "p95": 441.9,
+            "max": 441.9
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 360.2,
+            "p95": 794.5,
+            "max": 794.5
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 487.3,
+            "max": 487.3
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 350.9,
+            "p95": 819.6,
+            "max": 819.6
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 487.6,
+            "max": 487.6
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 325.6,
+            "p95": 369.8,
+            "max": 369.8
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 306.6,
+            "p95": 309.5,
+            "max": 309.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 25,
+            "p50": 581.2,
+            "p95": 998.4,
+            "max": 1183.9
+          },
+          "schedulerQueue": {
+            "n": 25,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 24,
+            "p50": 602,
+            "p95": 996.2,
+            "max": 1214.6
+          },
+          "schedulerQueue": {
+            "n": 24,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 8,
+            "p50": 591.9,
+            "p95": 1215.7,
+            "max": 1215.7
+          },
+          "schedulerQueue": {
+            "n": 8,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 4,
+            "p50": 594,
+            "p95": 993.5,
+            "max": 993.5
+          },
+          "schedulerQueue": {
+            "n": 4,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 9,
+        "p50": 148,
+        "p95": 201,
+        "max": 201
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 364.2,
+        "p95": 745,
+        "max": 745
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 781.7,
+        "p95": 781.7,
+        "max": 781.7
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 61,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1335731,
+        "inFlight": 0,
+        "peakInFlight": 5,
+        "bytesByKind": {
+          "metadata": 42639,
+          "health": 396,
+          "command": 459,
+          "items": 1292237
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 20858,
+        "bytesDown": 1442532
+      }
+    },
+    {
+      "name": "rtt100-1mbps-loaded",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 1000000
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 6,
+            "p50": 1587.1,
+            "p95": 1789.3,
+            "max": 1789.3
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 6,
+            "p50": 0.3,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "connect": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 6,
+            "p50": 1585.8,
+            "p95": 1788.1,
+            "max": 1788.1
+          },
+          "body": {
+            "n": 6,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "server": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 6,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 2,
+            "p50": 225.3,
+            "p95": 600,
+            "max": 600
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 207.9,
+            "max": 207.9
+          },
+          "rows": {
+            "n": 2,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 6,
+            "p50": 1587.5,
+            "p95": 1789.2,
+            "max": 1789.2
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 207.3,
+            "max": 207.3
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 2,
+            "p50": 1594.8,
+            "p95": 1788.1,
+            "max": 1788.1
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 2,
+            "p50": 1586.4,
+            "p95": 1763.9,
+            "max": 1763.9
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 30,
+            "p50": 1052.9,
+            "p95": 1583.2,
+            "max": 1800.8
+          },
+          "schedulerQueue": {
+            "n": 30,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 30,
+            "p50": 1057.9,
+            "p95": 1752.4,
+            "max": 1761.6
+          },
+          "schedulerQueue": {
+            "n": 30,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 10,
+            "p50": 1048.7,
+            "p95": 1737.7,
+            "max": 1737.7
+          },
+          "schedulerQueue": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 5,
+            "p50": 1039.8,
+            "p95": 1261.2,
+            "max": 1261.2
+          },
+          "schedulerQueue": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 6,
+        "p50": 1509,
+        "p95": 1711,
+        "max": 1711
+      },
+      "sendToEvent": {
+        "n": 6,
+        "p50": 1588.9,
+        "p95": 1791.6,
+        "max": 1791.6
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 328.6,
+        "p95": 328.6,
+        "max": 328.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 6,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 75,
+          "health": 6,
+          "command": 6,
+          "items": 6
+        },
+        "preflights": 0,
+        "bytesOut": 890781,
+        "inFlight": 0,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 51220,
+          "health": 264,
+          "items": 839015,
+          "command": 282
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 20602,
+        "bytesDown": 1024550
+      }
+    },
+    {
+      "name": "rtt100-2mbps-loaded",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 2000000
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 6,
+            "p50": 846.8,
+            "p95": 949.6,
+            "max": 949.6
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 6,
+            "p50": 0.6,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 6,
+            "p50": 843.1,
+            "p95": 946.4,
+            "max": 946.4
+          },
+          "body": {
+            "n": 6,
+            "p50": 0.2,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "server": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 6,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 2,
+            "p50": 164.8,
+            "p95": 451.9,
+            "max": 451.9
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.2,
+            "p95": 205.3,
+            "max": 205.3
+          },
+          "rows": {
+            "n": 2,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 6,
+            "p50": 846.2,
+            "p95": 949.5,
+            "max": 949.5
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0.1,
+            "p95": 204.9,
+            "max": 204.9
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 2,
+            "p50": 855,
+            "p95": 949.8,
+            "max": 949.8
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 2,
+            "p50": 846.6,
+            "p95": 933.7,
+            "max": 933.7
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 25,
+            "p50": 571.2,
+            "p95": 959.5,
+            "max": 1191.6
+          },
+          "schedulerQueue": {
+            "n": 25,
+            "p50": 0.2,
+            "p95": 0.5,
+            "max": 0.6
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 26,
+            "p50": 511,
+            "p95": 989.2,
+            "max": 1145.2
+          },
+          "schedulerQueue": {
+            "n": 26,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 9,
+            "p50": 511,
+            "p95": 1145.3,
+            "max": 1145.3
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 4,
+            "p50": 743,
+            "p95": 915.7,
+            "max": 915.7
+          },
+          "schedulerQueue": {
+            "n": 4,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 6,
+        "p50": 767,
+        "p95": 869,
+        "max": 869
+      },
+      "sendToEvent": {
+        "n": 6,
+        "p50": 846.4,
+        "p95": 949.6,
+        "max": 949.6
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 317.6,
+        "p95": 317.6,
+        "max": 317.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 6,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 64,
+          "health": 6,
+          "command": 6,
+          "items": 6
+        },
+        "preflights": 0,
+        "bytesOut": 885691,
+        "inFlight": -4,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 46130,
+          "health": 264,
+          "items": 839015,
+          "command": 282
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 18562,
+        "bytesDown": 979545
+      }
+    },
+    {
+      "name": "rtt100-5mbps-loaded",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 5000000
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 6,
+            "p50": 402.5,
+            "p95": 442.5,
+            "max": 442.5
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 6,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "ttfb": {
+            "n": 6,
+            "p50": 399.4,
+            "p95": 440,
+            "max": 440
+          },
+          "body": {
+            "n": 6,
+            "p50": 0.3,
+            "p95": 1.4,
+            "max": 1.4
+          },
+          "server": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 6,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 2,
+            "p50": 128.6,
+            "p95": 363.8,
+            "max": 363.8
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 203.7,
+            "max": 203.7
+          },
+          "rows": {
+            "n": 2,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 6,
+            "p50": 402.1,
+            "p95": 442.4,
+            "max": 442.4
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0.1,
+            "p95": 203.4,
+            "max": 203.4
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 2,
+            "p50": 404.5,
+            "p95": 442.4,
+            "max": 442.4
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 2,
+            "p50": 402.6,
+            "p95": 438.5,
+            "max": 438.5
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 18,
+            "p50": 519.1,
+            "p95": 954.4,
+            "max": 954.4
+          },
+          "schedulerQueue": {
+            "n": 18,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 18,
+            "p50": 443.3,
+            "p95": 985.7,
+            "max": 985.7
+          },
+          "schedulerQueue": {
+            "n": 18,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 6,
+            "p50": 357.6,
+            "p95": 986.8,
+            "max": 986.8
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 3,
+            "p50": 620.1,
+            "p95": 793.5,
+            "max": 793.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 6,
+        "p50": 323,
+        "p95": 363,
+        "max": 363
+      },
+      "sendToEvent": {
+        "n": 6,
+        "p50": 402.5,
+        "p95": 441.9,
+        "max": 441.9
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 310.1,
+        "p95": 310.1,
+        "max": 310.1
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 6,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "metadata": 45,
+          "health": 6,
+          "command": 6,
+          "items": 6
+        },
+        "preflights": 0,
+        "bytesOut": 870293,
+        "inFlight": 0,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 30732,
+          "health": 264,
+          "items": 839015,
+          "command": 282
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 15132,
+        "bytesDown": 938608
+      }
+    },
+    {
+      "name": "rtt100-feedheld-loaded",
+      "shape": {
+        "rttMs": 100
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 104,
+            "p95": 202.4,
+            "max": 202.4
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.4,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 102.2,
+            "p95": 201.1,
+            "max": 201.1
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.2,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 102,
+            "p95": 303.8,
+            "max": 303.8
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 202.4,
+            "max": 202.4
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 108.2,
+            "p95": 309.3,
+            "max": 309.3
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 202.1,
+            "max": 202.1
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 105.8,
+            "p95": 106.2,
+            "max": 106.2
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 104,
+            "p95": 106.1,
+            "max": 106.1
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 18,
+            "p50": 353.1,
+            "p95": 950.2,
+            "max": 950.2
+          },
+          "schedulerQueue": {
+            "n": 18,
+            "p50": 0.1,
+            "p95": 0.4,
+            "max": 0.4
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 18,
+            "p50": 352.4,
+            "p95": 986.9,
+            "max": 986.9
+          },
+          "schedulerQueue": {
+            "n": 18,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 6,
+            "p50": 353.1,
+            "p95": 983.3,
+            "max": 983.3
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 3,
+            "p50": 354.4,
+            "p95": 790.5,
+            "max": 790.5
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "sendToEvent": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 307.6,
+        "p95": 307.6,
+        "max": 307.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "heldFeed": {
+        "sent": 9,
+        "delivered": 9,
+        "lastAfterReleaseMs": 52.79999999701977
+      },
+      "server": {
+        "requests": {
+          "metadata": 45,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 0,
+        "bytesOut": 1323815,
+        "inFlight": 0,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 30732,
+          "health": 396,
+          "items": 1292237,
+          "command": 450
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 43,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 17939,
+        "bytesDown": 1391470
+      }
+    },
+    {
+      "name": "rtt100-bulkheld-loaded",
+      "shape": {
+        "rttMs": 100
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 9,
+            "p50": 105.1,
+            "p95": 204.2,
+            "max": 204.2
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 9,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1
+          },
+          "connect": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 9,
+            "p50": 102.7,
+            "p95": 201.7,
+            "max": 201.7
+          },
+          "body": {
+            "n": 9,
+            "p50": 0.3,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "server": {
+            "n": 9,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 9,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 3,
+            "p50": 102.1,
+            "p95": 307.2,
+            "max": 307.2
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 204.3,
+            "max": 204.3
+          },
+          "rows": {
+            "n": 3,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 9,
+            "p50": 108.4,
+            "p95": 310.3,
+            "max": 310.3
+          },
+          "schedulerQueue": {
+            "n": 9,
+            "p50": 0.1,
+            "p95": 203.7,
+            "max": 203.7
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 3,
+            "p50": 107.5,
+            "p95": 108.2,
+            "max": 108.2
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 3,
+            "p50": 106.1,
+            "p95": 106.1,
+            "max": 106.1
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 3,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 19,
+            "p50": 353.7,
+            "p95": 951.3,
+            "max": 951.3
+          },
+          "schedulerQueue": {
+            "n": 19,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 20,
+            "p50": 352.6,
+            "p95": 767.7,
+            "max": 985.4
+          },
+          "schedulerQueue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 6,
+            "p50": 352.8,
+            "p95": 984.4,
+            "max": 984.4
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 3,
+            "p50": 353.3,
+            "p95": 793.3,
+            "max": 793.3
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 9,
+        "p50": 51,
+        "p95": 52,
+        "max": 52
+      },
+      "sendToEvent": {
+        "n": 9,
+        "p50": 129.7,
+        "p95": 332.8,
+        "max": 332.8
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 304.6,
+        "p95": 304.6,
+        "max": 304.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 9,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "bulk": {
+        "completed": 1,
+        "bytes": 0,
+        "secondAfterCancelMs": 210.40000000596046,
+        "secondQueuedMs": 3644.2999999970198
+      },
+      "server": {
+        "requests": {
+          "metadata": 48,
+          "bulk": 2,
+          "health": 9,
+          "command": 9,
+          "items": 9
+        },
+        "preflights": 2,
+        "bytesOut": 1325544,
+        "inFlight": 0,
+        "peakInFlight": 6,
+        "bytesByKind": {
+          "metadata": 32461,
+          "health": 396,
+          "items": 1292237,
+          "command": 450,
+          "bulk": 65536
+        },
+        "heldOpen": 1,
+        "heldReleased": 1,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 4,
+        "peakOpen": 4,
+        "bytesUp": 20921,
+        "bytesDown": 1468042
+      }
+    },
+    {
+      "name": "rtt100-5mbps-bulkdownload",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 5000000
+      },
+      "gitMs": 250,
+      "loaded": true,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 6,
+            "p50": 1829.6,
+            "p95": 1978.9,
+            "max": 1978.9
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "browserStall": {
+            "n": 6,
+            "p50": 0.5,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "connect": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "ttfb": {
+            "n": 6,
+            "p50": 1828,
+            "p95": 1975.7,
+            "max": 1975.7
+          },
+          "body": {
+            "n": 6,
+            "p50": 0.2,
+            "p95": 1.4,
+            "max": 1.4
+          },
+          "server": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 6,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 2,
+            "p50": 1578.5,
+            "p95": 1990.4,
+            "max": 1990.4
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.2,
+            "p95": 1829.7,
+            "max": 1829.7
+          },
+          "rows": {
+            "n": 2,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 6,
+            "p50": 1834.7,
+            "p95": 1990,
+            "max": 1990
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 1829.2,
+            "max": 1829.2
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 2,
+            "p50": 1771.2,
+            "p95": 1979,
+            "max": 1979
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 2,
+            "p50": 1834.9,
+            "p95": 1936.9,
+            "max": 1936.9
+          },
+          "schedulerQueue": {
+            "n": 2,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "rows": {
+            "n": 2,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {
+        "git-status": {
+          "total": {
+            "n": 37,
+            "p50": 1161,
+            "p95": 2184.9,
+            "max": 2190.4
+          },
+          "schedulerQueue": {
+            "n": 37,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.4
+          }
+        },
+        "git-head": {
+          "total": {
+            "n": 36,
+            "p50": 1163.9,
+            "p95": 2668.3,
+            "max": 2668.4
+          },
+          "schedulerQueue": {
+            "n": 36,
+            "p50": 0,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "worktrees": {
+          "total": {
+            "n": 12,
+            "p50": 1164.5,
+            "p95": 2668.2,
+            "max": 2668.2
+          },
+          "schedulerQueue": {
+            "n": 12,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "projects-info": {
+          "total": {
+            "n": 6,
+            "p50": 1161,
+            "p95": 2146,
+            "max": 2146
+          },
+          "schedulerQueue": {
+            "n": 6,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "eventDelay": {
+        "n": 6,
+        "p50": 1693,
+        "p95": 1898,
+        "max": 1898
+      },
+      "sendToEvent": {
+        "n": 6,
+        "p50": 1833.1,
+        "p95": 1990.4,
+        "max": 1990.4
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 309.6,
+        "p95": 309.6,
+        "max": 309.6
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 6,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "bulk": {
+        "completed": 7,
+        "bytes": 7340032,
+        "secondAfterCancelMs": null,
+        "secondQueuedMs": null
+      },
+      "server": {
+        "requests": {
+          "metadata": 91,
+          "bulk": 7,
+          "health": 6,
+          "command": 6,
+          "items": 6
+        },
+        "preflights": 7,
+        "bytesOut": 902724,
+        "inFlight": 0,
+        "peakInFlight": 5,
+        "bytesByKind": {
+          "metadata": 63127,
+          "bulk": 7340032,
+          "health": 264,
+          "items": 839015,
+          "command": 318
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 4,
+        "peakOpen": 4,
+        "bytesUp": 32067,
+        "bytesDown": 8427862
+      }
+    }
+  ],
+  "finishedAt": "2026-12-11T01:43:02.918Z",
+  "failures": []
+}

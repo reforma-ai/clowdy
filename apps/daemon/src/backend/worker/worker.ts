@@ -14,6 +14,42 @@ import type {
 import type { WorkerOps } from './ops';
 import type { TranscriptRow, WorkerMembership, WorkerStore } from './store';
 
+export const MAX_WORKER_MESSAGE_BYTES = 1024 * 1024;
+export const MAX_WORKER_IN_FLIGHT = 32;
+/**
+ * Ephemeral Git transfers share the ceiling above but may hold only this many slots, so background Git traffic always
+ * leaves room for durable machine, control and chat requests. It matches the backend channel's pending limit per socket;
+ * transfers the backend has already timed out, or that outlive a reconnect, still count until they settle.
+ */
+export const MAX_WORKER_GIT_IN_FLIGHT = 16;
+
+function validMessage(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const m = value as Record<string, unknown>;
+    const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 300;
+    if (m.type === 'welcome') return text(m.backendId) && text(m.machineId);
+    if (m.type === 'result-ack') return text(m.id);
+    if (m.type === 'transcript-ack') return Number.isSafeInteger(m.seq) && Number(m.seq) >= 0;
+    // The ephemeral receiver validates its own scope and credentials before execution
+    if (m.type === 'github.git') return text(m.id);
+    if (m.type !== 'request') return false;
+    const actor = m.actor as Record<string, unknown> | null;
+    const scope = m.scope as Record<string, unknown> | null;
+    return (
+        text(m.id) &&
+        text(m.op) &&
+        !!actor &&
+        text(actor.userId) &&
+        typeof actor.owner === 'boolean' &&
+        !!scope &&
+        text(scope.backendId) &&
+        text(scope.machineId) &&
+        ['spaceId', 'chatId', 'runId'].every(key => scope[key] === undefined || text(scope[key])) &&
+        typeof m.expiresAt === 'number' &&
+        Number.isFinite(m.expiresAt)
+    );
+}
+
 /** The machine type of this process, or none on an operating system Clowdy does not run on. */
 export function machinePlatform(platform: NodeJS.Platform = process.platform): BackendMachinePlatform | null {
     return platform === 'win32' ? 'windows' : platform === 'darwin' || platform === 'linux' ? platform : null;
@@ -37,6 +73,9 @@ class BackendConnection {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private delay: number;
     private stopped = false;
+    /** Every running operation, Git included; kept across reconnects until each one settles. */
+    private inFlight = 0;
+    private gitInFlight = 0;
     connected = false;
 
     constructor(
@@ -85,7 +124,13 @@ class BackendConnection {
         socket.onmessage = event => {
             if (this.socket !== socket) return;
             try {
-                this.receive(JSON.parse(String(event.data)) as BackendServerMessage);
+                if (typeof event.data !== 'string' || Buffer.byteLength(event.data) > MAX_WORKER_MESSAGE_BYTES) {
+                    socket.close(1009, 'Message too large or unsupported');
+                    return;
+                }
+                const message: unknown = JSON.parse(event.data);
+                if (!validMessage(message)) throw new Error('Invalid envelope');
+                this.receive(message as BackendServerMessage);
             } catch {
                 socket.close(4002, 'Invalid message');
             }
@@ -101,7 +146,7 @@ class BackendConnection {
         };
     }
 
-    private send(message: BackendWorkerMessage): void {
+    private send(message: BackendWorkerMessage | import('../githubChannel').EphemeralGitResponse): void {
         if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
     }
 
@@ -131,7 +176,16 @@ class BackendConnection {
         }
         if (!this.connected) return;
         if (message.type === 'github.git') {
-            void this.github?.receive(message);
+            if (this.inFlight >= MAX_WORKER_IN_FLIGHT || this.gitInFlight >= MAX_WORKER_GIT_IN_FLIGHT) {
+                this.send({ type: 'github.git.result', id: message.id, ok: false });
+                return;
+            }
+            this.inFlight++;
+            this.gitInFlight++;
+            void Promise.resolve(this.github?.receive(message)).finally(() => {
+                this.inFlight--;
+                this.gitInFlight--;
+            });
             return;
         }
         if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
@@ -156,10 +210,20 @@ class BackendConnection {
             this.send({ type: 'ack', id: envelope.id, state: 'rejected', reason: refused });
             return;
         }
+        if (this.inFlight >= MAX_WORKER_IN_FLIGHT) {
+            this.send({
+                type: 'ack',
+                id: envelope.id,
+                state: 'rejected',
+                reason: 'The machine is busy; try again later',
+            });
+            return;
+        }
         const { fresh } = this.store.accept(backendId, envelope);
         this.send({ type: 'ack', id: envelope.id, state: 'accepted' });
         if (!fresh) return;
         const op = this.worker.ops[envelope.op] as NonNullable<WorkerOps[BackendMachineOp]>;
+        this.inFlight++;
         Promise.resolve()
             .then(() => op(envelope.payload, { actor: envelope.actor, scope: envelope.scope }))
             .then(
@@ -174,6 +238,9 @@ class BackendConnection {
             )
             .then(result => {
                 this.worker.finish(backendId, machineId, result);
+            })
+            .finally(() => {
+                this.inFlight--;
             });
     }
 

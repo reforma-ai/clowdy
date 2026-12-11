@@ -84,6 +84,7 @@ export class Fact<T> {
     loading = false;
     settled = false;
     #request = 0;
+    pending = false;
 
     constructor(private readonly read: () => Promise<T>) {
         makeAutoObservable<Fact<T>, 'read'>(this, { read: false, value: observableRef });
@@ -91,7 +92,10 @@ export class Fact<T> {
 
     /** Reads again. Never rejects: a failure is `stale` and `error`. A `quiet` read does not say it is loading, so what disables itself while a read is on its way does not blink at a read made on a timer. */
     async refresh(quiet = false): Promise<void> {
+        if (quiet && this.pending) return;
+
         const request = ++this.#request;
+        this.pending = true;
 
         if (!quiet) this.loading = true;
 
@@ -119,6 +123,11 @@ export class Fact<T> {
                 this.loading = false;
                 this.settled = true;
             });
+        } finally {
+            if (request === this.#request)
+                runInAction(() => {
+                    this.pending = false;
+                });
         }
     }
 }
@@ -238,6 +247,8 @@ interface Slot {
     invalidated?: true;
     /** When the newest round of reads started. */
     startedAt: number;
+    watchFailures: number;
+    nextWatchAt: number;
     /** The wait for the next read of the pull request while a check is pending. */
     timer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -322,11 +333,18 @@ export class GitFacts {
 
         const { facts } = slot;
 
-        if (facts.status.loading) return;
+        if (facts.status.pending || Date.now() < slot.nextWatchAt) return;
 
         const before = facts.status.value;
+        const generation = facts.generation;
 
         void facts.status.refresh(true).then(() => {
+            if (facts.generation !== generation || facts.status.pending) return;
+
+            slot.watchFailures = facts.status.stale ? Math.min(slot.watchFailures + 1, 4) : 0;
+            slot.nextWatchAt = facts.status.stale
+                ? Date.now() + Math.min(60_000, GIT_WATCH_MS * 2 ** slot.watchFailures) * (1 + Math.random() * 0.2)
+                : 0;
             if (facts.status.value !== before && slot.observers > 0) this.#readAll(slot, true);
         });
     }
@@ -338,6 +356,14 @@ export class GitFacts {
 
             if (key.projectId !== projectId || key.folderId !== folderId) continue;
 
+            slot.invalidated = true;
+            if (slot.observers > 0) this.#readAll(slot);
+        }
+    }
+
+    /** Reads every observed place again and marks the idle ones stale: what may be read of GitHub changed (the routed chats became known). */
+    refreshAll(): void {
+        for (const slot of this.#slots.values()) {
             slot.invalidated = true;
             if (slot.observers > 0) this.#readAll(slot);
         }
@@ -360,6 +386,8 @@ export class GitFacts {
                 facts: new PlaceFacts({ ...key }, this.transport),
                 observers: 0,
                 startedAt: Number.NEGATIVE_INFINITY,
+                watchFailures: 0,
+                nextWatchAt: 0,
                 timer: undefined,
             };
             this.#slots.set(text, slot);
@@ -424,6 +452,8 @@ export class GitFacts {
         if (isHidden()) return;
 
         slot.invalidated = undefined;
+        slot.watchFailures = 0;
+        slot.nextWatchAt = 0;
         const { facts } = slot;
         const wasNoRepository = facts.isRepository === false;
 

@@ -1,0 +1,183 @@
+import { INTERACTIVE_SUBPROTOCOL, PROTOCOL_VERSION, tokenFromTerminalProtocols } from '@clowdy/protocol';
+
+import { protocolMismatch, tokenMatches } from './guard';
+import { InteractiveSession } from './interactive-session';
+import { failure, unauthorized } from './responses';
+import { resumeRefusal } from './sse';
+
+import type { InteractiveLane, InteractiveMethod } from '@clowdy/protocol';
+import type { Server } from 'bun';
+import type { Store } from '../store';
+import type { InteractiveFeed, InteractiveHost } from './interactive-session';
+
+/** Interactive sockets the daemon holds at once; the next upgrade is refused with 503. */
+export const MAX_INTERACTIVE_SOCKETS = 16;
+
+export interface InteractiveSocketData {
+    interactive: InteractiveSession | undefined;
+}
+
+const ANY: readonly InteractiveLane[] = ['control', 'interactive', 'background'];
+/** Commands and other writes never run as background work. */
+const FOREGROUND: readonly InteractiveLane[] = ['control', 'interactive'];
+
+interface Admitted {
+    method: InteractiveMethod;
+    pattern: RegExp;
+    lanes: readonly InteractiveLane[];
+}
+
+const ID = '[^/]+';
+const read = (pattern: string): Admitted => ({ method: 'GET', pattern: new RegExp(`^${pattern}$`), lanes: ANY });
+const write = (method: 'POST' | 'PUT' | 'DELETE', pattern: string): Admitted => ({
+    method,
+    pattern: new RegExp(`^${pattern}$`),
+    lanes: FOREGROUND,
+});
+
+/**
+ * The routes the daemon serves on the interactive socket: the JSON reads and writes of the desktop, each answered by its HTTP route through
+ * the same dispatch. Left out, and served over HTTP only: the event stream (`subscribe` replaces it), the other streams (git clone and sync,
+ * file watch), uploads and downloads (attachments, images, file contents, the project icon), the daemon's shutdown, the database compaction
+ * (the daemon answers nothing while it runs) and the pairing and links of the backend worker, which carry another service's credentials.
+ */
+export const INTERACTIVE_ROUTES: readonly Admitted[] = [
+    read('/v1/health'),
+    write('POST', '/v1/commands'),
+    read('/v1/snapshot'),
+    read('/v1/projects/info'),
+    read(`/v1/projects/${ID}/snapshot`),
+    read(`/v1/runs/${ID}/prompt-suggestion`),
+    read(`/v1/runs/${ID}/items`),
+    read(`/v1/chats/${ID}/items`),
+    read(`/v1/chats/${ID}/workspace`),
+    read(`/v1/tasks/${ID}/detail`),
+    read(`/v1/projects/${ID}/tasks/${ID}/detail`),
+    read(`/v1/tasks/${ID}/comments`),
+    read(`/v1/projects/${ID}/archived-tasks`),
+    read(`/v1/projects/${ID}/workflow-runs`),
+    read(`/v1/workflow-runs/${ID}`),
+    read('/v1/power'),
+    write('POST', '/v1/power'),
+    read('/v1/database'),
+    read('/v1/browser-settings'),
+    write('POST', '/v1/browser-settings'),
+    read('/v1/archive-retention'),
+    write('POST', '/v1/archive-retention'),
+    read('/v1/archive-retention/preview'),
+    read('/v1/pull-request-attribution'),
+    write('POST', '/v1/pull-request-attribution'),
+    read(`/v1/projects/${ID}/git`),
+    read(
+        `/v1/projects/${ID}/git/(?:head|status|changes|branches|file|viewed|pull-request|pull-requests|github-access)`
+    ),
+    write('POST', `/v1/projects/${ID}/git/viewed`),
+    write('DELETE', `/v1/projects/${ID}/git/viewed`),
+    write(
+        'POST',
+        `/v1/projects/${ID}/git/(?:pull-requests/archive|commit|discard|init|publish|fetch|pull|push|update|abort|merge|stash|switch|branch-create|branch-delete|pull-request/create|message|github-access)`
+    ),
+    read(`/v1/projects/${ID}/worktrees`),
+    read('/v1/git/(?:github|gitlab)/account'),
+    read('/v1/git/clone-target'),
+    read('/v1/(?:github|gitlab|github/app)'),
+    write('POST', '/v1/(?:github|gitlab)/(?:install|sign-in|sign-in/cancel)'),
+    write('POST', '/v1/github/app/(?:authorize|authorize/cancel|disconnect)'),
+    write('POST', '/v1/gitlab/hosts'),
+    write('DELETE', '/v1/gitlab/hosts'),
+    read(`/v1/projects/${ID}/(?:docs|files|annotation-draft-state|annotation-drafts)`),
+    write('PUT', `/v1/projects/${ID}/annotation-draft-state`),
+    write('DELETE', `/v1/projects/${ID}/annotation-drafts`),
+    read(`/v1/projects/${ID}/annotation-capture-pins/${ID}`),
+    write('PUT', `/v1/projects/${ID}/annotation-capture-pins/${ID}`),
+    write('DELETE', `/v1/projects/${ID}/annotation-capture-pins/${ID}`),
+    write('DELETE', `/v1/projects/${ID}/annotation-images/${ID}`),
+    write('DELETE', `/v1/projects/${ID}/attachments/${ID}`),
+    read('/v1/agents'),
+    read(`/v1/agents/${ID}/models`),
+    read('/v1/skills'),
+    read('/v1/skills/briefback(?:/update)?'),
+    write('POST', '/v1/skills/briefback'),
+    read('/v1/servers'),
+    write('POST', '/v1/servers/(?:start|stop)'),
+    read('/v1/terminals'),
+    write('POST', '/v1/terminals'),
+    write('DELETE', `/v1/terminals/${ID}`),
+    write('POST', `/v1/agents/${ID}/sign-in-terminal`),
+    read(`/v1/projects/${ID}/path/resolve`),
+    read(`/v1/projects/${ID}/fs/(?:list|find)`),
+    write('POST', `/v1/projects/${ID}/fs/(?:folder|move|copy|delete|search)`),
+];
+
+export function admitInteractive(method: InteractiveMethod, pathname: string): readonly InteractiveLane[] | undefined {
+    return INTERACTIVE_ROUTES.find(route => route.method === method && route.pattern.test(pathname))?.lanes;
+}
+
+/** The daemon's change feed as a session follows it: the same rows, refusals and wake-ups as `GET /v1/events`. */
+export function storeFeed(store: Store): InteractiveFeed {
+    return {
+        head: () => store.headCursor(),
+        refusal: cursor => resumeRefusal(store, cursor),
+        rows: (after, projectId, limit) =>
+            store.eventRowsAfter(after, projectId, limit).map(row => ({
+                cursor: row.cursor,
+                json: `{"cursor":${row.cursor},"at":${row.at},"projectId":${JSON.stringify(row.project_id)},"data":${row.data}}`,
+            })),
+        wait: (ms, signal) =>
+            new Promise(resolve => {
+                const finish = () => {
+                    clearTimeout(timer);
+                    unsubscribe();
+                    signal.removeEventListener('abort', finish);
+                    resolve();
+                };
+                const timer = setTimeout(finish, ms);
+                const unsubscribe = store.subscribe(finish);
+                signal.addEventListener('abort', finish, { once: true });
+                if (signal.aborted) finish();
+            }),
+    };
+}
+
+/** The daemon as a session's host: its routes, through `dispatch`, which is the HTTP router past its bearer check. */
+export function daemonInteractiveHost(
+    store: Store,
+    dispatch: (request: Request) => Promise<Response>
+): InteractiveHost {
+    return { protocol: PROTOCOL_VERSION, admit: admitInteractive, dispatch, feed: storeFeed(store) };
+}
+
+/**
+ * Upgrades `GET /v1/interactive`. Host and origin were checked by the caller, as for every request. The bearer comes as a subprotocol (a page
+ * cannot set headers) or as `Authorization`; the session is made when the socket opens.
+ */
+export function openInteractiveSocket(
+    request: Request,
+    server: Server<InteractiveSocketData>,
+    token: string,
+    open: number
+): Response | undefined {
+    const offered = request.headers.get('sec-websocket-protocol');
+    const bearer = tokenFromTerminalProtocols(offered);
+
+    if (!tokenMatches(bearer === undefined ? request.headers.get('authorization') : `Bearer ${bearer}`, token))
+        return unauthorized();
+    if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+        return failure('invalid', 'Expected a WebSocket');
+    if (!offered?.split(',').some(part => part.trim() === INTERACTIVE_SUBPROTOCOL))
+        return failure('invalid', `Expected the ${INTERACTIVE_SUBPROTOCOL} subprotocol`, {
+            supported: INTERACTIVE_SUBPROTOCOL,
+        });
+    if (protocolMismatch(new URL(request.url).searchParams.get('protocol')))
+        return failure('invalid', `This daemon speaks protocol major ${PROTOCOL_VERSION}`, {
+            supported: PROTOCOL_VERSION,
+        });
+    if (open >= MAX_INTERACTIVE_SOCKETS) return failure('unavailable', 'Too many interactive connections are open');
+
+    return server.upgrade(request, {
+        data: { interactive: undefined },
+        headers: { 'sec-websocket-protocol': INTERACTIVE_SUBPROTOCOL },
+    })
+        ? undefined
+        : failure('internal', 'The connection could not be upgraded');
+}

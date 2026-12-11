@@ -47,6 +47,7 @@ export interface ShellCommandsRoot
         | 'selectedProjectUi'
         | 'selectProject'
         | 'showsProjectScreen'
+        | 'sharedChatsShown'
         | 'ui'
     > {
     navigationProjects?: RootStore['navigationProjects'];
@@ -89,7 +90,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: '$mod+n',
             inInputs: true,
-            when: () => root.selectedProjectId !== null && !root.selectedProject?.backendOnly,
+            when: () => root.selectedProjectId !== null && !root.sharedChatsShown,
             handler: () => {
                 newChatFromShell(root);
             },
@@ -129,7 +130,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            when: () => root.showsProjectScreen && !root.sharedChatsShown,
             handler: () => {
                 if (!root.selectedProjectId) return;
                 const store = sideChatsOf(root.selectedProjectId);
@@ -147,7 +148,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: SIDE_PANEL_KEYS,
             inInputs: true,
             // Only where the panel and its rail are: a window that shows no project has none, and the key then reaches the page.
-            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            when: () => root.showsProjectScreen && !root.sharedChatsShown,
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanel();
             },
@@ -162,7 +163,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             // And not on a tab that is full already (Tasks).
             when: () =>
                 root.showsProjectScreen &&
-                !root.selectedProject?.backendOnly &&
+                !root.sharedChatsShown &&
                 root.selectedProjectUi?.sidePanelOpen === true &&
                 !root.selectedProjectUi.sidePanelTabIsFull &&
                 root.selectedProjectUi.sidePanelTab !== 'info',
@@ -175,7 +176,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: TERMINAL_KEYS,
             // From a text field too, and from the terminal itself, which hands the key on (`isAppShortcut`).
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            when: () => root.showsProjectScreen && !root.sharedChatsShown,
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab('terminal');
             },
@@ -187,7 +188,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'General',
             keys: sidePanelTabKeys(tab),
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            when: () => root.showsProjectScreen && !root.sharedChatsShown,
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab(tab);
             },

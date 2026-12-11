@@ -1,0 +1,573 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { interactiveLane } from './interactiveRoutes';
+import {
+    DRAIN_POLL_MS,
+    InteractiveSocket,
+    MAX_QUEUED_BYTES,
+    MAX_QUEUED_REQUESTS,
+    SEND_HIGH_WATER_BYTES,
+    SENT_GRACE_MS,
+    SOCKET_IDLE_MS,
+    SOCKET_OPEN_TIMEOUT_MS,
+    SOCKET_PROBE_TIMEOUT_MS,
+    SOCKET_RECONNECT_MIN_MS,
+} from './interactiveSocket';
+import { type ScriptedSocket, scriptedSockets } from './testing';
+import { type FeedStatus, TransportError } from './transport';
+
+import type { InteractiveSocketOptions } from './interactiveSocket';
+
+function session(options: Partial<InteractiveSocketOptions> = {}) {
+    const { open, sockets } = scriptedSockets();
+    const socket = new InteractiveSocket({
+        name: 'fg',
+        lanes: ['control', 'interactive'],
+        address: () => ({ url: 'http://127.0.0.1:4310', token: 'secret' }),
+        open,
+        ...options,
+    });
+    const at = (index: number): ScriptedSocket => {
+        const found = sockets[index];
+        if (!found) throw new Error(`No socket ${index}`);
+        return found;
+    };
+    const requests = (index = 0) => at(index).sent.filter(frame => frame.type === 'request');
+    return { socket, sockets, at, requests };
+}
+
+const read = (path = '/v1/snapshot', signal?: AbortSignal) =>
+    ({ lane: 'interactive', method: 'GET', path, ...(signal && { signal }) }) as const;
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+describe('InteractiveSocket requests', () => {
+    it('opens one socket with the subprotocol and the bearer, sends after ready and matches answers out of order', async () => {
+        const { socket, sockets, at, requests } = session();
+        const first = socket.request(read('/v1/snapshot'));
+        const second = socket.request({ lane: 'control', method: 'POST', path: '/v1/commands', body: { type: 'x' } });
+
+        expect(sockets).toHaveLength(1);
+        expect(at(0).url).toBe('ws://127.0.0.1:4310/v1/interactive?protocol=2');
+        expect(at(0).protocols[0]).toBe('clowdy.interactive.v1');
+        expect(at(0).protocols[1]).not.toContain('secret');
+        expect(at(0).sent).toEqual([]);
+
+        at(0).ready();
+        // The command is on the control lane: it is sent first.
+        expect(requests().map(frame => [frame.lane, frame.method, frame.path, frame.body])).toEqual([
+            ['control', 'POST', '/v1/commands', { type: 'x' }],
+            ['interactive', 'GET', '/v1/snapshot', undefined],
+        ]);
+        at(0).reply({ type: 'response', id: requests()[1]!.id, status: 200, body: { cursor: 1 } });
+        at(0).reply({ type: 'response', id: requests()[0]!.id, status: 404, body: { ok: false } });
+
+        expect(await first).toEqual({ status: 200, body: { cursor: 1 } });
+        expect(await second).toEqual({ status: 404, body: { ok: false } });
+    });
+
+    it("keeps at most the session's pending requests on the socket and sends the next as one ends", async () => {
+        const { socket, at, requests } = session();
+        const answers = [1, 2, 3].map(index => socket.request(read(`/v1/tasks/t${index}/detail`)));
+        at(0).ready({ maxPending: 2 });
+
+        expect(requests()).toHaveLength(2);
+        expect(socket.load).toEqual({ inFlight: 2, queued: 1, subscriptions: 0 });
+        at(0).reply({ type: 'response', id: requests()[0]!.id, status: 200, body: 1 });
+        expect(requests()).toHaveLength(3);
+        expect(requests()[2]!.path).toBe('/v1/tasks/t3/detail');
+        expect(await answers[0]).toEqual({ status: 200, body: 1 });
+    });
+
+    it('refuses a request at once when too many wait, without sending it', async () => {
+        const { socket, at } = session();
+        const waiting = Array.from({ length: MAX_QUEUED_REQUESTS }, () => socket.request(read()));
+
+        await expect(socket.request(read())).rejects.toMatchObject({
+            code: 'overloaded',
+            outcome: 'not_started',
+            status: 503,
+        });
+        socket.close();
+        await Promise.allSettled(waiting);
+        expect(at(0).sent).toEqual([]);
+    });
+
+    it('turns an error frame into a TransportError with its outcome and the status callers branch on', async () => {
+        const { socket, at, requests } = session();
+        const pending = socket.request({
+            lane: 'interactive',
+            method: 'POST',
+            path: '/v1/projects/p/git/push',
+            body: {},
+        });
+        at(0).ready();
+        at(0).reply({
+            type: 'error',
+            id: requests()[0]!.id,
+            code: 'timeout',
+            message: 'The request took longer than its time limit',
+            outcome: 'unknown',
+        });
+
+        const error = await pending.catch(caught => caught);
+        expect(error).toBeInstanceOf(TransportError);
+        expect(error).toMatchObject({ code: 'timeout', outcome: 'unknown', status: 504 });
+    });
+
+    it('drops a request aborted before it was sent, and sends nothing for it', async () => {
+        const { socket, at, requests } = session();
+        const controller = new AbortController();
+        const pending = socket.request(read('/v1/snapshot', controller.signal));
+        controller.abort();
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+
+        at(0).ready();
+        expect(requests()).toEqual([]);
+    });
+
+    it('cancels a sent request, rejects at once and holds its slot until the daemon ends it', async () => {
+        const { socket, at, requests } = session();
+        const controller = new AbortController();
+        const pending = socket.request(read('/v1/snapshot', controller.signal));
+        at(0).ready({ maxPending: 1 });
+        const next = socket.request(read('/v1/power'));
+        const id = requests()[0]!.id;
+
+        controller.abort();
+        await expect(pending).rejects.toBe(controller.signal.reason);
+        expect(at(0).sent.at(-1)).toEqual({ v: 1, type: 'cancel', id });
+        expect(requests()).toHaveLength(1);
+
+        // The late answer of the canceled route is dropped; its error frees the slot.
+        at(0).reply({ type: 'error', id, code: 'canceled', message: 'The request was canceled', outcome: 'unknown' });
+        expect(requests()).toHaveLength(2);
+        at(0).reply({ type: 'response', id: requests()[1]!.id, status: 200, body: { sleepMode: 'never' } });
+        expect(await next).toEqual({ status: 200, body: { sleepMode: 'never' } });
+    });
+});
+
+describe('InteractiveSocket send bounds', () => {
+    const write = (size: number, signal?: AbortSignal) =>
+        ({
+            lane: 'interactive',
+            method: 'POST',
+            path: '/v1/projects/p/fs/search',
+            body: { query: 'x'.repeat(size) },
+            ...(signal && { signal }),
+        }) as const;
+
+    it('holds request frames while the send buffer is over the high water and sends them as it drains', async () => {
+        const { socket, at, requests } = session();
+        const first = socket.request(read('/v1/snapshot'));
+        at(0).bufferedAmount = SEND_HIGH_WATER_BYTES + 1;
+        at(0).ready();
+        const second = socket.request(read('/v1/power'));
+
+        await vi.advanceTimersByTimeAsync(DRAIN_POLL_MS * 4);
+        expect(requests()).toEqual([]);
+        expect(socket.load.queued).toBe(2);
+
+        at(0).bufferedAmount = 0;
+        await vi.advanceTimersByTimeAsync(DRAIN_POLL_MS);
+        expect(requests().map(frame => frame.path)).toEqual(['/v1/snapshot', '/v1/power']);
+        expect(socket.queuedBytes).toBe(0);
+        for (const frame of requests()) at(0).reply({ type: 'response', id: frame.id, status: 200, body: {} });
+        await Promise.all([first, second]);
+    });
+
+    it('still sends a cancel while request frames are held back', async () => {
+        const { socket, at, requests } = session();
+        const controller = new AbortController();
+        const pending = socket.request(read('/v1/snapshot', controller.signal)).catch(error => error);
+        at(0).ready();
+        const id = requests()[0]!.id;
+        at(0).bufferedAmount = SEND_HIGH_WATER_BYTES + 1;
+        controller.abort();
+
+        expect(await pending).toMatchObject({ name: 'AbortError' });
+        expect(at(0).sent.at(-1)).toEqual({ v: 1, type: 'cancel', id });
+    });
+
+    it('bounds the bytes that wait, together, and refuses the request that would pass the bound without sending it', async () => {
+        const { socket, at } = session();
+        const size = 900 * 1024;
+        const fitting = Math.floor(MAX_QUEUED_BYTES / (size + 200));
+        const waiting = Array.from({ length: fitting }, () => socket.request(write(size)).catch(error => error));
+
+        expect(socket.queuedBytes).toBeGreaterThan(MAX_QUEUED_BYTES - size - 200);
+        expect(socket.queuedBytes).toBeLessThanOrEqual(MAX_QUEUED_BYTES);
+        await expect(socket.request(write(size))).rejects.toMatchObject({
+            code: 'overloaded',
+            outcome: 'not_started',
+            status: 503,
+        });
+        // A small request still fits.
+        const small = socket.request(read()).catch(error => error);
+        socket.close();
+        for (const outcome of await Promise.all([...waiting, small]))
+            expect(outcome).toMatchObject({ outcome: 'not_started' });
+        expect(socket.queuedBytes).toBe(0);
+        expect(at(0).sent).toEqual([]);
+    });
+
+    it('refuses a frame over the socket limit before queueing it', async () => {
+        const { socket } = session();
+        await expect(socket.request(write(1024 * 1024))).rejects.toMatchObject({
+            code: 'invalid_frame',
+            outcome: 'not_started',
+            status: 413,
+        });
+        expect(socket.queuedBytes).toBe(0);
+    });
+
+    it('frees the bytes of a waiting request its caller aborts, and never sends it', async () => {
+        const { socket, at, requests } = session();
+        const controller = new AbortController();
+        const pending = socket.request(write(1000, controller.signal)).catch(error => error);
+        expect(socket.queuedBytes).toBeGreaterThan(1000);
+        controller.abort();
+
+        expect(await pending).toMatchObject({ name: 'AbortError' });
+        expect(socket.queuedBytes).toBe(0);
+        at(0).ready();
+        expect(requests()).toEqual([]);
+    });
+
+    it('fails a request that waited past its time limit as not started, and never sends it later', async () => {
+        const { socket, at, requests } = session();
+        const pending = socket.request({ ...read(), timeoutMs: 1000 }).catch(error => error);
+        at(0).bufferedAmount = SEND_HIGH_WATER_BYTES + 1;
+        at(0).ready();
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(await pending).toMatchObject({ code: 'timeout', outcome: 'not_started', status: 504 });
+        at(0).bufferedAmount = 0;
+        await vi.advanceTimersByTimeAsync(DRAIN_POLL_MS * 2);
+        expect(requests()).toEqual([]);
+        expect(socket.queuedBytes).toBe(0);
+    });
+
+    it('retires a socket whose sent request goes unanswered past its limit, though other traffic keeps it busy', async () => {
+        const { socket, sockets, at, requests } = session();
+        const overdue = socket.request({ ...read('/v1/snapshot'), timeoutMs: 1000 }).catch(error => error);
+        const sibling = socket
+            .request({ lane: 'interactive', method: 'POST', path: '/v1/projects/p/git/commit', body: {} })
+            .catch(error => error);
+        at(0).ready({ maxPending: 2 });
+        const waiting = socket.request(read('/v1/power'));
+        expect(requests(0).map(frame => frame.path)).toEqual(['/v1/snapshot', '/v1/projects/p/git/commit']);
+        expect(requests(0)[0]).toMatchObject({ timeoutMs: 1000 });
+
+        // Frames keep arriving, so liveness alone would keep this socket.
+        for (let elapsed = 0; elapsed < 1000 + SENT_GRACE_MS; elapsed += 1000) {
+            at(0).reply({ type: 'unsubscribed', id: 'noise' });
+            await vi.advanceTimersByTimeAsync(1000);
+        }
+
+        expect(await overdue).toMatchObject({ code: 'timeout', outcome: 'unknown', status: 504 });
+        // Everything the retired socket carried is unknown, and none of it is sent again.
+        expect(await sibling).toMatchObject({ code: 'disconnected', outcome: 'unknown' });
+        expect(at(0).closedWith?.code).toBe(4008);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        at(1).ready({ maxPending: 2 });
+        expect(requests(1).map(frame => frame.path)).toEqual(['/v1/power']);
+        at(1).reply({ type: 'response', id: requests(1)[0]!.id, status: 200, body: 1 });
+        expect(await waiting).toEqual({ status: 200, body: 1 });
+    });
+
+    it('retires the socket when a request its caller canceled is never ended by the daemon either', async () => {
+        const { socket, at } = session();
+        const controller = new AbortController();
+        const canceled = socket
+            .request({ ...read('/v1/snapshot', controller.signal), timeoutMs: 1000 })
+            .catch(error => error);
+        at(0).ready({ maxPending: 1 });
+        controller.abort();
+        expect(await canceled).toMatchObject({ name: 'AbortError' });
+        const next = socket.request(read('/v1/power')).catch(error => error);
+
+        for (let elapsed = 0; elapsed < 1000 + SENT_GRACE_MS; elapsed += 1000) {
+            at(0).reply({ type: 'unsubscribed', id: 'noise' });
+            await vi.advanceTimersByTimeAsync(1000);
+        }
+
+        expect(at(0).closedWith?.code).toBe(4008);
+        // The queued request was never handed to the retired socket: it waits for the next one.
+        expect(at(0).sent.filter(frame => frame.type === 'request')).toHaveLength(1);
+        expect(socket.load.queued).toBe(1);
+        socket.close();
+        expect(await next).toMatchObject({ outcome: 'not_started' });
+    });
+
+    it('keeps the socket when the daemon ends an overdue-looking request in time', async () => {
+        const { socket, at, requests } = session();
+        const pending = socket.request({ ...read(), timeoutMs: 1000 });
+        at(0).ready();
+        await vi.advanceTimersByTimeAsync(1000);
+        at(0).reply({ type: 'error', id: requests()[0]!.id, code: 'timeout', message: 'late', outcome: 'unknown' });
+        await expect(pending).rejects.toMatchObject({ code: 'timeout', outcome: 'unknown' });
+        await vi.advanceTimersByTimeAsync(SENT_GRACE_MS * 2);
+        expect(at(0).closedWith).toBeUndefined();
+    });
+
+    it('sends nothing on a socket that is closing, and carries what waits to the next socket instead of calling it unknown', async () => {
+        const { socket, sockets, at, requests } = session();
+        const first = socket.request(read('/v1/snapshot'));
+        const waiting = socket.request(read('/v1/power'));
+        at(0).ready({ maxPending: 1 });
+        at(0).readyState = 2;
+        at(0).reply({ type: 'response', id: requests()[0]!.id, status: 200, body: 'a' });
+        expect(await first).toEqual({ status: 200, body: 'a' });
+        expect(requests()).toHaveLength(1);
+
+        at(0).drop(1001);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        expect(requests(1).map(frame => frame.path)).toEqual(['/v1/power']);
+        at(1).reply({ type: 'response', id: requests(1)[0]!.id, status: 200, body: 'b' });
+        expect(await waiting).toEqual({ status: 200, body: 'b' });
+    });
+});
+
+describe('InteractiveSocket connection loss', () => {
+    it('ends what the socket carried as unknown, never resends it, and sends what still waited on the next socket', async () => {
+        const { socket, sockets, at, requests } = session();
+        const write = socket.request({
+            lane: 'interactive',
+            method: 'POST',
+            path: '/v1/projects/p/git/commit',
+            body: {},
+        });
+        at(0).ready({ maxPending: 1 });
+        const waiting = socket.request(read('/v1/snapshot'));
+        at(0).drop(1006);
+
+        await expect(write).rejects.toMatchObject({ code: 'disconnected', outcome: 'unknown' });
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        expect(requests(1).map(frame => frame.path)).toEqual(['/v1/snapshot']);
+        at(1).reply({ type: 'response', id: requests(1)[0]!.id, status: 200, body: {} });
+        expect(await waiting).toEqual({ status: 200, body: {} });
+    });
+
+    it('fails waiting requests as not started when no socket can be opened, and opens again on the next request', async () => {
+        const { socket, sockets, at } = session();
+        const pending = socket.request(read());
+        at(0).drop(1006);
+
+        await expect(pending).rejects.toMatchObject({ code: 'unreachable', outcome: 'not_started' });
+        const retry = socket.request(read());
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: 'ok' });
+        expect(await retry).toEqual({ status: 200, body: 'ok' });
+    });
+
+    it('gives up on a socket that does not open in time, as an open that failed', async () => {
+        const { socket, at } = session();
+        const pending = socket.request(read()).catch(error => error);
+        await vi.advanceTimersByTimeAsync(SOCKET_OPEN_TIMEOUT_MS);
+
+        expect(await pending).toMatchObject({ code: 'unreachable', outcome: 'not_started' });
+        expect(at(0).closedWith?.code).toBe(1000);
+    });
+
+    it('stops after a refused credential and asks nothing more until it is reset', async () => {
+        const diagnose = vi.fn(async () => 401);
+        const { socket, sockets, at } = session({ diagnose });
+        const pending = socket.request(read());
+        at(0).drop(1006);
+        await expect(pending).rejects.toMatchObject({ outcome: 'not_started' });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(diagnose).toHaveBeenCalledTimes(1);
+        await expect(socket.request(read())).rejects.toMatchObject({ code: 'refused', status: 401 });
+        expect(sockets).toHaveLength(1);
+
+        socket.reset();
+        const again = socket.request(read());
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: null });
+        expect(await again).toEqual({ status: 200, body: null });
+    });
+
+    it.each([
+        [1008, 'policy'],
+        [4400, 'unsupported'],
+    ])('does not reconnect after close code %i (%s)', async code => {
+        const statuses: FeedStatus[] = [];
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            0,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).ready();
+        at(0).drop(code);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(sockets).toHaveLength(1);
+        await expect(socket.request({ lane: 'background', method: 'GET', path: '/v1/agents' })).rejects.toMatchObject({
+            code: 'unsupported',
+        });
+        expect(statuses.at(-1)).toBe('reconnecting');
+    });
+
+    it('refuses a daemon of another protocol major after ready', async () => {
+        const { socket, at } = session();
+        const pending = socket.request(read());
+        at(0).ready({}, 99);
+
+        await expect(pending).rejects.toMatchObject({ code: 'unsupported', outcome: 'not_started' });
+        expect(at(0).closedWith?.code).toBe(1000);
+        expect(at(0).sent).toEqual([]);
+    });
+
+    it('closes the old socket when the daemon moves and leaves its requests unknown', async () => {
+        let port = 4310;
+        const { socket, sockets, at } = session({
+            address: () => ({ url: `http://127.0.0.1:${port}`, token: 'secret' }),
+        });
+        const pending = socket.request(read());
+        at(0).ready();
+        port = 4311;
+        socket.reset();
+
+        await expect(pending).rejects.toMatchObject({ outcome: 'unknown' });
+        expect(at(0).closedWith?.code).toBe(1000);
+        void socket.request(read());
+        expect(sockets).toHaveLength(2);
+        expect(at(1).url).toBe('ws://127.0.0.1:4311/v1/interactive?protocol=2');
+    });
+});
+
+describe('InteractiveSocket liveness', () => {
+    it('probes a silent socket that has work, keeps it when anything answers and drops it when nothing does', async () => {
+        const { socket, sockets, at } = session();
+        const outcome = socket.request({ ...read(), timeoutMs: 300_000 }).catch(error => error);
+        at(0).ready();
+
+        await vi.advanceTimersByTimeAsync(SOCKET_IDLE_MS + 5_000);
+        const probe = at(0).sent.find(frame => frame.type === 'subscribe');
+        expect(probe).toMatchObject({ type: 'subscribe', id: expect.stringContaining('probe') });
+        expect(probe).not.toHaveProperty('cursor');
+        at(0).reply({ type: 'subscribed', id: probe!.id, cursor: 7 });
+        expect(at(0).sent.at(-1)).toEqual({ v: 1, type: 'unsubscribe', id: probe!.id });
+
+        await vi.advanceTimersByTimeAsync(SOCKET_IDLE_MS + SOCKET_PROBE_TIMEOUT_MS + 10_000);
+        expect(await outcome).toMatchObject({ code: 'disconnected', outcome: 'unknown' });
+        expect(at(0).closedWith?.code).toBe(4000);
+        expect(sockets).toHaveLength(1);
+    });
+
+    it('sends no probe on an idle socket', async () => {
+        const { socket, at } = session();
+        void socket.request(read()).catch(() => undefined);
+        at(0).ready();
+        at(0).reply({ type: 'response', id: at(0).sent[0]!.id, status: 200, body: {} });
+        await vi.advanceTimersByTimeAsync(SOCKET_IDLE_MS * 3);
+
+        expect(at(0).sent).toHaveLength(1);
+    });
+});
+
+describe('InteractiveSocket subscriptions', () => {
+    it('unsubscribes even when stopped before the acknowledgement', () => {
+        const { socket, at } = session({ lanes: ['background'], name: 'bg' });
+        const stop = socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        at(0).ready();
+        const id = at(0).sent[0]!.id;
+        stop();
+        expect(at(0).sent.at(-1)).toEqual({ v: 1, type: 'unsubscribe', id });
+    });
+    it('subscribes again after an error from the daemon, from the cursor it holds', async () => {
+        const statuses: FeedStatus[] = [];
+        const { socket, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            4,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).ready();
+        const id = at(0).sent[0]!.id;
+        at(0).reply({ type: 'error', id, code: 'internal', message: 'The change feed failed', outcome: 'not_started' });
+        expect(statuses).toEqual(['reconnecting']);
+
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(at(0).sent.at(-1)).toMatchObject({ type: 'subscribe', id, cursor: 4 });
+        at(0).reply({ type: 'subscribed', id, cursor: 4 });
+        expect(statuses).toEqual(['reconnecting', 'connected']);
+    });
+
+    it('keeps reconnecting with backoff while a subscription waits, and stops once it ends', async () => {
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        const stop = socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        at(0).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        at(1).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(3);
+        stop();
+        at(2).drop(1006);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(sockets).toHaveLength(3);
+    });
+});
+
+describe('interactiveLane', () => {
+    it.each([
+        ['POST', '/v1/commands', 'control'],
+        ['GET', '/v1/snapshot', 'interactive'],
+        ['POST', '/v1/projects/p/git/commit', 'interactive'],
+        ['GET', '/v1/projects/p/git/status', 'background'],
+        ['GET', '/v1/projects/p/fs/list', 'background'],
+        ['POST', '/v1/projects/p/fs/move', 'interactive'],
+        ['DELETE', '/v1/projects/p/attachments/a', 'interactive'],
+    ] as const)('runs %s %s on the %s lane', (method, path, lane) => {
+        expect(interactiveLane(method, path)).toBe(lane);
+    });
+
+    it.each([
+        ['GET', '/v1/health'],
+        ['GET', '/v1/events'],
+        ['POST', '/v1/git/clone'],
+        ['POST', '/v1/projects/p/git/sync'],
+        ['POST', '/v1/projects/p/attachments'],
+        ['GET', '/v1/projects/p/attachments/a'],
+        ['GET', '/v1/projects/p/annotation-images/i'],
+        ['GET', '/v1/runs/r/items/i/images/m'],
+        ['GET', '/v1/projects/p/fs/file'],
+        ['PUT', '/v1/projects/p/fs/file'],
+        ['GET', '/v1/projects/p/icon'],
+        ['POST', '/v1/database/compact'],
+        ['GET', '/v1/backend-worker'],
+        ['POST', '/v1/backend-worker/pair'],
+        ['DELETE', '/v1/backend-worker/links/p'],
+        ['PATCH', '/v1/snapshot'],
+    ])('keeps %s %s on HTTP', (method, path) => {
+        expect(interactiveLane(method, path)).toBeUndefined();
+    });
+});

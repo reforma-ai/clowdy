@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 
 import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
+import { KnownHosts } from '../remote/trust';
 import { callBackend } from './client';
 import {
     currentBackendContext,
@@ -13,6 +14,7 @@ import {
 } from './localBackend';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
+import { BackendTunnels } from './ssh';
 import { ConnectionStore } from './store';
 
 import type { SecureStorage } from '../remote/directSecrets';
@@ -31,6 +33,8 @@ export interface BackendsOptions {
     /** True while the window works on a remote environment: this computer's daemon is not the one shown, so it is not paired. */
     remoteActive: () => boolean;
     storage: SecureStorage;
+    /** Opens a backend's sign-in page in the system browser. */
+    openBrowser?: (url: string) => Promise<void>;
     log?: (message: string) => void;
 }
 
@@ -45,6 +49,7 @@ export async function createBackendService({
     daemon,
     remoteActive,
     storage,
+    openBrowser,
     log = () => undefined,
 }: BackendsOptions): Promise<BackendService> {
     const store = new ConnectionStore(dir, log);
@@ -108,9 +113,11 @@ export async function createBackendService({
 
     return new BackendService({
         store,
+        tunnels: new BackendTunnels(new KnownHosts(path.join(dir, 'ssh_known_hosts'))),
         daemon: daemonCall,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         startLocal,
+        ...(openBrowser && { openBrowser }),
         log,
     });
 }

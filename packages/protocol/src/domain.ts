@@ -208,16 +208,6 @@ export const LAST_USED = '~last-used';
 /** `ProjectSettings.icon` of a project the person took the icon from: it shows the folder icon, even with a favicon in its main folder. */
 export const NO_PROJECT_ICON = 'none';
 
-/** @deprecated Reads the legacy setting for compatibility; not used to resolve new chats. */
-export function projectEngine(settings: ProjectSettings): EngineId | undefined {
-    return settings.engine === LAST_USED ? undefined : settings.engine;
-}
-
-/** @deprecated Reads the legacy setting for compatibility; not used to resolve new chats. */
-export function projectChatMode(settings: ProjectSettings): ChatMode | undefined {
-    return settings.chatMode === LAST_USED ? undefined : settings.chatMode;
-}
-
 export interface Chat {
     /** A conversation belonging to the side chats panel. */
     sideChat?: boolean;

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PERSONAL_PROJECT_ID, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 
@@ -14,7 +15,7 @@ describe('HttpTransport.getSkills', () => {
 
             return new Response(JSON.stringify({ entries: [], tokens: 0, warnings: [] }), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await transport.getSkills();
         await transport.getSkills('prj 1');
@@ -24,7 +25,7 @@ describe('HttpTransport.getSkills', () => {
 
     it('fails when the daemon refuses', async () => {
         const fetchImpl = (async () => new Response('{}', { status: 404 })) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await expect(transport.getSkills('nope')).rejects.toMatchObject({ status: 404 });
     });
@@ -120,7 +121,7 @@ describe('Briefback transport', () => {
             });
             return Response.json(status);
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getBriefbackStatus()).toEqual(status);
         expect(await transport.installBriefback(status.fingerprint)).toEqual(status);

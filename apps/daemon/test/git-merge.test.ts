@@ -583,7 +583,7 @@ test('rolls back an unexpected outgoing conflict after the configured merge stra
     expect(left(target)).toEqual([]);
 });
 
-test('removes an old disposable checkout only after an explicit matching abort', async () => {
+test('keeps an old disposable checkout after an explicit matching abort', async () => {
     const path = makeRepo(tempDir('git-merge'));
     identify(path);
     git(path, 'switch', '-q', '-c', 'next');
@@ -606,7 +606,8 @@ test('removes an old disposable checkout only after an explicit matching abort',
     expect((await call({ ...abort, sourceCommit: targetCommit })).status).toBe(409);
     expect(existsSync(target)).toBe(true);
     expect(await result(abort)).toEqual({ state: 'aborted', target: 'next' });
-    expect(existsSync(legacy)).toBe(false);
+    expect(existsSync(target)).toBe(true);
+    expect(left(target)).toEqual([]);
     expect(git(path, 'rev-parse', 'refs/heads/next')).toBe(targetCommit);
 });
 

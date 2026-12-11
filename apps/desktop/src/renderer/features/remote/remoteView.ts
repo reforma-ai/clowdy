@@ -60,10 +60,7 @@ export function statusView(status: RemoteStatus, environment?: RemoteEnvironment
             return { label: 'Reconnecting', tone: 'warning' };
         case 'failed':
             return {
-                label:
-                    status.failure === 'auth' && environment?.transport === 'direct'
-                        ? 'Token refused'
-                        : FAILURE_LABELS[status.failure],
+                label: environment?.transport === 'direct' ? 'Retired' : FAILURE_LABELS[status.failure],
                 tone: 'danger',
             };
     }
@@ -80,16 +77,10 @@ export interface Advice {
 /** What a failed connection means for the person and what to do next. The main process's own message is shown beside it. */
 export function failureAdvice(failure: RemoteFailure, environment: RemoteEnvironment): Advice {
     if (environment.transport === 'direct') {
-        if (failure === 'auth')
-            return {
-                title: 'The server refused the token',
-                body: 'Check the token in the server settings and connect again',
-            };
-        if (failure === 'no-daemon' || failure === 'unreachable')
-            return {
-                title: `Cannot reach ${environment.host}`,
-                body: 'Check the address, port, server and trusted network',
-            };
+        return {
+            title: 'Direct connections have been retired',
+            body: 'Your saved connection and credentials are preserved. Choose this computer or enroll the machine with a backend. SSH installation and tunnels remain available.',
+        };
     }
     switch (failure) {
         case 'ssh-missing':
@@ -166,7 +157,7 @@ export function unreachableTextOf(environment: RemoteEnvironment, status: Remote
                 body: advice.body,
                 command: advice.command,
                 detail: status.message || undefined,
-                action: status.failure === 'host-key-changed' ? 'none' : 'retry',
+                action: environment.transport === 'direct' || status.failure === 'host-key-changed' ? 'none' : 'retry',
             };
         }
         default:

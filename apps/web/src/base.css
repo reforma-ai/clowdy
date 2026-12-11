@@ -1,0 +1,7 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The product's body text is 13px (DESIGN.md, "The Density Rule"), as in the desktop app. */
+body {
+    @ruleset typography-text-md;
+    background: var(--color-background);
+}

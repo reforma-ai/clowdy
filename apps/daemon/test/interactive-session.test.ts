@@ -1,0 +1,522 @@
+import { describe, expect, test } from 'bun:test';
+import { INTERACTIVE_CLOSE, INTERACTIVE_HIGH_WATER_BYTES, MAX_INTERACTIVE_BUFFERED_BYTES } from '@clowdy/protocol';
+
+import { InteractiveSession } from '../src/http/interactive-session';
+
+import type { InteractiveLane, InteractiveLimits } from '@clowdy/protocol';
+import type { InteractiveFeed, InteractiveFeedRow, InteractiveHost } from '../src/http/interactive-session';
+
+interface Call {
+    method: string;
+    path: string;
+    body: string;
+    signal: AbortSignal;
+    answer(response: Response): void;
+}
+
+/** A client's view of one session: what it was sent, how it was closed, and the routes the fake host was asked to run, each answered by hand. */
+function harness(
+    options: {
+        limits?: Partial<InteractiveLimits>;
+        authorize?: () => boolean;
+        feed?: InteractiveFeed;
+        /** Runs after each frame is sent; its number is what `send` returns. */
+        onSend?: (setBuffered: (bytes: number) => void, frame: { type: string }) => number | undefined;
+    } = {}
+) {
+    const frames: any[] = [];
+    const calls: Call[] = [];
+    let buffered = 0;
+    let closed: { code: number; reason: string } | undefined;
+    const host: InteractiveHost = {
+        protocol: 2,
+        admit: (method, pathname) => {
+            if (pathname === '/v1/write') return method === 'POST' ? (['control', 'interactive'] as const) : undefined;
+            return pathname.startsWith('/v1/read') && method === 'GET'
+                ? (['control', 'interactive', 'background'] as InteractiveLane[])
+                : undefined;
+        },
+        dispatch: async request => {
+            const body = await request.text();
+            return new Promise<Response>(resolve =>
+                calls.push({
+                    method: request.method,
+                    path: new URL(request.url).pathname + new URL(request.url).search,
+                    body,
+                    signal: request.signal,
+                    answer: resolve,
+                })
+            );
+        },
+        authorize: options.authorize,
+        feed: options.feed,
+        limits: options.limits,
+    };
+    const session = new InteractiveSession(
+        {
+            send: text => {
+                frames.push(JSON.parse(text));
+                return options.onSend?.(bytes => (buffered = bytes), frames.at(-1)) ?? text.length;
+            },
+            bufferedAmount: () => buffered,
+            close: (code, reason) => {
+                closed = { code, reason };
+            },
+        },
+        host,
+        'ses_test'
+    );
+    return {
+        session,
+        frames,
+        calls,
+        closed: () => closed,
+        setBuffered: (bytes: number) => {
+            buffered = bytes;
+        },
+        request: (id: string, path: string, extra: Record<string, unknown> = {}) =>
+            session.message(
+                JSON.stringify({ v: 1, type: 'request', id, lane: 'interactive', method: 'GET', path, ...extra })
+            ),
+        cancel: (id: string) => session.message(JSON.stringify({ v: 1, type: 'cancel', id })),
+        answers: () => frames.filter(frame => frame.type === 'response' || frame.type === 'error'),
+    };
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+const jsonResponse = (body: unknown, status = 200) => Response.json(body, { status });
+
+describe('requests', () => {
+    test('opens with the protocol and the limits in force', () => {
+        const h = harness({ limits: { maxForeground: 2 } });
+        h.session.open();
+        expect(h.frames).toEqual([
+            {
+                v: 1,
+                type: 'ready',
+                session: 'ses_test',
+                protocol: 2,
+                limits: {
+                    maxRequestBytes: 1048576,
+                    maxResponseBytes: 4194304,
+                    maxPending: 64,
+                    maxForeground: 2,
+                    maxBackground: 4,
+                    maxSubscriptions: 4,
+                    defaultTimeoutMs: 30000,
+                    maxTimeoutMs: 300000,
+                },
+            },
+        ]);
+    });
+
+    test('answers each request with its own route status and body, whatever order they finish in', async () => {
+        const h = harness();
+        h.request('a', '/v1/read/one?x=1');
+        h.request('b', '/v1/write', { method: 'POST', body: { name: 'n' }, lane: 'control' });
+        await settle();
+        const write = h.calls.find(call => call.method === 'POST')!;
+        const read = h.calls.find(call => call.method === 'GET')!;
+        expect([write.path, write.body, read.path, read.body]).toEqual([
+            '/v1/write',
+            '{"name":"n"}',
+            '/v1/read/one?x=1',
+            '',
+        ]);
+        write.answer(jsonResponse({ ok: false, error: { code: 'conflict', message: 'm' } }, 409));
+        await settle();
+        read.answer(jsonResponse({ value: 1 }));
+        await settle();
+        expect(h.answers()).toEqual([
+            {
+                v: 1,
+                type: 'response',
+                id: 'b',
+                status: 409,
+                body: { ok: false, error: { code: 'conflict', message: 'm' } },
+            },
+            { v: 1, type: 'response', id: 'a', status: 200, body: { value: 1 } },
+        ]);
+    });
+
+    test('a route the host does not admit, or a lane it does not run it on, never reaches the host', async () => {
+        const h = harness();
+        h.request('a', '/v1/shutdown', { method: 'POST' });
+        h.request('b', '/v1/write', { method: 'POST', lane: 'background' });
+        h.request('c', '/v1/read/../shutdown', { method: 'POST' });
+        await settle();
+        expect(h.calls).toEqual([]);
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([
+            ['a', 'unsupported_route', 'not_started'],
+            ['b', 'unsupported_lane', 'not_started'],
+            ['c', 'unsupported_route', 'not_started'],
+        ]);
+    });
+
+    test('a path with another origin is refused before admission', async () => {
+        const h = harness();
+        h.request('a', '/v1//evil.example/read');
+        h.session.message(
+            JSON.stringify({
+                v: 1,
+                type: 'request',
+                id: 'b',
+                lane: 'interactive',
+                method: 'GET',
+                path: '//evil/v1/read',
+            })
+        );
+        await settle();
+        expect(h.calls).toEqual([]);
+        expect(h.answers().map(frame => [frame.id, frame.code])).toEqual([
+            ['a', 'unsupported_route'],
+            ['b', 'invalid_frame'],
+        ]);
+    });
+
+    test('an open id cannot be used again until its request ends', async () => {
+        const h = harness();
+        h.request('a', '/v1/read/one');
+        h.request('a', '/v1/read/two');
+        await settle();
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        h.request('a', '/v1/read/three');
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/one', '/v1/read/three']);
+        expect(h.answers().map(frame => [frame.id, frame.type, frame.code])).toEqual([
+            ['a', 'error', 'duplicate_id'],
+            ['a', 'response', undefined],
+        ]);
+    });
+
+    test('refuses requests past the pending limit without running them', async () => {
+        const h = harness({ limits: { maxPending: 2, maxForeground: 1 } });
+        h.request('a', '/v1/read/a');
+        h.request('b', '/v1/read/b');
+        h.request('c', '/v1/read/c');
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a']);
+        expect(h.answers()).toEqual([
+            {
+                v: 1,
+                type: 'error',
+                id: 'c',
+                code: 'overloaded',
+                message: expect.any(String),
+                outcome: 'not_started',
+            },
+        ]);
+    });
+
+    test('control starts before interactive work that waited longer, and background has permits of its own', async () => {
+        const h = harness({ limits: { maxForeground: 1, maxBackground: 1 } });
+        h.request('first', '/v1/read/first');
+        h.request('waiting', '/v1/read/waiting');
+        h.request('control', '/v1/read/control', { lane: 'control' });
+        h.request('background', '/v1/read/background', { lane: 'background' });
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/first', '/v1/read/background']);
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/first', '/v1/read/background', '/v1/read/control']);
+    });
+
+    test('canceling a waiting request ends it unstarted and it never runs', async () => {
+        const h = harness({ limits: { maxForeground: 1 } });
+        h.request('a', '/v1/read/a');
+        h.request('b', '/v1/read/b');
+        h.cancel('b');
+        await settle();
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a']);
+        expect(h.answers().map(frame => [frame.id, frame.code ?? frame.status, frame.outcome])).toEqual([
+            ['b', 'canceled', 'not_started'],
+            ['a', 200, undefined],
+        ]);
+    });
+
+    test('canceling a running request aborts its signal, answers unknown, and drops its late answer', async () => {
+        const h = harness();
+        h.request('a', '/v1/write', { method: 'POST', body: {} });
+        await settle();
+        h.cancel('a');
+        expect(h.calls[0].signal.aborted).toBe(true);
+        h.calls[0].answer(jsonResponse({ late: true }));
+        await settle();
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([['a', 'canceled', 'unknown']]);
+    });
+
+    test('a canceled route keeps its permit until it ends', async () => {
+        const h = harness({ limits: { maxForeground: 1 } });
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.cancel('a');
+        h.request('b', '/v1/read/b');
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a']);
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a', '/v1/read/b']);
+    });
+
+    test('the time limit counts from arrival: a waiting request ends unstarted, a running one unknown and aborted', async () => {
+        const h = harness({ limits: { maxForeground: 1 } });
+        h.request('running', '/v1/read/a', { timeoutMs: 20 });
+        h.request('waiting', '/v1/read/b', { timeoutMs: 20 });
+        await new Promise(resolve => setTimeout(resolve, 60));
+        expect(h.calls.map(call => [call.path, call.signal.aborted])).toEqual([['/v1/read/a', true]]);
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([
+            ['running', 'timeout', 'unknown'],
+            ['waiting', 'timeout', 'not_started'],
+        ]);
+    });
+
+    test('an answer over the response limit is reported completed, not sent', async () => {
+        const h = harness({ limits: { maxResponseBytes: 16 } });
+        h.request('a', '/v1/write', { method: 'POST' });
+        await settle();
+        h.calls[0].answer(jsonResponse({ text: 'more than sixteen bytes' }));
+        await settle();
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome, frame.details])).toEqual([
+            ['a', 'response_too_large', 'completed', { status: 200, limit: 16 }],
+        ]);
+    });
+
+    test('an answer that is not JSON is reported, not passed on', async () => {
+        const h = harness();
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.calls[0].answer(new Response('bytes', { headers: { 'content-type': 'application/octet-stream' } }));
+        await settle();
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([
+            ['a', 'unsupported_response', 'completed'],
+        ]);
+    });
+
+    test('a route with no body answers null', async () => {
+        const h = harness();
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.calls[0].answer(new Response(null, { status: 499 }));
+        await settle();
+        expect(h.answers()).toEqual([{ v: 1, type: 'response', id: 'a', status: 499, body: null }]);
+    });
+
+    test('a revoked credential refuses the next route and closes the session', async () => {
+        let valid = true;
+        const h = harness({ authorize: () => valid });
+        h.request('a', '/v1/read/a');
+        await settle();
+        valid = false;
+        h.request('b', '/v1/read/b');
+        await settle();
+        expect(h.calls.map(call => [call.path, call.signal.aborted])).toEqual([['/v1/read/a', true]]);
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([
+            ['b', 'revoked', 'not_started'],
+        ]);
+        expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.revoked);
+    });
+
+    test('starts no route while the send buffer is over the high water, and resumes on drain', async () => {
+        const h = harness();
+        h.setBuffered(INTERACTIVE_HIGH_WATER_BYTES + 1);
+        h.request('a', '/v1/read/a');
+        await settle();
+        expect(h.calls).toEqual([]);
+        h.setBuffered(0);
+        h.session.drain();
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a']);
+    });
+
+    test('closes a client that does not read once the buffer passes its bound', async () => {
+        const h = harness();
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.setBuffered(MAX_INTERACTIVE_BUFFERED_BYTES + 1);
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.slowConsumer);
+    });
+
+    test('a frame the socket drops closes the session as a slow consumer when the buffer is far behind', async () => {
+        const h = harness({
+            onSend: setBuffered => {
+                setBuffered(INTERACTIVE_HIGH_WATER_BYTES + 1);
+                return 0;
+            },
+        });
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.slowConsumer);
+    });
+
+    test('a frame the socket drops with an empty buffer is a lost connection', async () => {
+        const h = harness({ onSend: () => 0 });
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.calls[0].answer(jsonResponse(1));
+        await settle();
+        expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.goingAway);
+    });
+
+    test('a socket that closes aborts every running route', async () => {
+        const h = harness();
+        h.request('a', '/v1/read/a');
+        await settle();
+        h.session.closedBySocket();
+        expect([h.calls[0].signal.aborted, h.session.pending]).toEqual([true, 0]);
+    });
+});
+
+describe('frames', () => {
+    test('an envelope that fails the schema is answered with its id and the session stays open', () => {
+        const h = harness();
+        h.session.message(
+            JSON.stringify({ v: 1, type: 'request', id: 'a', lane: 'nowhere', method: 'GET', path: '/v1/x' })
+        );
+        expect([h.answers().map(frame => [frame.id, frame.code, frame.outcome]), h.closed()]).toEqual([
+            [['a', 'invalid_frame', 'not_started']],
+            undefined,
+        ]);
+    });
+
+    test.each([
+        ['binary', new Uint8Array([1]), INTERACTIVE_CLOSE.policy],
+        ['not JSON', '{', INTERACTIVE_CLOSE.policy],
+        ['another version', JSON.stringify({ v: 2, type: 'request' }), INTERACTIVE_CLOSE.unsupported],
+        ['too large', JSON.stringify({ v: 1, pad: 'x'.repeat(1024 * 1024) }), INTERACTIVE_CLOSE.tooLarge],
+    ])('closes on a frame that is %s', (_name, frame, code) => {
+        const h = harness();
+        h.session.message(frame as string);
+        expect(h.closed()?.code).toBe(code);
+    });
+});
+
+/** A feed over an array the test fills; `floor` is the cursor below which events were pruned. */
+function arrayFeed() {
+    const rows: InteractiveFeedRow[] = [];
+    let floor = 0;
+    let wake: (() => void) | undefined;
+    const feed: InteractiveFeed = {
+        head: () => rows.at(-1)?.cursor ?? 0,
+        refusal: cursor => {
+            const head = rows.at(-1)?.cursor ?? 0;
+            if (cursor > head) return { reason: 'ahead', cursor, head };
+            if (cursor < floor) return { reason: 'pruned', cursor, head, oldest: floor + 1 };
+            return undefined;
+        },
+        rows: (after, _projectId, limit) => rows.filter(row => row.cursor > after).slice(0, limit),
+        wait: (ms, signal) =>
+            new Promise(resolve => {
+                const done = () => {
+                    clearTimeout(timer);
+                    resolve();
+                };
+                const timer = setTimeout(done, ms);
+                wake = done;
+                signal.addEventListener('abort', done, { once: true });
+            }),
+    };
+    return {
+        feed,
+        add(cursor: number) {
+            rows.push({ cursor, json: JSON.stringify({ cursor }) });
+            wake?.();
+        },
+        prune(to: number) {
+            floor = to;
+            wake?.();
+        },
+    };
+}
+
+describe('subscriptions', () => {
+    test('follows the feed from the cursor in order, then live events', async () => {
+        const source = arrayFeed();
+        source.add(1);
+        source.add(2);
+        const h = harness({ feed: source.feed });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: 1 }));
+        await settle();
+        source.add(3);
+        await settle();
+        expect(h.frames).toEqual([
+            { v: 1, type: 'subscribed', id: 's', cursor: 1 },
+            { v: 1, type: 'event', id: 's', event: { cursor: 2 } },
+            { v: 1, type: 'event', id: 's', event: { cursor: 3 } },
+        ]);
+    });
+
+    test('a cursor ahead of the feed is a resync, never a subscription', () => {
+        const source = arrayFeed();
+        const h = harness({ feed: source.feed });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: 5 }));
+        expect(h.frames).toEqual([{ v: 1, type: 'resync', id: 's', details: { reason: 'ahead', cursor: 5, head: 0 } }]);
+    });
+
+    test('a subscription the pruner passes ends with a resync instead of skipping events', async () => {
+        const source = arrayFeed();
+        source.add(1);
+        const h = harness({ feed: source.feed });
+        h.setBuffered(INTERACTIVE_HIGH_WATER_BYTES + 1);
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: 0 }));
+        await settle();
+        source.add(2);
+        source.add(3);
+        source.prune(2);
+        h.setBuffered(0);
+        h.session.drain();
+        await settle();
+        expect(h.frames).toEqual([
+            { v: 1, type: 'subscribed', id: 's', cursor: 0 },
+            { v: 1, type: 'resync', id: 's', details: { reason: 'pruned', cursor: 0, head: 3, oldest: 3 } },
+        ]);
+    });
+
+    test('stops a batch when the buffer passes the high water and goes on from the next cursor after the drain', async () => {
+        const source = arrayFeed();
+        for (const cursor of [1, 2, 3]) source.add(cursor);
+        const h = harness({
+            feed: source.feed,
+            onSend: (setBuffered, frame) => {
+                if (frame.type === 'event') setBuffered(INTERACTIVE_HIGH_WATER_BYTES + 1);
+                return undefined;
+            },
+        });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: 0 }));
+        await settle();
+        expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([1]);
+        h.setBuffered(0);
+        h.session.drain();
+        await settle();
+        expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([1, 2]);
+    });
+
+    test('unsubscribing stops the events and frees the id', async () => {
+        const source = arrayFeed();
+        const h = harness({ feed: source.feed });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's' }));
+        h.session.message(JSON.stringify({ v: 1, type: 'unsubscribe', id: 's' }));
+        source.add(1);
+        await settle();
+        h.request('s', '/v1/read/a');
+        await settle();
+        expect([h.frames.map(frame => frame.type), h.calls.length]).toEqual([['subscribed', 'unsubscribed'], 1]);
+    });
+
+    test('refuses subscriptions past the limit', () => {
+        const source = arrayFeed();
+        const h = harness({ feed: source.feed, limits: { maxSubscriptions: 1 } });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 'a' }));
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 'b' }));
+        expect(h.frames.map(frame => [frame.id, frame.type, frame.code])).toEqual([
+            ['a', 'subscribed', undefined],
+            ['b', 'error', 'overloaded'],
+        ]);
+    });
+});

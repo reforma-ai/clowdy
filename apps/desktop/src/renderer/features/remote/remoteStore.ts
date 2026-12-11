@@ -29,14 +29,14 @@ export class RemoteEnvironments {
     }
 
     get environments(): readonly RemoteEnvironment[] {
-        return this.state?.environments ?? [];
+        return this.state?.environments.filter(environment => environment.transport !== 'direct') ?? [];
     }
 
     /** The environment the window works on, or nothing for this machine's own daemon. */
     get active(): RemoteEnvironment | undefined {
         const id = this.state?.activeId;
 
-        return id == null ? undefined : this.environments.find(environment => environment.id === id);
+        return id == null ? undefined : this.state?.environments.find(environment => environment.id === id);
     }
 
     /** The daemon is on another machine: paths are the server's, and what needs this machine's disk or programs does not apply. */

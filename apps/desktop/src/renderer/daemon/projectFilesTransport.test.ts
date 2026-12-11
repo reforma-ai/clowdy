@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 describe('path resolution', () => {
     it('sends the written path and place to the configured daemon with authentication', async () => {
@@ -11,7 +12,7 @@ describe('path resolution', () => {
             request = { url: String(input), authorization: new Headers(init?.headers).get('authorization') };
             return new Response(JSON.stringify({ path: '/remote/a b', kind: 'file', relative: null }));
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 'secret', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 'secret', fetch: fetchImpl });
 
         expect(await transport.resolvePath('prj 1', { folderId: 'fld 1', workspaceId: 'wks 1' }, '../a b')).toEqual({
             path: '/remote/a b',
@@ -26,7 +27,7 @@ describe('path resolution', () => {
 
     it('cancels an in-flight path resolution', async () => {
         const controller = new AbortController();
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: ((_input, init) =>
@@ -40,7 +41,7 @@ describe('path resolution', () => {
     });
 
     it('keeps transport failure distinct from a missing path', async () => {
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://127.0.0.1:4310',
             token: 't',
             fetch: (async () => new Response('', { status: 503 })) as typeof fetch,
@@ -74,7 +75,7 @@ describe('HttpTransport.getProjectFiles', () => {
 
             return new Response(JSON.stringify([{ folderId: 'fld_1', path: 'src/a b.ts' }]), { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getProjectFiles('prj 1', 'a b&c', 20)).toEqual([
             { folderId: 'fld_1', path: 'src/a b.ts' },
@@ -94,7 +95,7 @@ describe('HttpTransport.getProjectFiles', () => {
 
             return new Response('[]', { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         await transport.getProjectFiles('prj 1', 'a', 20, 'wks 1');
         await transport.getProjectFiles('prj 1', 'a', undefined, 'wks_1');

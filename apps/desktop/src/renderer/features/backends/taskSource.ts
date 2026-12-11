@@ -10,6 +10,7 @@ import type {
     BackendMachineView,
     BackendTask,
     BackendTaskBoard,
+    BackendTaskChatActivity,
     BackendTaskComment,
     BackendTaskDetail,
     BackendTaskInput,
@@ -55,6 +56,7 @@ const SUPPORTED: ReadonlySet<TaskCapability> = new Set([
     'commentEdit',
     'labelAdmin',
     'chatTasks',
+    'start',
     'referenceEdit',
 ]);
 
@@ -269,6 +271,7 @@ export class BackendTaskSource {
 
                 runInAction(() => {
                     this.failure = error instanceof Error ? error.message : String(error);
+                    this.#dropIfRevoked(error);
                 });
             }
         };
@@ -301,6 +304,11 @@ export class BackendTaskSource {
         )
             return;
         runInAction(() => {
+            if (assignees.status === 'rejected') {
+                this.#dropIfRevoked(assignees.reason);
+                if (read !== this.#sideReads) return;
+            }
+
             if (folders.status === 'fulfilled') {
                 this.folderNames.clear();
                 folders.value.forEach(folder => this.folderNames.set(folder.id, folder.name));
@@ -323,13 +331,38 @@ export class BackendTaskSource {
             if (this.#disposed) return;
 
             if (revision !== this.revision || this.failure !== '') await this.refresh();
+            else await this.#readSideLists();
         } catch (error) {
             if (this.#disposed) return;
 
             runInAction(() => {
                 this.failure = error instanceof Error ? error.message : String(error);
+                this.#dropIfRevoked(error);
             });
         }
+    }
+
+    /**
+     * The backend refused the Space itself (access revoked, or the Space is gone): what was shown is no longer this person's to see, so
+     * the board, assignees and names are dropped instead of kept as after an outage.
+     */
+    #dropIfRevoked(error: unknown): void {
+        if (
+            !(error instanceof BackendRequestError) ||
+            (error.status !== 401 && error.status !== 403 && error.status !== 404)
+        )
+            return;
+
+        this.failure = error.message;
+        this.host?.applyBoard({ revision: -1, statuses: [], labels: [], tasks: [], extras: new Map() });
+        ++this.#reads;
+        ++this.#sideReads;
+        this.revision = -1;
+        this.loaded = false;
+        this.assignees = [];
+        this.folderNames.clear();
+        this.machineNames.clear();
+        this.commentAuthors.clear();
     }
 
     /**
@@ -451,6 +484,18 @@ export class BackendTaskSource {
         const tasks = await this.#request<BackendTask[]>('GET', `/chats/${encodeURIComponent(chatId)}/tasks`);
 
         return tasks.map(task => mapTask(task, this.target.uiProjectId));
+    }
+
+    /** The chats working on a task, as the backend lets this member see them: another member's private chat comes without its title. */
+    taskChats(taskId: string): Promise<BackendTaskChatActivity[]> {
+        return this.#request<BackendTaskChatActivity[]>('GET', `/tasks/${encodeURIComponent(taskId)}/chats`);
+    }
+
+    /** A member's name: `You` for the member this computer acts as, or the name the Space lists. */
+    memberName(userId: string): string {
+        if (userId === this.connection?.user?.id) return 'You';
+
+        return this.assignees.find(user => user.id === userId)?.name ?? 'Member';
     }
 
     #labelNames(labelIds: readonly string[] | undefined): string[] | undefined {

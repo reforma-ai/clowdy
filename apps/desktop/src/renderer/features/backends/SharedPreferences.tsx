@@ -10,6 +10,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { backends } from './backendsStore';
+import { ManageAdministration } from './ManageAdministration';
 import { keyOf } from './sharedSpaceDirectory';
 import { Waiting } from './Waiting';
 
@@ -128,6 +129,28 @@ function Preferences({ choice }: { choice: SharedSpace }) {
 
     return (
         <SettingsLayout.Page>
+            {/* The backend on this computer has no web pages: the settings below are all there is. */}
+            {backends.bridge && connection.kind !== 'local' && !connection.ssh && (
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Web administration"
+                        description={`Opens ${connection.name} in your browser`}
+                    >
+                        <ManageAdministration
+                            bridge={backends.bridge}
+                            connectionId={connection.id}
+                            scope={{ organizationId: space.teamId, spaceId: space.id }}
+                            label="Manage Space"
+                        />
+                        <ManageAdministration
+                            bridge={backends.bridge}
+                            connectionId={connection.id}
+                            scope={{ organizationId: space.teamId }}
+                            label="Manage Organization"
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            )}
             {error && (
                 <Text variant="sm" role="alert" color="danger">
                     {error}
@@ -149,7 +172,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     );
 }
 
-const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space', team: 'Team policy' };
+const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space preference', team: 'Organization policy' };
 
 function PreferenceCard({
     scope,
@@ -185,9 +208,13 @@ function PreferenceCard({
     const retention = (value: BackendSettings['archiveRetention']) =>
         value === 'never' ? 'Never' : `${value ?? 30} days`;
     const boolKey = (value: boolean | undefined) => (value === undefined ? 'inherit' : value ? 'on' : 'off');
+    // Nothing lies under personal preferences: unset there means the default, as on the web pages.
+    const unset = scope === 'user' ? 'Default' : 'Inherited';
     return (
         <SettingsLayout.Section
-            title={scope === 'user' ? 'Your preferences' : scope === 'space' ? 'Space preferences' : 'Team policy'}
+            title={
+                scope === 'user' ? 'Your preferences' : scope === 'space' ? 'Space preferences' : 'Organization policy'
+            }
             aside={
                 readOnly ? (
                     <Text variant="sm" color="secondary">
@@ -207,7 +234,7 @@ function PreferenceCard({
                         size="sm"
                         variant="bordered"
                         value={draft ?? branch ?? ''}
-                        placeholder="Inherited"
+                        placeholder={unset}
                         isDisabled={disabled}
                         isInvalid={!!problem}
                         maxLength={500}
@@ -224,7 +251,7 @@ function PreferenceCard({
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="PR attribution"
+                    title="Clowdy attribution"
                     controlWidth="12rem"
                     description={description(
                         'pullRequestAttribution',
@@ -232,6 +259,7 @@ function PreferenceCard({
                     )}
                 >
                     <Choice
+                        unset={unset}
                         disabled={disabled}
                         selected={boolKey(values.pullRequestAttribution)}
                         items={yesNo}
@@ -244,6 +272,7 @@ function PreferenceCard({
                     description={description('archiveRetention', retention(data.values.archiveRetention))}
                 >
                     <Choice
+                        unset={unset}
                         disabled={disabled}
                         selected={String(values.archiveRetention ?? 'inherit')}
                         items={[
@@ -279,10 +308,11 @@ function PreferenceCard({
                     controlWidth="12rem"
                     description={description(
                         'delegation',
-                        `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, usage ${effectiveDelegation?.reduceUsageAt ?? 80}–${effectiveDelegation?.stopUsageAt ?? 100}%`
+                        `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, reduce at ${effectiveDelegation?.reduceUsageAt ?? 80}%, stop at ${effectiveDelegation?.stopUsageAt ?? 100}%`
                     )}
                 >
                     <Choice
+                        unset={unset}
                         disabled={disabled}
                         selected={delegation === undefined ? 'inherit' : 'override'}
                         items={[{ id: 'override', label: 'Override' }]}
@@ -299,7 +329,7 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Reduce model usage at" controlWidth="12rem">
+                        <SettingsLayout.Row title="Reduce usage at" controlWidth="12rem">
                             <Input
                                 type="number"
                                 size="sm"
@@ -318,7 +348,7 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Stop model usage at" controlWidth="12rem">
+                        <SettingsLayout.Row title="Stop usage at" controlWidth="12rem">
                             <Input
                                 type="number"
                                 size="sm"
@@ -345,11 +375,14 @@ function PreferenceCard({
 }
 
 function Choice({
+    unset,
     selected,
     disabled,
     items,
     onChange,
 }: {
+    /** The name of the choice that sets nothing here. */
+    unset: string;
     selected: string;
     disabled: boolean;
     items: { id: string; label: string }[];
@@ -360,7 +393,7 @@ function Choice({
             size="sm"
             isDisabled={disabled}
             selectedKey={selected}
-            items={[{ id: 'inherit', label: 'Inherited' }, ...items]}
+            items={[{ id: 'inherit', label: unset }, ...items]}
             onSelectionChange={(key: unknown) => {
                 if (typeof key === 'string') onChange(key);
             }}

@@ -1,10 +1,20 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { backupDatabase, checkBackendHealth, waitBackendHealthy } from './ctl';
+import { backupDatabase, checkBackendHealth, schemaVersion, waitBackendHealthy } from './ctl';
 import { BACKEND_UNIT_NAME, backendDataDefault, renderBackendUnit } from './unit';
 
 const script = join(import.meta.dir, 'clowdy-server.sh');
@@ -256,87 +266,346 @@ describe('roles set', () => {
     });
 });
 
-describe('upgrade with the backend role', () => {
+/**
+ * A host for upgrades and rollbacks of the backend: a user manager that keeps which services run in marker files, and a `ctl` whose databases
+ * are text files `<schema>:<rows>`. Release 1.0.0 runs backend schema 9 and 2.0.0 schema 10; a backend opens its own schema, upgrades a schema 9
+ * database to 10 at start as v10 does, and refuses anything else, as both do. `broken` names a release whose backend migrates and then does not
+ * answer, `daemonBroken` one whose daemon does not answer.
+ */
+describe('upgrade and rollback with the backend role', () => {
     const serverDir = () => join(home, 'server');
     const backendData = () => join(home, 'backend');
+    const daemonData = () => join(home, 'daemon');
+    const database = () => join(backendData(), 'backend.sqlite');
+    const backups = () => join(backendData(), 'backups');
+    const listBackups = () => (existsSync(backups()) ? readdirSync(backups()).sort() : []);
+    const ctlScript = join(import.meta.dir, 'ctl.ts');
 
-    /**
-     * An upgrade from 1.0.0 to 2.0.0 on a host whose roles are `roles`, with a fake user manager and a fake `ctl`: the backend answers as a
-     * new process after a restart unless `BACKEND_BROKEN` names the release it cannot start on.
-     */
-    const upgrade = (roles: string, broken = '', prelude = '') => {
-        mkdirSync(join(serverDir(), 'releases/1.0.0'), { recursive: true });
-        mkdirSync(join(home, 'pkg'), { recursive: true });
+    interface Host {
+        roles?: string;
+        broken?: string;
+        daemonBroken?: string;
+        prelude?: string;
+    }
+
+    const fakeHost = ({ broken = '', daemonBroken = '' }: Host) =>
+        [
+            'check_release_dir() { :; }; acquire_lock() { :; }; have_systemd() { :; }; write_unit() { return 1; }; write_backend_unit() { return 1; }',
+            'service_active() { [ -f "$HOME/daemon.up" ]; }; service_wanted() { service_active; }; backend_active() { [ -f "$HOME/backend.up" ]; }',
+            'sc() {',
+            '  case "$*" in "is-active clowdy-backend.service") [ -f "$HOME/backend.up" ] && echo active || echo inactive; return ;; esac',
+            '  [ ! -f "$HOME/stop.ignored" ] || [ "$*" != "stop clowdy-backend.service" ] || { echo "sc $*"; return 0; }',
+            '  echo "sc $*"; case "$*" in',
+            '  "stop clowdy-backend.service") rm -f "$HOME/backend.up" ;;',
+            '  "start clowdy-backend.service" | "restart clowdy-backend.service") touch "$HOME/backend.up" ;;',
+            '  "stop clowdy-daemon.service") rm -f "$HOME/daemon.up" ;;',
+            '  "start clowdy-daemon.service" | "restart clowdy-daemon.service") touch "$HOME/daemon.up" ;;',
+            'esac; }',
+            'schema_of() { case $1 in 1.0.0) echo 9 ;; 2.0.0) echo 10 ;; esac; }',
+            // The backend that `current` runs opens its database: its own schema, a schema 9 one upgraded to 10, nothing else.
+            'backend_opens() {',
+            '  local db="$CLOWDY_BACKEND_DATA_DIR/backend.sqlite" have want',
+            '  have=$(cut -d: -f1 "$db"); want=$(schema_of "$(current_version)")',
+            '  if [ "$have" = 9 ] && [ "$want" = 10 ]; then printf \'10:%s\' "$(cut -d: -f2- "$db")" >"$db"; have=10; fi',
+            `  [ "$have" = "$want" ] && [ "$(current_version)" != "${broken}" ]`,
+            '}',
+            'ctl() { case $1 in',
+            '  backup) [ ! -f "$HOME/backup.fails" ] && mkdir -p "$(dirname "$3")" && cp "$2/${5:-clowdy.db}" "$3" ;;',
+            '  schema-version) cut -d: -f1 "$2/${4:-clowdy.db}" ;;',
+            `  compare-versions) "${process.execPath}" "${ctlScript}" "$@" ;;`,
+            '  backend-health) { [ -f "$HOME/backend.up" ] || [ -f "$HOME/backend.foreground" ]; } && printf \'pid=1\\n\' ;;',
+            '  backend-wait) [ -f "$HOME/backend.up" ] && backend_opens && printf \'pid=2\\n\' ;;',
+            '  health) [ -f "$HOME/daemon.up" ] && printf \'pid=1\\nactiveRuns=0\\n\' ;;',
+            `  wait) [ -f "$HOME/daemon.up" ] && [ "$(current_version)" != "${daemonBroken}" ] && printf 'pid=2\\nprotocol=1\\nversion=%s\\n' "$(current_version)" ;;`,
+            '  *) return 1 ;;',
+            'esac; }',
+        ].join('\n');
+
+    const run = (body: string, host: Host = {}) =>
+        sh([fakeHost(host), host.prelude ?? '', body].join('\n'), {
+            CLOWDY_SERVER_DIR: serverDir(),
+            CLOWDY_BACKEND_DATA_DIR: backendData(),
+            CLOWDY_DATA_DIR: daemonData(),
+        });
+
+    /** Installs 1.0.0 with `roles`, both services running, a schema 9 backend database, and the 2.0.0 package unpacked beside it. */
+    const install = (roles = 'backend') => {
+        for (const dir of [
+            join(serverDir(), 'releases/1.0.0/daemon'),
+            join(home, 'pkg/daemon'),
+            backendData(),
+            daemonData(),
+        ])
+            mkdirSync(dir, { recursive: true });
+        writeFileSync(join(serverDir(), 'releases/1.0.0/daemon/backend.js'), '');
+        writeFileSync(join(home, 'pkg/daemon/backend.js'), '');
         writeFileSync(join(home, 'pkg/VERSION'), '2.0.0\n');
-        mkdirSync(backendData(), { recursive: true });
-        writeFileSync(join(backendData(), 'backend.sqlite'), 'teams');
-
-        return sh(
-            [
-                'check_release_dir() { :; }; have_systemd() { :; }; write_unit() { return 1; }; write_backend_unit() { return 1; }',
-                'service_active() { return 1; }; backend_active() { :; }; read_health() { echo "daemon health asked" >&2; return 1; }',
-                'sc() { echo "sc $*"; }',
-                // The release a restarted backend runs is the one `current` points at.
-                `ctl() { case $1 in backup) mkdir -p "$(dirname "$3")" && cp "$2/backend.sqlite" "$3" ;; backend-health) printf 'pid=1\\n' ;; backend-wait) [ "$(current_version)" != "${broken}" ] && printf 'pid=2\\n' ;; *) return 1 ;; esac; }`,
-                `switch_current 1.0.0; roles_set '${roles}'`,
-                prelude,
-                `upgrade_from_dir '${join(home, 'pkg')}' 0; echo "exit=$?"`,
-            ].join('\n'),
-            {
-                CLOWDY_SERVER_DIR: serverDir(),
-                CLOWDY_BACKEND_DATA_DIR: backendData(),
-                CLOWDY_DATA_DIR: join(home, 'daemon'),
-            }
-        );
+        writeFileSync(database(), '9:teams');
+        writeFileSync(join(daemonData(), 'clowdy.db'), 'chats');
+        writeFileSync(join(home, 'backend.up'), '');
+        if (roles.includes('daemon')) writeFileSync(join(home, 'daemon.up'), '');
+        run(`switch_current 1.0.0; roles_set '${roles}'`);
     };
 
-    test('a backend-only host backs up the backend database, restarts the backend and never asks the daemon', () => {
-        const result = upgrade('backend');
+    const upgrade = (host: Host = {}) => run(`upgrade_from_dir '${join(home, 'pkg')}' 0`, host);
+    const current = () => sh('current_version', { CLOWDY_SERVER_DIR: serverDir() }).out.trim();
+    const state = (key: string) => sh(`state_get ${key}`, { CLOWDY_SERVER_DIR: serverDir() }).out.trim();
+
+    test('a backend-only host stops the backend, copies its database, records the copy and its schema, and never asks the daemon', () => {
+        install();
+
+        const result = upgrade();
 
         expect(result.code).toBe(0);
-        expect(result.err).not.toContain('daemon health asked');
-        expect(result.out).toContain('sc restart clowdy-backend.service');
+        expect(result.out.indexOf('sc stop clowdy-backend.service')).toBeLessThan(result.out.indexOf('backup:'));
         expect(result.out).toContain('backend:   healthy on 2.0.0');
-        expect(sh('current_version', { CLOWDY_SERVER_DIR: serverDir() }).out).toBe('2.0.0\n');
+        expect(result.err).toBe('');
+        expect(current()).toBe('2.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('10:teams');
 
-        const backups = Bun.spawnSync(['ls', join(backendData(), 'backups')]).stdout.toString();
+        const [copy] = listBackups();
 
-        expect(backups).toMatch(/^pre-upgrade-\d{8}T\d{6}Z-from-1\.0\.0\.db\n$/);
+        expect(listBackups()).toEqual([expect.stringMatching(/^pre-upgrade-\d{8}T\d{6}Z-from-1\.0\.0\.db$/)]);
+        expect(readFileSync(join(backups(), copy), 'utf8')).toBe('9:teams');
+        expect([state('backend_backup'), state('backend_backup_from'), state('backend_schema')]).toEqual([
+            join(backups(), copy),
+            '1.0.0',
+            '9',
+        ]);
     });
 
-    test('a backend that does not start on the new release puts the old release back, exit 4', () => {
-        const result = upgrade('backend', '2.0.0');
+    test('a backend that upgrades its database and then fails gets the copy back, keeps what it left, and the old release runs, exit 4', () => {
+        install();
+
+        const result = upgrade({ broken: '2.0.0' });
+
+        expect(result.code).toBe(4);
+        expect(result.out).toContain('schema 9 -> 10');
+        expect(result.out).toContain('backend:   healthy again on 1.0.0');
+        expect(current()).toBe('1.0.0');
+        expect(existsSync(join(serverDir(), 'releases/2.0.0'))).toBe(false);
+        expect(readFileSync(database(), 'utf8')).toBe('9:teams');
+
+        const failed = listBackups().find(name => name.startsWith('failed-upgrade-'));
+
+        expect(failed).toMatch(/^failed-upgrade-\d{8}T\d{6}Z-to-2\.0\.0\.db$/);
+        expect(readFileSync(join(backups(), failed ?? ''), 'utf8')).toBe('10:teams');
+        expect(state('backend_backup')).toBe('');
+    });
+
+    test('a failed backend that left the schema as it was keeps its database, and nothing is put back', () => {
+        install();
+        // The new release cannot open the database at all, so it changes nothing.
+        writeFileSync(database(), '8:teams');
+
+        const result = upgrade({ prelude: 'schema_of() { echo 8; }', broken: '2.0.0' });
+
+        expect(result.code).toBe(4);
+        expect(readFileSync(database(), 'utf8')).toBe('8:teams');
+        expect(listBackups().some(name => name.startsWith('failed-upgrade-'))).toBe(false);
+    });
+
+    test('a database that cannot be copied aside is never replaced: the old release stays down, exit 5', () => {
+        install();
+
+        // The copy before the upgrade succeeds; the copy of the database the failed release left, taken after going back, does not.
+        const result = upgrade({
+            broken: '2.0.0',
+            prelude:
+                'switch_current() { rm -f "$SERVER_DIR/current"; ln -s "releases/$1" "$SERVER_DIR/current"; [ "$1" != 1.0.0 ] || touch "$HOME/backup.fails"; }',
+        });
+
+        expect(result.code).toBe(5);
+        expect(result.err).toContain('could not be copied aside, so it was not replaced');
+        expect(result.err).toContain('the backend is not started again on 1.0.0');
+        expect(existsSync(join(home, 'backend.up'))).toBe(false);
+        expect(readFileSync(database(), 'utf8')).toBe('10:teams');
+        expect(listBackups().some(name => name.startsWith('pre-upgrade-'))).toBe(true);
+    });
+
+    test('with both roles, a daemon that fails starts the stopped backend again on the old release, its database untouched, exit 4', () => {
+        install('daemon,backend');
+
+        const result = upgrade({ daemonBroken: '2.0.0' });
 
         expect(result.code).toBe(4);
         expect(result.out).toContain('backend:   healthy again on 1.0.0');
-        expect(sh('current_version', { CLOWDY_SERVER_DIR: serverDir() }).out).toBe('1.0.0\n');
+        expect(result.out).toContain('daemon:    healthy again as 1.0.0');
+        expect(current()).toBe('1.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('9:teams');
+        expect(listBackups().some(name => name.startsWith('failed-upgrade-'))).toBe(false);
+        expect(existsSync(join(home, 'backend.up'))).toBe(true);
+    });
+
+    test('with both roles, a successful upgrade copies both databases and records both copies', () => {
+        install('daemon,backend');
+
+        const result = upgrade();
+
+        expect(result.code).toBe(0);
+        expect(state('backup_from')).toBe('1.0.0');
+        expect(state('backend_backup_from')).toBe('1.0.0');
+        expect(readFileSync(state('backup'), 'utf8')).toBe('chats');
+        expect(readFileSync(state('backend_backup'), 'utf8')).toBe('9:teams');
+    });
+
+    test('a backup that fails starts the stopped backend again and changes nothing', () => {
+        install();
+        writeFileSync(join(home, 'backup.fails'), '');
+
+        const result = upgrade();
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain('the backend database could not be backed up, so nothing was changed');
+        expect(result.out).toContain('sc start clowdy-backend.service');
+        expect(existsSync(join(home, 'backend.up'))).toBe(true);
+        expect(current()).toBe('1.0.0');
         expect(existsSync(join(serverDir(), 'releases/2.0.0'))).toBe(false);
-        expect(readFileSync(join(backendData(), 'backend.sqlite'), 'utf8')).toBe('teams');
     });
 
     test('a backup of an earlier attempt in the same second is kept, and the new one takes another name', () => {
-        mkdirSync(join(backendData(), 'backups'), { recursive: true });
-        writeFileSync(join(backendData(), 'backups/pre-upgrade-20260101T000000Z-from-1.0.0.db'), 'earlier');
+        install();
+        mkdirSync(backups(), { recursive: true });
+        writeFileSync(join(backups(), 'pre-upgrade-20260101T000000Z-from-1.0.0.db'), 'earlier');
 
-        const result = upgrade('backend', '', 'date() { echo 20260101T000000Z; }');
+        const result = upgrade({ prelude: 'date() { echo 20260101T000000Z; }' });
 
         expect(result.code).toBe(0);
-        expect(readFileSync(join(backendData(), 'backups/pre-upgrade-20260101T000000Z-from-1.0.0.db'), 'utf8')).toBe(
-            'earlier'
-        );
-        expect(
-            existsSync(join(backendData(), 'backups/pre-upgrade-20260101T000000Z-retry-00000001-from-1.0.0.db'))
-        ).toBe(true);
+        expect(readFileSync(join(backups(), 'pre-upgrade-20260101T000000Z-from-1.0.0.db'), 'utf8')).toBe('earlier');
+        expect(existsSync(join(backups(), 'pre-upgrade-20260101T000000Z-retry-00000001-from-1.0.0.db'))).toBe(true);
     });
-});
 
-describe('rollback with the backend role', () => {
+    test('an older package is refused with the backend role, unless --force, which goes back when the backend refuses the database', () => {
+        install();
+        expect(upgrade().code).toBe(0);
+        writeFileSync(join(home, 'pkg/VERSION'), '1.0.0\n');
+        rmSync(join(serverDir(), 'releases/1.0.0'), { recursive: true });
+
+        const refused = upgrade();
+
+        expect(refused.code).toBe(1);
+        expect(refused.err).toContain('1.0.0 is older than the installed 2.0.0');
+        expect(refused.out).not.toContain('sc stop');
+        expect(current()).toBe('2.0.0');
+
+        const forced = run(`upgrade_from_dir '${join(home, 'pkg')}' 1`);
+
+        expect(forced.code).toBe(4);
+        expect(current()).toBe('2.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('10:teams');
+        expect(existsSync(join(home, 'backend.up'))).toBe(true);
+    });
+
+    test('rollback is refused when the newer release upgraded the backend database, and nothing changes', () => {
+        install();
+        expect(upgrade().code).toBe(0);
+
+        const result = run('cmd_rollback');
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain('upgraded the backend database (schema 9 -> 10), and 1.0.0 cannot open it');
+        expect(result.err).toContain('rollback --restore-backup');
+        expect(result.out).not.toContain('sc stop');
+        expect(current()).toBe('2.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('10:teams');
+    });
+
+    test('rollback --restore-backup keeps the upgraded database aside, puts the copy back, and the old backend starts on it', () => {
+        install();
+        expect(upgrade().code).toBe(0);
+        const copy = state('backend_backup');
+
+        const result = run('cmd_rollback --restore-backup');
+
+        expect(result.code).toBe(0);
+        expect(result.out.indexOf('sc stop clowdy-backend.service')).toBeLessThan(result.out.indexOf('kept:'));
+        expect(result.out).toContain('backend:   healthy on 1.0.0');
+        expect(current()).toBe('1.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('9:teams');
+        expect(existsSync(copy)).toBe(true);
+
+        const kept = listBackups().find(name => name.startsWith('before-rollback-'));
+
+        expect(kept).toMatch(/^before-rollback-\d{8}T\d{6}Z-from-2\.0\.0\.db$/);
+        expect(readFileSync(join(backups(), kept ?? ''), 'utf8')).toBe('10:teams');
+        expect(state('backend_backup')).toBe('');
+    });
+
+    test('a backend that does not stop after a failed upgrade keeps its database and is not started again, exit 5', () => {
+        install();
+
+        // The stop before the copy works; once the backend has been restarted on the new release, stops are ignored.
+        const result = upgrade({
+            broken: '2.0.0',
+            prelude:
+                'sc_start() { [ "${2:-}" != clowdy-backend.service ] || [ "$1" != restart ] || touch "$HOME/stop.ignored"; sc "$1" "${2:-$UNIT}"; }',
+        });
+
+        expect(result.code).toBe(5);
+        expect(result.err).toContain('did not stop, so its database is left as 2.0.0 made it');
+        expect(result.err).toContain('the backend is not started again on 1.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('10:teams');
+        expect(listBackups().some(name => name.startsWith('failed-upgrade-'))).toBe(false);
+    });
+
+    test('rollback --restore-backup on both roles puts back the daemon database only when the backend schema did not move', () => {
+        install('daemon,backend');
+        expect(upgrade({ prelude: 'schema_of() { echo 9; }' }).code).toBe(0);
+        writeFileSync(join(daemonData(), 'clowdy.db'), 'chats since');
+        writeFileSync(database(), '9:teams since');
+
+        const result = run('cmd_rollback --restore-backup', { prelude: 'schema_of() { echo 9; }' });
+
+        expect(result.code).toBe(0);
+        expect(result.out).toContain('it stays as it is');
+        expect(current()).toBe('1.0.0');
+        expect(readFileSync(join(daemonData(), 'clowdy.db'), 'utf8')).toBe('chats');
+        expect(readFileSync(database(), 'utf8')).toBe('9:teams since');
+    });
+
+    test('rollback --restore-backup on a backend-only host whose schema did not move has nothing to put back', () => {
+        install();
+        expect(upgrade({ prelude: 'schema_of() { echo 9; }' }).code).toBe(0);
+
+        const result = run('cmd_rollback --restore-backup', { prelude: 'schema_of() { echo 9; }' });
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain('nothing to put back');
+        expect(current()).toBe('2.0.0');
+    });
+
+    test('rollback --restore-backup refuses a backend that runs outside the service', () => {
+        install();
+        expect(upgrade().code).toBe(0);
+        rmSync(join(home, 'backend.up'));
+        writeFileSync(join(home, 'backend.foreground'), '');
+
+        const result = run('cmd_rollback --restore-backup');
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain('a backend runs outside the service');
+        expect(readFileSync(database(), 'utf8')).toBe('10:teams');
+        expect(current()).toBe('2.0.0');
+    });
+
+    test('rollback goes ahead when the backend schema did not move', () => {
+        install();
+        expect(upgrade().code).toBe(0);
+        // A release pair with the same backend schema: 2.0.0 opened the database without changing it.
+        writeFileSync(database(), '9:teams');
+        sh('state_set backend_schema 9', { CLOWDY_SERVER_DIR: serverDir() });
+
+        const result = run('cmd_rollback', { prelude: 'schema_of() { echo 9; }' });
+
+        expect(result.code).toBe(0);
+        expect(current()).toBe('1.0.0');
+        expect(readFileSync(database(), 'utf8')).toBe('9:teams');
+    });
+
     test('refuses a release without the backend, and leaves the current one in place', () => {
-        const serverDir = join(home, 'server');
-
-        mkdirSync(join(serverDir, 'releases/1.0.0'), { recursive: true });
-        mkdirSync(join(serverDir, 'releases/2.0.0/daemon'), { recursive: true });
-        writeFileSync(join(serverDir, 'releases/2.0.0/daemon/backend.js'), '');
+        mkdirSync(join(serverDir(), 'releases/1.0.0'), { recursive: true });
+        mkdirSync(join(serverDir(), 'releases/2.0.0/daemon'), { recursive: true });
+        writeFileSync(join(serverDir(), 'releases/2.0.0/daemon/backend.js'), '');
 
         const result = sh(
             [
@@ -344,12 +613,12 @@ describe('rollback with the backend role', () => {
                 'switch_current 2.0.0; state_set previous 1.0.0; roles_set backend',
                 'cmd_rollback',
             ].join('\n'),
-            { CLOWDY_SERVER_DIR: serverDir }
+            { CLOWDY_SERVER_DIR: serverDir() }
         );
 
         expect(result.code).toBe(1);
         expect(result.err).toContain('1.0.0 has no backend role');
-        expect(sh('current_version', { CLOWDY_SERVER_DIR: serverDir }).out).toBe('2.0.0\n');
+        expect(current()).toBe('2.0.0');
     });
 });
 
@@ -477,5 +746,19 @@ describe('the backend health and backup helpers', () => {
         await expect(backupDatabase(home, join(home, 'other.db'), '../secret.db')).rejects.toThrow(
             'not a Clowdy database'
         );
+    });
+
+    test('reads the schema version of a database in WAL mode without changing it, and never makes a missing one', async () => {
+        const db = new Database(join(home, 'backend.sqlite'));
+
+        db.exec('PRAGMA journal_mode=WAL; PRAGMA user_version=9; CREATE TABLE teams (id TEXT)');
+
+        expect(await schemaVersion(home, 'backend.sqlite')).toBe(9);
+        db.close();
+        expect(await schemaVersion(home, 'backend.sqlite')).toBe(9);
+        rmSync(join(home, 'backend.sqlite'));
+        await expect(schemaVersion(home, 'backend.sqlite')).rejects.toThrow('no database at');
+        expect(existsSync(join(home, 'backend.sqlite'))).toBe(false);
+        await expect(schemaVersion(home, '../secret.db')).rejects.toThrow('not a Clowdy database');
     });
 });

@@ -3,6 +3,8 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 import type { RunId, StreamItem } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
+type PendingChange = ({ item: StreamItem } | { fromSeq: number }) & { cursor?: number };
+
 export type StreamStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
 /** How many streams nobody shows are kept loaded, the latest let go kept: a chat opened again shortly is drawn at once. */
@@ -20,13 +22,21 @@ export const RELEASED_STREAMS_KEPT = 20;
 export class RunStream {
     status: StreamStatus = 'idle';
     error = '';
+    olderBefore: number | undefined;
+    loadingOlder = false;
     /** The item ids in `seq` order. */
     readonly #ids = observable.array<string>([], { deep: false });
     readonly #byId = observable.map<string, StreamItem>({}, { deep: false });
     /** Live items and cuts that arrived while the fetch was in flight, in arrival order; they are newer than, or equal to, what it returns. */
-    #pending: Array<{ item: StreamItem } | { fromSeq: number }> = [];
+    #pending: Array<({ item: StreamItem } | { fromSeq: number }) & { cursor?: number }> = [];
     /** Counts the fetches: only the latest one's answer is taken, so an earlier fetch that answers late does not bring back what it saw. */
     #fetches = 0;
+    #cursor: string | undefined;
+    #eventCursor = 0;
+    #overflow = false;
+    #read: AbortController | undefined;
+    #olderRead: AbortController | undefined;
+    #olderPending: Array<({ item: StreamItem } | { fromSeq: number }) & { cursor?: number }> | undefined;
     readonly #entrances = observable.set<string>([], { deep: false });
     #rewrittenSeq: number | undefined;
     #firstEntrance = false;
@@ -97,29 +107,66 @@ export class RunStream {
     async load(): Promise<void> {
         if (this.status === 'loading' || this.status === 'ready') return;
 
-        await this.reload();
+        await this.reload(true);
     }
 
     /** Fetches every item again, replacing what is shown, for a stream that may have missed events. */
-    async reload(): Promise<void> {
+    async reload(initial = false, recover = false): Promise<void> {
+        this.#read?.abort();
+        this.#olderRead?.abort();
+        const read = new AbortController();
+        this.#read = read;
         const fetchId = ++this.#fetches;
 
         this.status = 'loading';
+        this.#overflow = false;
         this.#pending = [];
 
         try {
-            const fetched = await this.transport.getItems({ runId: this.runId });
+            let page: import('@clowdy/protocol').HistoryPage;
+            let changes: import('@clowdy/protocol').HistoryChanges['changes'] | undefined;
+            if (!initial && this.transport.getHistoryChanges) {
+                let cursor = recover ? this.#cursor : undefined;
+                changes = [];
+                let reset: StreamItem[] | undefined;
+                let eventCursor: number | undefined;
+                const delta = await this.transport.getHistoryChanges(this.runId, cursor, read.signal);
+                if (fetchId !== this.#fetches) return;
+                if (delta.more) throw new Error('History recovery did not reach a finite snapshot');
+                if (delta.reset) reset = delta.reset;
+                changes = delta.changes;
+                cursor = delta.cursor;
+                eventCursor = delta.eventCursor;
+                page = {
+                    items: reset ?? this.items,
+                    cursor,
+                    eventCursor,
+                    ...(reset === undefined && { before: this.olderBefore }),
+                };
+            } else {
+                page =
+                    initial && this.transport.getHistory
+                        ? await this.transport.getHistory(this.runId, undefined, read.signal)
+                        : { items: await this.transport.getItems({ runId: this.runId }, 0, read.signal) };
+            }
+            if (this.#overflow) throw new Error('History recovery queue exceeded its limit');
+            const fetched = page.items;
 
             if (fetchId !== this.#fetches) return;
 
             runInAction(() => {
+                this.#cursor = page.cursor;
+                this.#eventCursor = page.eventCursor ?? 0;
+                this.olderBefore = page.before;
                 const sorted = [...fetched].sort((a, b) => a.seq - b.seq);
 
                 this.#byId.replace(sorted.map(item => [item.id, item]));
                 this.#ids.replace(sorted.map(item => item.id));
+                changes?.forEach(change => ('item' in change ? this.#put(change.item) : this.#cut(change.fromSeq)));
                 // Replayed in arrival order over the fetched state, so the newest version of an item wins and a cut takes what was cut after it.
                 this.#pending
                     .splice(0)
+                    .filter(change => change.cursor === undefined || change.cursor > this.#eventCursor)
                     .forEach(change => ('item' in change ? this.#put(change.item) : this.#cut(change.fromSeq)));
                 this.status = 'ready';
                 this.#markFirstEntrance();
@@ -130,13 +177,64 @@ export class RunStream {
 
             runInAction(() => {
                 this.status = 'failed';
-                this.error = error instanceof Error ? error.message : String(error);
+                this.error = this.#overflow
+                    ? 'History recovery queue exceeded its limit'
+                    : error instanceof Error
+                      ? error.message
+                      : String(error);
             });
         }
     }
 
+    /** Older pages cannot override changes observed while the request was in flight. */
+    async loadOlder(): Promise<void> {
+        if (this.loadingOlder || this.olderBefore === undefined || !this.transport.getHistory) return;
+        const generation = this.#fetches;
+        const pending: Array<({ item: StreamItem } | { fromSeq: number }) & { cursor?: number }> = [];
+        this.#olderPending = pending;
+        const before = this.olderBefore;
+        const read = new AbortController();
+        this.#olderRead = read;
+        this.#overflow = false;
+        this.loadingOlder = true;
+        this.error = '';
+        try {
+            const page = await this.transport.getHistory(this.runId, before, read.signal);
+            if (this.#overflow) throw new Error('History recovery queue exceeded its limit');
+            if (generation !== this.#fetches || this.status !== 'ready') return;
+            runInAction(() => {
+                for (const item of page.items) if (!this.#byId.has(item.id)) this.#put(item);
+                pending.forEach(change => ('item' in change ? this.#put(change.item) : this.#cut(change.fromSeq)));
+                this.olderBefore = page.before;
+            });
+        } catch (error) {
+            if (generation !== this.#fetches || (read.signal.aborted && !this.#overflow)) return;
+            runInAction(() => {
+                this.error = this.#overflow
+                    ? 'History recovery queue exceeded its limit'
+                    : error instanceof Error
+                      ? error.message
+                      : String(error);
+            });
+        } finally {
+            runInAction(() => {
+                this.#olderPending = undefined;
+                this.loadingOlder = false;
+            });
+        }
+    }
+
+    dispose(): void {
+        this.status = 'idle';
+        this.#fetches++;
+        this.#read?.abort();
+        this.#olderRead?.abort();
+    }
+
     /** A live item: inserted at its place, or replacing the earlier version of the same item. */
-    upsert(item: StreamItem): void {
+    upsert(item: StreamItem, cursor?: number): void {
+        if (cursor !== undefined && cursor <= this.#eventCursor) return;
+        if (this.#olderPending) this.#queue(this.#olderPending, { item, cursor });
         if (
             this.#entranceWatchers > 0 &&
             (this.status === 'loading' || this.status === 'ready') &&
@@ -145,19 +243,36 @@ export class RunStream {
             if (item.seq === this.#rewrittenSeq) this.#rewrittenSeq = undefined;
             else if (!this.#byId.has(item.id)) this.#entrances.add(item.id);
         }
-        if (this.status === 'loading') this.#pending.push({ item });
+        if (this.status === 'loading') this.#queue(this.#pending, { item, cursor });
         else if (this.status === 'ready') this.#put(item);
     }
 
     /** The daemon dropped every item from `fromSeq` on: they go, the rest stays. The next item may take `fromSeq` under a new id. */
-    truncate(fromSeq: number): void {
+    truncate(fromSeq: number, cursor?: number): void {
+        if (cursor !== undefined && cursor <= this.#eventCursor) return;
+        if (this.#olderPending) this.#queue(this.#olderPending, { fromSeq, cursor });
         this.#rewrittenSeq = fromSeq;
         for (const id of this.#entrances) {
             const item = this.#byId.get(id);
             if (item && item.seq >= fromSeq) this.#entrances.delete(id);
         }
-        if (this.status === 'loading') this.#pending.push({ fromSeq });
+        if (this.status === 'loading') this.#queue(this.#pending, { fromSeq, cursor });
         else if (this.status === 'ready') this.#cut(fromSeq);
+    }
+
+    #queue(queue: PendingChange[], change: PendingChange): void {
+        if (this.#overflow) return;
+        if ('item' in change) {
+            const previous = queue.findIndex(entry => 'item' in entry && entry.item.id === change.item.id);
+            if (previous >= 0) queue.splice(previous, 1);
+        }
+        queue.push(change);
+        if (queue.length > 1024 || new TextEncoder().encode(JSON.stringify(queue)).byteLength > 8 * 1024 * 1024) {
+            queue.length = 0;
+            this.#overflow = true;
+            this.#read?.abort();
+            this.#olderRead?.abort();
+        }
     }
 
     #put(item: StreamItem): void {
@@ -247,17 +362,18 @@ export class StreamStore {
         };
     }
 
-    applyItem(item: StreamItem): void {
-        this.#streams.get(item.runId)?.upsert(item);
+    applyItem(item: StreamItem, cursor?: number): void {
+        this.#streams.get(item.runId)?.upsert(item, cursor);
     }
 
-    applyTruncation(runId: RunId, fromSeq: number): void {
-        this.#streams.get(runId)?.truncate(fromSeq);
+    applyTruncation(runId: RunId, fromSeq: number, cursor?: number): void {
+        this.#streams.get(runId)?.truncate(fromSeq, cursor);
     }
 
     /** Drops the streams of runs that no longer exist. */
     forget(runIds: readonly RunId[]): void {
         for (const runId of runIds) {
+            this.#streams.get(runId)?.dispose();
             this.#streams.delete(runId);
             this.#released.delete(runId);
         }
@@ -267,8 +383,17 @@ export class StreamStore {
     async reloadAll(): Promise<void> {
         this.forget([...this.#released]);
         await Promise.all(
-            [...this.#streams.values()].filter(stream => stream.status !== 'idle').map(stream => stream.reload())
+            [...this.#streams.values()]
+                .filter(stream => stream.status !== 'idle')
+                .map(stream => stream.reload(false, true))
         );
+        if ([...this.#streams.values()].some(stream => stream.status === 'failed'))
+            throw new Error('History recovery failed');
+    }
+
+    dispose(): void {
+        this.forget([...this.#streams.keys()]);
+        this.#holds.clear();
     }
 
     #release(runId: RunId): void {

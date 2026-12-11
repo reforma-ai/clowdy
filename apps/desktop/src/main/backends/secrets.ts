@@ -32,6 +32,16 @@ export class BackendSecrets {
         return path.join(this.dir, `${id}.secret`);
     }
 
+    async beginUpdate(id: string): Promise<void> {
+        const file = this.#file(id);
+        await mkdir(this.dir, { recursive: true, mode: 0o700 });
+        await writeFile(`${file}.pending`, '', { mode: 0o600 });
+    }
+
+    async finishUpdate(id: string): Promise<void> {
+        await rm(`${this.#file(id)}.pending`, { force: true });
+    }
+
     save(id: string, token: string): Promise<void> {
         return this.#serial(async () => {
             const file = this.#file(id);
@@ -66,6 +76,14 @@ export class BackendSecrets {
     /** The credential, or `undefined` when none is saved. Throws when it cannot be unlocked. */
     get(id: string): Promise<string | undefined> {
         return this.#serial(async () => {
+            const pending = await readFile(`${this.#file(id)}.pending`).then(
+                () => true,
+                (error: NodeJS.ErrnoException) => {
+                    if (error.code !== 'ENOENT') throw error;
+                    return false;
+                }
+            );
+            if (pending) throw new Error('Credential update was interrupted; remove this connection and add it again');
             const encrypted = await readFile(this.#file(id)).catch((error: NodeJS.ErrnoException) => {
                 if (error.code === 'ENOENT') return undefined;
 

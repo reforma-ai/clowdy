@@ -3,6 +3,7 @@ import { pullRequestRows } from '../changes/BranchPullRequestList';
 import { partitionPullRequests, useBranchPullRequests } from '../changes/branchPullRequests';
 import { commitsWords } from '../changes/changesActions';
 import { type ChangesSummary, changesSummary } from '../changes/changesStage';
+import { gitHubLookupBlock } from '../changes/gitHubIdentityGate';
 import { useGitFacts } from '../changes/useGitFacts';
 import { currentPlace } from './currentPlace';
 
@@ -21,14 +22,18 @@ export interface RailChanges extends ChangesSummary {
  */
 export function useChangesSummary(): RailChanges | undefined {
     const root = useRootStore();
-    const project = root.projectScreenReady && !root.selectedProject?.backendOnly ? root.selectedProject : undefined;
+    const project = root.projectScreenReady && !root.sharedChatsShown ? root.selectedProject : undefined;
     const ui = project ? root.ui.forProject(project.id) : undefined;
     const place = project && ui ? currentPlace(project, ui) : undefined;
     const facts = useGitFacts(project?.id, place);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
+    // The folder's pull requests are not asked of `gh` while a chat of it uses another GitHub identity, or is not known yet.
+    const lookupBlock = project && place ? gitHubLookupBlock(project.id, place.folder.id) : undefined;
     const history = useBranchPullRequests(
-        project && place && branch ? { projectId: project.id, folderId: place.folder.id, branch } : undefined
+        project && place && branch && !lookupBlock
+            ? { projectId: project.id, folderId: place.folder.id, branch }
+            : undefined
     );
 
     if (!facts) return undefined;

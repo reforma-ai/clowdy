@@ -113,16 +113,3 @@
     min-height: calc(var(--leading-md) * var(--diff-lines) + var(--spacing-16));
     color: var(--color-secondary-muted-text);
 }
-
-/* A word in place of a diff: binary, too large, unreadable, nothing to show. */
-.note {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--spacing-8);
-    margin: 0;
-    padding: var(--spacing-16) var(--spacing-12);
-    color: var(--color-secondary-muted-text);
-    font-size: var(--text-sm);
-    text-align: center;
-}

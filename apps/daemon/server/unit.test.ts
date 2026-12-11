@@ -21,11 +21,11 @@ describe('the unit file', () => {
         expect(unit).toContain('Environment=CLOWDY_RG=/home/me/.local/share/clowdy/server/current/rg\n');
     });
 
-    test('closes the data folder before every start, and starts the daemon anyway when that fails', () => {
+    test('closes the data folder before every start, and refuses startup when that fails', () => {
         const lines = unit.split('\n');
 
         expect(lines).toContain(
-            'ExecStartPre=-/home/me/.local/share/clowdy/server/current/bin/clowdy-server prepare-data'
+            'ExecStartPre=/home/me/.local/share/clowdy/server/current/bin/clowdy-server prepare-data'
         );
         expect(lines.findIndex(line => line.startsWith('ExecStartPre='))).toBeLessThan(
             lines.findIndex(line => line.startsWith('ExecStart='))
@@ -93,8 +93,41 @@ describe('systemd words', () => {
         expect(unit).toContain(
             'ExecStart="/home/my name/server/current/bun/bun" "/home/my name/server/current/daemon/main.js"\n'
         );
-        expect(unit).toContain('ExecStartPre=-"/home/my name/server/current/bin/clowdy-server" prepare-data\n');
+        expect(unit).toContain('ExecStartPre="/home/my name/server/current/bin/clowdy-server" prepare-data\n');
         expect(unit).toContain('Environment="CLOWDY_RG=/home/my name/server/current/rg"\n');
         expect(unit).toContain('EnvironmentFile=-/home/my name/server.env\n');
     });
+});
+
+test('units apply conservative hardening and explicit writable paths', async () => {
+    const { renderBackendUnit } = await import('./unit');
+    for (const unit of [renderUnit(options), renderBackendUnit(options)]) {
+        for (const value of [
+            'UMask=0077',
+            'NoNewPrivileges=yes',
+            'PrivateTmp=yes',
+            'ProtectSystem=strict',
+            'ProtectHome=no',
+            'ProtectKernelTunables=yes',
+            'ProtectKernelModules=yes',
+            'ProtectKernelLogs=yes',
+            'ProtectControlGroups=yes',
+            'RestrictSUIDSGID=yes',
+            'LockPersonality=yes',
+            'RestrictRealtime=yes',
+        ])
+            expect(unit.split('\n')).toContain(value);
+        expect(unit).toContain('ReadWritePaths=');
+        expect(unit).not.toContain('ExecStartPre=-');
+    }
+});
+
+test('worker permits configured external project and workspace roots with literal path escaping', () => {
+    const unit = renderUnit({
+        ...options,
+        writablePaths: ['/srv/team projects', '/srv/$workspaces/100%'],
+    });
+    expect(unit).toContain(
+        'ReadWritePaths="-/home/me" "-/home/me/.local/share/clowdy/daemon" "-/srv/team projects" "-/srv/$workspaces/100%%"'
+    );
 });

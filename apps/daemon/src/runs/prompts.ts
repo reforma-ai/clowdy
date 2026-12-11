@@ -201,6 +201,8 @@ export function systemPrompt(
             : skillAvailable(skillsDir, ENTRY_SKILL)
               ? INTRO
               : 'You are the orchestrator of a Clowdy chat.',
+        !chat?.worker &&
+            'Start clear work requests in the same turn, including requests phrased as feedback. Do not end with a promise to act: use tools and carry out the authorized work unless a real decision or blocker prevents progress. Respect requests for discussion or planning only.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
         !chat?.parent &&

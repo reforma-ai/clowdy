@@ -1,0 +1,17 @@
+{
+  "command": [
+    "bun",
+    "scripts/screenshot.ts",
+    "--url",
+    "http://127.0.0.1:49162/transcript-fixture",
+    "--out",
+    "../../.briefback/interactive-websocket/measurement-runs/transcript.png",
+    "--wait-for",
+    "#root",
+    "--eval",
+    "(async()=>{for(let i=0;i<150&&!window.acceptance;i++)await new Promise(r=>setTimeout(r,100));if(!window.acceptance)throw new Error(\"Fixture did not initialize\");return window.acceptance()})()",
+    "--logs"
+  ],
+  "code": 0,
+  "output": "[eval] {\"rows\":400,\"olderAnchorShift\":0,\"recoveryAnchorShift\":0,\"deltaReads\":1,\"feedSubscriptions\":2,\"recoveredTail\":\"Recovered authoritative tail\",\"syncStatus\":\"connected\"}\nSaved <checkout>/.briefback/interactive-websocket/measurement-runs/transcript.png (2880x1800)\n[page debug] [vite] connecting...\n[page debug] [vite] connected.\n[page info] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold\n[page debug] [vite] hot updated: /__uno.css\n[page info] transcript root load\n[page info] root ready ready\n[page info] stream ready ready 200\n"
+}

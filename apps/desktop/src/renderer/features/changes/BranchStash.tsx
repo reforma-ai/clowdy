@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from 'react';
 import styles from './BranchStash.module.css';
 import { stashFiles } from './BranchStashes';
 import { CARD_TEXT } from './cardView';
+import { DiffEmptyState } from './DiffEmptyState';
 import { useBranchStashes } from './useBranchSwitch';
 
 import type { GitFileSides, GitManagedStash } from '@clowdy/protocol';
@@ -110,18 +111,10 @@ function FilePatch({
         };
     }, [stashes, stash.oid, file?.path, attempt]);
     if (!file) return null;
-    if (failure)
-        return (
-            <div className={styles.note}>
-                {CARD_TEXT.error}
-                <Button size="sm" onPress={() => setAttempt(attempt + 1)}>
-                    Try again
-                </Button>
-            </div>
-        );
+    if (failure) return <DiffEmptyState error={failure} onRetry={() => setAttempt(attempt + 1)} />;
     if (!result) return <Spinner size="xs" aria-label="Loading the file" />;
     if (result.state !== 'text')
-        return <Text className={styles.note}>{result.state === 'binary' ? CARD_TEXT.binary : CARD_TEXT.tooLarge}</Text>;
+        return <DiffEmptyState label={result.state === 'binary' ? CARD_TEXT.binary : CARD_TEXT.tooLarge} />;
     return <DiffView path={file.path} original={result.original} modified={result.modified} />;
 }
 

@@ -80,7 +80,7 @@ describe('Tasks screen of a linked Space', () => {
         expect(itemOf('task_3')?.textContent).toContain('Working on a machine');
     });
 
-    it('offers archive and delete, and keeps Start off with its reason', async () => {
+    it('offers archive and delete, and offers Start', async () => {
         await mountLinked();
 
         expect(buttonNamed('More task actions')).toBeDefined();
@@ -90,7 +90,7 @@ describe('Tasks screen of a linked Space', () => {
         const start = buttonNamed('Start in new chat');
 
         expect(start).toBeDefined();
-        expect(start!.hasAttribute('disabled') || start!.getAttribute('aria-disabled') === 'true').toBe(true);
+        expect(start!.hasAttribute('disabled') || start!.getAttribute('aria-disabled') === 'true').toBe(false);
         expect(buttonNamed('More task actions')).toBeDefined();
 
         await openTaskActions(page.container);
@@ -262,7 +262,7 @@ describe('Tasks screen of a backend-only Space', () => {
         expect(drawn()).toEqual(expect.arrayContaining(['task_1', 'task_2']));
         await draw(() => ui().openTask('task_1'));
         const start = buttonNamed('Start in new chat')!;
-        expect(start.hasAttribute('disabled') || start.getAttribute('aria-disabled') === 'true').toBe(true);
+        expect(start.hasAttribute('disabled') || start.getAttribute('aria-disabled') === 'true').toBe(false);
         expect(pillOf('Labels')?.tagName).toBe('BUTTON');
         const captured = project();
         const result = await page.store.commandForProject(captured, {

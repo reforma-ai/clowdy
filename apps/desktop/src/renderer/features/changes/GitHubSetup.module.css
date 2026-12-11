@@ -1,7 +1,6 @@
-/* The facts row caps its own children; this group has to cap the lines inside it the same way. */
+/* Contextual setup notices use the same card layout as repository access. */
 .group {
-    max-width: 100%;
-    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .group > * {

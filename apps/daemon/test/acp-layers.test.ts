@@ -122,10 +122,15 @@ describe('the protocol of an agent', () => {
         expect(SPECS.filter(spec => spec.wakesOnBackgroundEnd).map(spec => spec.id)).toEqual(['codex']);
     });
 
-    test('Codex is pinned to an adapter that reports background work on v2', () => {
-        const launch = SPECS.find(spec => spec.id === 'codex')?.launch;
-
-        expect(launch).toMatchObject({ kind: 'package', package: '@agentclientprotocol/codex-acp@2.8.0' });
+    test('Claude Code and Codex are pinned to their v2 adapters', () => {
+        expect(SPECS.find(spec => spec.id === 'claude')?.launch).toMatchObject({
+            kind: 'package',
+            package: '@agentclientprotocol/claude-agent-acp@0.115.1',
+        });
+        expect(SPECS.find(spec => spec.id === 'codex')?.launch).toMatchObject({
+            kind: 'package',
+            package: '@agentclientprotocol/codex-acp@2.13.0',
+        });
     });
 
     test('a custom agent speaks v1', async () => {

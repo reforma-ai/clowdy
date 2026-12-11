@@ -86,6 +86,30 @@ function relativePath(value: unknown): string {
     return path.replace(/^\.\/+/, '') || '.';
 }
 
+const LOCAL_RUN_STATUSES = new Set([
+    'queued',
+    'running',
+    'waiting_background',
+    'waiting_user',
+    'blocked',
+    'succeeded',
+    'failed',
+    'cancelled',
+    'interrupted',
+]);
+
+/** The ID a machine gives its own local chat: printable, short, no separators that could make it look like another kind of ID. */
+function localChatRef(value: unknown): string {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value))
+        throw invalid('The local chat ID is not valid');
+    return value;
+}
+
+function localRunStatus(value: unknown): string {
+    if (typeof value !== 'string' || !LOCAL_RUN_STATUSES.has(value)) throw invalid('Unknown run status');
+    return value;
+}
+
 /**
  * The canonical task service of one backend: numbering, graph, statuses, labels, comments, references, assignment, claims and
  * machine-qualified locations. Every call takes the authenticated principal and checks it against the Space first.
@@ -134,9 +158,10 @@ export class BackendTasks {
             .immediate();
     }
 
-    private write<T>(spaceId: string, work: () => T): T {
+    private write<T>(spaceId: string, work: () => T, completion = false): T {
         return this.db
             .transaction(() => {
+                if (!completion) this.store.assertSpaceWritable(spaceId);
                 const result = work();
                 this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
                 return result;
@@ -266,11 +291,21 @@ export class BackendTasks {
         );
     }
 
+    private currentAssignee(row: TaskRow): string | null {
+        return (
+            (
+                this.db.query('SELECT memberId FROM task_ai_assignees WHERE taskId=?').get(row.id) as {
+                    memberId: string;
+                } | null
+            )?.memberId ?? row.assigneeUserId
+        );
+    }
+
     private assignee(space: BackendSpace, userId: unknown): string | null {
         if (userId === null) return null;
         if (
             typeof userId !== 'string' ||
-            (!this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(space.teamId, userId) &&
+            (!this.store.access.canUseSpace(space.id, userId) &&
                 !this.db
                     .query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=? AND archived=0')
                     .get(space.id, userId))
@@ -376,7 +411,10 @@ export class BackendTasks {
             row.estimate = parsed.data;
         }
         let aiAssignee: string | null = null;
-        if (input.assigneeUserId !== undefined) {
+        // Re-sending the current assignee keeps it as it is, even when that person has since lost access: attribution stays historical.
+        const assigneeChanged =
+            input.assigneeUserId !== undefined && input.assigneeUserId !== this.currentAssignee(row);
+        if (assigneeChanged) {
             const id = this.assignee(space, input.assigneeUserId);
             aiAssignee =
                 id && this.db.query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=?').get(space.id, id)
@@ -406,7 +444,7 @@ export class BackendTasks {
                 row.estimate ?? null,
             ]
         );
-        if (input.assigneeUserId !== undefined) {
+        if (assigneeChanged) {
             this.db.run('DELETE FROM task_ai_assignees WHERE taskId=?', [row.id]);
             if (aiAssignee) this.db.run('INSERT INTO task_ai_assignees VALUES (?,?,?)', [row.id, space.id, aiAssignee]);
         }
@@ -451,9 +489,11 @@ export class BackendTasks {
         ).map(({ archived, ...member }) => ({ ...member, ...(archived !== 0 && { archived: true }) }));
     }
 
+    /** Shared AI profiles are managed by the Organization's administrators; members read and assign them. */
     saveAiMember(principal: BackendPrincipal, spaceId: string, input: unknown): AiMember {
-        this.actorOf(principal, spaceId);
-        if (principal.kind !== 'client') throw new BackendError('forbidden');
+        const { space } = this.actorOf(principal, spaceId);
+        if (principal.kind !== 'client' || !this.store.access.isAdmin(space.teamId, principal.userId))
+            throw new BackendError('forbidden', 'Only an Organization administrator manages AI members');
         const parsed = aiMemberSchema.safeParse(input);
         if (!parsed.success) throw invalid('Invalid AI member profile');
         const member = parsed.data;
@@ -468,11 +508,8 @@ export class BackendTasks {
 
     assignees(principal: BackendPrincipal, spaceId: string): TaskAssignee[] {
         const { space } = this.actorOf(principal, spaceId);
-        const humans = this.db
-            .query(
-                'SELECT users.* FROM users JOIN memberships ON memberships.userId=users.id WHERE memberships.teamId=? ORDER BY users.name, users.id'
-            )
-            .all(space.teamId) as TaskAssignee[];
+        // Only people who reach this very Space are listed and eligible.
+        const humans: TaskAssignee[] = this.store.access.usersOf(space);
         return [
             ...humans,
             ...this.aiMembers(principal, spaceId).map(({ id, name, archived }) => ({
@@ -734,26 +771,30 @@ export class BackendTasks {
             throw invalid('A claim becomes accepted, failed or released');
         const why = reason === undefined ? null : text(reason, 'The reason', 2000).trim() || null;
         if (state === 'failed' && !why) throw invalid('A failed claim needs its reason');
-        return this.write(spaceId, () => {
-            const claim = this.db
-                .query(
-                    'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims.taskId WHERE task_claims.id=? AND tasks.spaceId=?'
-                )
-                .get(claimId, spaceId) as ClaimRow | null;
-            if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
-            if (claim.state === state) return this.claimOf(claim, spaceId);
-            if (claim.state === 'failed' || claim.state === 'released')
-                throw new BackendError('conflict', `The claim is already ${claim.state}`);
-            if (state === 'accepted') this.startable(spaceId, claim.taskId);
-            const now = Date.now();
-            this.db.run('UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE id=?', [
-                state,
-                why,
-                now,
-                claim.id,
-            ]);
-            return this.claimOf({ ...claim, state, reason: why, updatedAt: now }, spaceId);
-        });
+        return this.write(
+            spaceId,
+            () => {
+                const claim = this.db
+                    .query(
+                        'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims.taskId WHERE task_claims.id=? AND tasks.spaceId=?'
+                    )
+                    .get(claimId, spaceId) as ClaimRow | null;
+                if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
+                if (claim.state === state) return this.claimOf(claim, spaceId);
+                if (claim.state === 'failed' || claim.state === 'released')
+                    throw new BackendError('conflict', `The claim is already ${claim.state}`);
+                if (state === 'accepted') this.startable(spaceId, claim.taskId);
+                const now = Date.now();
+                this.db.run('UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE id=?', [
+                    state,
+                    why,
+                    now,
+                    claim.id,
+                ]);
+                return this.claimOf({ ...claim, state, reason: why, updatedAt: now }, spaceId);
+            },
+            state !== 'accepted'
+        );
     }
 
     addLocation(
@@ -988,6 +1029,7 @@ export class BackendTasks {
                 'task_claims',
                 'task_archive',
                 'chat_tasks',
+                'task_local_chats',
             ])
                 this.db.run(`DELETE FROM ${table} WHERE taskId=?`, [row.id]);
             this.db.run('DELETE FROM tasks WHERE id=?', [row.id]);
@@ -1057,11 +1099,7 @@ export class BackendTasks {
         const { actor, space } = this.actorOf(principal, spaceId, execution);
         return this.write(spaceId, () => {
             const comment = this.commentRow(spaceId, reference, commentId);
-            const admin =
-                principal.kind === 'client' &&
-                !!this.db
-                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
-                    .get(space.teamId, principal.userId);
+            const admin = principal.kind === 'client' && this.store.access.isAdmin(space.teamId, principal.userId);
             if (!admin && !this.authored(comment.author, actor))
                 throw new BackendError('forbidden', 'Only the author or a team admin deletes a comment');
             this.db.run('DELETE FROM task_comment_edits WHERE commentId=?', [comment.id]);
@@ -1213,6 +1251,122 @@ export class BackendTasks {
             const row = this.linkable(spaceId, reference);
             this.db.run('INSERT OR IGNORE INTO chat_tasks VALUES (?,?)', [chatId, row.id]);
         });
+    }
+
+    /**
+     * The chats of the Space linked to the task or holding its live claim, and which one holds the claim. The caller checked
+     * the actor's membership and decides what of each chat the actor may see.
+     */
+    taskChats(spaceId: string, reference: string): { chatIds: string[]; claimChatId: string | null } {
+        const row = this.row(spaceId, reference);
+        const claim = this.db
+            .query("SELECT chatId FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(row.id) as { chatId: string } | null;
+        const chatIds = (
+            this.db
+                .query(
+                    `SELECT chats.id FROM chats WHERE chats.spaceId=? AND chats.id IN (
+                        SELECT chatId FROM chat_tasks WHERE taskId=?
+                        UNION SELECT chatId FROM task_claims WHERE taskId=? AND state IN ('pending','accepted'))
+                    ORDER BY chats.createdAt, chats.id`
+                )
+                .all(spaceId, row.id, row.id) as { id: string }[]
+        ).map(chat => chat.id);
+        return { chatIds, claimChatId: claim?.chatId ?? null };
+    }
+
+    /**
+     * A worker records that an ordinary local chat of its machine works on the task: the chat named in `x-clowdy-chat`, which must
+     * not be a backend chat (those link with `chats/:chat/tasks`). Metadata only, owned by the machine's owner: no title, no transcript.
+     * The machine must still act in the Space for its owner; archived and canceled tasks are refused. Repeating it updates the status.
+     */
+    recordLocalChat(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        execution: BackendExecution,
+        body: Record<string, unknown>
+    ): { taskId: string; localChatId: string; runStatus: string | null } {
+        const { machine, chatId } = this.requireWorker(principal, spaceId, execution);
+        const localChatId = localChatRef(chatId);
+        const runStatus = body.runStatus === undefined ? null : localRunStatus(body.runStatus);
+        // Only this machine's own chats count, so the check tells nothing of other machines' chats.
+        if (this.db.query('SELECT 1 FROM chats WHERE id=? AND machineId=?').get(localChatId, machine.id))
+            throw new BackendError('conflict', 'A chat of the backend links its tasks through its own chat route');
+        return this.write(spaceId, () => {
+            const row = this.linkable(spaceId, reference);
+            const now = Date.now();
+            this.db.run(
+                `INSERT INTO task_local_chats VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(taskId, machineId, localChatId)
+                DO UPDATE SET runStatus=COALESCE(excluded.runStatus, task_local_chats.runStatus), ownerUserId=excluded.ownerUserId, updatedAt=excluded.updatedAt`,
+                [row.id, spaceId, machine.id, machine.ownerUserId, localChatId, runStatus, now, now]
+            );
+            const stored = this.db
+                .query('SELECT runStatus FROM task_local_chats WHERE taskId=? AND machineId=? AND localChatId=?')
+                .get(row.id, machine.id, localChatId) as { runStatus: string | null };
+            return { taskId: row.id, localChatId, runStatus: stored.runStatus };
+        });
+    }
+
+    /**
+     * The local chats recorded on a task whose machine still acts in the Space for its owner: a revoked machine, a withdrawn grant
+     * or an owner who left the Space hides them.
+     */
+    localChats(
+        spaceId: string,
+        reference: string
+    ): { machineId: string; ownerUserId: string; localChatId: string; runStatus: string | null }[] {
+        const row = this.row(spaceId, reference);
+        return (
+            this.db
+                .query(
+                    'SELECT machineId, ownerUserId, localChatId, runStatus FROM task_local_chats WHERE taskId=? AND spaceId=? ORDER BY createdAt, localChatId'
+                )
+                .all(row.id, spaceId) as {
+                machineId: string;
+                ownerUserId: string;
+                localChatId: string;
+                runStatus: string | null;
+            }[]
+        ).filter(local => {
+            try {
+                const { machine } = this.store.spaceFor(
+                    { backendId: this.store.backendId, kind: 'worker', machineId: local.machineId },
+                    spaceId
+                );
+                return machine?.ownerUserId === local.ownerUserId;
+            } catch (error) {
+                if (error instanceof BackendError) return false;
+                throw error;
+            }
+        });
+    }
+
+    /** A status the machine reports for its local chat: every task record of that chat follows, in Spaces it still acts in. */
+    localChatStatus(machineId: string, localChatId: unknown, runStatus: unknown): void {
+        let id: string;
+        let status: string;
+        try {
+            id = localChatRef(localChatId);
+            status = localRunStatus(runStatus);
+        } catch {
+            return;
+        }
+        const spaces = this.db
+            .query('SELECT DISTINCT spaceId FROM task_local_chats WHERE machineId=? AND localChatId=?')
+            .all(machineId, id) as { spaceId: string }[];
+        for (const { spaceId } of spaces) {
+            try {
+                this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, spaceId);
+            } catch (error) {
+                if (error instanceof BackendError) continue;
+                throw error;
+            }
+            this.db.run(
+                'UPDATE task_local_chats SET runStatus=?, updatedAt=? WHERE machineId=? AND localChatId=? AND spaceId=? AND (runStatus IS NULL OR runStatus!=?)',
+                [status, Date.now(), machineId, id, spaceId, status]
+            );
+        }
     }
 
     /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */

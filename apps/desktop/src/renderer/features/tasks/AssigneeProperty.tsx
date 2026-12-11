@@ -1,5 +1,6 @@
 import { Chip } from '@clowdy/components/Chip';
 import { Robot2, User } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
@@ -24,7 +25,12 @@ function memberIcon(userId: string, source?: BackendTaskSource, settings?: Proje
 }
 
 /** Who the task is assigned to, as a pill that opens the member picker; the same control for local and backend Spaces. Unassigned says "Assignee" in the muted tone. */
-export function AssigneeProperty({ task, source, settings, onChange }: AssigneePropertyProps) {
+export const AssigneeProperty = observer(function AssigneeProperty({
+    task,
+    source,
+    settings,
+    onChange,
+}: AssigneePropertyProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
     const [pending, setPending] = useState(false);
@@ -39,7 +45,9 @@ export function AssigneeProperty({ task, source, settings, onChange }: AssigneeP
     const pick = async (id: string) => {
         const next = id === UNASSIGNED_ID ? null : id;
 
-        if (next === assigneeUserId || pending || !onChange) return;
+        if (next === assigneeUserId || pending || !onChange || source?.unavailable || source?.whyNot('assignee'))
+            return;
+        if (next !== null && !assigneeOptions(source, settings).some(option => option.id === next)) return;
 
         setPending(true);
         try {
@@ -78,10 +86,10 @@ export function AssigneeProperty({ task, source, settings, onChange }: AssigneeP
             )}
         </>
     );
-}
+});
 
 /** One compact label for work ownership, distinct from the agents running a task. */
-export function TaskAssigneeChip({ task }: { task: Pick<Task, 'assigneeUserId'> }) {
+export const TaskAssigneeChip = observer(function TaskAssigneeChip({ task }: { task: Pick<Task, 'assigneeUserId'> }) {
     const { source, project } = useProjectState();
     if (!task.assigneeUserId) return null;
     const name = assigneeName(task.assigneeUserId, source, project.settings);
@@ -91,4 +99,4 @@ export function TaskAssigneeChip({ task }: { task: Pick<Task, 'assigneeUserId'> 
             {name}
         </Chip>
     );
-}
+});
