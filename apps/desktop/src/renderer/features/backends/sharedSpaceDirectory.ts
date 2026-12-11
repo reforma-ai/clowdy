@@ -22,6 +22,7 @@ export async function readSharedSpaces(store = backends): Promise<{ spaces: Shar
                 )
                     return [];
                 return spaces
+                    .filter(space => !space.archivedAt)
                     .filter(
                         space =>
                             !store.worker.links.some(

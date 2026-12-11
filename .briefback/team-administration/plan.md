@@ -91,146 +91,166 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-680`.
 **Depends on:** None.
 
-- [ ] Complete
-  - [ ] Build a harmless browser page using browser-compatible Clowdy components and styles.
-  - [ ] Include and serve the assets in a disposable packaged Linux backend, and document the supported browser access and certificate trust prerequisites. Default solo local installation does not require a web administration site.
+- [x] Complete
+  - [x] Build a harmless browser page using browser-compatible Clowdy components and styles.
+  - [x] Include and serve the assets in a disposable packaged Linux backend, and document the supported browser access and certificate trust prerequisites. Default solo local installation does not require a web administration site.
 
 **Read / files:** `packages/{components,styles,icons}`, backend package/build scripts and server documentation. Create a minimal web feature under `apps/`.
 **Done when:** The packaged backend serves the page in a standalone browser without Electron or authenticated data.
 **Verify:** Disposable Linux package/browser smoke.
-**Commits:** None yet.
+**Commits:** `f09acf0b8` static web asset delivery, `1df3a86a7` docs correction, integrated at `0a2b4ee9a`.
+
+**Checks:** Linux arm64 package on a disposable Ubuntu 24.04 host installed and upgraded twice; standalone Chrome on macOS rendered light/dark through an SSH tunnel and direct trusted HTTPS; an untrusted certificate was refused. The existing API and local desktop backend retained their guards. Independent Opus review findings were fixed. On integrated revision `0a2b4ee9a`, frozen install, 22 daemon package/backend/web tests, 22 desktop local backend tests, web typecheck and web production build all passed. Package/browser verification is from the source revision `f09acf0b8`; x64, other distributions, manual OS trust setup, Safari, Firefox, Windows/Linux browsers and the full suite were not checked.
 
 ## Stage 1 — Administrative identity, data upgrade and Space access
 
 **Tasks:** `CLO-671`, `CLO-679`.
 **Depends on:** None. Organization provisioning, Space permissions and database upgrade decisions are confirmed.
 
-- [ ] Complete
-  - [ ] Define backend accounts, Organization roles and memberships, initial administrator provisioning, account disablement and CLI recovery. Protect the final Organization administrator, including concurrent administrative changes. Keep server provisioning authority distinct.
-  - [ ] Preserve identities, existing Spaces, tasks and profiles while introducing versioned access scope. Migrate populated v9 data with a recoverable backup and reject incompatible old binaries. Existing members retain All Spaces by default. Verify upgrade, failure and downgrade behavior before relying on the new schema.
-  - [ ] Use one server-side authorization policy for Organization roles and Space visibility/eligibility; review all consumers of current membership checks, including task assignees, chat privacy, folders, settings, AI profiles and existing integration grants. Organization administrators do not acquire access to another user's private chats merely through their role.
-  - [ ] Restrict directory and eligible-assignee results to permitted Spaces; preserve historical attribution. Revocation takes effect for subsequent access, invalidates stale client listings and removes obsolete assignment eligibility and existing related grants/claims as applicable. Do not introduce new execution capabilities.
-  - [ ] Record administrative membership, role and scope changes for audit and apply the same rules to all clients.
+- [x] Complete
+  - [x] Define backend accounts, Organization roles and memberships, initial administrator provisioning, account disablement and CLI recovery. Protect the final Organization administrator, including concurrent administrative changes. Keep server provisioning authority distinct.
+  - [x] Preserve identities, existing Spaces, tasks and profiles while introducing versioned access scope. Migrate populated v9 data with a recoverable backup and reject incompatible old binaries. Existing members retain All Spaces by default. Verify upgrade, failure and downgrade behavior before relying on the new schema.
+  - [x] Use one server-side authorization policy for Organization roles and Space visibility/eligibility; review all consumers of current membership checks, including task assignees, chat privacy, folders, settings, AI profiles and existing integration grants. Organization administrators do not acquire access to another user's private chats merely through their role.
+  - [x] Restrict directory and eligible-assignee results to permitted Spaces; preserve historical attribution. Revocation takes effect for subsequent access, invalidates stale client listings and removes obsolete assignment eligibility and existing related grants/claims as applicable. Do not introduce new execution capabilities.
+  - [x] Record administrative membership, role and scope changes for audit and apply the same rules to all clients.
 
 **Read / files:** `apps/daemon/src/backend/{store,server,admin,tasks,settings,chats,machines,github}.ts`, `packages/protocol/src/backend.ts`, desktop `sharedSpaceDirectory.ts`, `taskSource.ts` and Space navigation. One writer for the schema and authorization contract.
 **Done when:** A disposable populated v9 fixture preserves data through the confirmed upgrade, and two Organizations on one backend demonstrate independent roles and Space visibility, immediate revocation, private chat isolation, final-admin protection and no cross-Organization access or assignment. Selected Space access is not widened by older binaries or existing grants.
 **Verify:** Focused backend and desktop scope/authorization tests, populated upgrade and compatibility tests, protocol and daemon typechecks.
-**Commits:** None yet.
+**Commits:** `8b7f4883b` identity, Space access and schema upgrade; `9dbb16b69` scoped people directory; `ed4c3f0a2` review fixes; `d66360645` Organization audit scope. Integrated with Stage 0 at `f17ab0596`. `b82d98465` package recovery, `6e65f21fd` disposable upgrade fixture; integrated at `6a3a236c4`.
+
+**Checks:** On `d66360645`, independent review passed after fixes; 101 backend tests, daemon/protocol/desktop typechecks, 45 focused desktop tests and scoped lint passed. The real v9 code from `35b159d19` populated a disposable database; v10 upgraded it, v9 refused it, and the backup restored v9 compatibility. On the integrated merge candidate (the tree committed as `f17ab0596`), all 16 backend test files ran separately with 104 passing, 45 desktop scope tests passed, daemon and protocol typechecks passed. On Ubuntu 24.04 arm64 disposable backend-only and dual-role hosts, packages built from `bb4bfabe0` (v9) and `b82d98465` (v10, without the separately verified web assets) preserved synthetic accounts, Organizations, Spaces and tasks, rejected incompatible downgrades, restored a failed migration and recovered the v9 database explicitly while preserving the newer copy. Both scenarios exited 0; the reusable fixture passed again. Integrated candidate `6a3a236c4`: 274 server tests passed, 1 platform-specific lock test skipped, daemon typecheck and shell syntax passed. The existing v9 installer predates automatic backend recovery; use the new package install command for upgrade. Separate OS-process migration races, HTTP connection closure on account disablement, and the desktop visually were not checked.
 
 ## Stage 2 — Browser authentication and desktop sign-in
 
 **Tasks:** `CLO-678`.
 **Depends on:** Stage 1 and the confirmed sign-in decision. Implement the account and session foundation before invitation acceptance; desktop sign-in uses that foundation without depending on invitation UI.
 
-- [ ] Complete
-  - [ ] Implement the confirmed invitation-only sign-in and recovery model with explicit initial administrator provisioning and account setup for existing token-only users.
-  - [ ] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, individual session revocation, revoke-all and backend isolation. Resolve browser session scope for multiple backends on loopback hosts; include CSRF protection where applicable. Keep the session model and API architecture in one reviewed contract. Existing account credentials must respect disabled accounts and revocation. Record session lifecycle events. Do not broaden existing native or worker API exposure to browser origins.
-  - [ ] Preserve user-provided content as text, use a restrictive CSP, test origin/host isolation and denial of cross-backend or unauthorized administrative requests.
-  - [ ] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
-  - [ ] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
+- [x] Complete
+  - [x] Implement the confirmed invitation-only sign-in and recovery model with explicit initial administrator provisioning and account setup for existing token-only users.
+  - [x] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, individual session revocation, revoke-all and backend isolation. Resolve browser session scope for multiple backends on loopback hosts; include CSRF protection where applicable. Keep the session model and API architecture in one reviewed contract. Existing account credentials must respect disabled accounts and revocation. Record session lifecycle events. Do not broaden existing native or worker API exposure to browser origins.
+  - [x] Preserve user-provided content as text, use a restrictive CSP, test origin/host isolation and denial of cross-backend or unauthorized administrative requests.
+  - [x] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
+  - [x] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
 
 **Read / files:** `apps/daemon/src/backend/{server,store,main,admin}.ts`, `apps/desktop/src/main/backends/`, `apps/desktop/src/shared/backends.ts`, native external-link handling and protocol types. Add dedicated browser-auth code under the backend feature; keep Electron integration in main.
 
 **Done when:** A disposable provisioned human can sign in to a backend through the browser, connect the desktop and sign out; invitation acceptance follows in Stage 3. Unauthenticated or other-backend sessions cannot read or change private data.
 **Verify:** Focused browser-session and desktop sign-in lifecycle, denial and cancellation fixtures. Keep test accounts and credentials disposable.
-**Commits:** None yet.
+**Commits:** `df73fef62` account/session/schema-11 foundation, `eb3fd1e58` CSP fix, `69a46ef09` desktop consent and credential lifecycle, `22f93a168` server guide and browser acceptance. Integrated at `217b1a12b`.
+
+**Checks:** Independent backend/browser and desktop review passed after fixes. At `69a46ef09`, 64 focused backend/package tests, 12 web tests, 247 desktop tests, 92 disposable real-Chrome lifecycle checks and affected types/lint passed. Actual v10 source verified v10→v11 preservation, earlier-binary refusal and compatible backup recovery. Integrated candidate `217b1a12b` (macOS): the same 64 backend, 12 web and 247 desktop tests passed (exit 0); daemon and web typechecks passed. See `auth-contract.md`, `desktop-auth-review.md` and `browser-lifecycle-checks.md` for details. Real Electron protected storage, authenticated TLS, Windows, packaged schema-11 upgrade and OS-process migration races are not verified; carry the lifecycle checks into Stage 8.
 
 ## Stage 3 — People and invitations
 
 **Tasks:** `CLO-672`.
 **Depends on:** Stages 1 and 2. Invitation acceptance follows the authentication primitive; no concurrent writes to shared identity/session files.
 
-- [ ] Complete
-  - [ ] Organization admins list members, invite a person, change roles, revoke outstanding invitations and remove membership.
-  - [ ] Invitations establish individual account access and Organization membership with the selected role and Space scope. They expire and can be withdrawn. Existing accounts accept invitations into the intended Organization without exposing unrelated accounts. Record invitation and membership lifecycle changes. No public registration or shared login.
-  - [ ] Membership removal immediately removes organization access and assignment eligibility. Preserve historical attribution.
+- [x] Complete
+  - [x] Organization admins list members, invite a person, change roles, revoke outstanding invitations and remove membership.
+  - [x] Invitations establish individual account access and Organization membership with the selected role and Space scope. They expire and can be withdrawn. Existing accounts accept invitations into the intended Organization without exposing unrelated accounts. Record invitation and membership lifecycle changes. No public registration or shared login.
+  - [x] Membership removal immediately removes organization access and assignment eligibility. Preserve historical attribution.
 
 **Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`; coordinate with the human authentication feature.
 
 **Done when:** An invited account sees only its permitted organization data and removal denies subsequent access. Expired and revoked invitations cannot be accepted.
 **Verify:** Focused backend membership/invitation fixtures with disposable accounts.
-**Commits:** None yet.
+**Commits:** `d798b4e30` Organization member and invitation lifecycle, schema 12 and browser acceptance; integrated at `d097d87ef`.
+
+**Checks:** Independent review fixed scoped account disclosure and expiry-audit atomicity. On `d798b4e30`, 74 backend tests, 17 web tests, affected types/lint and web build passed. Populated v9/v10/v11 fixtures verified retention and compatible backups. Integrated candidate `d097d87ef`: 74 backend tests, 17 web tests, daemon/web types all passed (exit 0). See `invitation-checks.md`. Real browser, native acceptance, packaged schema-12 migration and separate OS-process migration races remain for final verification.
 
 ## Stage 4 — Backend-hosted web administration and organization UI
 
 **Tasks:** `CLO-675`.
 **Depends on:** Stages 0, 1, 2 and 3. Fixture UI can start earlier.
 
-- [ ] Complete
-  - [ ] Build the administration shell with organization navigation, account identity and sign-in/out after Stage 0. Do not add an empty server settings page.
-  - [ ] Organization detail shows name, people, roles, invitations, All/Selected Space access and organization policy. Reuse settings semantics and browser-compatible design components. Only administrators see invitation management and administrative controls. Shared machine information is deferred.
-  - [ ] Users see their permitted Organizations; initial Organization creation follows the confirmed provisioning decision. Handle loading, unavailable state and changed membership without stale private data.
-  - [ ] Design for a browser first: responsive layout, existing design tokens. No separate desktop Organizations screen or dedicated machine page in the web MVP.
+- [x] Complete
+  - [x] Build the administration shell with organization navigation, account identity and sign-in/out after Stage 0. Do not add an empty server settings page.
+  - [x] Organization detail shows name, people, roles, invitations, All/Selected Space access and organization policy. Reuse settings semantics and browser-compatible design components. Only administrators see invitation management and administrative controls. Shared machine information is deferred.
+  - [x] Users see their permitted Organizations; initial Organization creation follows the confirmed provisioning decision. Handle loading, unavailable state and changed membership without stale private data.
+  - [x] Design for a browser first: responsive layout, existing design tokens. No separate desktop Organizations screen or dedicated machine page in the web MVP.
 
 **Read / files:** Existing UI in `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx}` and `packages/{components,styles,icons}`. Create a web app/feature under `apps/` and update backend static asset delivery and package build scripts; keep collaboration APIs in the backend.
 
 **Done when:** An Organization administrator can manage people and policy in a standalone browser with no desktop running; members see appropriate read-only information. The same frontend build runs on an isolated self-hosted backend.
 **Verify:** Browser component and integration tests, visual review at desktop/narrow sizes and both themes, package asset smoke.
-**Commits:** None yet.
+**Commits:** `0adeea8ef` browser directory and policy APIs, `34aa4a8ff` Organization administration shell; integrated at `dd3ff4233`.
+
+**Checks:** Independent review passed after fixes. At `34aa4a8ff`, 17 backend tests, 21 web tests, affected types/lint/build and disposable production-browser admin/member flows passed, including 1440/390 px and light/dark screenshots. Integrated candidate `dd3ff4233`: frozen install, 17 backend tests, 21 web tests, web typecheck and production build passed (exit 0). Main JS bundle is 887 kB minified; build reports a nonfatal chunk-size warning. See `web-shell-contract.md`. Packaged service, TLS, native desktop, clipboard OS delivery and full suite remain unverified.
 
 ## Stage 5 — Shared Space web administration
 
 **Tasks:** `CLO-676`.
 **Depends on:** Stages 1 and 4. Domain work can proceed independently.
 
-- [ ] Complete
-  - [ ] An Organization administrator creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
-  - [ ] Shared Space web settings expose Space overrides and effective organization policy. Personal backend preferences live on the account page. Do not create a second policy store.
-  - [ ] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-organization access or cross-backend moves.
-  - [ ] Keep the existing native Space folder and worktree behavior intact. Existing native shared editors remain available in MVP.
+- [x] Complete
+  - [x] An Organization administrator creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
+  - [x] Shared Space web settings expose Space overrides and effective organization policy. Personal backend preferences live on the account page. Do not create a second policy store.
+  - [x] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-organization access or cross-backend moves.
+  - [x] Keep the existing native Space folder and worktree behavior intact. Existing native shared editors remain available in MVP.
 
 **Read / files:** `apps/daemon/src/backend/{store,server}.ts`, `packages/protocol/src/backend.ts`, `apps/desktop/src/renderer/features/backends/{sharedSpaceDirectory.ts,SpaceBackendDialog.tsx,SharedPreferences.tsx}` and existing Space navigation. New shared Space page belongs in the web administration app.
 
 **Done when:** An administrator can create, rename, archive and restore a shared Space from its backend web page; members see the current authorized Space list in the desktop. Local Spaces still work.
 **Verify:** Focused backend and browser/desktop navigation fixtures for two organizations/backends and historical state.
-**Commits:** None yet.
+**Commits:** `e6327dd73` shared Space lifecycle, archived visibility and scoped preferences; `932707118` verification record; integrated at `b31fbf26e`.
+
+**Checks:** Independent review passed after fixes. At `e6327dd73`, 59 backend tests, 27 web tests, 2 desktop navigation tests, affected types/lint/build and synthetic real-Chrome administration/member flows passed. The v12 source refused the populated v13 data; current source reopened it. Integrated candidate `b31fbf26e`: the same 59 backend, 27 web and 2 desktop tests plus daemon/web types passed (exit 0). See `stage5-checks.md` for archive semantics and evidence. Packaged migration and old binaries, TLS, native Electron visuals, Windows and OS-process races remain unverified.
 
 ## Stage 6 — Shared AI member web administration
 
 **Tasks:** `CLO-673`.
 **Depends on:** Stages 1 and 5; compose AI profiles into the existing Space web page.
 
-- [ ] Complete
-  - [ ] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. The backend enforces organization-admin writes; local user keeps local profile editing.
-  - [ ] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
-  - [ ] Preserve existing native shared profile editing under the same permissions. Assignment remains a data operation, with no automatic execution.
+- [x] Complete
+  - [x] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. The backend enforces organization-admin writes; local user keeps local profile editing.
+  - [x] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
+  - [x] Preserve existing native shared profile editing under the same permissions. Assignment remains a data operation, with no automatic execution.
 
 **Read / files:** `apps/daemon/src/backend/tasks.ts`, `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx`, `apps/desktop/src/renderer/features/tasks/taskAssignees.ts`, `packages/protocol/src/{backend,domain}.ts`; new web Space member section.
 
 **Done when:** One admin updates a shared AI profile from the web, another member can assign it on the normal desktop task board but cannot edit profile management. Local profiles still work.
 **Verify:** Focused backend task, browser settings and desktop picker tests.
-**Commits:** None yet.
+**Commits:** `5f126995b` browser profile CRUD and native profile refresh; integrated at `b1ed54dbf`.
+
+**Checks:** Independent review found no defects. At `5f126995b`, 27 backend, 30 web, 79 desktop tests, affected types/lint/build and disposable real-Chrome CRUD/member read checks passed. Integrated candidate `b1ed54dbf`: 27 backend, 30 web and 79 desktop tests plus daemon/web types passed (exit 0). See `stage6-browser-checks.md`, `stage6-desktop-checks.md` and `stage6-review.md`. Actual second-member desktop assignment and refresh, native Electron visuals, packaged/TLS and Windows remain for final acceptance.
 
 ## Stage 7 — Separate desktop settings from backend administration
 
 **Tasks:** `CLO-677`.
 **Depends on:** Stages 4–6 for web destinations; links and presentation can be developed independently against fixtures.
 
-- [ ] Complete
-  - [ ] Keep application preferences, machine-local settings, provider configuration, folder mapping and worktree settings in desktop. Backends Settings remains about connection status and selected account.
-  - [ ] Add Manage backend and Manage Space actions that open the exact backend's authenticated browser page using a verified, registered backend origin. Links identify the backend and Space without including account credentials.
-  - [ ] Preserve existing native shared editors, local solo settings, everyday task assignment, Space navigation and chats. Removing native editors is a separate product decision outside MVP.
-  - [ ] Make backend selection, offline/unavailable status and sign-in clear; do not route same-named Spaces to the wrong backend. No separate Organizations section in native Settings.
+- [x] Complete
+  - [x] Keep application preferences, machine-local settings, provider configuration, folder mapping and worktree settings in desktop. Backends Settings remains about connection status and selected account.
+  - [x] Add Manage backend and Manage Space actions that open the exact backend's authenticated browser page using a verified, registered backend origin. Links identify the backend and Space without including account credentials.
+  - [x] Preserve existing native shared editors, local solo settings, everyday task assignment, Space navigation and chats. Removing native editors is a separate product decision outside MVP.
+  - [x] Make backend selection, offline/unavailable status and sign-in clear; do not route same-named Spaces to the wrong backend. No separate Organizations section in native Settings.
 
 **Read / files:** `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx,LinkedPreferences.tsx}`, `apps/desktop/src/renderer/features/settings/projects/{ProjectsPage,ProjectDetail,AiMembersSection}.tsx`, `apps/desktop/src/renderer/features/settings/SettingsWindow.tsx`, desktop main/bridge external URL handling.
 
 **Done when:** The user can tell which settings belong to the current machine/application and open the correct backend/Space admin. A solo local installation needs no additional setup, and switching backends does not overwrite other settings.
 **Verify:** Desktop settings/bridge tests, hidden Electron navigation review for same-named Spaces and unavailable backend.
-**Commits:** None yet.
+**Commits:** `627e6a198` registered administration navigation; `8b224e5ca` web availability verification; integrated at `89bf04acb`; `73c5e5476` visual acceptance and renderer setup guidance integrated at `dca0e1410`.
+
+**Checks:** Independently reviewed. Integrated candidate `89bf04acb`: seven focused desktop suites, 103 tests and desktop typecheck passed (exit 0). Opus reproduced the earlier shared Settings failure only when Vite starts from the repository root. From `apps/desktop` (as production and ordinary development builds already do), hidden Electron rendered same-named local/shared Spaces and opened exact Manage Space and Organization routes through the fixture bridge, with native editors intact. Inspected screenshots at representative widths and themes. On `bf84cb48f`, 103 focused tests and desktop typecheck passed (exit 0); documentation-only integration at `dca0e1410`. See `stage7-desktop-checks.md`. Actual OS browser delivery, TLS and Windows remain final acceptance gaps.
 
 ## Stage 8 — Integrated acceptance and self-hosted onboarding guide
 
 **Tasks:** `CLO-674`.
 **Depends on:** Stages 0–7.
 
-- [ ] Complete
-  - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure an Organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
-  - [ ] Verify browser and desktop sign-in/logout, account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the agreed populated database upgrade and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
-  - [ ] Visually review organization and Space pages, authentication and native Manage links. Verify packaged service assets and record platform coverage separately.
-  - [ ] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
+- [x] Complete
+  - [x] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure an Organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
+  - [x] Verify browser and real Electron desktop sign-in/logout and protected credential storage, including authenticated TLS; account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the populated packaged schema-9/10/11/12-to-13 upgrades and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
+  - [x] After implementation and integration, obtain an independent Claude Opus interface review of the changed web and desktop screens: sign-in, setup/recovery, invitations, account, Organization, Space, policy, AI profiles and native Backends/Manage actions. Inspect representative widths and both themes, including empty/loading/error and restricted-access states. Check alignment, spacing, row heights, visual hierarchy, consistent controls and natural, concise product copy against the Clowdy design system and writing conventions. Fix in-scope findings, recheck and record any remaining exceptions. Verify packaged service assets and record platform coverage separately.
+  - [x] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
 
 **Read / files:** Previous stage tests, backend package scripts, `apps/daemon/server/README.md`. Add focused integration coverage where existing suites do not demonstrate the outcome.
 
 **Done when:** Organization administration and account sign-in work in an isolated backend package and its browser UI, desktop opens the right admin pages and ordinary Space work remains intact. The same web frontend can be used for the future hosted backend.
 **Verify:** Disposable packaged integration fixture, focused browser and desktop tests, daemon/desktop/web typechecks, scoped lint, visual review.
-**Commits:** None yet.
+**Commits:** `b4c1794b5` initial Opus interface fixes, `ce4a12da9` final compact navigation, readable profiles, shared wording and current-browser session label; `e6e628bae` package verification and onboarding; `833d0c0b4` final functional evidence, integrated at `b50daf6e7`.
+
+**Checks:** Claude Opus independently reviewed all changed web and native administration surfaces in both themes, desktop and narrow layouts, and corrected alignment, control affordances, copy, overflow, labels, navigation and read-only states. Final visual pass inspected 73 disposable Chrome scenes plus hidden Electron settings; the reused invitation conflict scene is covered by a unit regression rather than a fresh screenshot. At `da46e9902` (final production code from `ce4a12da9`), installed Linux arm64 package 8.0.1 passed supported-schema migration (v9–v12 to v13), actual older backend binary refusal, failed-upgrade recovery and explicit rollback with post-upgrade data retained, independent browser administration, login/consent/current-session marking, authenticated TLS, membership and session revocation. Real Electron main service with protected storage and actual renderer using a disclosed fixture IPC wrapper passed member task assignment and profile label/picker refresh, exact Manage routes and logout. Private chat isolation passed against source using disposable workers. Package worker's 34 web, 15 backend, 103 desktop tests and three typechecks/scoped lint passed. On final integrated candidate `b50daf6e7` (macOS), independently ran all 20 backend test files separately: 128 tests passed; web 34 tests, daemon and protocol typechecks passed (all exit 0). No unrelated source edits or real data. Server guide has the short onboarding flow.
+
+**Evidence and limits:** `stage8-interface-review.md`, `stage8-package-checks.md`, `stage8-recovery-checks.md`. Earlier worker evidence covers populated migrations and final package process results; package and screenshots were not rebuilt after this docs/test-only integration. Native OS browser delivery and full installed-shell/preload wiring, Windows, Linux x64/other distributions, Safari/Firefox, browser OS certificate trust setup, packaged-worker private-chat run, separate-process migration contention and full monorepo suite remain unverified. No disposable services remain. Session details other than current-browser marking are limited to expiry, invitation conflicts have a shared message, and invitation history remains visible. These are known coverage and MVP limits, not claims of a production cloud deployment.

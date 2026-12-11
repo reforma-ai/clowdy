@@ -16,7 +16,6 @@ import { CardRow } from '../../shared/CardRow';
 import { reasonOf } from '../remote/remoteActions';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
-import { LocalConnectionDetails } from './LocalConnectionDetails';
 
 import type { BackendMachineView, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
@@ -91,9 +90,12 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
             }
         >
             <Text variant="sm" color="secondary">
-                {connection.kind === 'local'
-                    ? machineDescription(machine, now)
-                    : `${machineDescription(machine, now)}, ${connection.name}`}
+                {machine.teamId === null
+                    ? 'Personal'
+                    : `Organization: ${teams.find(team => team.id === machine.teamId)?.name ?? 'Other team'}`}
+                {', '}
+                {/* The backend is the heading of the section the row is in: naming it again reads as one more attribute. */}
+                {machineDescription(machine, now)}
             </Text>
         </CardRow>
     );
@@ -159,6 +161,10 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
         >
             <FormField layout="vertical">
                 <FormField.Label>Access</FormField.Label>
+                <Text variant="sm" color="secondary">
+                    Agents act under the machine’s OS account. Share only dedicated or disposable team environments,
+                    such as containers, without personal credentials or production access.
+                </Text>
                 {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
                     <Text variant="sm" color="secondary">
                         Only you
@@ -178,7 +184,6 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
                     </Select>
                 )}
             </FormField>
-            {connection.kind === 'local' && isThisComputer && <LocalConnectionDetails />}
             {canUnpair && (
                 <Button
                     variant="filled"

@@ -1,0 +1,38 @@
+import { classifyRequest } from './requestScheduler';
+
+import type { InteractiveLane, InteractiveMethod } from '@clowdy/protocol';
+
+/**
+ * Routes the desktop keeps on HTTP by the socket contract (`.briefback/interactive-websocket/contract.md`): streams, uploads and downloads
+ * (`classifyRequest` names them `event` and `bulk`), and these. Everything else the desktop asks goes on the socket; a route the daemon does not
+ * serve there fails with `unsupported_route`, which is the daemon's allowlist to extend, never a reason to try HTTP.
+ */
+const HTTP_ONLY: readonly RegExp[] = [
+    // Asked bare, without the bearer and the protocol header, so a daemon of another protocol major still says which it is.
+    /^\/v1\/health$/,
+    /^\/v1\/events$/,
+    /^\/v1\/shutdown$/,
+    /^\/v1\/database\/compact$/,
+    // Pairing this daemon with a collaboration backend and linking projects to it.
+    /^\/v1\/backend-worker(?:\/.*)?$/,
+    /^\/v1\/projects\/[^/]+\/icon$/,
+    /^\/v1\/projects\/[^/]+\/fs\/(?:file|watch|watch-socket)$/,
+];
+
+const METHODS: readonly string[] = ['GET', 'POST', 'PUT', 'DELETE'] satisfies InteractiveMethod[];
+
+/**
+ * The socket lane a request runs on, or `undefined` for one that stays on HTTP. `control` for commands, `background` for the metadata reads
+ * `classifyRequest` names (prefetch, git facts, lists), `interactive` for the rest of what a person waits for.
+ */
+export function interactiveLane(
+    method: string,
+    pathname: string,
+    accept: string | null = null
+): InteractiveLane | undefined {
+    if (!METHODS.includes(method)) return undefined;
+    if (HTTP_ONLY.some(pattern => pattern.test(pathname))) return undefined;
+    const kind = classifyRequest(pathname, method, accept);
+    if (kind === 'event' || kind === 'bulk') return undefined;
+    return kind === 'control' ? 'control' : kind === 'metadata' ? 'background' : 'interactive';
+}

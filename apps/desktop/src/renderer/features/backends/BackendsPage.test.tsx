@@ -82,6 +82,15 @@ afterEach(async () => {
 });
 
 describe('Backends page', () => {
+    it('opens only the selected connected remote backend, disables offline administration and has none for this computer', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND, DOWN]);
+        await draw(bridge);
+        expect(buttonNamed(row('This computer'), 'Manage backend')).toBeUndefined();
+        expect(buttonNamed(row('Old server'), 'Manage backend')?.disabled).toBe(true);
+        await press(buttonNamed(row('Design team'), 'Manage backend')!);
+        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id, undefined);
+    });
+
     it('says backends are unavailable where the app has no bridge', async () => {
         await draw(undefined);
 
@@ -156,15 +165,124 @@ describe('Backends page', () => {
     });
 });
 
-describe('Add backend', () => {
-    const open = async (bridge = mockBackends([LOCAL])) => {
+describe('Edit SSH backend', () => {
+    const SSH = { ...TEAM_BACKEND, name: 'Lab', url: 'http://127.0.0.1:8443', ssh: { host: 'build-host' } };
+    const submit = () => press(document.body.querySelector('button[type="submit"]'));
+    const edit = async (connection: typeof SSH, button = 'Edit Lab') => {
+        const bridge = mockBackends([LOCAL, connection]);
+
         await draw(bridge);
-        await press(buttonNamed(container, 'Add backend'));
+        await press(buttonNamed(row('Lab'), button));
         await settle();
 
         return bridge;
     };
+
+    it('renames without the credential and sends nothing to the backend', async () => {
+        const bridge = await edit(SSH);
+
+        expect(text(document.body)).toContain('Leave empty to keep the saved credential');
+        await type(field('Name'), 'Build lab');
+        await submit();
+
+        expect(bridge.rename).toHaveBeenCalledWith('team', 'Build lab');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+    });
+
+    it('keeps the saved credential for a new fingerprint on the same host, leaving the check to main', async () => {
+        const bridge = await edit(SSH);
+
+        await type(field('Verified host fingerprint'), 'SHA256:verified');
+        await submit();
+
+        expect(bridge.addRemote).toHaveBeenCalledWith(
+            expect.objectContaining({
+                id: 'team',
+                token: '',
+                ssh: { host: 'build-host' },
+                fingerprint: 'SHA256:verified',
+            })
+        );
+    });
+
+    it('asks for the credential again before a changed host or address is used', async () => {
+        const bridge = await edit(SSH);
+
+        await type(field('SSH host'), 'other-host');
+        expect(text(document.body)).toContain('Required when the host or address changes');
+        await submit();
+
+        expect(text(document.body)).toContain('Enter the member credential');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+
+        await type(field('Member credential'), 'secret');
+        await submit();
+
+        expect(bridge.addRemote).toHaveBeenCalledWith(
+            expect.objectContaining({ token: 'secret', ssh: { host: 'other-host' } })
+        );
+    });
+
+    it('offers Enter credential on a signed-out or refused SSH row, with no browser sign-in', async () => {
+        const bridge = await edit({ ...SSH, status: 'signedOut' }, 'Enter credential');
+
+        expect(text(row('Lab'))).toContain('Enter a member credential to connect');
+        expect(buttonNamed(row('Lab'), 'Sign in')).toBeUndefined();
+        expect(text(document.body)).toContain('Required: no credential is saved on this computer');
+
+        await submit();
+        expect(text(document.body)).toContain('Enter the member credential');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+
+        await type(field('Member credential'), 'secret');
+        await submit();
+        expect(bridge.addRemote).toHaveBeenCalledWith(expect.objectContaining({ id: 'team', token: 'secret' }));
+    });
+
+    it('says a refused credential needs a new one', async () => {
+        await edit(
+            { ...SSH, status: 'unauthorized', detail: 'The backend refused the credential' },
+            'Enter credential'
+        );
+
+        expect(text(document.body)).toContain('Required: the backend refused the saved credential');
+    });
+});
+
+describe('Add backend', () => {
+    const open = async (bridge = mockBackends([LOCAL]), mode: 'browser' | 'credential' = 'credential') => {
+        await draw(bridge);
+        await press(buttonNamed(container, 'Add backend'));
+        await settle();
+
+        if (mode === 'credential') {
+            await press(buttonNamed(document.body, 'Use a member credential instead'));
+            await settle();
+        }
+
+        return bridge;
+    };
     const submit = () => press(document.body.querySelector('button[type="submit"]'));
+
+    it('adds SSH through the credential flow while preserving the remote address and explicit trust input', async () => {
+        const bridge = await open(undefined, 'browser');
+        await press(buttonNamed(document.body, 'SSH'));
+        await settle();
+        expect(field('Certificate authority')).toBeNull();
+        await type(field('SSH host'), 'backend-alias');
+        await type(field('Verified host fingerprint'), 'SHA256:verified');
+        await type(field('Backend address on the SSH host'), 'http://127.0.0.1:9876');
+        await type(field('Member credential'), 'secret');
+        await submit();
+        expect(bridge.addRemote).toHaveBeenCalledWith({
+            name: 'backend-alias',
+            url: 'http://127.0.0.1:9876',
+            token: 'secret',
+            ssh: { host: 'backend-alias' },
+            fingerprint: 'SHA256:verified',
+        });
+        expect(bridge.signIn).not.toHaveBeenCalled();
+    });
 
     it('masks the credential and asks for the address and the credential before it sends anything', async () => {
         const bridge = await open();
@@ -228,5 +346,128 @@ describe('Add backend', () => {
 
         expect(alerts).toContain('Credential refused');
         expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('signs in with the browser by default, with no credential field, and closes once it is approved', async () => {
+        const bridge = await open(mockBackends([LOCAL]), 'browser');
+
+        expect(field('Member credential')).toBeNull();
+
+        await type(field('URL'), ' https://backend.example:8443/ ');
+        await submit();
+        await settle();
+
+        expect(bridge.signIn).toHaveBeenCalledWith({
+            name: 'backend.example:8443',
+            url: 'https://backend.example:8443',
+        });
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+        expect(Modal.opened).toHaveLength(0);
+    });
+
+    it('says it waits for the browser, and Cancel sign-in ends it without an error', async () => {
+        const bridge = mockBackends([LOCAL]);
+        let reject: (error: Error) => void = () => undefined;
+
+        bridge.signIn.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)));
+        bridge.cancelSignIn.mockImplementationOnce(async () => {
+            reject(
+                new Error("Error invoking remote method 'desktop:backends-sign-in': Error: The sign-in was cancelled")
+            );
+
+            return true;
+        });
+        await open(bridge, 'browser');
+        await type(field('URL'), 'https://backend.example');
+        await submit();
+        await settle();
+
+        expect(text(document.body)).toContain('Opening your browser');
+
+        // Main has the code: the dialog shows it, and ignores one for another connection's sign-in.
+        act(() =>
+            bridge.sendSignIn({ connectionId: 'team', url: 'https://x', verificationCode: 'ZZZZ-9999', expiresAt: 1 })
+        );
+        expect(text(document.body)).not.toContain('ZZZZ-9999');
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: null,
+                url: 'https://backend.example',
+                verificationCode: 'ABCD-2345',
+                expiresAt: 1,
+            })
+        );
+        expect(text(document.body)).toContain('Type this code in your browser: ABCD-2345');
+
+        await press(buttonNamed(document.body, 'Cancel sign-in'));
+        await settle();
+
+        expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
+        expect(document.body.querySelector('[role="alert"]')).toBeNull();
+        expect(text(document.body)).not.toContain('ABCD-2345');
+        expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('cancels a waiting sign-in when the dialog closes', async () => {
+        const bridge = mockBackends([LOCAL]);
+
+        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
+        await open(bridge, 'browser');
+        await type(field('URL'), 'https://backend.example');
+        await submit();
+        await settle();
+        await act(async () => Modal.opened.at(-1)!.close(false));
+        await settle();
+
+        expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
+    });
+});
+
+describe('Sign in and sign out', () => {
+    const SIGNED_OUT = { ...TEAM_BACKEND, status: 'signedOut' as const, detail: 'Sign in to use this backend' };
+
+    it('offers Sign in, not Retry or Sign out, on a signed-out connection, and signs that connection in', async () => {
+        const bridge = mockBackends([LOCAL, SIGNED_OUT]);
+
+        await draw(bridge);
+
+        expect(text(row('Design team'))).toContain('Signed out');
+        expect(buttonNamed(row('Design team'), 'Retry')).toBeUndefined();
+        expect(buttonNamed(row('Design team'), 'Sign out')).toBeUndefined();
+        expect(buttonNamed(row('This computer'), 'Sign in')).toBeUndefined();
+        expect(buttonNamed(row('This computer'), 'Sign out')).toBeUndefined();
+
+        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
+        await press(buttonNamed(row('Design team'), 'Sign in'));
+
+        expect(bridge.signIn).toHaveBeenCalledWith({ connectionId: 'team' });
+
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: 'team',
+                url: TEAM_BACKEND.url,
+                verificationCode: 'QRST-6789',
+                expiresAt: 1,
+            })
+        );
+        expect(text(row('Design team'))).toContain('Type this code in your browser: QRST-6789');
+    });
+
+    it('asks before it signs out, and says the sign-in is revoked and the machine kept', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
+
+        await draw(bridge);
+        await press(buttonNamed(row('Design team'), 'Sign out'));
+
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+
+        expect(options.title).toBe('Sign out of Design team?');
+        expect(options.message).toContain('revokes this sign-in on the backend');
+        expect(options.message).toContain('Machine enrollment is kept');
+        expect(bridge.signOut).not.toHaveBeenCalled();
+
+        await options.onConfirm();
+
+        expect(bridge.signOut).toHaveBeenCalledWith('team');
     });
 });

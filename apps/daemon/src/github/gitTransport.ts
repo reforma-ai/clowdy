@@ -165,6 +165,7 @@ function transportedEnv(env: Env, protocol: string): Env {
 
 export interface GitHubGitTransportOptions {
     modes?: RepositoryModes;
+    team?: boolean;
     tokens: GitHubTokens;
     /** A daemon-owned folder for the per-operation credential files; made private (0700) on first use. Never inside a repository. */
     directory: string;
@@ -192,6 +193,7 @@ export interface GitHubGitTransportOptions {
  */
 export class GitHubGitTransport implements GitNetwork {
     readonly #modes?: RepositoryModes;
+    readonly #team: boolean;
     readonly #tokens: GitHubTokens;
     readonly #directory: string;
     readonly #readTimeoutMs: number;
@@ -200,12 +202,14 @@ export class GitHubGitTransport implements GitNetwork {
 
     constructor({
         modes,
+        team = false,
         tokens,
         directory,
         readTimeoutMs = READ_TIMEOUT_MS,
         server = GITHUB,
     }: GitHubGitTransportOptions) {
         this.#modes = modes;
+        this.#team = team;
         this.#tokens = tokens;
         this.#directory = directory;
         this.#readTimeoutMs = readTimeoutMs;
@@ -236,7 +240,7 @@ export class GitHubGitTransport implements GitNetwork {
         if (!route || (this.#modes?.read(route.owner, route.name) ?? 'native') === 'native')
             return git([], env, 'address' in target ? target.address : target.remote);
 
-        const scoped = transportedEnv(env, protocolOf(route));
+        const scoped = this.#team ? teamGitEnv(env) : transportedEnv(env, protocolOf(route));
         const hooks = await this.#prepare().then(() => join(this.#directory, 'no-hooks'));
         // A clone names the address itself; any other command names a stand-in remote that no file can define ahead (its name is random).
         const standIn = 'address' in target ? '' : `${STAND_IN_PREFIX}${randomUUID()}`;
@@ -262,7 +266,10 @@ export class GitHubGitTransport implements GitNetwork {
                         flag: 'wx',
                     });
 
-                    const config = configOf(route, standIn, tracking, helper, kind, hooks);
+                    const config = [
+                        ...configOf(route, standIn, tracking, helper, kind, hooks),
+                        ...(this.#team ? teamGitConfig(route.url) : []),
+                    ];
                     // What git resolves the bound remote to with these very overrides, as a last guard; the binding does not depend on it.
                     await this.#bound(target.cwd, route, remote, config, scoped);
 
@@ -335,6 +342,23 @@ export class GitHubGitTransport implements GitNetwork {
      * lose to the transport's and are left as they are.
      */
     async #unsupported(cwd: string, route: GitHubRoute, env: Env): Promise<void> {
+        if (this.#team) {
+            // The repository's own config (which an agent can write) may not steer the transport; the operator's global and system config may.
+            const settings = await this.#lines(
+                cwd,
+                [
+                    'config',
+                    '--show-scope',
+                    '--name-only',
+                    '--get-regexp',
+                    '^http\\.(.*\\.)?(sslcainfo|sslcapath|sslcert|sslkey|sslverify|proxy|curloptresolve|cookiefile)$',
+                ],
+                env,
+                true
+            );
+            if (settings.some(line => /^(local|worktree)\s/.test(line)))
+                throw conflict('Repository Git transport settings are unavailable for team operations');
+        }
         const rules = await this.#lines(
             cwd,
             ['config', '--get-regexp', '--', '^url\\..*\\.(insteadof|pushinsteadof)$'],
@@ -419,4 +443,20 @@ export const NO_GITHUB_TOKENS: GitHubTokens = {
 /** A transport with no GitHub App connection, under a private folder of its own for the process. */
 export function disconnectedTransport(directory = join(tmpdir(), `clowdy-git-${randomUUID()}`)) {
     return new GitHubGitTransport({ tokens: NO_GITHUB_TOKENS, directory });
+}
+
+/** Team operations ignore name-resolution and cookie overrides; proxy and TLS trust come from the operator's own config and environment */
+export function teamGitConfig(url: string): string[] {
+    const keys = ['curloptResolve', 'cookieFile'];
+    return [
+        ...['http.', `http.${new URL(url).origin}/.`, `http.${url}.`].flatMap(prefix =>
+            keys.flatMap(key => ['-c', `${prefix}${key}=`])
+        ),
+        '-c',
+        'core.sshCommand=',
+    ];
+}
+/** The worker's environment is the operator's, so its proxy and CA variables stay */
+export function teamGitEnv(env: Env): Env {
+    return transportedEnv(env, 'https');
 }

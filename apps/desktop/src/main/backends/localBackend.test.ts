@@ -23,6 +23,22 @@ const CREDENTIALS = JSON.stringify({
 });
 
 describe('endpoint.json and local-credentials.json', () => {
+    test.each([
+        'http://machine.example:8443',
+        'https://user:secret@machine.example',
+        'https://localhost:8443',
+        'https://machine.example/path',
+    ])('ignores unsafe network advertisement %s while retaining private discovery', networkUrl => {
+        expect(parseEndpoint(JSON.stringify({ ...ENDPOINT, networkUrl }))).toEqual(ENDPOINT);
+    });
+
+    test('retains the opt-in TLS address separately from private discovery', () => {
+        expect(parseEndpoint(JSON.stringify({ ...ENDPOINT, networkUrl: 'https://machine.example:8443' }))).toEqual({
+            ...ENDPOINT,
+            networkUrl: 'https://machine.example:8443',
+        });
+    });
+
     test('read the endpoint and the member credential, never the administrative one', () => {
         expect(parseEndpoint(JSON.stringify(ENDPOINT))).toEqual(ENDPOINT);
         expect(parseLocalCredentials(CREDENTIALS)).toEqual({ token: TOKEN, userId: 'u1', userName: 'Alice' });
@@ -57,20 +73,26 @@ describe('launch settings', () => {
         expect(backendEntry(path.resolve('/bundle/daemon/main.js'))).toBe(path.resolve('/bundle/daemon/backend.js'));
     });
 
-    test('the environment pins the data folder and drops Electron and network settings', () => {
+    test('the environment pins the data folder and drops Electron, network and web page settings', () => {
         const env = backendEnvironment(
             {
                 PATH: '/bin',
                 ELECTRON_RUN_AS_NODE: '1',
+                CLOWDY_BACKEND_LOCAL: '0',
                 CLOWDY_BACKEND_HOST: '0.0.0.0',
                 CLOWDY_BACKEND_TLS_CERT: '/c',
                 CLOWDY_BACKEND_TLS_KEY: '/k',
                 CLOWDY_BACKEND_ALLOWED_HOSTS: 'x',
+                CLOWDY_BACKEND_WEB_DIR: '/web',
             },
             path.resolve('/data/backend')
         );
 
-        expect(env).toEqual({ PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: path.resolve('/data/backend') });
+        expect(env).toEqual({
+            PATH: '/bin',
+            CLOWDY_BACKEND_DATA_DIR: path.resolve('/data/backend'),
+            CLOWDY_BACKEND_LOCAL: '1',
+        });
     });
 });
 
@@ -146,7 +168,7 @@ describe('ensureLocalBackend', () => {
                 bun: path.resolve('/bun'),
                 entry: path.resolve('/repo/apps/daemon/src/backend/main.ts'),
                 cwd: path.resolve('/repo/apps/daemon'),
-                env: { PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: path.resolve('/data') },
+                env: { PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: path.resolve('/data'), CLOWDY_BACKEND_LOCAL: '1' },
                 logPath: path.resolve('/data/backend.log'),
             },
         ]);

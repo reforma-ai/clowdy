@@ -69,7 +69,6 @@ import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
-import { directInterfaces } from './directInterfaces';
 import { registerIpc } from './ipc';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { NativeActivity } from './nativeActivity';
@@ -724,14 +723,20 @@ function start(): void {
             daemon: context,
             remoteActive: () => remote.source() !== 'local',
             storage: safeStorage,
+            // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
+            openBrowser: url => shell.openExternal(url),
             log: message => console.info(`[backends] ${message}`),
         });
 
-        backends.onChange(connections =>
+        // Only the app's own page hears the backends, and of a sign-in only its code: no poll secret, state or credential.
+        const toAppWindows = (channel: string, value: unknown) =>
             BrowserWindow.getAllWindows()
                 .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
-                .forEach(window => window.webContents.send(BACKEND_CHANNELS.changed, connections))
-        );
+                .forEach(window => window.webContents.send(channel, value));
+
+        app.on('will-quit', () => backends.dispose());
+        backends.onChange(connections => toAppWindows(BACKEND_CHANNELS.changed, connections));
+        backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();
@@ -850,23 +855,6 @@ function start(): void {
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 
-        const directRequest = async (path: string, input?: object) => {
-            const info = await attachDaemon(context);
-            if (!info) throw new Error('Could not reach this computer’s daemon');
-            const response = await fetch(`http://127.0.0.1:${info.port}/v1/local/direct${path}`, {
-                method: path ? 'POST' : 'GET',
-                headers: { authorization: `Bearer ${info.token}`, 'content-type': 'application/json' },
-                ...(input && { body: JSON.stringify(input) }),
-                redirect: 'error',
-                signal: AbortSignal.timeout(5000),
-            });
-            if (!response.ok) {
-                const body = await response.json().catch(() => null);
-                const reason = body?.error?.message ?? body?.error;
-                throw new Error(typeof reason === 'string' ? reason : 'Could not update incoming access');
-            }
-            return response.status === 204 ? undefined : response.json();
-        };
         const speech = createSpeechService();
         app.on('will-quit', () => speech.dispose());
         registerIpc(ipcMain, trustedOrigin, {
@@ -884,14 +872,6 @@ function start(): void {
                 const info = await attachDaemon(context);
 
                 return info && daemonAddress(info);
-            },
-            localDirectAddress: async () => (await attachDaemon(context))?.directAddress,
-            localDirectStatus: () => directRequest(''),
-            localDirectInterfaces: async () => directInterfaces(),
-            enableLocalDirectAccess: input => directRequest('/enable', input),
-            rotateLocalDirectKey: () => directRequest('/rotate'),
-            revokeLocalDirectAccess: async () => {
-                await directRequest('/revoke');
             },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),

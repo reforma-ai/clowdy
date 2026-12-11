@@ -1,0 +1,50 @@
+{
+  "revision": "a6fd629c7878b116db3b5299c2f135b6cdafaa27",
+  "dirty": true,
+  "platform": "darwin arm64",
+  "path": "real daemon; production HttpTransport/StreamStore under Bun; RTT100; seed745",
+  "results": {
+    "initial": {
+      "ms": 668.716791,
+      "socketPayloadBytes": 219665,
+      "requests": 1
+    },
+    "cached": {
+      "ms": 0.14612499999998363,
+      "socketPayloadBytes": 0,
+      "requests": 0
+    },
+    "feedReconnectMs": 793.9051250000002,
+    "validRecovery": {
+      "ms": 313.3052080000002,
+      "socketPayloadBytes": 809,
+      "requests": 1
+    },
+    "deltaBodyBytes": 481,
+    "fullRecovery": {
+      "ms": 3718.599667,
+      "socketPayloadBytes": 2244231,
+      "requests": 1
+    },
+    "fullBodyBytes": 2244171,
+    "expiredRecovery": {
+      "ms": 3707.5202499999996,
+      "socketPayloadBytes": 2244234,
+      "requests": 1
+    },
+    "expiredRows": 2040,
+    "seededRows": 2000,
+    "assertions": [
+      "page200",
+      "cache0requests",
+      "feed reconnect",
+      "updated item",
+      "removed id absent",
+      "reused sequence replacement",
+      "older boundary retained",
+      "valid cursor delta3/no reset",
+      "full populated reset",
+      "expired cursor authoritative reset"
+    ]
+  }
+}

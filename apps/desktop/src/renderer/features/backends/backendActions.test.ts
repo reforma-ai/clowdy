@@ -54,6 +54,17 @@ describe('pairing this computer', () => {
         expect(store.worker.memberships).toHaveLength(1);
     });
 
+    it('does not redeem a code after the connected account changed while it was being created', async () => {
+        await start();
+        let answer: (value: unknown) => void = () => undefined;
+        bridge.request.mockImplementationOnce(async () => new Promise(resolve => (answer = resolve as typeof answer)));
+        const pairing = pairThisComputer(store, TEAM_BACKEND);
+        bridge.send([{ ...TEAM_BACKEND, user: { id: 'another-account', name: 'Other' } }]);
+        answer(ok({ code: 'OLD-ACCOUNT', expiresAt: Date.now() + 60000 }));
+        await expect(pairing).rejects.toThrow();
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
     it('asks for nothing when this computer is already a machine of the backend', async () => {
         await start(
             {},
@@ -231,7 +242,11 @@ describe('leaving a link and a machine', () => {
 describe('canonical task backend choice', () => {
     it('provisions only the automatically paired local backend', async () => {
         bridge = mockBackends([LOCAL, TEAM_BACKEND], {
-            'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+            // Only the Organization the local user administers takes the new Space.
+            'GET /v1/teams': ok([
+                { id: 'personal', name: 'Personal', role: 'admin' },
+                { id: 'joined', name: 'Joined', role: 'member' },
+            ]),
             'POST /v1/spaces': ok({ id: 'new', name: 'New', teamId: 'personal' }),
             'POST /v1/machines/local_machine/spaces': ok({}),
         });
@@ -242,6 +257,10 @@ describe('canonical task backend choice', () => {
         store = new Backends();
         await store.start(bridge, daemon.transport).loaded;
         expect(await prepareLocalSpace(store, 'New')).toEqual({ backendId: 'backend_local', spaceId: 'new' });
+        expect(bridge.request.mock.calls.find(([request]) => request.method === 'POST')?.[0].body).toEqual({
+            teamId: 'personal',
+            name: 'New',
+        });
         expect(bridge.request.mock.calls.every(([request]) => request.connectionId === 'local')).toBe(true);
         expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
     });

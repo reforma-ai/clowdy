@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 
 interface Call {
     url: string;
@@ -17,7 +18,7 @@ function recording(answer: () => Response) {
         return answer();
     }) as typeof fetch;
 
-    return { calls, transport: new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
+    return { calls, transport: new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }) };
 }
 
 const BASE = 'http://127.0.0.1:4310/v1/backend-worker';
@@ -67,6 +68,7 @@ describe('FixtureTransport backend worker', () => {
         expect((await transport.getBackendWorker()).links).toHaveLength(1);
 
         await transport.leaveBackendWorker(paired.backendId);
-        expect(await transport.getBackendWorker()).toEqual({ memberships: [], links: [] });
+        // The daemon's state carries the routed chats too (`apps/daemon/src/http/backendWorker.ts`); none remain after leaving.
+        expect(await transport.getBackendWorker()).toEqual({ memberships: [], links: [], chats: [] });
     });
 });

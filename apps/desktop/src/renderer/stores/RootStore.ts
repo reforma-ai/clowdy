@@ -1,6 +1,7 @@
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
 import { prepareLocalSpace } from '../features/backends/backendActions';
+import { linkedSharedChats, linkedSpaceChoice } from '../features/backends/linkedSharedChats';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
@@ -330,6 +331,21 @@ export class RootStore {
     /** The window's state of the selected project, `undefined` while none is selected. */
     get selectedProjectUi(): ProjectUi | undefined {
         return this.selectedProjectId ? this.ui.forProject(this.selectedProjectId) : undefined;
+    }
+
+    /**
+     * The selected project shows a backend Space's shared chats: a Space with no folder here, or a linked project switched to its
+     * Space's chats. Those chats run on the machines of the backend, so this computer's side panel, file search, terminal and
+     * local new chat are not offered beside them.
+     */
+    get sharedChatsShown(): boolean {
+        const project = this.selectedProject;
+        if (!project) return false;
+        if (project.backendOnly) return true;
+        const backends = this.#backends;
+        if (!backends) return false;
+        const choice = linkedSpaceChoice(project.id, project.project.name, backends);
+        return linkedSharedChats.of(project.id, choice) !== undefined;
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
@@ -707,6 +723,7 @@ export class RootStore {
         this.activity.dispose();
         this.#states.forEach(state => state.source?.dispose());
         this.history.dispose();
+        this.streams.dispose();
         this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);
@@ -780,9 +797,9 @@ export class RootStore {
         } else if (data.type === 'project.deleted') {
             this.#dropProject(event.projectId);
         } else if (data.type === 'stream.item') {
-            this.streams.applyItem(data.item);
+            this.streams.applyItem(data.item, event.cursor);
         } else if (data.type === 'stream.truncated') {
-            this.streams.applyTruncation(data.runId, data.fromSeq);
+            this.streams.applyTruncation(data.runId, data.fromSeq, event.cursor);
             // The sub-agent runs the dropped part started are gone; `ProjectState` drops their rows.
             this.streams.forget(data.removedRunIds);
         } else if (data.type === 'chat.deleted') {

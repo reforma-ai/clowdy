@@ -15,9 +15,15 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
     if (await child.exited) throw new Error(error);
     return output.trim();
 }
+const provisioner = (root: string, links: ConstructorParameters<typeof WorkspaceProvisioner>[1] = []) =>
+    new WorkspaceProvisioner(root, links, async (cwd, url, destination) => {
+        if (url === 'https://example.test/missing.git')
+            throw Object.assign(new Error('Missing fixture'), { code: 'git_failed' });
+        await git(cwd, 'clone', '--', remote, destination);
+    });
 const request = () => ({
     ...scope,
-    folders: [{ id: 'folder-one', git: { url: remote } }],
+    folders: [{ id: 'folder-one', git: { url: 'https://example.test/repo.git' } }],
     workspace: { mode: 'root' as const },
 });
 beforeEach(async () => {
@@ -39,13 +45,13 @@ afterEach(async () => {
 
 test('clones all repositories and reuses them after service restart on each machine', async () => {
     const input = request();
-    input.folders.push({ id: 'folder-two', git: { url: remote } });
-    const one = new WorkspaceProvisioner(join(temp, 'machine-one'));
+    input.folders.push({ id: 'folder-two', git: { url: 'https://example.test/repo.git' } });
+    const one = provisioner(join(temp, 'machine-one'));
     const first = await one.prepare(input);
     expect(first).toHaveLength(2);
     expect(await readFile(join(first[1]!.path, 'tracked.txt'), 'utf8')).toBe('committed');
-    expect(await new WorkspaceProvisioner(join(temp, 'machine-one')).prepare(input)).toEqual(first);
-    const second = await new WorkspaceProvisioner(join(temp, 'machine-two')).prepare(input);
+    expect(await provisioner(join(temp, 'machine-one')).prepare(input)).toEqual(first);
+    const second = await provisioner(join(temp, 'machine-two')).prepare(input);
     expect(second[0]!.path).not.toBe(first[0]!.path);
     expect(await readFile(join(second[0]!.path, 'tracked.txt'), 'utf8')).toBe('committed');
 });
@@ -54,9 +60,7 @@ test('reuses an explicit clone and worktree without transferring dirty files', a
     const linked = join(temp, 'linked');
     await git(temp, 'clone', remote, linked);
     await writeFile(join(linked, 'tracked.txt'), 'uncommitted');
-    const service = new WorkspaceProvisioner(join(temp, 'machine'), [
-        { ...scope, folderId: 'folder-one', rootPath: linked },
-    ]);
+    const service = provisioner(join(temp, 'machine'), [{ ...scope, folderId: 'folder-one', rootPath: linked }]);
     expect((await service.prepare(request()))[0]).toMatchObject({ path: linked, source: 'linked', dirty: true });
     const input = {
         ...request(),
@@ -71,16 +75,16 @@ test('reuses an explicit clone and worktree without transferring dirty files', a
 });
 
 test('ordinary folders require an explicit mapping scoped to the backend', async () => {
-    const service = new WorkspaceProvisioner(join(temp, 'machine'), [{ ...scope, folderId: 'plain', rootPath: temp }]);
+    const service = provisioner(join(temp, 'machine'), [{ ...scope, folderId: 'plain', rootPath: temp }]);
     const input = { ...scope, folders: [{ id: 'plain' }], workspace: { mode: 'root' as const } };
     expect((await service.prepare(input))[0]).toMatchObject({ path: temp, source: 'linked' });
     await expect(service.prepare({ ...input, backendId: 'other' })).rejects.toMatchObject({ code: 'unmapped' });
 });
 
 test('a failed clone can be retried without exposing raw Git errors', async () => {
-    const service = new WorkspaceProvisioner(join(temp, 'machine'));
+    const service = provisioner(join(temp, 'machine'));
     const input = request();
-    input.folders[0]!.git.url = join(temp, 'missing');
+    input.folders[0]!.git.url = 'https://example.test/missing.git';
     await expect(service.prepare(input)).rejects.toMatchObject({ code: 'git_failed' });
     expect((await service.prepare(request()))[0]!.source).toBe('managed');
 });
@@ -88,31 +92,33 @@ test('a failed clone can be retried without exposing raw Git errors', async () =
 test('concurrent service instances cannot race a clone and retry reuses the winner', async () => {
     const root = join(temp, 'machine');
     const results = await Promise.allSettled([
-        new WorkspaceProvisioner(root).prepare(request()),
-        new WorkspaceProvisioner(root).prepare(request()),
+        provisioner(root).prepare(request()),
+        provisioner(root).prepare(request()),
     ]);
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     const failed = results.find(result => result.status === 'rejected') as PromiseRejectedResult;
     expect(failed.reason).toMatchObject({ code: 'busy' });
-    expect(await new WorkspaceProvisioner(root).prepare(request())).toHaveLength(1);
+    expect(await provisioner(root).prepare(request())).toHaveLength(1);
 });
 
 test('changed repository identity never replaces the managed checkout', async () => {
-    const service = new WorkspaceProvisioner(join(temp, 'machine'));
+    const service = provisioner(join(temp, 'machine'));
     const first = (await service.prepare(request()))[0]!;
     const input = request();
-    input.folders[0]!.git.url = join(temp, 'different');
+    input.folders[0]!.git.url = 'https://example.test/different.git';
     await expect(service.prepare(input)).rejects.toMatchObject({ code: 'conflict' });
     expect(await readFile(join(first.path, 'tracked.txt'), 'utf8')).toBe('committed');
 });
 
-test('new worktrees fetch remote commits without changing the existing root', async () => {
-    const service = new WorkspaceProvisioner(join(temp, 'machine'));
+test('new worktrees use available remote commits without changing the existing root', async () => {
+    const service = provisioner(join(temp, 'machine'));
     const first = (await service.prepare(request()))[0]!;
     const seed = join(temp, 'seed');
     await writeFile(join(seed, 'tracked.txt'), 'new commit');
     await git(seed, 'commit', '-am', 'update');
     await git(seed, 'push', remote, 'main');
+    await git(first.path, 'fetch', 'origin');
+    await git(first.path, 'branch', 'updated', 'origin/main');
     const result = (
         await service.prepare({
             ...request(),
@@ -120,7 +126,7 @@ test('new worktrees fetch remote commits without changing the existing root', as
                 mode: 'worktree',
                 folderId: 'folder-one',
                 workspaceId: 'new-chat',
-                base: 'origin/main',
+                base: 'updated',
             },
         })
     )[0]!;
@@ -129,7 +135,7 @@ test('new worktrees fetch remote commits without changing the existing root', as
 });
 
 test('malformed requests fail before provisioning any folder', async () => {
-    const service = new WorkspaceProvisioner(join(temp, 'machine'));
+    const service = provisioner(join(temp, 'machine'));
     await expect(service.prepare({ ...request(), workspace: { mode: 'other' } } as never)).rejects.toMatchObject({
         code: 'invalid',
     });
@@ -139,7 +145,7 @@ test('malformed requests fail before provisioning any folder', async () => {
 });
 
 test('a managed checkout replaced by a symlink is refused without touching its target', async () => {
-    const service = new WorkspaceProvisioner(join(temp, 'machine'));
+    const service = provisioner(join(temp, 'machine'));
     const first = (await service.prepare(request()))[0]!;
     await rm(first.path, { recursive: true });
     await symlink(join(temp, 'seed'), first.path, process.platform === 'win32' ? 'junction' : 'dir');

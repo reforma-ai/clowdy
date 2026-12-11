@@ -6,18 +6,61 @@ Run independently of the execution daemon, from `apps/daemon`:
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/main.ts
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts users
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts user-create 'Alice'
-CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts team-create 'Engineering'
-CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-set TEAM_ID USER_ID member
-CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-remove TEAM_ID USER_ID
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts org-create 'Engineering' USER_ID
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-set ORG_ID USER_ID member [all|SPACE_ID,SPACE_ID]
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-remove ORG_ID USER_ID
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts user-disable USER_ID   # user-enable USER_ID
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts credential-reset USER_ID
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts audit [ORG_ID]
 ```
 
 On a Linux host, the server package runs this as the `backend` role, beside or instead of the daemon, with its own service, settings file and data folder, and wraps the CLI below as `clowdy-server backend admin` (`../../server/README.md`, Roles; macOS and Windows hosts are covered there too).
 
 Use a dedicated directory, separate from `CLOWDY_DATA_DIR`. The process generates a default user and personal team, saves their credentials and an administrative credential in `local-credentials.json` (0600), and publishes its listening port in `endpoint.json`. Treat the directory as secret. Additional user credentials are printed once by `user-create`; distribute them privately. The database stores only credential hashes. The CLI authenticates over HTTP; it does not open the database. Client exit does not stop the backend process.
 
-By default the backend binds to `127.0.0.1` over plain HTTP. It rejects browser Origins and Host headers other than loopback names and the allowed hosts below. No universal password, provider runtime, execution filesystem access, or old database import is present. A database made by an earlier schema is refused at start (`PRAGMA user_version`); start on an empty directory.
+By default the backend binds to `127.0.0.1` over plain HTTP. Native API requests reject browser Origins, and the backend accepts only loopback and configured Host names. Static web pages (`web.ts`): when a `web/` folder sits beside `backend.js` (the Linux server package) or `CLOWDY_BACKEND_WEB_DIR` names one, the exact paths of its files answer `GET` and `HEAD` from an allowed host without a credential or the protocol header, whatever the Origin, with a strict content security policy. The dedicated browser authentication service uses `/auth/*`; native `/v1/*` requests retain their existing protocol and Origin guards (`../../server/README.md`, Web pages). No universal password, provider runtime or execution filesystem access is present.
 
-Every request requires `Authorization: Bearer TOKEN` and `x-clowdy-backend-protocol: 1`. See `BackendRoutes` in `packages/protocol/src/backend.ts`. Administrative credentials provision users, teams and memberships. Client credentials can create/read Spaces and list eligible users only in their current teams. A team membership change takes effect on the next operation. Worker principals confer no client or administrative authority. Team admin is a persisted membership role; only the local backend administrator provisions membership in this stage.
+## Desktop local backend network access
+
+Desktop starts its backend in local mode (`CLOWDY_BACKEND_LOCAL=1`), with the same data folder and loopback HTTP endpoint as before. It ignores the hosted backend's bind and TLS environment variables. Without `network.json` in that backend data folder, no network listener opens.
+
+To let another machine connect, create `network.json` in the private backend data folder:
+
+```json
+{
+    "enabled": true,
+    "hostname": "0.0.0.0",
+    "port": 8443,
+    "url": "https://my-machine.example:8443",
+    "certFile": "/absolute/private/cert-chain.pem",
+    "keyFile": "/absolute/private/key.pem"
+}
+```
+
+`hostname` is the IP address to bind (or `localhost`); `0.0.0.0` binds every IPv4 interface and `::` every IPv6 interface. `url` is the HTTPS origin other machines use, with the same port. The certificate must be current, match that URL's host and have the matching private key. Use a certificate from a trusted authority, or explicitly supply its CA through the existing backend connection and worker enrollment settings. Clients still verify the certificate and host; the server does not distribute trust automatically. Keep the key private and choose an address reachable by the other machine; Clowdy does not configure DNS, routing or firewalls.
+
+Settings take effect on the next backend process start, not when the file is saved or Desktop reconnects to an already running backend. After stopping that backend, start it again through Desktop or run `CLOWDY_BACKEND_LOCAL=1 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/main.ts`. Never open a second process on the same data folder. `endpoint.json` continues to advertise the loopback `url` for Desktop and the local worker; its optional `networkUrl` advertises the additional listener only after both listeners bind successfully.
+
+Remote enrollment uses the existing member-issued, single-use pairing codes and revocable worker credentials. The TLS listener shares the local listener's account, Space and machine checks and live worker connections. It does not grant administrative access or access to execution files.
+
+Invalid settings, unreadable or mismatched TLS files and bind failures refuse startup and release the backend lock. To recover or return to private operation, stop the backend, remove `network.json` or set it to `{"enabled": false}`, and start the backend again. Its identity, credentials, Spaces and history stay in the same data folder. Renew certificates by replacing their files and starting the backend again; enrollment credentials and grants remain unchanged.
+
+The schema version is `PRAGMA user_version` (13). At startup, v9 through v12 upgrade through each subsequent schema to v13. Each step takes a private, compatible backup beside the database (`backend.v9-<time>-<suffix>.sqlite`, `backend.v10-<time>-<suffix>.sqlite`, `backend.v11-<time>-<suffix>.sqlite` or `backend.v12-<time>-<suffix>.sqlite`) and runs in a transaction. An unsupported schema is refused. Recovery requires a compatible backup, a stopped backend and preservation of the current database first; changes made after the backup are not in the restored database. See the server README for package recovery.
+
+Every native API request requires `Authorization: Bearer TOKEN` and `x-clowdy-backend-protocol: 1`. See `BackendRoutes` in `packages/protocol/src/backend.ts`. Worker principals confer no client or administrative authority.
+
+## Organizations and Space access (v10)
+
+An account (`users`) belongs to the backend; an Organization (stored as `teams`, IDs unchanged) holds Spaces and memberships, and one account can belong to several. `access.ts` is the one policy every service asks:
+
+- **Roles and scope.** A membership is `admin` or `member`. Administrators and members with **All Spaces** reach every Space of the Organization, later ones included; a member with **Selected Spaces** reaches only the Spaces granted to the membership (`membership_spaces`) and does not see the others in `GET /v1/spaces`. The Organization's people list (`GET /v1/users?teamId=`) shows an administrator every active member, and anyone else only themself and the people who share at least one of their Spaces. Existing v9 memberships keep All Spaces.
+- **Who changes what.** The server's administrative credential (`local-credentials.json`, the CLI) provisions accounts and Organizations (`org-create`, alias `team-create`, needs the first administrator and adds it in the same write), adds memberships, disables accounts and resets credentials. An Organization administrator changes the role and scope of existing members of that Organization, removes them, makes its shared Spaces, manages its AI profiles, policy and GitHub grants, and reads its audit log; adding people uses scoped invitations (below). Every Organization keeps an active administrator: a demotion, removal or disablement that would leave none is a `409`, checked inside the write lock, so concurrent changes cannot both pass.
+- **Space access everywhere.** Task, comment, label, archive, folder, chat, settings, AI profile, assignee and GitHub routes check access to that exact Space. Assignees and the Space's people list hold only those who reach it; an existing assignment stays when its person loses access, and re-sending it keeps it. A worker acts only where its owner still reaches the Space; a machine grant never widens access. An administrator reads no private chat of someone else.
+- **Chat visibility.** A chat is `private` (its creator's) or `team` (every member who reaches the Space reads it), independent of the backend and the machine it runs on. The API default stays `team` for existing clients; Desktop creates `private` chats unless the member picks Team. Only the creator turns a private chat into a team chat (`POST /v1/spaces/:space/chats/:chat/share`), earlier history included, and never back. `GET /v1/spaces/:space/tasks/:task/chats` lists the chats linked to a task or holding its claim: a chat the caller reads comes with its ID, title and machine; another member's private chat comes only as its creator, state, run status and whether it holds the claim. The machine that runs a chat still executes its content, so a private chat on another member's machine is visible to that machine's owner through the worker.
+- **Local chats on shared tasks.** An ordinary local chat of a linked project (not a routed backend chat) records its work on a task with `POST /v1/spaces/:space/tasks/:task/local-chats` (worker credential, the local chat in `x-clowdy-chat`), through `task_link` or `task_create`. The backend keeps metadata only: task, machine, owner, local chat ID and run status, never a title, message or transcript. Status follows through the worker's transcript channel as `{ kind: 'status' }` for `local:<localChatId>`; any other entry for such an ID is dropped. Members see it as a private chat with its creator and status; only the creator gets the machine and local chat ID to open it on that machine. A local chat holds no claim, and a record disappears from reads when its machine no longer acts in the Space for its owner. Desktop also starts a private routed chat from a shared task through `POST /v1/spaces/:space/chats` with `taskId`.
+- **Revocation.** Removing a membership or narrowing its scope takes effect on the next request. The user's machines lose their grants for the Spaces taken away and their live claims there are released, and the Space revisions move so clients read again. The desktop drops a Space's board and people when the backend refuses it.
+- **Disablement and recovery.** A disabled account's member credentials stop at once and it reaches no Organization. Its machines stop as well: their worker credentials are refused, their connections close, nobody else can use them and no pairing code is made for the account. Its history, memberships and machine grants stay for when it is enabled. A machine whose owner lost a Space no longer writes transcript into that Space's chats. `credential-reset` revokes every member credential of the account and prints a new one once. Browser sign-in, passwords and setup/recovery links are available through the separate authentication service (see [account setup](../../server/README.md#account-setup-and-desktop-sign-in)).
+- **Audit.** Organization creation, membership changes and removals, account creation, disablement, enablement, credential resets and the upgrade are kept in `audit_events` with the acting principal (`GET /v1/audit`). Account events name the account's Organizations, so their administrators see them too. No credential is recorded.
 
 ## Tasks (Stage 2)
 
@@ -31,7 +74,7 @@ An execution daemon links a local project to a backend Space in its worker store
 
 Task start and chat creation from a task live in the chat routes (Chats below). The rest of the task features have backend routes in `BackendTaskRoutes`:
 
-- **AI members.** `GET /v1/spaces/:space/ai-members` lists the Space's named profiles. Members save one with `POST` to the same route (`{ id, name, role, instructions, archived? }`). The id stays the same when the profile is edited or archived. `GET .../assignees` includes human members and AI profiles; the latter have `kind: "ai"` and `archived: true` when archived. `assigneeUserId` accepts either kind of member id. Archived profiles remain visible on existing tasks but cannot receive new assignments. Profiles have no credentials, membership privileges or execution lifecycle; assignment does not start a run. The two profile and assignment tables are created alongside the existing backend v9 data.
+- **AI members.** `GET /v1/spaces/:space/ai-members` lists the Space's named profiles. Organization administrators save one with `POST` to the same route (`{ id, name, role, instructions, archived? }`); members read and assign them. The id stays the same when the profile is edited or archived. `GET .../assignees` includes human members and AI profiles; the latter have `kind: "ai"` and `archived: true` when archived. `assigneeUserId` accepts either kind of member id. Archived profiles remain visible on existing tasks but cannot receive new assignments. Profiles have no credentials, membership privileges or execution lifecycle; assignment does not start a run. The two profile and assignment tables are created alongside the existing backend v9 data.
 - **Archive.** `POST .../tasks/:task/archive` (`{ cancel? }`) archives the task with the tasks inside it that are on the board, as one batch with one `archivedAt`. A live claim refuses it (`409`), except one held by the calling worker's own chat, which the archive releases. An open task refuses it (`400`) unless `cancel` moves it to Canceled in the same write. `POST .../unarchive` restores the batch and is refused while the parent is archived. Archived tasks leave the board (`GET .../tasks`); `GET /v1/spaces/:space/archive?limit=&after=` pages them, latest batch first, and `task.archivedAt` marks them in detail reads. An archived task takes no claim, no chat link and no new children. Members and granted workers archive and restore.
 - **Delete.** `DELETE .../tasks/:task`, members only, `409` while claimed. Dependents lose the dependency, the tasks inside move to its parent, and its comments, labels, references, locations, claims and chat links go with it.
 - **Comments.** `PATCH` and `DELETE .../tasks/:task/comments/:comment`. Only the author edits (the same member, or an agent on the same machine), which sets `editedAt`; the author or a team admin deletes.
@@ -111,3 +154,61 @@ Routes are `BackendChatRoutes` in `packages/protocol/src/backend.ts`; the servic
 - **Archive retention.** A local project linked to a Space follows the Space's resolved `archiveRetention` (`worker/settings.ts`, read at start, every 10 minutes and when a Space project is made) instead of the machine's own choice; until the policy was read once, its archived chats are kept. Retention deletes the machine's local copy; the backend history stays.
 
 Not in this stage: files over 40 KB, browser annotations, editor or browser context, handoffs and replies on routed messages; push of transcript changes to clients (they poll `items?after=`); the desktop's use of these routes (Stage 7); a live ACP provider run through the backend (the tests use the daemon's scripted engines). Also open: answering early in the backend for an already decided question or approval (the machine refuses it, the command fails with the reason); a fork interrupted by a worker crash leaves an unlinked local chat on the machine; a routed chat reuses a local project the owner already linked to the Space; retention sweeps with Space policies read every expired archived chat without a batch limit.
+
+## People and invitations (v12)
+
+An Organization administrator manages its people through the browser session boundary:
+`GET /auth/members?teamId=`, `POST /auth/members` with `{teamId,userId,membership}`
+(the membership is `{role,spaceAccess,spaceIds?}` or `null` to remove). Existing native
+membership routes and initial CLI provisioning remain available. An Organization administrator
+cannot add an arbitrary backend account by ID; an account joins through its own invitation acceptance.
+
+`POST /auth/invitations` takes `{teamId,role,spaceAccess,spaceIds?,expiresIn?}` and
+returns metadata and a bearer `token` once. `expiresIn` is milliseconds, from one minute
+to seven days, default one day. Admin implies All Spaces; selected Space IDs must belong
+to that Organization. `GET /auth/invitations?teamId=` lists metadata only, including
+accepted, revoked and expired records. `POST /auth/invitations/revoke` takes `{teamId,id}`.
+These routes require session cookie, origin proof and CSRF for writes. No email delivery is required.
+
+Send the token privately in a fragment `#invite=TOKEN` of the backend web root. The browser
+removes it from navigation immediately and keeps it only in memory. Same-origin JSON
+`POST /auth/invitations/inspect` takes `{token}` and reveals the intended Organization,
+role and scope, with no account directory. The person explicitly accepts as their signed-in
+account using `POST /auth/invitations/accept` with `{token}` and session/proof/CSRF.
+Alternatively `POST /auth/invitations/register` takes `{token,name,login,password}` to
+create an individual backend account, its password and membership atomically; then sign in.
+Registration uses the same login/password rules as setup, Argon2id and a persisted global
+limit of 30 attempts per minute before hashing. Invitation registration does not assert an email identity. Optional public registration uses verified email or a configured social identity. An occupied login returns a generic conflict, never an account ID or Organization.
+
+Acceptance is one-use under a SQLite immediate transaction. Concurrent registration has one
+winner, and the losing transaction creates no account. Existing membership returns conflict
+without changing role or scope. One account may independently accept links for several
+Organizations. Removing one membership preserves the account, its other memberships,
+credentials and historical attribution; access checks immediately apply the remaining grants.
+Invitation issuance, acceptance, revocation and observed expiry are audited with IDs and
+scope, never tokens; expired records transition when an administrator lists or revokes invitations.
+Schema 12 adds only the invitation table and indexes, with a private recoverable v11 backup
+before transactional migration. Older binaries refuse schema 12. No execution operation is added.
+
+## Shared Space lifecycle (v13)
+
+Organization administrators create, rename, archive and restore their shared Spaces. An archived Space is omitted from the native Space directory but retains its stable ID, authorized history, settings and profiles. The browser administration directory includes permitted archived Spaces. Archive prevents new shared edits and dispatch; validated completion, claim settlement and cancellation of already-dispatched work remain available. Restore re-enables work without recreating records. Browser routes reuse the existing revisioned Organization, Space and personal settings documents. Schema 13 adds the archive timestamp.
+
+### Shared worker trust and lifecycle
+
+Agents on a shared machine act under the worker's OS account. Organization membership
+and Space grants control Clowdy access; they do not isolate members at the OS level.
+Share only dedicated or disposable team environments, such as containers, without
+personal credentials or production access.
+
+Invitation acceptance requires the issuer to remain an active Organization administrator.
+Server-administrator invitations retain server authority. Schema 14 preserves existing
+invitation records and recovers issuer identity from their issuance audit entries; pending
+invitations without verifiable provenance must be reissued. Existing memberships are unchanged.
+Re-pairing within one account preserves machine identity. After removal, pairing with a
+different account creates a fresh identity and leaves the former account's history attached
+to its original machine record. Pairing requires an active account.
+
+## Public account lifecycle (v15–16)
+
+The account policy is explicit: token-only native access, closed invitation-based browser accounts (hosted default), or public registration. The local Desktop backend always uses token mode. Public registration is opt-in and bound to the configured external HTTPS origin. Registration verifies mailbox ownership before choosing a password; recovery revokes browser and Desktop sessions. Verified public users may create their own Organizations and join other Organizations only through invitations. Existing username and CLI accounts are preserved. Google and GitHub sign-in stores provider identities separately from verified email; linking requires an authenticated account and explicit consent. Provider sign-in does not approve Desktop authorization. See the [server configuration](../../server/README.md#public-account-registration).

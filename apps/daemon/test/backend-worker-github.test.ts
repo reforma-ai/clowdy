@@ -13,12 +13,19 @@ afterEach(async () => {
     for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 afterAll(cleanTempDirs);
-async function fixture() {
+async function fixture(worktree = false) {
     const h = await startHarness();
     cleanup.push(() => h.stop());
     const root = makeRepo(tempDir('team-worker-repo'), 'app');
     const { project } = h.ok('project.add', { folders: [root] });
-    const { chat } = h.ok('chat.create', { projectId: project.id, folderId: project.folders[0].id });
+    const tree = tempDir('team-worker-tree') + '/checkout';
+    if (worktree)
+        expect(Bun.spawnSync(['git', 'worktree', 'add', '-b', 'team-feature', tree], { cwd: root }).exitCode).toBe(0);
+    const { chat } = await h.okAsync('chat.create', {
+        projectId: project.id,
+        folderId: project.folders[0].id,
+        ...(worktree && { workspace: { mode: 'existing', path: tree } }),
+    });
     const worker = new WorkerStore(tempDir('team-worker-state'));
     cleanup.push(() => worker.close());
     worker.saveMembership({
@@ -49,6 +56,7 @@ async function fixture() {
         h,
         worker,
         root,
+        tree,
         scope,
         calls,
         resolve: workerGitResolver(h.daemon.services, worker, tempDir('team-worker-credentials'), execute),
@@ -117,9 +125,22 @@ test('team clone rejects an existing portable mapping to an unrelated repository
     expect(f.calls).toHaveLength(0);
 });
 
-test('team push reads the branch from the mapped local chat checkout', async () => {
+test('root-mode chat cannot use a team token to push', async () => {
     const f = await fixture();
     expect(Bun.spawnSync(['git', 'switch', '-c', 'team-feature'], { cwd: f.root }).exitCode).toBe(0);
-    await (await f.resolve({ ...f.scope, operation: 'push' }))('secret', new AbortController().signal);
-    expect(f.calls[0]).toMatchObject({ operation: 'push', mapping: { pushBranch: 'team-feature' } });
+    await expect(f.resolve({ ...f.scope, operation: 'push' })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(f.calls).toHaveLength(0);
+});
+
+test('worker permits the recorded worktree branch and refuses a later branch switch', async () => {
+    const f = await fixture(true);
+    const run = await f.resolve({ ...f.scope, operation: 'push' });
+    await run('private-repository-token', new AbortController().signal);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].mapping).toMatchObject({ cwd: realpathSync(f.tree), pushBranch: 'team-feature' });
+    expect(Bun.spawnSync(['git', 'switch', '-c', 'other-feature'], { cwd: f.tree }).exitCode).toBe(0);
+    await expect(run('private-repository-token', new AbortController().signal)).rejects.toMatchObject({
+        code: 'forbidden',
+    });
+    expect(f.calls).toHaveLength(1);
 });

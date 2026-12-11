@@ -110,7 +110,12 @@ test('expiry, grant replacement, membership and machine grant removal prevent ex
         const lease = f.authorize();
         if (revoke === 'expire') f.expire();
         if (revoke === 'repository') f.github.put(f.actor, f.space.id, { ...f.config, operations: [], revision: 1 });
-        if (revoke === 'member') f.store.setMembership(f.b.admin.principal, f.b.team.id, f.b.user.id, null);
+        if (revoke === 'member') {
+            // The Organization keeps an administrator, so the member leaves after a successor is in place.
+            const successor = f.store.createUser(f.b.admin.principal, 'Successor');
+            f.store.setMembership(f.b.admin.principal, f.b.team.id, successor.user.id, 'admin');
+            f.store.setMembership(f.b.admin.principal, f.b.team.id, f.b.user.id, null);
+        }
         if (revoke === 'machine') f.machines.setSpaceGrant(f.actor, f.worker.machine.id, f.space.id, false);
         await expect(
             f.github.execute(f.worker.credential.principal, lease.authorization, f.issuer, async () => null)

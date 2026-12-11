@@ -8,6 +8,7 @@
 export interface RemoteEnvironment {
     /** `env_` and a random suffix, set when the environment is saved. */
     id: string;
+    /** Retired saved-record marker only; never connect or convert these records to SSH */
     transport?: 'direct';
     /** Destination address captured when a direct server is saved. */
     pinnedAddress?: string;

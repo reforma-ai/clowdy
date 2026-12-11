@@ -1,7 +1,13 @@
 import { type Mock, vi } from 'vitest';
 
 import type { BackendMachineView, WorkerBackendState } from '@clowdy/protocol';
-import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../../shared/backends';
+import type {
+    BackendConnection,
+    BackendRequest,
+    BackendResponse,
+    BackendSignInPending,
+    BackendsBridge,
+} from '../../../shared/backends';
 import type { Transport } from '../../daemon/transport';
 
 /** What the tests of the backends slice share: connections, a bridge whose requests a test answers, and a daemon transport with spies. */
@@ -63,6 +69,12 @@ export interface MockBackends extends BackendsBridge {
     remove: Mock<BackendsBridge['remove']>;
     retry: Mock<BackendsBridge['retry']>;
     leave: Mock<BackendsBridge['leave']>;
+    signIn: Mock<BackendsBridge['signIn']>;
+    cancelSignIn: Mock<BackendsBridge['cancelSignIn']>;
+    signOut: Mock<BackendsBridge['signOut']>;
+    pendingSignIn: Mock<BackendsBridge['pendingSignIn']>;
+    /** Sends a pending sign-in (or null) to every `onSignInChange` listener. */
+    sendSignIn: (pending: BackendSignInPending | null) => void;
     request: Mock<(request: BackendRequest) => Promise<BackendResponse<any>>>;
     send: (connections: BackendConnection[]) => void;
 }
@@ -70,13 +82,27 @@ export interface MockBackends extends BackendsBridge {
 /** A bridge over `connections`. `routes` answers a request by `METHOD path`; an unknown route is `not_found`. */
 export function mockBackends(connections: BackendConnection[], routes: Record<string, Answer> = {}): MockBackends {
     const listeners = new Set<(connections: BackendConnection[]) => void>();
+    const signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     const bridge = {
         list: vi.fn(async () => connections),
+        openAdministration: vi.fn(async () => undefined),
         addRemote: vi.fn(async (input: { name: string; url: string }) => ({ ...TEAM_BACKEND, ...input })),
         rename: vi.fn(async (id: string, name: string) => ({ ...TEAM_BACKEND, id, name })),
         remove: vi.fn(async () => undefined),
         retry: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id })),
         leave: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id })),
+        signIn: vi.fn(async (input: { name: string; url: string } | { connectionId: string }) =>
+            'connectionId' in input ? { ...TEAM_BACKEND, id: input.connectionId } : { ...TEAM_BACKEND, ...input }
+        ),
+        cancelSignIn: vi.fn(async () => true),
+        pendingSignIn: vi.fn(async () => null),
+        onSignInChange: vi.fn((listener: (pending: BackendSignInPending | null) => void) => {
+            signInListeners.add(listener);
+
+            return () => signInListeners.delete(listener);
+        }),
+        sendSignIn: (pending: BackendSignInPending | null) => signInListeners.forEach(listener => listener(pending)),
+        signOut: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id, status: 'signedOut' })),
         request: vi.fn(async (request: BackendRequest): Promise<BackendResponse> => {
             const answer = routes[`${request.method} ${request.path}`];
 

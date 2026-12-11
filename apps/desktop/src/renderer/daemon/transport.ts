@@ -490,7 +490,17 @@ export interface Transport {
      */
     command: (command: CommandInput) => Promise<CommandResult>;
     getPromptSuggestion: (runId: string) => Promise<RunPromptSuggestion | null>;
-    getItems: (target: StreamTarget, afterSeq?: number) => Promise<StreamItem[]>;
+    getHistoryChanges?: (
+        runId: string,
+        cursor?: string,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HistoryChanges>;
+    getHistory?: (
+        runId: string,
+        before?: number,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HistoryPage>;
+    getItems: (target: StreamTarget, afterSeq?: number, signal?: AbortSignal) => Promise<StreamItem[]>;
     uploadTaskAttachment: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
     getTaskAttachment: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
     getTaskDetail: (taskId: TaskId) => Promise<TaskDetail>;
@@ -628,19 +638,38 @@ export interface Transport {
 export type GitStashDiff = Extract<GitStashResult, { diff: string }>;
 
 /** The daemon could not be reached, or answered something other than the contract. */
+/**
+ * Why the interactive socket could not give a request its route's answer (`packages/protocol/src/interactive.ts`), and whether the route ran:
+ * `not_started` may be sent again, `unknown` may have run (a mutation is reconciled by reading state, a command retried only with its
+ * `requestId`), `completed` ran but its answer was lost. Besides the daemon's own codes: `disconnected` (the socket closed while the request was
+ * on it), `unreachable` (no socket could be opened), `refused` (the daemon refused the socket: credential, origin or protocol) and `unsupported`
+ * (the daemon speaks another socket or protocol version).
+ */
+export interface TransportFailure {
+    code: import('@clowdy/protocol').InteractiveErrorCode | 'disconnected' | 'unreachable' | 'refused' | 'unsupported';
+    outcome: import('@clowdy/protocol').InteractiveOutcome;
+}
+
 export class TransportError extends Error {
+    readonly code?: TransportFailure['code'];
+    readonly outcome?: TransportFailure['outcome'];
+
     /**
      * `hint` is a short sentence beside the daemon's own `message`, for a failure it can explain (a git line that names the signing key). `details` is the daemon's own `error.details`, for a
      * caller that acts on the reason (a start of a server that is refused with `reason: 'external'`); it is whatever the route documents and nothing else is promised of it.
+     * `failure` is set when the transport, not the route, ended the request.
      */
     constructor(
         message: string,
         readonly status?: number,
         readonly hint?: string,
-        readonly details?: unknown
+        readonly details?: unknown,
+        failure?: TransportFailure
     ) {
         super(message);
         this.name = 'TransportError';
+        this.code = failure?.code;
+        this.outcome = failure?.outcome;
     }
 }
 

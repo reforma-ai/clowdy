@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-419 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+426 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -370,6 +370,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `comma-separated-tokens` | 2.0.3 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/comma-separated-tokens |
 | `commander` | 7.2.0 | MIT | Copyright (c) 2011 TJ Holowaychuk \<tj@vision-media.ca\> | https://github.com/tj/commander.js |
 | `commander` | 15.1.0 | MIT | Copyright (c) 2011 TJ Holowaychuk \<tj@vision-media.ca\> | https://github.com/tj/commander.js |
+| `cookie` | 1.1.1 | MIT | Copyright (c) 2012-2014 Roman Shtylman \<shtylman@gmail.com\><br>Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/cookie |
 | `cose-base` | 1.0.3 | MIT | Copyright (c) 2019 - present, iVis@Bilkent. | https://github.com/iVis-at-Bilkent/cose-base |
 | `cose-base` | 2.2.0 | MIT | Copyright (c) 2019 - present, iVis@Bilkent. | https://github.com/iVis-at-Bilkent/cose-base |
 | `crelt` | 1.0.7 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> | https://code.haverbeke.berlin/marijn/crelt |
@@ -455,6 +456,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `is-decimal` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-decimal |
 | `is-hexadecimal` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-hexadecimal |
 | `is-plain-obj` | 4.1.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (https://sindresorhus.com) | https://github.com/sindresorhus/is-plain-obj |
+| `jose` | 6.2.17 | MIT | Copyright (c) 2018 Filip Skokan | https://github.com/panva/jose |
 | `js-yaml` | 4.3.2 | MIT | Copyright (C) 2011-2015 by Vitaly Puzrin | https://github.com/nodeca/js-yaml |
 | `jsonfile` | 6.2.1 | MIT | Copyright (c) 2012-2015, JP Richardson \<jprichardson@gmail.com\> | https://github.com/jprichardson/node-jsonfile |
 | `katex` | 0.18.10 | MIT | Copyright (c) 2013-2020 Khan Academy and other contributors | https://github.com/KaTeX/KaTeX |
@@ -528,6 +530,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `motion-dom` | 13.5.1 | MIT | Copyright (c) 2024 \[Motion\](https://motion.dev) B.V. | https://github.com/motiondivision/motion |
 | `motion-utils` | 13.5.0 | MIT | Copyright (c) 2024 \[Motion\](https://motion.dev) B.V. | https://github.com/motiondivision/motion |
 | `ms` | 2.1.3 | MIT | Copyright (c) 2020 Vercel, Inc. | https://github.com/vercel/ms |
+| `nodemailer` | 10.6.4 | MIT-0 | Copyright (c) 2011-2023 Andris Reinman | https://github.com/nodemailer/nodemailer |
 | `oniguruma-parser` | 0.12.2 | MIT | Copyright (c) 2025-2026 Steven Levithan | https://github.com/slevithan/oniguruma-parser |
 | `oniguruma-to-es` | 4.3.6 | MIT | Copyright (c) 2024-2026 Steven Levithan | https://github.com/slevithan/oniguruma-to-es |
 | `orderedmap` | 2.1.1 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/marijnh/orderedmap |
@@ -562,6 +565,8 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `react-dom` | 19.3.1 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `react-is` | 16.13.1 | MIT | Copyright (c) Facebook, Inc. and its affiliates. | https://github.com/facebook/react |
 | `react-resizable-panels` | 4.21.0 | MIT | Copyright (c) 2018 Brian Vaughn | https://github.com/bvaughn/react-resizable-panels |
+| `react-router` | 7.18.7 | MIT | Copyright (c) React Training LLC 2015-2019<br>Copyright (c) Remix Software Inc. 2020-2021<br>Copyright (c) Shopify Inc. 2022-2023 | https://github.com/remix-run/react-router |
+| `react-router-dom` | 7.18.7 | MIT | Copyright (c) React Training LLC 2015-2019<br>Copyright (c) Remix Software Inc. 2020-2021<br>Copyright (c) Shopify Inc. 2022-2023 | https://github.com/remix-run/react-router |
 | `react-shiki` | 0.9.3 | MIT | Copyright (c) 2024 Bassim Shahidy | https://github.com/AVGVSTVS96/react-shiki |
 | `react-stately` | 3.51.0 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
 | `react-window` | 1.8.11 | MIT | Copyright (c) 2018 Brian Vaughn | https://github.com/bvaughn/react-window |
@@ -586,6 +591,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `sax` | 1.6.1 | BlueOak-1.0.0 | Copyright (c) Isaac Z. Schlueter † | https://github.com/isaacs/sax-js |
 | `scheduler` | 0.28.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `semver` | 7.7.4 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/npm/node-semver |
+| `set-cookie-parser` | 2.7.3 | MIT | Copyright (c) 2015 Nathan Friedly \<nathan@nfriedly.com\> (http://nfriedly.com/) | https://github.com/nfriedly/set-cookie-parser |
 | `shiki` | 4.6.0 | MIT | Copyright (c) 2021 Pine Wu<br>Copyright (c) 2023 Anthony Fu \<https://github.com/antfu\> | https://github.com/shikijs/shiki |
 | `snappyjs` | 0.7.0 | MIT | Copyright (c) 2016 Zhipeng Jia | https://github.com/zhipeng-jia/snappyjs |
 | `space-separated-tokens` | 2.0.2 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/space-separated-tokens |
@@ -617,6 +623,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `vfile-message` | 4.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/vfile/vfile-message |
 | `w3c-keyname` | 2.2.8 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/marijnh/w3c-keyname |
 | `web-namespaces` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/web-namespaces |
+| `ws` | 8.23.0 | MIT | Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\><br>Copyright (c) 2013 Arnout Kazemier and contributors<br>Copyright (c) 2016 Luigi Pinca and contributors | https://github.com/websockets/ws |
 | `zod` | 4.6.7 | MIT | Copyright (c) 2025 Colin McDonnell | https://github.com/colinhacks/zod |
 | `zwitch` | 2.0.4 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/zwitch |
 
@@ -2675,6 +2682,27 @@ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### MIT-0
+
+```text
+[The copyright notice of each package is in the table above]
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### Python-2.0

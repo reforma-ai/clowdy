@@ -99,6 +99,7 @@ import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
+import { MachinePicker } from './MachinePicker';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
 import { openMessage } from './messageNavigation';
@@ -1805,6 +1806,7 @@ export function Composer({
                         )
                     }
                 >
+                    {!chat && <MachinePicker projectId={start?.projectId} />}
                     {controls}
                 </ChatControls>
             )}

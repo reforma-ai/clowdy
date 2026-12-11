@@ -1,3 +1,4 @@
+import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
 import type { AiMember, StreamItem, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
@@ -20,17 +21,80 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
+    disabled?: boolean;
 }
+/** An Organization (stored as a team; the ID is stable). */
 export interface BackendTeam {
     id: BackendTeamId;
     name: string;
+    /** The caller's role, in a member's own listing. */
+    role?: BackendRole;
 }
+export type BackendRole = 'admin' | 'member';
+/** `all`: every Space of the Organization, including later ones. `selected`: only `spaceIds`. Administrators always have `all`. */
+export type BackendSpaceAccess = 'all' | 'selected';
 export interface BackendMembership {
     teamId: BackendTeamId;
     userId: BackendUserId;
-    role: 'admin' | 'member';
+    role: BackendRole;
+    spaceAccess: BackendSpaceAccess;
+    /** The granted Spaces of a `selected` membership. */
+    spaceIds?: BackendSpaceId[];
+}
+/** A membership change. Omitting `spaceAccess` keeps the current scope (`all` for a new membership). */
+export interface BackendMembershipInput {
+    teamId: BackendTeamId;
+    userId: BackendUserId;
+    role: BackendRole;
+    spaceAccess?: BackendSpaceAccess;
+    spaceIds?: BackendSpaceId[];
+}
+/** Who made an administrative change: the server's administrative credential, an Organization administrator or the backend itself. */
+export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: BackendUserId } | { kind: 'system' };
+export type BackendAuditAction =
+    | 'invitation.issued'
+    | 'invitation.accepted'
+    | 'invitation.revoked'
+    | 'invitation.expired'
+    | 'space.created'
+    | 'space.updated'
+    | 'organization.created'
+    | 'membership.set'
+    | 'membership.removed'
+    | 'user.created'
+    | 'user.disabled'
+    | 'user.enabled'
+    | 'credential.reset'
+    | 'backend.upgraded'
+    | 'account.link-issued'
+    | 'account.revoked'
+    | 'account.password-set'
+    | 'account.login-denied'
+    | 'session.expired'
+    | 'session.created'
+    | 'session.revoked'
+    | 'credential.revoked'
+    | 'desktop.started'
+    | 'desktop.authorized'
+    | 'desktop.cancelled'
+    | 'desktop.completed'
+    | 'account.email-verified'
+    | 'account.password-reset'
+    | 'account.identity-linked'
+    | 'account.identity-unlinked';
+/** An administrative change, kept for audit. Never carries credentials. */
+export interface BackendAuditEvent {
+    seq: number;
+    at: number;
+    actor: BackendAuditActor;
+    action: BackendAuditAction;
+    teamId: BackendTeamId | null;
+    userId: BackendUserId | null;
+    detail: Record<string, unknown>;
 }
 export interface BackendSpace {
+    archivedAt?: number | null;
     id: BackendSpaceId;
     teamId: BackendTeamId;
     name: string;
@@ -331,7 +395,64 @@ export interface BackendChatRoutes {
     'POST /v1/spaces/:space/chats/:chat/cancel': { body: { commandId: string }; response: BackendChatCommand };
     /** Links a task of the Space to the chat, without claiming it. */
     'POST /v1/spaces/:space/chats/:chat/tasks': { body: { taskId: string }; response: BackendChat };
+    /**
+     * Its creator makes a private chat a team chat: every member of the Space's team then reads it, its earlier history included.
+     * One way only; a team chat answers as it is. Anyone else's private chat reads as missing (`404`).
+     */
+    'POST /v1/spaces/:space/chats/:chat/share': { response: BackendChat };
+    /**
+     * The chats working on or linked to a task, as the caller may see them (`BackendTaskChatActivity`), local chats that recorded
+     * their activity included.
+     */
+    'GET /v1/spaces/:space/tasks/:task/chats': { response: BackendTaskChatActivity[] };
+    /**
+     * A worker records that an ordinary local chat of its machine (named in `x-clowdy-chat`, not a backend chat) works on the task:
+     * metadata only, private to the machine's owner, with no title or transcript. Its run status follows through the worker's
+     * transcript channel as `{ kind: 'status' }` entries for the chat ID `local:<localChatId>`; any other entry for such an ID is
+     * dropped. Archived and canceled tasks are refused; repeating the call is safe.
+     */
+    'POST /v1/spaces/:space/tasks/:task/local-chats': {
+        body: { runStatus?: string };
+        response: { taskId: string; localChatId: string; runStatus: string | null };
+    };
 }
+
+/** The transcript channel's chat ID prefix for a machine's own local chat: only `{ kind: 'status' }` entries count for it. */
+export const BACKEND_LOCAL_CHAT_PREFIX = 'local:';
+
+/**
+ * A chat linked to a task (or holding its claim), as a member of the Space sees it. A chat the caller reads carries its ID, title
+ * and machine; another member's private chat shows only who works in it and how far it is, never its title, text or history.
+ */
+export type BackendTaskChatActivity =
+    | {
+          readable: true;
+          chatId: string;
+          title: string;
+          machineId: BackendMachineId;
+          visibility: 'private' | 'team';
+          creatorUserId: BackendUserId;
+          state: BackendChat['state'];
+          runStatus: string | null;
+          /** The chat holds the task's live claim. */
+          claim: boolean;
+          updatedAt: number;
+      }
+    | {
+          readable: false;
+          visibility: 'private';
+          creatorUserId: BackendUserId;
+          state: BackendChat['state'];
+          runStatus: string | null;
+          claim: boolean;
+          /**
+           * An ordinary chat on its creator's machine, not a chat of the backend: only that it works on the task and its run status
+           * reach the backend, never its title, messages or history. It holds no claim.
+           */
+          local?: true;
+          /** Only for the creator of a local chat: where it is, so their own machine can open it. */
+          localChat?: { machineId: BackendMachineId; localChatId: string };
+      };
 
 /** Who wrote a task row: a member through a client, or an agent run on a granted machine. */
 export type BackendActor =
@@ -510,16 +631,42 @@ export interface BackendTaskRoutes {
 
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
 export interface BackendRoutes {
+    'POST /v1/users/:id/setup': { response: { token: string } };
     'GET /v1/identity': { response: BackendIdentity };
+    /**
+     * Administrator: every account. With `teamId`: an administrator of the Organization sees its active members; another member sees
+     * themself and the active members who share at least one Space with them.
+     */
     'GET /v1/users': { query: { teamId?: BackendTeamId }; response: BackendUser[] };
     'POST /v1/users': { body: { name: string }; response: { user: BackendUser; credential: BackendCredential } };
+    /** Administrator: disable (immediately, everywhere) or enable an account. The final administrator of an Organization stays. */
+    'POST /v1/users/:id/state': { body: { disabled: boolean }; response: BackendUser };
+    /** Administrator, for recovery: revokes every member credential of the account and returns a new one, once. */
+    'POST /v1/users/:id/credentials': { response: { credential: BackendCredential } };
     'GET /v1/teams': { response: BackendTeam[] };
-    'POST /v1/teams': { body: { name: string }; response: BackendTeam };
+    /** Administrator: provisions an Organization with its first administrator. */
+    'POST /v1/teams': { body: { name: string; adminUserId: BackendUserId }; response: BackendTeam };
+    /** Administrator, or an administrator of the Organization. */
     'GET /v1/memberships': { query: { teamId: BackendTeamId }; response: BackendMembership[] };
+    /**
+     * Administrator: adds, changes or removes (`role: null`) a membership. An Organization administrator changes the role and Space
+     * scope of existing members of that Organization, or removes them. Every Organization keeps an active administrator (`conflict`).
+     */
     'POST /v1/memberships': {
-        body: BackendMembership | { teamId: BackendTeamId; userId: BackendUserId; role: null };
+        body: BackendMembershipInput | { teamId: BackendTeamId; userId: BackendUserId; role: null };
         response: { ok: true };
     };
+    /**
+     * A member (client) credential revokes itself: a desktop signing out, or dropping a credential it replaced or refused.
+     * Another credential of the same member is untouched; administrator and worker credentials are refused (403).
+     */
+    'POST /v1/session/revoke': { response: { ok: true } };
+    /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
+    'GET /v1/audit': {
+        query: { teamId?: BackendTeamId; after?: number; limit?: number };
+        response: { events: BackendAuditEvent[]; nextAfter: number | null };
+    };
+    /** An administrator of the Organization. */
     'POST /v1/spaces': { body: { teamId: BackendTeamId; name: string }; response: BackendSpace };
     'GET /v1/spaces/:id': { response: BackendSpace };
     /** Client: a pairing code for a machine of the caller. Admin: for the user named in `ownerUserId`. */
@@ -562,4 +709,250 @@ export interface BackendRoutes {
     'GET /v1/machines/:id/requests/:requestId': { response: BackendMachineRequest };
     /** Worker credential; upgrades to the WebSocket that carries `BackendWorkerMessage` and `BackendServerMessage`. */
     'GET /v1/worker/connect': { response: never };
+}
+
+/** Browser cookies are accepted only at /auth, together with the `x-clowdy-proof` header from login; /v1 retains native bearer authentication. */
+export interface BackendBrowserSession {
+    backendId: BackendId;
+    userId: BackendUserId;
+    csrf: string;
+    expiresAt: number;
+}
+export interface BackendDesktopAuthorization {
+    id: string;
+    pollSecret: string;
+    state: string;
+    /**
+     * `XXXX-XXXX` from 32 unambiguous symbols. The desktop shows it, and the person types it on the consent page; it never
+     * goes into a URL. Five wrong codes drop the transaction.
+     */
+    verificationCode: string;
+    backendId: BackendId;
+    expiresAt: number;
+}
+export type BackendDesktopPoll =
+    | { status: 'pending' | 'cancelled' }
+    | {
+          status: 'complete';
+          backendId: BackendId;
+          state: string;
+          credential: BackendCredential;
+          expiresAt: number;
+      };
+
+/** Only the signed-in account and its currently permitted Organizations and Spaces. */
+export interface BackendBrowserDirectory {
+    account: BackendUser;
+    organizations: BackendTeam[];
+    spaces: BackendSpace[];
+}
+/**
+ * What the browser boundary offers at the origin that asked (`GET /auth/capabilities`, no session). Email flows are
+ * offered only at the backend's configured public origin and only with mail delivery configured; otherwise they are off.
+ */
+export type BackendAuthMode = 'token' | 'closed' | 'public';
+
+export interface BackendAuthCapabilities {
+    mode: BackendAuthMode;
+    backendId: string;
+    /** The configured canonical external origin (`https://host[:port]`), or `null` when none is configured. */
+    publicOrigin: string | null;
+    /** `POST /auth/register` and its verification link. */
+    registration: boolean;
+    /** `POST /auth/recover` and `POST /auth/reset`. */
+    passwordRecovery: boolean;
+    /** `POST /auth/email` for a signed-in account. */
+    emailVerification: boolean;
+    /** `POST /auth/organizations` for a signed-in account with a verified email. */
+    organizationCreation: boolean;
+    /** Social sign-in providers configured here, in a stable order (Google, then GitHub); empty when none is. */
+    providers: BackendSocialProviderId[];
+    /** `intent: 'register'` of `POST /auth/social/start` creates accounts from a provider-verified email. */
+    socialRegistration: boolean;
+}
+/** A social sign-in provider: Google (OpenID Connect) or GitHub (OAuth). */
+export type BackendSocialProviderId = 'google' | 'github';
+/**
+ * Why a provider round trip started with `POST /auth/social/start` ends: `sign-in` signs in an account already connected to
+ * that provider account, `register` creates a new account from a provider-verified email (and signs in when the provider
+ * account is already connected), `link` connects the provider account to the signed-in account.
+ */
+export type BackendSocialIntent = 'sign-in' | 'register' | 'link';
+/** A Desktop sign-in the page was opened for (`?desktop=<id>&state=<state>`); the callback leads back to it. */
+export interface BackendSocialDesktopReturn {
+    id: string;
+    state: string;
+}
+/**
+ * Codes in `#social-error=<code>&provider=<id>` after a provider round trip that did not sign in or connect:
+ * - `expired`: the round trip was used, too old or unknown; start again.
+ * - `cancelled`: the provider reported an error or the person declined.
+ * - `failed`: the provider answer could not be verified, or the round trip ended in another browser.
+ * - `no_account`: no account is connected to this provider account (sign-in).
+ * - `email_taken`: the provider's verified email belongs to an account; sign in to it and connect the provider there.
+ * - `email_unverified`: the provider has no verified email to register with.
+ * - `registration_closed`: this backend does not register new accounts from providers.
+ * - `denied`: the account is disabled.
+ * - `identity_taken`: the provider account is connected to another account (link).
+ * - `already_linked`: the signed-in account is connected to another account of this provider (link).
+ * - `session_ended`: the session that started the link ended meanwhile (link).
+ */
+export type BackendSocialError =
+    | 'expired'
+    | 'cancelled'
+    | 'failed'
+    | 'no_account'
+    | 'email_taken'
+    | 'email_unverified'
+    | 'registration_closed'
+    | 'denied'
+    | 'identity_taken'
+    | 'already_linked'
+    | 'session_ended';
+/** A provider account connected to the signed-in account. `email` is what the provider reported last; informational only. */
+export interface BackendAccountIdentity {
+    provider: BackendSocialProviderId;
+    email: string | null;
+    linkedAt: number;
+    lastUsedAt: number | null;
+}
+/** How the signed-in account signs in: whether it has a password, and its connected provider accounts. */
+export interface BackendAccountSignIn {
+    password: boolean;
+    identities: BackendAccountIdentity[];
+}
+/** The signed-in account with its sign-in name and verified email, if any. */
+export interface BackendBrowserAccount {
+    id: string;
+    name: string;
+    /** The username of a legacy or invited account, or the email an account registered with; `null` without a password. */
+    login: string | null;
+    /** The verified email address, or `null`. */
+    email: string | null;
+}
+export interface BackendAuthRoutes {
+    'GET /auth/capabilities': { response: BackendAuthCapabilities };
+    'POST /auth/register/start': { body: { email: string; name: string; password: string }; response: { ok: true } };
+    'POST /auth/register/resend': { body: Record<string, never>; response: { ok: true } };
+    'POST /auth/register/verify': {
+        body: { code: string };
+        response: { backendId: string; userId: string; csrf: string; proof: string; expiresAt: number };
+    };
+    'POST /auth/register': { body: { email: string }; response: { ok: true } };
+    'POST /auth/register/inspect': { body: { token: string }; response: { email: string; expiresAt: number } };
+    'POST /auth/register/complete': {
+        body: { token: string; name: string; password: string };
+        response: { ok: true; userId: string };
+    };
+    'POST /auth/recover': { body: { email: string }; response: { ok: true } };
+    'POST /auth/reset': { body: { token: string; password: string }; response: { ok: true } };
+    'GET /auth/account': { response: BackendBrowserAccount };
+    /** `link` needs a session and `x-clowdy-csrf`; navigate the page to `url`. `desktop` is not allowed with `link`. */
+    'POST /auth/social/start': {
+        body: { provider: BackendSocialProviderId; intent: BackendSocialIntent; desktop?: BackendSocialDesktopReturn };
+        response: { url: string };
+    };
+    /** The one-time code of `#social=<code>`, from the browser that started the round trip; within 60 seconds. */
+    'POST /auth/social/exchange': { body: { code: string }; response: BackendBrowserSession & { proof: string } };
+    'GET /auth/social/identities': { response: BackendAccountSignIn };
+    /** Refused (409) when it would leave the account without a password or another usable provider account. */
+    'POST /auth/social/unlink': { body: { provider: BackendSocialProviderId }; response: { ok: true } };
+    /** `password` is the current password of the signed-in account. */
+    'POST /auth/email': { body: { email: string; password: string }; response: { ok: true } };
+    /** Needs a session of the account that asked. */
+    'POST /auth/email/confirm': { body: { token: string }; response: { ok: true } };
+    'POST /auth/organizations': { body: { name: string }; response: BackendTeam };
+    'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
+    'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
+    'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
+    'POST /auth/spaces/update': {
+        body: { teamId: string; spaceId: string; name?: string; archived?: boolean };
+        response: BackendSpace;
+    };
+    'GET /auth/space-settings': { query: { spaceId: string }; response: BackendResolvedSettings };
+    'POST /auth/space-settings': {
+        body: BackendSettingsDocument & { spaceId: string };
+        response: BackendSettingsDocument;
+    };
+    'GET /auth/preferences': { response: BackendSettingsDocument };
+    'POST /auth/preferences': { body: BackendSettingsDocument; response: BackendSettingsDocument };
+    'GET /auth/directory': { response: BackendBrowserDirectory };
+    'GET /auth/policy': { query: { teamId: string }; response: BackendSettingsDocument };
+    'POST /auth/policy': {
+        body: BackendSettingsDocument & { teamId: string };
+        response: BackendSettingsDocument;
+    };
+    'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitation & { token: string } };
+    'GET /auth/invitations': { query: { teamId: string }; response: BackendInvitation[] };
+    'POST /auth/invitations/revoke': { body: { teamId: string; id: string }; response: { ok: true } };
+    'POST /auth/invitations/accept': { body: { token: string }; response: { ok: true } };
+    'POST /auth/invitations/register': {
+        body: { token: string; name: string; login: string; password: string };
+        response: { ok: true };
+    };
+    'POST /auth/invitations/inspect': {
+        body: { token: string };
+        response: {
+            organization: { id: string; name: string };
+            role: BackendRole;
+            spaceAccess: BackendSpaceAccess;
+            spaces: { id: string; name: string }[];
+            expiresAt: number;
+        };
+    };
+    'GET /auth/members': {
+        query: { teamId: string };
+        response: { users: BackendUser[]; memberships: BackendMembership[] };
+    };
+    'POST /auth/members': {
+        body: {
+            teamId: string;
+            userId: string;
+            membership: { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
+        };
+        response: { ok: true };
+    };
+
+    /** `login` is a username or a verified email address. */
+    'POST /auth/login': {
+        body: { login: string; password: string };
+        response: BackendBrowserSession & { proof: string };
+    };
+    'POST /auth/setup': { body: { token: string; login: string; password: string }; response: { ok: true } };
+    'GET /auth/session': { response: BackendBrowserSession };
+    'POST /auth/logout': { response: { ok: true } };
+    /** `current` is the session the request was made with. */
+    'GET /auth/sessions': { response: { id: string; expiresAt: number; current: boolean }[] };
+    'POST /auth/revoke': { body: { id: string }; response: { ok: true } };
+    'POST /auth/revoke-all': { response: { ok: true } };
+    'GET /auth/credentials': { response: { id: string; expiresAt: number | null }[] };
+    'POST /auth/credential-revoke': { body: { id: string }; response: { ok: true } };
+    'POST /auth/desktop/start': { body: { state: string }; response: BackendDesktopAuthorization };
+    'POST /auth/desktop/authorize': {
+        body: { id: string; state: string; consent: true; code: string };
+        response: { ok: true };
+    };
+    'POST /auth/desktop/poll': {
+        body: { id: string; pollSecret: string; state: string };
+        response: BackendDesktopPoll;
+    };
+    'POST /auth/desktop/cancel': {
+        body: { id: string; pollSecret: string; state: string };
+        response: BackendDesktopPoll;
+    };
+}
+
+export interface BackendInvitationInput {
+    teamId: string;
+    role: BackendRole;
+    spaceAccess: BackendSpaceAccess;
+    spaceIds?: string[];
+    /** Milliseconds, one minute to seven days; defaults to one day */
+    expiresIn?: number;
+}
+export interface BackendInvitation extends Omit<BackendInvitationInput, 'expiresIn'> {
+    id: string;
+    expiresAt: number;
+    state: 'pending' | 'accepted' | 'revoked' | 'expired';
+    acceptedUserId: string | null;
 }

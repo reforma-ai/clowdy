@@ -55,6 +55,33 @@ const CODES: Record<string, ErrorCode> = {
     unauthorized: 'unauthorized',
 };
 
+export const MAX_BACKEND_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+/** Read incrementally so neither a declared length nor a streamed body can bypass the cap */
+export async function readBackendResponse(response: Response): Promise<unknown> {
+    const reader = response.body?.getReader();
+    if (!reader) return {};
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+        if (Number(response.headers.get('content-length')) > MAX_BACKEND_RESPONSE_BYTES)
+            throw new Error('The collaboration backend response is too large');
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > MAX_BACKEND_RESPONSE_BYTES) throw new Error('The collaboration backend response is too large');
+            chunks.push(value);
+        }
+        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        throw new CommandError('unavailable', error instanceof Error ? error.message : 'Cannot read backend response');
+    } finally {
+        reader.releaseLock();
+    }
+}
+
 /** Worker-side client of one backend Space. Every request names the execution the worker acts for. */
 export class BackendTaskClient {
     constructor(
@@ -76,6 +103,7 @@ export class BackendTaskClient {
         try {
             response = await fetch(`${this.link.url}/v1/spaces/${encodeURIComponent(this.link.spaceId)}${path}`, {
                 method,
+                redirect: 'error',
                 headers: {
                     authorization: `Bearer ${this.link.token}`,
                     'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
@@ -94,7 +122,7 @@ export class BackendTaskClient {
                 'The collaboration backend did not answer; read the task again before retrying a change'
             );
         }
-        const result = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+        const result = (await readBackendResponse(response)) as { error?: string; message?: string };
         if (!response.ok)
             throw new CommandError(
                 CODES[result.error ?? ''] ?? 'unavailable',

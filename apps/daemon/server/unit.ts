@@ -23,6 +23,8 @@ export interface UnitOptions {
     serverDir: string;
     /** Optional `KEY=value` file of the account's own settings (`CLOWDY_ENGINE`, a data folder, API keys), read after the unit's own variables. */
     envFile: string;
+    dataDir?: string;
+    writablePaths?: string[];
 }
 
 /**
@@ -72,7 +74,19 @@ function systemdPath(value: string): string {
     return checked(value, 'A unit path').replaceAll('%', '%%');
 }
 
-export function renderUnit({ home, serverDir, envFile }: UnitOptions): string {
+// Path-list directives expand specifiers, but do not expand ExecStart's dollar variables. The leading `-` skips a folder that does not exist yet
+// (a configured projects root not created so far): without it systemd refuses to start the service at all (status 226/NAMESPACE).
+function writablePath(value: string): string {
+    return `"-${checked(value, 'A writable path').replaceAll('%', '%%').replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+}
+
+export function renderUnit({
+    home,
+    serverDir,
+    envFile,
+    dataDir = join(home, '.local/share/clowdy/daemon'),
+    writablePaths = [],
+}: UnitOptions): string {
     const current = join(serverDir, 'current');
     const environment = (name: string, value: string) => `Environment=${systemdWord(`${name}=${value}`)}`;
 
@@ -86,9 +100,23 @@ export function renderUnit({ home, serverDir, envFile }: UnitOptions): string {
         '',
         '[Service]',
         'Type=simple',
+        'UMask=0077',
+        'NoNewPrivileges=yes',
+        'PrivateTmp=yes',
+        'ProtectSystem=strict',
+        'ProtectHome=no',
+        'ProtectKernelTunables=yes',
+        'ProtectKernelModules=yes',
+        'ProtectKernelLogs=yes',
+        'ProtectControlGroups=yes',
+        'RestrictSUIDSGID=yes',
+        'LockPersonality=yes',
+        'RestrictRealtime=yes',
+
+        `ReadWritePaths=${[home, dataDir, ...writablePaths].map(writablePath).join(' ')}`,
         // Closes the data folder to everyone else before every start, also after the account moved it with CLOWDY_DATA_DIR in its settings file; a
-        // failure here (a folder that is not the account's) does not keep the daemon from starting.
-        `ExecStartPre=-${systemdWord(join(current, 'bin/clowdy-server'))} prepare-data`,
+        // failure here (a folder that is not the account's) prevents the daemon from starting.
+        `ExecStartPre=${systemdWord(join(current, 'bin/clowdy-server'))} prepare-data`,
         `ExecStart=${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/main.js'))}`,
         environment('CLOWDY_SYSTEM_SKILLS_DIR', join(current, 'system-skills')),
         environment('CLOWDY_RG', join(current, 'rg')),
@@ -111,13 +139,19 @@ export interface BackendUnitOptions {
     serverDir: string;
     /** The backend's own `KEY=value` file (`CLOWDY_BACKEND_DATA_DIR`, host, TLS), separate from the daemon's: the two roles share no settings. */
     envFile: string;
+    dataDir?: string;
 }
 
 /**
  * The backend role's unit. It runs no agents, so it gets no tool `PATH`, system skills or ripgrep. `prepare-data` must succeed: it refuses a
  * data folder that is the daemon's own, the home folder or `/`, and the backend does not start on one.
  */
-export function renderBackendUnit({ home, serverDir, envFile }: BackendUnitOptions): string {
+export function renderBackendUnit({
+    home,
+    serverDir,
+    envFile,
+    dataDir = backendDataDefault(home),
+}: BackendUnitOptions): string {
     const current = join(serverDir, 'current');
 
     return `${[
@@ -129,6 +163,20 @@ export function renderBackendUnit({ home, serverDir, envFile }: BackendUnitOptio
         '',
         '[Service]',
         'Type=simple',
+        'UMask=0077',
+        'NoNewPrivileges=yes',
+        'PrivateTmp=yes',
+        'ProtectSystem=strict',
+        'ProtectHome=no',
+        'ProtectKernelTunables=yes',
+        'ProtectKernelModules=yes',
+        'ProtectKernelLogs=yes',
+        'ProtectControlGroups=yes',
+        'RestrictSUIDSGID=yes',
+        'LockPersonality=yes',
+        'RestrictRealtime=yes',
+
+        `ReadWritePaths=${writablePath(dataDir)}`,
         `ExecStartPre=${systemdWord(join(current, 'bin/clowdy-server'))} backend prepare-data`,
         `ExecStart=${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/backend.js'))}`,
         `Environment=${systemdWord(`CLOWDY_BACKEND_DATA_DIR=${backendDataDefault(home)}`)}`,

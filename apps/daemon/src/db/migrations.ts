@@ -957,4 +957,13 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN pending_edit_item_id TEXT');
         },
     },
+    {
+        version: 60,
+        up(db) {
+            db.run(`CREATE TABLE history_state (run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+                epoch TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE history_changes (run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(run_id, revision));`);
+        },
+    },
 ];

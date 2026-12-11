@@ -36,6 +36,7 @@ import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { foldFinishedWork } from '../../stream/turns';
+import { linkedSharedChats, linkedSpaceChoice } from '../backends/linkedSharedChats';
 import {
     type BranchPullRequestKey,
     type BranchPullRequests,
@@ -179,6 +180,7 @@ export function AgentList({
     useDraftRevision();
     useDraftFilesRevision();
     const project = useProjectState();
+    const linked = linkedSpaceChoice(project.id, project.project.name);
     const ui = useProjectUi();
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
@@ -1157,6 +1159,17 @@ export function AgentList({
                 >
                     <Plus aria-hidden="true" /> New chat
                 </Button>
+                {linked && (
+                    <Button
+                        variant="bordered"
+                        size="sm"
+                        fullWidth
+                        className={styles.newChat}
+                        onPress={() => linkedSharedChats.show(project.id, linked)}
+                    >
+                        Shared chats
+                    </Button>
+                )}
                 <div
                     ref={list}
                     onClickCapture={onClick}

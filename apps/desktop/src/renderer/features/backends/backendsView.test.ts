@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     connectionName,
+    connectionNextStep,
     connectionStatus,
     expiryLabel,
     groupMachines,
@@ -10,6 +11,27 @@ import {
     pairCommand,
 } from './backendsView';
 import { DOWN, LOCAL, machine, TEAM_BACKEND } from './testing';
+
+describe('next step for a connection', () => {
+    const ssh = { ...TEAM_BACKEND, ssh: { host: 'build-host' } };
+
+    it('sends an SSH connection without a usable credential to Enter credential, not to a browser sign-in', () => {
+        expect(connectionNextStep({ ...ssh, status: 'signedOut' })).toBe(
+            'Enter a member credential in Settings > Backends'
+        );
+        expect(connectionNextStep({ ...ssh, status: 'unauthorized' })).toBe(
+            'Enter a member credential in Settings > Backends'
+        );
+        expect(connectionStatus({ ...ssh, status: 'signedOut' }).detail).toBe('Enter a member credential to connect');
+    });
+
+    it('offers sign-in or retry for other connections, and nothing when there is nothing to do', () => {
+        expect(connectionNextStep({ ...TEAM_BACKEND, status: 'signedOut' })).toBe('Sign in from Settings > Backends');
+        expect(connectionNextStep(DOWN)).toBe('Retry from Settings > Backends');
+        expect(connectionNextStep({ ...TEAM_BACKEND, status: 'unavailable' })).toBeUndefined();
+        expect(connectionStatus({ ...TEAM_BACKEND, status: 'signedOut' }).detail).toBeUndefined();
+    });
+});
 
 describe('connection status', () => {
     it('says each state in words, with the main process detail when there is one', () => {
@@ -95,15 +117,22 @@ describe('wording', () => {
         expect(expiryLabel(NOW - 1, NOW)).toBe('Code expired');
     });
 
-    it('builds the command of the host, quoting the name', () => {
-        expect(pairCommand('https://b.example', 'CODE', "Max's Mac")).toBe(
-            "bun src/backend/worker/cli.ts pair https://b.example CODE 'Max'\\''s Mac'"
+    it('builds the server package command, named after the host unless a name is given', () => {
+        expect(pairCommand('https://b.example', 'CODE')).toBe('clowdy-server machine pair https://b.example CODE');
+        expect(pairCommand('https://b.example', 'CODE', { name: "Max's Mac" })).toBe(
+            "clowdy-server machine pair https://b.example CODE 'Max'\\''s Mac'"
+        );
+    });
+
+    it('builds the source checkout command on request', () => {
+        expect(pairCommand('https://b.example', 'CODE', { form: 'source' })).toBe(
+            'bun src/backend/worker/cli.ts pair https://b.example CODE'
         );
     });
 
     it('asks for the pinned certificate authority on the host when the backend has one', () => {
-        expect(pairCommand('https://b.example', 'CODE', 'Box', true)).toBe(
-            "bun src/backend/worker/cli.ts pair https://b.example CODE 'Box' --ca ca.pem"
+        expect(pairCommand('https://b.example', 'CODE', { name: 'Box', pinnedCa: true })).toBe(
+            "clowdy-server machine pair https://b.example CODE 'Box' --ca ca.pem"
         );
     });
 });

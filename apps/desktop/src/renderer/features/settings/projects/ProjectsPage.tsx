@@ -106,7 +106,7 @@ export function ProjectsPage() {
                             }
                             actions={
                                 <Button
-                                    variant="filling"
+                                    variant="bordered"
                                     color="secondary"
                                     size="sm"
                                     aria-label={`Configure ${choice.space.name} on ${connectionName(choice.connection)}`}

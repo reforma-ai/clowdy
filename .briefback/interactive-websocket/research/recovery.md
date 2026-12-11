@@ -1,0 +1,21 @@
+# Failure, recovery and integration options
+
+## Flow control and isolation
+
+A socket multiplexes correlated request IDs and event subscriptions but a single ordered byte stream still suffers head-of-line blocking. Bound inbound frame size before parsing, decoded request and response sizes, concurrent handlers, outstanding IDs, outbound messages and bytes, and queues per socket, principal and target. Apply deadlines from enqueue time, cancel queued work immediately and propagate cancellation where safe. Reject overload explicitly; never silently drop mutations. Prioritize control and acknowledgements over metadata and events, reserve admission for foreground, and use fair scheduling so background makes progress. Event overflow must disconnect/resync rather than silently skip a cursor. Backpressure must account for the runtime's buffered bytes, not merely a queue of JavaScript objects. Avoid writing a large response as one frame: cap interactive responses or move them to HTTP.
+
+Option A: one socket per target with bounded priority queues, small messages and HTTP for bulk. Lowest connection count; cannot preempt a frame or bytes already sent. Option B: distinct control/interactive and event/background sockets per target, each authenticated and bounded. This isolates application queues and TCP send buffers, but shares the physical link and server/worker resources. Test both using the CLO-745 fixture before choosing; a second logical channel on the same socket alone does not provide TCP isolation. Preserve worker admission limits separately.
+
+## Reconnect and state
+
+On disconnect reject unacknowledged operations with an explicit unknown outcome when execution may have started. Never automatically replay mutations on the new transport. Existing daemon command retries with the same request ID are a separately proven deduplication contract; durable backend commands require their existing command IDs, status lookup and receipts. A socket response is not proof that a queued worker command completed. Reconcile by querying its authoritative status; expose pending or failed states.
+
+Daemon feed cursor represents retained events, not an item-history change journal. Resume from last successfully applied cursor, preserve order, and if retention is lost use the existing resync/full snapshot. `apps/desktop/src/renderer/stores/StreamStore.ts` guards generations and reconciles truncation and buffered events. `after=seq` alone cannot recover edits to existing sequence numbers or deleted tails. Safe incremental recovery requires a server-issued monotonic change cursor with edits and tombstones, a consistent snapshot boundary, retention-gap detection and scoped authorization. Until then retain full reload after feed loss. Backend transcript cursor and durable acknowledgements are a different contract; do not interchange them with daemon event cursors.
+
+## Staged options to validate
+
+1. Extract shared validated dispatch and capability negotiation; prove equivalent host, origin, actor, protocol, body validation, error and cache-invalidation behavior with socket and HTTP adversarial cases. Retain HTTP as the default.
+2. Add bounded versioned request/response envelopes and cancellation for a small allowlist of interactive reads, with per-target lifecycle and coordinated desktop/server upgrade. Measure one versus separate sockets with held events, bulk HTTP and constrained links.
+3. Admit selected durable commands only after verifying existing request IDs, receipt lookup and unknown-outcome UI; never replay arbitrary writes. Keep worker protocol and its authorization intact.
+4. Add resumable feed delivery with gap detection; keep full recovery until a tested change journal covers edits and truncations. Test disconnection at each send/ack boundary, duplicate delivery, credential revocation, queue saturation, target/account changes and incompatible peers.
+5. Compare latency and memory against `.briefback/remote-transport/final-matrix.md` using its isolated fixture and extensions for real relay, SSH, packet loss and multiple windows. That matrix reports backend 1 Mbit/s overload failures, unsuccessful real SSH forwarding, unverified Windows and full-history recovery after feed loss. No claim of improved performance is established by this research.

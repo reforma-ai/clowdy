@@ -44,7 +44,7 @@ test('backend persists local identity and independent credentials', () => {
         });
         expect(reopened.users(bootstrap.admin.principal)).toEqual([bootstrap.user]);
         expect(reopened.memberships(bootstrap.admin.principal, bootstrap.team.id)).toEqual([
-            { teamId: bootstrap.team.id, userId: bootstrap.user.id, role: 'admin' },
+            { teamId: bootstrap.team.id, userId: bootstrap.user.id, role: 'admin', spaceAccess: 'all' },
         ]);
         expect(bootstrap.admin.token).not.toBe(bootstrap.client.token);
     } finally {
@@ -55,7 +55,10 @@ test('backend persists local identity and independent credentials', () => {
 test('admin provisions users and membership removal revokes Space and assignee access', async () => {
     const { bootstrap, request } = fixture();
     const second = await (await request(bootstrap.admin.token, 'users', { name: 'Colleague' })).json();
-    const team = await (await request(bootstrap.admin.token, 'teams', { name: 'Team' })).json();
+    expect((await request(bootstrap.admin.token, 'teams', { name: 'Ownerless' })).status).toBe(400);
+    const team = await (
+        await request(bootstrap.admin.token, 'teams', { name: 'Team', adminUserId: bootstrap.user.id })
+    ).json();
     expect((await request(bootstrap.client.token, 'users', { name: 'Intruder' })).status).toBe(403);
     expect(
         (
@@ -75,8 +78,11 @@ test('admin provisions users and membership removal revokes Space and assignee a
             })
         ).status
     ).toBe(200);
-    expect(await (await request(second.credential.token, 'teams')).json()).toEqual([team]);
-    expect(await (await request(bootstrap.client.token, 'teams')).json()).toContainEqual(bootstrap.team);
+    expect(await (await request(second.credential.token, 'teams')).json()).toEqual([{ ...team, role: 'member' }]);
+    expect(await (await request(bootstrap.client.token, 'teams')).json()).toContainEqual({
+        ...bootstrap.team,
+        role: 'admin',
+    });
     const space = await (await request(bootstrap.client.token, 'spaces', { teamId: team.id, name: 'Shared' })).json();
     expect((await request(second.credential.token, `spaces/${space.id}`)).status).toBe(200);
     expect((await (await request(second.credential.token, `users?teamId=${team.id}`)).json()).length).toBe(2);

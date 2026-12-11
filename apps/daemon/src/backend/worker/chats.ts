@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { BACKEND_LOCAL_CHAT_PREFIX } from '@clowdy/protocol';
 
 import { executeCommand, executeCommandAsync } from '../../commands';
 import { runsOfChat } from '../../db/chats';
@@ -179,7 +180,14 @@ export class WorkerChats {
                             this.command('chat.fork', { chatId: source.localChatId, itemId })
                         )
                     );
-                    this.store.linkChat({ backendId, chatId, localChatId: chat.id, projectId: source.projectId });
+                    this.store.linkChat({
+                        backendId,
+                        chatId,
+                        localChatId: chat.id,
+                        projectId: source.projectId,
+                        folderId: source.folderId,
+                        gitIdentity: source.gitIdentity,
+                    });
                     this.routed = true;
                     this.resync(backendId, chatId, chat.id);
                     return { chatId };
@@ -298,7 +306,15 @@ export class WorkerChats {
                 })
             )
         );
-        this.store.linkChat({ backendId, chatId, localChatId: chat.id, projectId });
+        const gitIdentity = identities?.[payload.folderId];
+        this.store.linkChat({
+            backendId,
+            chatId,
+            localChatId: chat.id,
+            projectId,
+            folderId: payload.folderId,
+            gitIdentity: gitIdentity === 'team' || gitIdentity === 'personal' ? gitIdentity : null,
+        });
         this.routed = true;
         if (typeof payload.text === 'string') this.send(chat.id, payload.text, context.actor.userId);
     }
@@ -416,14 +432,17 @@ export class WorkerChats {
         this.routed = links.length > 0;
         for (const link of links) this.resync(link.backendId, link.chatId, link.localChatId);
         this.unsubscribe = store.subscribe(events => {
-            // A machine that executes no backend chat pays nothing per event.
-            if (!this.routed) return;
+            // A machine that executes no backend chat and reports no local chat's task work pays nothing per event.
+            if (!this.routed && !this.store.hasLocalTaskChats()) return;
             for (const { data } of events) {
                 try {
+                    // Items of a machine with no routed chat never leave it: skip the lookups for each streamed item.
                     if (data.type === 'stream.item') {
+                        if (!this.routed) continue;
                         const link = this.linkOfRun(data.item.runId);
                         if (link) this.item(link.backendId, link.chatId, data.item, false);
                     } else if (data.type === 'stream.truncated') {
+                        if (!this.routed) continue;
                         const link = this.linkOfRun(data.runId);
                         if (link)
                             this.enqueue(link.backendId, link.chatId, null, {
@@ -434,6 +453,10 @@ export class WorkerChats {
                     } else if (data.type === 'run.upserted' && data.run.role === 'orchestrator' && data.run.chatId) {
                         const link = this.store.chatOfLocal(data.run.chatId);
                         if (link) this.status(link.backendId, link.chatId, data.run);
+                        // A local chat on a backend task reports its run status, and nothing else of it leaves the machine.
+                        else
+                            for (const backendId of this.store.localTaskBackends(data.run.chatId))
+                                this.status(backendId, `${BACKEND_LOCAL_CHAT_PREFIX}${data.run.chatId}`, data.run);
                     }
                 } catch (error) {
                     console.error(

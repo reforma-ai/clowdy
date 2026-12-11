@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 
 const URL_BASE = 'http://127.0.0.1:4310';
@@ -21,7 +22,7 @@ describe('HttpTransport attachments', () => {
                           : '{"ok":true}'
                 )
         );
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
         const file = new File(['x'], 'shot.png', { type: 'image/png' });
         await transport.acquireAnnotationCapture('p', 'draft', 'pin');
         await transport.cancelAnnotationCapture('p', 'draft', 'other');
@@ -40,7 +41,7 @@ describe('HttpTransport attachments', () => {
     });
     it('distinguishes inactive capture pins from missing or active ones with an authenticated status request', async () => {
         const fetchImpl = vi.fn(async () => new Response('{"status":"inactive"}', { status: 200 }));
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
         expect(await transport.getAnnotationCaptureStatus('p', 'draft', 'pin')).toBe('inactive');
         expect(fetchImpl).toHaveBeenCalledWith(
             `${URL_BASE}/v1/projects/p/annotation-capture-pins/pin?draftId=draft&status=1`,
@@ -50,7 +51,7 @@ describe('HttpTransport attachments', () => {
 
     it('sends an authenticated draft tombstone request with an encoded draft id', async () => {
         const fetchImpl = vi.fn(async () => new Response('{"ok":true}', { status: 200 }));
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
         await transport.deleteAnnotationDraft('project 1', '@new-chat:project 1:id');
         expect(fetchImpl).toHaveBeenCalledWith(
             `${URL_BASE}/v1/projects/project%201/annotation-drafts?draftId=%40new-chat%3Aproject%201%3Aid`,
@@ -63,7 +64,7 @@ describe('HttpTransport attachments', () => {
 
     it('reads a bound draft from the authenticated project route', async () => {
         const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ state: 'bound', chatId: 'chat-1' })));
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
         expect(await transport.getAnnotationDraft('project 1', '@new-chat:project 1:id')).toEqual({
             state: 'bound',
             chatId: 'chat-1',
@@ -75,7 +76,7 @@ describe('HttpTransport attachments', () => {
     });
     it('reads a tool image through the authenticated, encoded item route', async () => {
         const fetchImage = vi.fn(async () => new Response('image', { headers: { 'content-type': 'image/png' } }));
-        const transport = new HttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImage as typeof fetch });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImage as typeof fetch });
 
         expect((await transport.getToolImage('run/1', 'item/1', 'image/1')).type).toBe('image/png');
         expect(fetchImage).toHaveBeenCalledWith(
@@ -92,7 +93,7 @@ describe('HttpTransport attachments', () => {
                 status: 200,
             });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
         const file = new File(['abc'], 'my shot.png', { type: 'image/png' });
 
         expect(await transport.uploadAttachment('prj 1', file)).toEqual({
@@ -118,7 +119,7 @@ describe('HttpTransport attachments', () => {
                 { status: 413 }
             );
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
         const failure = await transport
             .uploadAttachment('p', new File(['x'], 'big.bin'))
             .catch((error: unknown) => error);
@@ -136,7 +137,7 @@ describe('HttpTransport attachments', () => {
                 ? new Response('{"ok":true}', { status: 200 })
                 : new Response('bytes', { status: 200 });
         }) as typeof fetch;
-        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl });
 
         expect(await (await transport.getAttachment('p', 'a/1')).text()).toBe('bytes');
         await transport.deleteAttachment('p', 'a/1');
@@ -148,7 +149,7 @@ describe('HttpTransport attachments', () => {
     });
 
     it('says what the daemon answered when it gave no reason', async () => {
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: URL_BASE,
             token: 't',
             fetch: (async () => new Response('', { status: 404 })) as typeof fetch,
@@ -253,7 +254,7 @@ it('uploads raw task file bytes with authentication and downloads from the task 
         async (_url: RequestInfo | URL, init?: RequestInit) =>
             new Response(init?.method === 'POST' ? JSON.stringify({ id: 'att_1' }) : 'image bytes')
     );
-    const transport = new HttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImpl as typeof fetch });
+    const transport = new TestHttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImpl as typeof fetch });
     const file = new File(['hello'], 'a b.png', { type: 'image/png' });
     await transport.uploadTaskAttachment('task 1', file);
     expect(fetchImpl).toHaveBeenCalledWith(

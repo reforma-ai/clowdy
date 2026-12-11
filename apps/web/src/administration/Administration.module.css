@@ -1,0 +1,378 @@
+.shell {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--color-background);
+}
+
+/* As Settings' sidebar: the list's rows bring their own inset, the text above and below them lines up with their labels. */
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-lg);
+    margin: var(--spacing-xs) 0 var(--spacing-xs) var(--spacing-xs);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-lg);
+    overflow-y: auto;
+    background: var(--color-surface);
+    border-right: 1px solid var(--color-surface-border);
+    min-width: 0;
+}
+
+.inset {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    padding: 0 var(--spacing-lg);
+}
+
+.origin {
+    overflow-wrap: anywhere;
+}
+
+/* The pages as a menu, for a narrow page only. */
+.pages {
+    display: none;
+}
+
+.identity {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    margin-top: auto;
+    padding-top: var(--spacing-lg);
+}
+
+.content {
+    min-width: 0;
+    padding: 96px 64px;
+    overflow-y: auto;
+}
+
+.column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-24);
+}
+
+.heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.title {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* A section's action sits at the end of its heading, over the end of the card. */
+.end {
+    display: flex;
+    justify-content: flex-end;
+}
+
+/* A page's single message: loading failed, nothing to show yet. */
+.state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+/* A form inside a settings card: fields stacked, its actions under them. */
+.form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+/* A row's control made of a field and its button, which wraps under the field on a narrow page. */
+.inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    width: 100%;
+}
+
+.inline > :first-child {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.link {
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+/* What the person can read but not change: each name over its value, long text kept as it was written. */
+.details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    margin: 0;
+}
+
+.details > div {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
+.details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
+/* The rows of a list inside a card reach the card's edges with their hover plates, not the card's text inset. */
+.list {
+    padding: var(--spacing-xs);
+    overflow: clip;
+}
+
+@media (max-width: 639px) {
+    .shell {
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+    }
+
+    /* The sidebar folds into a header: the name and host on one line, the Organization and the page side by side
+       under them, lined up with the page's content. Who is signed in is on Your account. */
+    .sidebar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--spacing-md);
+        padding: var(--spacing-lg) var(--spacing-xl);
+        border-right: none;
+        border-bottom: 1px solid var(--color-surface-border);
+    }
+
+    .inset {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        align-items: baseline;
+        gap: var(--spacing-md);
+        padding: 0;
+        min-width: 0;
+    }
+
+    .origin {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .pages {
+        display: flex;
+    }
+
+    /* Without an Organization the page menu takes the whole row. */
+    .inset + .pages {
+        grid-column: 1 / -1;
+    }
+
+    .navigation,
+    .identity {
+        display: none;
+    }
+
+    .content {
+        padding: var(--spacing-xl);
+    }
+
+    /* The action wraps under the section's title here: it starts where the title does. */
+    .end {
+        justify-content: flex-start;
+    }
+}
+
+/* Ported from Reforma IN Sidebar/Layout/PageTitle, using Clowdy tokens and primitives */
+.navigation {
+    --clowdy-listbox-item-radius: var(--radius-lg);
+}
+.empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-64) var(--spacing-xl);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-lg);
+}
+@media (max-width: 639px) {
+    .shell {
+        height: auto;
+        min-height: 100dvh;
+        overflow: visible;
+    }
+    .sidebar {
+        margin: 0;
+        border-radius: 0;
+        overflow: visible;
+    }
+    .identity {
+        display: flex;
+        grid-column: 1 / -1;
+        padding-top: 0;
+    }
+    .content {
+        overflow: visible;
+    }
+    .heading {
+        align-items: flex-start;
+    }
+}
+
+/* Reforma Front WorkspaceLayout and PageTitle rhythm, scoped to the browser shell */
+.column {
+    max-width: 860px;
+    margin-inline: 0;
+    gap: 24px;
+}
+
+.heading {
+    min-height: 40px;
+    margin-bottom: 32px;
+}
+
+.heading h1 {
+    font-size: 36px;
+    line-height: 44px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+}
+
+.content {
+    font-size: 13px;
+}
+
+.list {
+    padding: 0;
+}
+
+.list [role='row'] {
+    min-height: 64px;
+    padding: 16px 20px;
+}
+
+.list [role='row'] + [role='row'] {
+    border-top: 1px solid var(--color-surface-border);
+}
+
+.createOrganization {
+    padding: 20px;
+    background: var(--color-surface);
+    border-radius: var(--radius-xl);
+    align-items: flex-start;
+}
+
+.createOrganization > :not(button) {
+    width: 100%;
+}
+
+.account {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    min-width: 0;
+}
+
+@media (min-width: 640px) and (max-width: 960px) {
+    .content {
+        padding: 64px 48px;
+    }
+}
+
+@media (max-width: 639px) {
+    .content {
+        padding: 32px 20px;
+    }
+    .heading {
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+    .heading h1 {
+        font-size: 30px;
+        line-height: 38px;
+    }
+}
+
+.peopleTable {
+    width: 100%;
+}
+.peopleTable table {
+    width: 100%;
+}
+.peopleTable th,
+.peopleTable td {
+    padding: 16px 20px;
+}
+.peopleTable th:first-child {
+    width: 100%;
+}
+.peopleTable td:not(:first-child) {
+    white-space: nowrap;
+}
+@media (max-width: 639px) {
+    .peopleTable th,
+    .peopleTable td {
+        padding: 12px;
+    }
+    .peopleTable td:not(:first-child) {
+        white-space: normal;
+    }
+}
+
+@media (max-width: 639px) {
+    .peopleTable table,
+    .peopleTable tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .peopleTable thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .peopleTable tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        width: 100%;
+    }
+
+    .peopleTable tbody tr + tr {
+        border-top: 1px solid var(--color-surface-border);
+    }
+
+    .peopleTable td {
+        border: 0;
+        min-width: 0;
+    }
+
+    .peopleTable td:first-child {
+        grid-column: 1 / -1;
+        padding-bottom: 0;
+    }
+}

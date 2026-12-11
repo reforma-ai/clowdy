@@ -107,9 +107,12 @@ it('reads existing messages without requesting unavailable machine content or ex
     const page = await mount(bridge);
     const resolvePath = vi.spyOn(page.transport, 'resolvePath');
     const getToolImage = vi.spyOn(page.transport, 'getToolImage');
+    const consoleError = vi.spyOn(console, 'error');
     try {
         await page.show(LOCAL);
         await settle();
+        // The transcript and the reply box of one chat are siblings: they must not share a key.
+        expect(consoleError.mock.calls.flat().join(' ')).not.toContain('same key');
         expect({
             question: page.container.textContent?.includes('Original question'),
             answer: page.container.textContent?.includes('Archived answer'),

@@ -132,6 +132,11 @@ export function ConversationView({
         return () => observer.disconnect();
     }, [measureOverlay]);
 
+    useEffect(() => {
+        if (streamProps.revealMessage && stream?.olderBefore !== undefined && !stream.item(streamProps.revealMessage))
+            void stream.reload();
+    }, [stream, streamProps.revealMessage, stream?.olderBefore]);
+
     // A stream that is read again (the app resyncs) keeps what it shows until the new items replace them, so the page keeps its place; only one with nothing to show says it is loading.
     const streamItems = stream?.items ?? NO_ITEMS;
     const hasItems = streamItems.length > 0;
@@ -210,11 +215,26 @@ export function ConversationView({
 
             {composerInset !== undefined &&
                 !holding &&
-                (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
+                (!stream ||
+                    stream.status === 'ready' ||
+                    (hasItems && (stream.status === 'loading' || stream.status === 'failed'))) && (
                     <CancelledAnswerContext value={cancelledAnswer}>
                         <OwnAnswerContext value={ownAnswer}>
                             <StreamView
                                 {...streamProps}
+                                history={
+                                    stream?.olderBefore === undefined
+                                        ? undefined
+                                        : {
+                                              loading: stream.loadingOlder,
+                                              error: stream.error,
+                                              load: () => stream.loadOlder(),
+                                          }
+                                }
+                                onMessageRevealed={found => {
+                                    if (!found && stream?.olderBefore !== undefined) return;
+                                    streamProps.onMessageRevealed?.(found);
+                                }}
                                 idleNoticeAfter={cacheTtl}
                                 ref={ref}
                                 questionOpen={ownAnswer !== undefined}

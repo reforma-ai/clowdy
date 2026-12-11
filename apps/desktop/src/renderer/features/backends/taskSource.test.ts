@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
+import { assigneeName, assigneeOptions } from '../tasks/taskAssignees';
 import { Backends } from './backendsStore';
 import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
@@ -265,6 +266,39 @@ describe('BackendTaskSource board', () => {
 });
 
 describe('BackendTaskSource polling', () => {
+    it('refreshes web-renamed and archived profile labels without a task revision change', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.path === `${SPACE}/assignees`
+                ? ok([{ id: 'ai_marketing', name: 'Renamed profile', kind: 'ai', archived: true }])
+                : answer(request)
+        );
+
+        await source.poll();
+
+        expect(assigneeName('ai_marketing', source)).toBe('Renamed profile');
+        expect(assigneeOptions(source).map(option => option.id)).toEqual(['__unassigned']);
+        expect(state.tasks.size).toBe(2);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
+    });
+
+    it('drops stale assignment data and refuses edits when a side read loses Space access', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.path === `${SPACE}/assignees` ? refused('forbidden', 'Access revoked', 403) : answer(request)
+        );
+
+        await source.poll();
+
+        expect(source.assignees).toEqual([]);
+        expect(state.tasks.size).toBe(0);
+        expect(
+            await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: 'user_max' })
+        ).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    });
+
     it('reads the board again only when the revision moves, and keeps the tasks that did not change', async () => {
         await setup();
 
@@ -339,6 +373,25 @@ describe('BackendTaskSource polling', () => {
 
         await source.poll();
         expect(source.unavailable).toBeUndefined();
+    });
+
+    it('drops the board and assignees when the backend refuses the Space, but keeps them through an outage', async () => {
+        await setup();
+        expect(state.tasks.size).toBe(2);
+        expect(source.assignees).toHaveLength(1);
+
+        bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
+        await source.poll();
+        expect(state.tasks.size).toBe(2);
+
+        bridge.request.mockResolvedValueOnce(refused('forbidden', 'Access revoked'));
+        await source.poll();
+        expect(source.unavailable).toBe('Access revoked');
+        expect(state.tasks.size).toBe(0);
+        expect(state.labels).toEqual([]);
+        expect(source.assignees).toEqual([]);
+        expect(source.folderNames.size).toBe(0);
+        expect(source.loaded).toBe(false);
     });
 
     it('does not let a board read that began before a write take the write back', async () => {
@@ -586,13 +639,13 @@ describe('BackendTaskSource writes', () => {
         ]);
     });
 
-    it('turns on what has a route, and leaves start, places, references and Linear off with a reason', async () => {
+    it('turns on what has a route, and leaves places, references and Linear off with a reason', async () => {
         await setup();
 
-        for (const capability of ['archive', 'delete', 'commentEdit', 'labelAdmin', 'chatTasks'] as const)
+        for (const capability of ['archive', 'delete', 'commentEdit', 'labelAdmin', 'chatTasks', 'start'] as const)
             expect(source.supports(capability)).toBe(true);
 
-        for (const capability of ['start', 'location', 'external'] as const) {
+        for (const capability of ['location', 'external'] as const) {
             expect(source.supports(capability)).toBe(false);
             expect(source.whyNot(capability)).toBeTruthy();
             expect(source.whyNot(capability)).not.toMatch(/\.$/);

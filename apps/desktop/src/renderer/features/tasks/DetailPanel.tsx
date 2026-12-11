@@ -4,12 +4,16 @@ import { useFileDrag } from '@clowdy/components/hooks';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
+import { toast } from '@clowdy/components/Toast';
 import { Archive, ArrowUpRight, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { backends } from '../backends/backendsStore';
+import { linkedSharedChats, openSharedChat } from '../backends/linkedSharedChats';
+import { localChatResolver } from '../backends/taskChatActivity';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { AssigneeProperty } from './AssigneeProperty';
 import { archiveTasks } from './archiveActions';
@@ -27,6 +31,7 @@ import { ParentProperty } from './ParentProperty';
 import { EstimateProperty, PriorityProperty } from './PriorityProperty';
 import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
+import { SharedTaskChats } from './SharedTaskChats';
 import { StatusProperty } from './StatusProperty';
 import { SubtasksSection } from './SubtasksSection';
 import { pickTaskAttachments, TaskAttachments } from './TaskAttachments';
@@ -234,11 +239,40 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     }
                 />
 
-                {!project.backendOnly && (
-                    <TaskChats
-                        rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
-                        onOpen={chatId => void openChat(root, project, ui, chatId)}
+                {/* A task of a shared Space lists the backend's chats on it: another member's private chat shows only who works and how far. */}
+                {source ? (
+                    <SharedTaskChats
+                        taskId={task.id}
+                        source={source}
+                        localChatOf={localChatResolver(
+                            source.target.backendId,
+                            backends.worker.memberships,
+                            project.chats
+                        )}
+                        onOpenLocal={localChatId => {
+                            // The member's own local chat lives in the linked project's local chats, not in the shared ones.
+                            if (project.backendOnly) return;
+                            linkedSharedChats.hide(project.id);
+                            void openChat(root, project, ui, localChatId);
+                        }}
+                        onOpen={chatId => {
+                            if (
+                                !openSharedChat(
+                                    { id: project.id, name: project.project.name, backendOnly: project.backendOnly },
+                                    chatId
+                                )
+                            )
+                                toast.error({ message: 'Sign in to the backend of this Space to open its chats' });
+                        }}
                     />
+                ) : (
+                    !project.backendOnly &&
+                    !root.sharedChatsShown && (
+                        <TaskChats
+                            rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
+                            onOpen={chatId => void openChat(root, project, ui, chatId)}
+                        />
+                    )
                 )}
 
                 {!source && (

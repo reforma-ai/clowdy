@@ -2467,7 +2467,7 @@ export class FixtureTransport implements Transport {
         return { before: sizeOf(before), after: sizeOf(await this.getDatabaseInfo()), durationMs: 7_000 };
     }
 
-    #backendWorker: WorkerBackendState = { memberships: [], links: [] };
+    #backendWorker: WorkerBackendState = { memberships: [], links: [], chats: [] };
 
     async getBackendWorker(): Promise<WorkerBackendState> {
         return structuredClone(this.#backendWorker);
@@ -2498,6 +2498,7 @@ export class FixtureTransport implements Transport {
         this.#backendWorker = {
             memberships: this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
             links: this.#backendWorker.links.filter(link => link.backendId !== backendId),
+            chats: (this.#backendWorker.chats ?? []).filter(chat => chat.backendId !== backendId),
         };
     }
 

@@ -124,7 +124,7 @@ export function openTerminalStream(
     request: Request,
     server: Server<TerminalSocketData>,
     terminals: TerminalService,
-    token: string | { digest: string },
+    token: string,
     id: string
 ): Response | undefined {
     const offered = request.headers.get('sec-websocket-protocol');

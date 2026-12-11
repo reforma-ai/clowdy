@@ -3,10 +3,15 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { isBackendConnectionId } from './ids';
+import { checkBackendSsh } from './ssh';
+
+import type { BackendSsh } from '../../shared/backends';
 
 /** What `connections.json` keeps of a remote backend. No credential: those are in `secrets.ts`. */
 export interface StoredConnection {
     id: string;
+    ssh?: BackendSsh;
+    identityRejected?: boolean;
     name: string;
     url: string;
     /** PEM of the pinned certificate authority; not a secret. */
@@ -30,6 +35,14 @@ function valid(value: unknown): value is StoredConnection {
     if (typeof value !== 'object' || value === null) return false;
 
     const c = value as Record<string, unknown>;
+
+    if (c.ssh !== undefined) {
+        try {
+            checkBackendSsh(c.ssh as BackendSsh);
+        } catch {
+            return false;
+        }
+    }
 
     return (
         isBackendConnectionId(c.id) &&

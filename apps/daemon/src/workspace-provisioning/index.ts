@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { inheritedEnv } from '../process/env';
 import { runProgram } from '../process/run';
+import { isRemoteGitUrl } from './gitRemote';
 
 import type { BackendScope } from '@clowdy/protocol';
 
@@ -96,7 +97,12 @@ export class WorkspaceProvisioner {
     private async git(cwd: string, args: string[]): Promise<string> {
         const result = await runProgram('git', ['-c', 'core.hooksPath=', ...args], {
             cwd,
-            env: { ...inheritedEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+            env: {
+                ...inheritedEnv(),
+                GIT_ALLOW_PROTOCOL: 'https:ssh',
+                GIT_TERMINAL_PROMPT: '0',
+                GCM_INTERACTIVE: 'never',
+            },
             timeoutMs: 120_000,
             untilGone: true,
             stopSignal: 'SIGTERM',
@@ -136,7 +142,8 @@ export class WorkspaceProvisioner {
             nonempty(folder.id);
             if (ids.has(folder.id)) throw new ProvisionError('invalid', 'Duplicate folder identity');
             ids.add(folder.id);
-            if (folder.git) nonempty(folder.git.url);
+            if (folder.git && !isRemoteGitUrl(folder.git.url))
+                throw new ProvisionError('invalid', 'The Git URL must be an HTTPS or SSH remote without credentials');
         }
         if (request.workspace.mode === 'worktree') {
             nonempty(request.workspace.workspaceId);

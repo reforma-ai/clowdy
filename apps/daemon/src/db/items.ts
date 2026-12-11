@@ -77,6 +77,34 @@ export function listItems(db: Database, runId: string, after: number, flagged = 
     ).map(row => toItem(row, flagged));
 }
 
+/** Indexed descending window; decision cards are included on the latest page even when older. */
+export function listItemPage(db: Database, runId: string, before: number, flagged: boolean) {
+    const rows = db
+        .query(
+            `${flagged ? FLAGGED : 'SELECT * FROM stream_items s'} WHERE s.run_id = ? AND s.seq < ? ORDER BY s.seq DESC LIMIT 201`
+        )
+        .all(runId, before) as ItemRow[];
+    const more = rows.length > 200;
+    const page = rows
+        .slice(0, 200)
+        .reverse()
+        .map(row => toItem(row, flagged));
+    const boundary = page[0]?.seq;
+    if (before === Number.MAX_SAFE_INTEGER && boundary !== undefined) {
+        const decisions = db
+            .query(
+                `${flagged ? FLAGGED : 'SELECT * FROM stream_items s'} WHERE s.run_id = ? AND s.seq < ? AND (
+                (json_extract(s.body, '$.kind') = 'approval' AND json_extract(s.body, '$.state') = 'open') OR
+                (json_extract(s.body, '$.kind') = 'question' AND json_extract(s.body, '$.answer') IS NULL
+                    AND COALESCE(json_extract(s.body, '$.state'), '') NOT IN ('cancelled', 'expired', 'dismissed'))
+            ) ORDER BY s.seq`
+            )
+            .all(runId, boundary) as ItemRow[];
+        page.unshift(...decisions.map(row => toItem(row, flagged)));
+    }
+    return { items: page, ...(more && { before: boundary }) };
+}
+
 /** Conversation messages and decision cards only, newest first. The caller requests one extra row to tell whether there is an older page. */
 export function listMessagesBefore(db: Database, runId: string, before: number, limit: number): StreamItem[] {
     return (

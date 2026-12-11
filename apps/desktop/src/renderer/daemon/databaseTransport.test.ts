@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
+import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 
 import type { DatabaseCompactResult, DatabaseInfo } from '@clowdy/protocol';
@@ -25,7 +26,7 @@ function scripted(responses: Response[]) {
         return responses.shift() as Response;
     }) as typeof globalThis.fetch;
 
-    return { calls, transport: new HttpTransport({ url: 'http://d', token: 't', fetch }) };
+    return { calls, transport: new TestHttpTransport({ url: 'http://d', token: 't', fetch }) };
 }
 
 describe('HttpTransport database', () => {

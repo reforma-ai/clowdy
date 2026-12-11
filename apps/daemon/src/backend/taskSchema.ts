@@ -23,4 +23,10 @@ export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_archive (taskId TEXT PRIMARY KEY REFERENCES tasks(id), archivedAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS task_comment_edits (commentId TEXT PRIMARY KEY REFERENCES task_comments(id), editedAt INTEGER NOT NULL);
     CREATE UNIQUE INDEX IF NOT EXISTS task_claims_live ON task_claims(taskId) WHERE state IN ('pending','accepted');
+    -- An ordinary local chat of a machine that works on a task: metadata only, private to the machine's owner, never a transcript.
+    CREATE TABLE IF NOT EXISTS task_local_chats (
+        taskId TEXT NOT NULL REFERENCES tasks(id), spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+        ownerUserId TEXT NOT NULL REFERENCES users(id), localChatId TEXT NOT NULL, runStatus TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(taskId, machineId, localChatId));
+    CREATE INDEX IF NOT EXISTS task_local_chats_chat ON task_local_chats(machineId, localChatId);
 `;

@@ -28,7 +28,7 @@ export interface SidePanelControl {
 export function useSidePanel(): SidePanelControl {
     const root = useRootStore();
     const ui =
-        root.projectScreenReady && !root.selectedProject?.backendOnly && root.selectedProjectId
+        root.projectScreenReady && !root.sharedChatsShown && root.selectedProjectId
             ? root.ui.forProject(root.selectedProjectId)
             : undefined;
     const hasChat = !!(alwaysShowInfo.enabled && ui && root.selectedProject && infoChat(root.selectedProject, ui));

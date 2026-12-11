@@ -5,6 +5,7 @@ import {
     insertItem,
     itemSeqOf,
     lastStorySeq,
+    listItemPage,
     listItems,
     nextSeq,
     setItemRef,
@@ -12,7 +13,7 @@ import {
 } from '../db/items';
 import { deleteRuns, getStreamOwner, runsStartedAfter, setRunWork } from '../db/runs';
 import { copyToolImages } from '../db/toolImages';
-import { notFound } from '../errors';
+import { notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
@@ -38,6 +39,87 @@ export function streamItems(store: Store, runId: string, after: number): StreamI
     const run = getStreamOwner(store.db, runId);
 
     return listItems(store.db, runId, after, run !== undefined && offersRewind(store, run));
+}
+
+function historyHead(store: Store, runId: string) {
+    store.db.query('INSERT OR IGNORE INTO history_state (run_id, epoch) VALUES (?, ?)').run(runId, crypto.randomUUID());
+    const head = store.db.query('SELECT epoch, revision FROM history_state WHERE run_id = ?').get(runId) as {
+        epoch: string;
+        revision: number;
+    };
+    const run = getStreamOwner(store.db, runId);
+    return { ...head, epoch: `${head.epoch}.${run && offersRewind(store, run) ? 'fork' : 'read'}` };
+}
+
+export function streamItemPage(store: Store, runId: string, before: number) {
+    return store.read(() => {
+        const run = getStreamOwner(store.db, runId);
+        const head = historyHead(store, runId);
+        return {
+            ...listItemPage(store.db, runId, before, run !== undefined && offersRewind(store, run)),
+            eventCursor: store.headCursor(),
+            cursor: `${head.epoch}:${head.revision}`,
+        };
+    });
+}
+
+export function streamHistoryChanges(
+    store: Store,
+    runId: string,
+    cursor: string | null
+): import('@clowdy/protocol').HistoryChanges {
+    return store.read(() => {
+        const head = historyHead(store, runId);
+        const [epoch, number, extra] = (cursor ?? '').split(':');
+        const revision = Number(number);
+        if (
+            extra !== undefined ||
+            epoch !== head.epoch ||
+            !/^(0|[1-9][0-9]*)$/.test(number ?? '') ||
+            !Number.isSafeInteger(revision) ||
+            revision > head.revision ||
+            revision < head.revision - 10000
+        ) {
+            return {
+                changes: [],
+                eventCursor: store.headCursor(),
+                cursor: `${head.epoch}:${head.revision}`,
+                more: false,
+                reset: streamItems(store, runId, 0),
+            };
+        }
+        const rows = store.db
+            .query(
+                'SELECT revision, data FROM history_changes WHERE run_id = ? AND revision > ? ORDER BY revision LIMIT 10000'
+            )
+            .all(runId, revision) as { revision: number; data: string }[];
+        const through = rows.at(-1)?.revision ?? revision;
+        const newest = new Map<string, number>();
+        for (const row of rows) {
+            const change = JSON.parse(row.data) as { itemId?: string };
+            if (change.itemId) newest.set(change.itemId, row.revision);
+        }
+        let bytes = 0;
+        const result = {
+            changes: rows.flatMap<{ item: StreamItem } | { fromSeq: number }>(row => {
+                const change = JSON.parse(row.data) as { itemId: string } | { fromSeq: number };
+                if ('fromSeq' in change) return [change];
+                if (newest.get(change.itemId) !== row.revision) return [];
+                const run = getStreamOwner(store.db, runId);
+                const item = run && streamItem(store, run, change.itemId);
+                if (!item) return [];
+                bytes += new TextEncoder().encode(JSON.stringify(item)).byteLength;
+                if (bytes > 8 * 1024 * 1024) throw unavailable('History recovery exceeds its memory limit');
+                return [{ item }];
+            }),
+            eventCursor: through === head.revision ? store.headCursor() : undefined,
+            cursor: `${head.epoch}:${through}`,
+            more: through < head.revision,
+        };
+        if (new TextEncoder().encode(JSON.stringify(result)).byteLength > 8 * 1024 * 1024)
+            throw unavailable('History recovery exceeds its memory limit');
+        return result;
+    });
 }
 
 /** One item of a run's stream by its id, as a client reads it (with its flags); `undefined` when the run has no such item. */

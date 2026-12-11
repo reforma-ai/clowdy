@@ -1,15 +1,9 @@
 import { createServer } from 'node:http';
-import { PROTOCOL_HEADER, PROTOCOL_VERSION, SSE_RESYNC_EVENT } from '@clowdy/protocol';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-    COMMUNICATION_DELAY_MS,
-    FEED_IDLE_MS,
-    HttpTransport,
-    monitorBody,
-    RECONNECT_MAX_MS,
-    RECONNECT_MIN_MS,
-} from './httpTransport';
+import { COMMUNICATION_DELAY_MS, HttpTransport, monitorBody } from './httpTransport';
+import { type ScriptedSocket, scriptedSockets, TestHttpTransport } from './testing';
 import { type CommunicationStatus, type FeedStatus, TransportError } from './transport';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
@@ -72,51 +66,6 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
     return { fetchImpl, calls };
 }
 
-const eventFrame = (cursor: number) => {
-    const event: ClowdyEvent = {
-        cursor,
-        at: 0,
-        projectId: 'p',
-        data: { type: 'notice', level: 'info', text: `n${cursor}` },
-    };
-
-    return `event: clowdy\nid: ${cursor}\ndata: ${JSON.stringify(event)}\n\n`;
-};
-
-/** An event stream that delivers `chunks` and then closes, like a connection the server dropped. */
-function sseResponse(chunks: string[], status = 200) {
-    const encoder = new TextEncoder();
-
-    return new Response(
-        new ReadableStream({
-            start(controller) {
-                chunks.forEach(chunk => controller.enqueue(encoder.encode(chunk)));
-                controller.close();
-            },
-        }),
-        { status, headers: { 'content-type': 'text/event-stream' } }
-    );
-}
-
-/** An event stream that stays open: `send` writes to it, and `cancelled` says whether the reader let it go. */
-function openSse() {
-    const encoder = new TextEncoder();
-    const state = { cancelled: false, send: (_text: string) => undefined as void };
-    const response = new Response(
-        new ReadableStream({
-            start(controller) {
-                state.send = text => controller.enqueue(encoder.encode(text));
-            },
-            cancel() {
-                state.cancelled = true;
-            },
-        }),
-        { status: 200, headers: { 'content-type': 'text/event-stream' } }
-    );
-
-    return { response, state };
-}
-
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
@@ -128,7 +77,7 @@ describe('HttpTransport requests', () => {
                 new Promise<Response>(resolve => {
                     finish = resolve;
                 })) as typeof globalThis.fetch;
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'private-token', fetch });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'private-token', fetch });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const pending = transport.getToolImage(
@@ -174,7 +123,10 @@ describe('HttpTransport requests', () => {
             }
         );
         try {
-            const files = new HttpTransport({ url: 'http://daemon', token: 'secret' }).fileSystem('project', 'folder');
+            const files = new TestHttpTransport({ url: 'http://daemon', token: 'secret' }).fileSystem(
+                'project',
+                'folder'
+            );
             const stop = files.watch!(() => {});
             const listing = files.list();
             stop();
@@ -199,7 +151,7 @@ describe('HttpTransport requests', () => {
         );
         vi.stubGlobal('window', { desktop: { legacyWatch: { request } } });
         try {
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret' });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret' });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const files = transport.fileSystem('private-project', 'private-folder');
@@ -260,7 +212,7 @@ describe('HttpTransport requests', () => {
         };
         vi.stubGlobal('window', { desktop: { legacyWatch: { request } } });
         try {
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret' });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret' });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const pending = transport.fileSystem('project', 'folder').list();
@@ -281,18 +233,20 @@ describe('HttpTransport requests', () => {
     it('reports slow requests together and clears each only when it ends, without repeating mutations', async () => {
         vi.useFakeTimers();
         try {
-            const pending: Array<(response: Response) => void> = [];
+            const pending = new Map<string, (response: Response) => void>();
             const fetchImpl = vi.fn(
-                () => new Promise<Response>(resolve => pending.push(resolve))
+                (input: RequestInfo | URL) =>
+                    new Promise<Response>(resolve => pending.set(new URL(String(input)).pathname, resolve))
             ) as unknown as typeof fetch;
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
             const statuses: CommunicationStatus[] = [];
             const stop = transport.subscribeCommunication(status => statuses.push(status));
             const first = transport.uploadAttachment('private-project', new File(['secret'], 'secret.txt'));
             const second = transport.getGitStatus('private-project', { folderId: 'private-folder' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)).toEqual({
-                requests: [
+                // The read goes over the interactive socket, the upload over HTTP; both are reported the same way.
+                requests: expect.arrayContaining([
                     {
                         kind: 'attachment',
                         method: 'POST',
@@ -309,20 +263,21 @@ describe('HttpTransport requests', () => {
                         elapsedMs: 10000,
                         background: false,
                     },
-                ],
+                ]),
                 unavailableWatches: 0,
             });
+            expect(statuses.at(-1)?.requests).toHaveLength(2);
             expect(JSON.stringify(statuses)).not.toContain('private');
             expect(JSON.stringify(statuses)).not.toContain('secret');
             expect(fetchImpl).toHaveBeenCalledTimes(2);
-            pending[0](json({ id: 'attachment' }));
+            pending.get('/v1/projects/private-project/attachments')!(json({ id: 'attachment' }));
             await first;
             expect(statuses.at(-1)).toMatchObject({
                 requests: [{ kind: 'git', method: 'GET', phase: 'headers' }],
                 unavailableWatches: 0,
                 resolved: [{ outcome: 'progress', operation: 'upload' }],
             });
-            pending[1](json({}));
+            pending.get('/v1/projects/private-project/git/status')!(json({}));
             await second;
             expect(statuses.at(-1)).toMatchObject({
                 requests: [],
@@ -350,7 +305,7 @@ describe('HttpTransport requests', () => {
                 }
             );
             const fetchImpl = vi.fn(async () => response) as unknown as typeof fetch;
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const upload = transport.uploadAttachment('project', new File(['x'], 'a.txt'));
@@ -391,7 +346,7 @@ describe('HttpTransport requests', () => {
                     },
                 })
             );
-            const transport = new HttpTransport({
+            const transport = new TestHttpTransport({
                 url: 'http://daemon',
                 token: 'secret',
                 fetch: scriptedFetch([response]).fetchImpl,
@@ -424,7 +379,7 @@ describe('HttpTransport requests', () => {
                 })
             );
             const fetchImpl = vi.fn(async () => response) as unknown as typeof fetch;
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const pending = transport.command({ type: 'chat.rename', chatId: 'c1', title: 'x', requestId: 'once' });
@@ -434,7 +389,8 @@ describe('HttpTransport requests', () => {
                     kind: 'message',
                     method: 'POST',
                     operation: 'command',
-                    phase: 'body',
+                    // A socket answer arrives whole: until it does, the command waits for its answer, not for a body.
+                    phase: 'headers',
                     elapsedMs: 10000,
                 }),
             ]);
@@ -459,7 +415,7 @@ describe('HttpTransport requests', () => {
                     },
                 })
             );
-            const transport = new HttpTransport({
+            const transport = new TestHttpTransport({
                 url: 'http://daemon',
                 token: 'secret',
                 fetch: scriptedFetch([response]).fetchImpl,
@@ -498,21 +454,22 @@ describe('HttpTransport requests', () => {
                 }),
                 { status: 409, headers: { 'content-type': 'text/event-stream' } }
             );
-            const transport = new HttpTransport({
+            const transport = new TestHttpTransport({
                 url: 'http://daemon',
                 token: 'secret',
                 fetch: scriptedFetch([response]).fetchImpl,
             });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
-            const pending = transport.getGitStatus('project', { folderId: 'folder' });
+            // A download stays on HTTP, where a body can stall after the headers.
+            const pending = transport.getAttachment('project', 'attachment');
             const rejected = expect(pending).rejects.toBeInstanceOf(TransportError);
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests).toEqual([
                 expect.objectContaining({
-                    kind: 'git',
+                    kind: 'attachment',
                     method: 'GET',
-                    operation: 'git-status',
+                    operation: 'download',
                     phase: 'body',
                     elapsedMs: 10000,
                 }),
@@ -540,7 +497,7 @@ describe('HttpTransport requests', () => {
                         },
                     })
                 )) as typeof fetch;
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const pending = transport.resolvePath('project', { folderId: 'folder' }, 'a', abort.signal);
@@ -551,7 +508,7 @@ describe('HttpTransport requests', () => {
                     kind: 'other',
                     method: 'GET',
                     operation: 'other',
-                    phase: 'body',
+                    phase: 'headers',
                     elapsedMs: 10000,
                 }),
             ]);
@@ -567,11 +524,10 @@ describe('HttpTransport requests', () => {
     it('does not flag a long-lived event feed as a slow request', async () => {
         vi.useFakeTimers();
         try {
-            const stream = openSse();
-            const transport = new HttpTransport({
+            const transport = new TestHttpTransport({
                 url: 'http://daemon',
                 token: 'secret',
-                fetch: scriptedFetch([stream.response]).fetchImpl,
+                fetch: scriptedFetch([]).fetchImpl,
             });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
@@ -599,7 +555,7 @@ describe('HttpTransport requests', () => {
             }
         );
         try {
-            const transport = new HttpTransport({
+            const transport = new TestHttpTransport({
                 url: 'http://daemon',
                 token: 'secret',
                 sleep: () => new Promise(() => {}),
@@ -625,7 +581,7 @@ describe('HttpTransport requests', () => {
     it('keeps the warning until file resync completes even when the stream is healthy', async () => {
         vi.useFakeTimers();
         try {
-            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret' });
+            const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret' });
             const statuses: CommunicationStatus[] = [];
             transport.subscribeCommunication(status => statuses.push(status));
             const files = transport.fileSystem('project', 'folder');
@@ -658,9 +614,10 @@ describe('HttpTransport requests', () => {
         if (!address || typeof address === 'string') throw new Error('No daemon port');
 
         try {
-            const transport = new HttpTransport({ url: `http://127.0.0.1:${address.port}`, token: 'secret' });
+            const transport = new TestHttpTransport({ url: `http://127.0.0.1:${address.port}`, token: 'secret' });
 
-            await expect(transport.getRootSnapshot()).rejects.toThrow();
+            // Over HTTP (a download); the interactive socket follows no redirect at all.
+            await expect(transport.getAttachment('project', 'attachment')).rejects.toThrow();
             expect(authorization).toBe('Bearer secret');
             expect(received).toBe(false);
         } finally {
@@ -673,7 +630,7 @@ describe('HttpTransport requests', () => {
 
     it('sends the bearer token and the protocol version, and reads JSON', async () => {
         const { fetchImpl, calls } = scriptedFetch([json({ cursor: 3, projects: [] })]);
-        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310/', token: 'secret', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310/', token: 'secret', fetch: fetchImpl });
 
         expect(await transport.getRootSnapshot()).toEqual({ cursor: 3, projects: [] });
         expect(calls[0].url).toBe('http://127.0.0.1:4310/v1/snapshot');
@@ -685,7 +642,7 @@ describe('HttpTransport requests', () => {
 
     it('builds the routes for items, a chat, a task and documents', async () => {
         const { fetchImpl, calls } = scriptedFetch(Array.from({ length: 5 }, () => json([])));
-        const transport = new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
 
         await transport.getItems({ runId: 'r 1' }, 12);
         await transport.getItems({ chatId: 'c1' });
@@ -705,7 +662,7 @@ describe('HttpTransport requests', () => {
     it("reads a task by its key from its project's route, with both ids made safe for a path", async () => {
         const detail = { taskId: 't1', task: { id: 't1', key: 'CAR-12' }, chatIds: [], runIds: [], artifacts: [] };
         const { fetchImpl, calls } = scriptedFetch([json(detail), json(detail)]);
-        const transport = new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
 
         expect(await transport.getTaskDetailByKey('p1', 'CAR-12')).toEqual(detail);
         await transport.getTaskDetailByKey('p/1', 'a b?');
@@ -720,7 +677,7 @@ describe('HttpTransport requests', () => {
         const { fetchImpl } = scriptedFetch([
             json({ ok: false, error: { code: 'not_found', message: 'No such task' } }, 404),
         ]);
-        const transport = new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
 
         await expect(transport.getTaskDetailByKey('p1', 'CAR-999')).rejects.toMatchObject({
             name: 'TransportError',
@@ -730,7 +687,7 @@ describe('HttpTransport requests', () => {
 
     it('throws a TransportError with the status when the daemon refuses', async () => {
         const { fetchImpl } = scriptedFetch([json({ error: 'nope' }, 401)]);
-        const transport = new HttpTransport({ url: 'http://d', token: 'bad', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 'bad', fetch: fetchImpl });
 
         await expect(transport.getRootSnapshot()).rejects.toMatchObject({ name: 'TransportError', status: 401 });
     });
@@ -743,7 +700,7 @@ describe('HttpTransport commands', () => {
         const { fetchImpl, calls } = scriptedFetch([
             call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
         ]);
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://d',
             token: 't',
             fetch: fetchImpl,
@@ -765,7 +722,7 @@ describe('HttpTransport commands', () => {
             call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
         ]);
         const sleeps: number[] = [];
-        const transport = new HttpTransport({
+        const transport = new TestHttpTransport({
             url: 'http://d',
             token: 't',
             fetch: fetchImpl,
@@ -786,8 +743,8 @@ describe('HttpTransport commands', () => {
             json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} });
         const { fetchImpl, calls } = scriptedFetch([answer, answer]);
         const command = { ...rename, requestId: 'persisted-request-1' };
-        await new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).command(command);
-        await new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).command(command);
+        await new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).command(command);
+        await new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl }).command(command);
         expect(calls.map(call => JSON.parse(String(call.init.body)).requestId)).toEqual([
             'persisted-request-1',
             'persisted-request-1',
@@ -798,7 +755,7 @@ describe('HttpTransport commands', () => {
         const answer = (call: FetchCall) =>
             json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} });
         const { fetchImpl, calls } = scriptedFetch([answer, answer]);
-        const transport = new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
 
         await transport.command(rename);
         await transport.command(rename);
@@ -809,7 +766,7 @@ describe('HttpTransport commands', () => {
     it('returns a refusal as a result and does not retry it', async () => {
         const refusal = { ok: false, requestId: 'x', error: { code: 'conflict', message: 'The file changed on disk' } };
         const { fetchImpl, calls } = scriptedFetch([json(refusal, 409)]);
-        const transport = new HttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
 
         expect(await transport.command(rename)).toEqual(refusal);
         expect(calls).toHaveLength(1);
@@ -825,10 +782,10 @@ describe('HttpTransport commands', () => {
         const sleep = async () => undefined;
 
         await expect(
-            new HttpTransport({ url: 'http://d', token: 't', fetch: down.fetchImpl, sleep }).command(rename)
+            new TestHttpTransport({ url: 'http://d', token: 't', fetch: down.fetchImpl, sleep }).command(rename)
         ).rejects.toThrow('c');
         await expect(
-            new HttpTransport({ url: 'http://d', token: 't', fetch: html.fetchImpl, sleep }).command(rename)
+            new TestHttpTransport({ url: 'http://d', token: 't', fetch: html.fetchImpl, sleep }).command(rename)
         ).rejects.toBeInstanceOf(TransportError);
         expect(down.calls).toHaveLength(3);
         expect(html.calls).toHaveLength(3);
@@ -836,280 +793,254 @@ describe('HttpTransport commands', () => {
 });
 
 describe('HttpTransport event feed', () => {
-    it('delivers events from the stream, however the chunks are cut, and reports the connection', async () => {
-        const frame = eventFrame(11);
-        const { fetchImpl, calls } = scriptedFetch([
-            sseResponse([frame.slice(0, 20), frame.slice(20), eventFrame(12)]),
-        ]);
-        const events: number[] = [];
-        const statuses: FeedStatus[] = [];
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 'tok',
-            fetch: fetchImpl,
-            sleep: () => new Promise(() => undefined),
-        });
-        const stop = transport.subscribe(
-            10,
-            event => events.push(event.cursor),
-            status => statuses.push(status)
-        );
-
-        await settled();
-        stop();
-
-        expect(events).toEqual([11, 12]);
-        expect(statuses).toEqual(['connected', 'reconnecting']);
-        expect(calls[0].url).toBe('http://d/v1/events?cursor=10');
-        expect(calls[0].init.headers).toMatchObject({ authorization: 'Bearer tok', accept: 'text/event-stream' });
+    const event = (cursor: number): ClowdyEvent => ({
+        cursor,
+        at: 0,
+        projectId: 'p',
+        data: { type: 'notice', level: 'info', text: `n${cursor}` },
     });
 
-    it('reconnects after a drop and resumes from the last cursor it saw, backing off up to the cap', async () => {
-        const failures = Array.from({ length: 6 }, () => new TypeError('network down'));
-        const { fetchImpl, calls } = scriptedFetch([
-            sseResponse([eventFrame(21)]),
-            ...failures,
-            sseResponse([eventFrame(22)]),
-        ]);
-        const sleeps: number[] = [];
-        const events: number[] = [];
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 't',
-            fetch: fetchImpl,
-            sleep: async ms => void sleeps.push(ms),
-        });
-        const stop = transport.subscribe(
-            20,
-            event => events.push(event.cursor),
-            () => undefined
-        );
+    it('follows the feed on the background socket from the cursor, and resumes from the last applied one after a drop', async () => {
+        vi.useFakeTimers();
+        try {
+            const { open, sockets } = scriptedSockets();
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
+            const cursors: number[] = [];
+            const statuses: FeedStatus[] = [];
+            const stop = transport.subscribe(
+                10,
+                received => cursors.push(received.cursor),
+                status => statuses.push(status)
+            );
 
-        await settled();
-        stop();
+            expect(sockets).toHaveLength(1);
+            expect(sockets[0]!.url).toBe('ws://daemon/v1/interactive?protocol=2');
+            sockets[0]!.ready();
+            const subscribe = sockets[0]!.sent[0]!;
+            expect(subscribe).toMatchObject({ type: 'subscribe', cursor: 10, id: expect.stringMatching(/^bg\./) });
+            sockets[0]!.reply({ type: 'subscribed', id: subscribe.id, cursor: 10 });
+            sockets[0]!.reply({ type: 'event', id: subscribe.id, event: event(11) });
+            sockets[0]!.reply({ type: 'event', id: subscribe.id, event: event(12) });
+            sockets[0]!.drop();
+            expect(statuses).toEqual(['connected', 'reconnecting']);
 
-        expect(events).toEqual([21, 22]);
-        // Every attempt after the first event asks for the events after it; the last one, after 22.
-        expect(calls.map(call => new URL(call.url).searchParams.get('cursor'))).toEqual([
-            '20',
-            ...Array(7).fill('21'),
-            '22',
-        ]);
-        // 0.5 s, doubling up to the cap, and back to 0.5 s once a connection held.
-        expect(sleeps).toEqual([
-            RECONNECT_MIN_MS,
-            1000,
-            2000,
-            4000,
-            8000,
-            RECONNECT_MAX_MS,
-            RECONNECT_MAX_MS,
-            RECONNECT_MIN_MS,
-        ]);
-    });
+            await vi.advanceTimersByTimeAsync(500);
+            expect(sockets).toHaveLength(2);
+            sockets[1]!.ready();
+            expect(sockets[1]!.sent[0]).toMatchObject({ type: 'subscribe', cursor: 12 });
+            sockets[1]!.reply({ type: 'subscribed', id: sockets[1]!.sent[0]!.id, cursor: 12 });
+            // A repeat of an applied event is skipped.
+            sockets[1]!.reply({ type: 'event', id: sockets[1]!.sent[0]!.id, event: event(12) });
+            sockets[1]!.reply({ type: 'event', id: sockets[1]!.sent[0]!.id, event: event(13) });
+            expect(cursors).toEqual([11, 12, 13]);
+            expect(statuses).toEqual(['connected', 'reconnecting', 'connected']);
 
-    it('starts the backoff over once a connection holds', async () => {
-        const { fetchImpl } = scriptedFetch([
-            new TypeError('down'),
-            new TypeError('down'),
-            sseResponse([eventFrame(1)]),
-            new TypeError('down'),
-            new TypeError('down'),
-        ]);
-        const sleeps: number[] = [];
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 't',
-            fetch: fetchImpl,
-            sleep: async ms => void sleeps.push(ms),
-        });
-        const stop = transport.subscribe(
-            0,
-            () => undefined,
-            () => undefined
-        );
-
-        await settled();
-        stop();
-
-        expect(sleeps.slice(0, 5)).toEqual([500, 1000, 500, 1000, 2000]);
-    });
-
-    it('goes on with the next event when a handler throws, on the same connection', async () => {
-        const feed = openSse();
-        const { fetchImpl, calls } = scriptedFetch([feed.response]);
-        const events: number[] = [];
-        const statuses: FeedStatus[] = [];
-        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 't',
-            fetch: fetchImpl,
-            sleep: async () => undefined,
-        });
-        const stop = transport.subscribe(
-            0,
-            event => {
-                events.push(event.cursor);
-
-                if (event.cursor === 2) throw new Error('A store action that fails');
-            },
-            status => statuses.push(status)
-        );
-
-        await settled();
-        feed.state.send(eventFrame(1) + eventFrame(2) + 'event: clowdy\ndata: not json\n\n' + eventFrame(3));
-        await settled();
-        stop();
-
-        const logged = error.mock.calls.length;
-
-        error.mockRestore();
-
-        expect({ events, statuses, calls: calls.length, logged }).toEqual({
-            events: [1, 2, 3],
-            statuses: ['connected'],
-            calls: 1,
-            logged: 2,
-        });
-    });
-
-    describe('a silent feed', () => {
-        afterEach(() => {
+            stop();
+            expect(sockets[1]!.sent.at(-1)).toMatchObject({ type: 'unsubscribe', id: sockets[1]!.sent[0]!.id });
+        } finally {
             vi.useRealTimers();
-        });
-
-        it('is let go and connected again from its cursor once nothing came for twice the heartbeat', async () => {
-            vi.useFakeTimers();
-
-            const feed = openSse();
-            const { fetchImpl, calls } = scriptedFetch([feed.response]);
-            const statuses: FeedStatus[] = [];
-            const transport = new HttpTransport({
-                url: 'http://d',
-                token: 't',
-                fetch: fetchImpl,
-                sleep: async () => undefined,
-            });
-            const stop = transport.subscribe(
-                0,
-                () => undefined,
-                status => statuses.push(status)
-            );
-
-            await vi.advanceTimersByTimeAsync(0);
-            feed.state.send(eventFrame(4));
-            await vi.advanceTimersByTimeAsync(FEED_IDLE_MS);
-            stop();
-
-            expect({ cancelled: feed.state.cancelled, statuses, cursors: calls.map(call => call.url) }).toEqual({
-                cancelled: true,
-                statuses: ['connected', 'reconnecting'],
-                cursors: ['http://d/v1/events?cursor=0', 'http://d/v1/events?cursor=4'],
-            });
-        });
-
-        it('is kept while the heartbeats come', async () => {
-            vi.useFakeTimers();
-
-            const feed = openSse();
-            const { fetchImpl, calls } = scriptedFetch([feed.response]);
-            const statuses: FeedStatus[] = [];
-            const transport = new HttpTransport({
-                url: 'http://d',
-                token: 't',
-                fetch: fetchImpl,
-                sleep: async () => undefined,
-            });
-            const stop = transport.subscribe(
-                0,
-                () => undefined,
-                status => statuses.push(status)
-            );
-
-            for (let beat = 0; beat < 4; beat++) {
-                await vi.advanceTimersByTimeAsync(15_000);
-                feed.state.send(': heartbeat\n\n');
-            }
-            await vi.advanceTimersByTimeAsync(0);
-            stop();
-
-            expect({ cancelled: feed.state.cancelled, statuses, calls: calls.length }).toEqual({
-                cancelled: false,
-                statuses: ['connected'],
-                calls: 1,
-            });
-        });
+        }
     });
 
-    it('asks for a full resync, and stops, when the daemon answers 410', async () => {
-        const { fetchImpl, calls } = scriptedFetch([new Response(null, { status: 410 })]);
+    it('asks for a full resync, and ends the subscription, when the daemon cannot go on from the cursor', () => {
+        const { open, sockets } = scriptedSockets();
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
         const statuses: FeedStatus[] = [];
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 't',
-            fetch: fetchImpl,
-            sleep: async () => undefined,
-        });
-
         transport.subscribe(
             5,
             () => undefined,
             status => statuses.push(status)
         );
-        await settled();
+        sockets[0]!.ready();
+        sockets[0]!.reply({
+            type: 'resync',
+            id: sockets[0]!.sent[0]!.id,
+            details: { reason: 'pruned', cursor: 5, head: 90, oldest: 40 },
+        });
+        sockets[0]!.drop();
 
         expect(statuses).toEqual(['resync']);
-        expect(calls).toHaveLength(1);
     });
 
-    it('turns a stream the daemon ends with a resync frame into a resync: the reconnect from the last cursor gets 410', async () => {
-        // The pruner passed the stream while it replayed: the daemon sends what was read, a `resync` frame, and ends the stream. The cursor the client has is
-        // then older than the log, so the request that follows is the 410 above.
-        const gone = `event: ${SSE_RESYNC_EVENT}\ndata: {"reason":"pruned","cursor":12,"head":900,"oldest":500}\n\n`;
-        const { fetchImpl, calls } = scriptedFetch([
-            sseResponse([eventFrame(11), eventFrame(12), gone]),
-            new Response(null, { status: 410 }),
-        ]);
-        const events: number[] = [];
-        const statuses: FeedStatus[] = [];
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 't',
-            fetch: fetchImpl,
-            sleep: async () => undefined,
-        });
+    it('goes on with the next event when a handler throws', () => {
+        const { open, sockets } = scriptedSockets();
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
+        const seen: number[] = [];
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        try {
+            transport.subscribe(
+                0,
+                received => {
+                    seen.push(received.cursor);
+                    if (received.cursor === 2) throw new Error('bug in a handler');
+                },
+                () => undefined
+            );
+            sockets[0]!.ready();
+            const id = sockets[0]!.sent[0]!.id;
+            for (const cursor of [1, 2, 3]) sockets[0]!.reply({ type: 'event', id, event: event(cursor) });
 
+            expect(seen).toEqual([1, 2, 3]);
+            expect(error).toHaveBeenCalledTimes(1);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    it('keeps interactive requests and the feed on separate sockets', async () => {
+        const { open, sockets } = scriptedSockets();
+        const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
         transport.subscribe(
-            10,
-            event => events.push(event.cursor),
-            status => statuses.push(status)
-        );
-        await vi.waitFor(() => expect(statuses.at(-1)).toBe('resync'));
-
-        expect(events).toEqual([11, 12]);
-        expect(statuses).toEqual(['connected', 'reconnecting', 'resync']);
-        expect(calls.map(call => call.url)).toEqual(['http://d/v1/events?cursor=10', 'http://d/v1/events?cursor=12']);
-    });
-
-    it('stops without a further request once unsubscribed', async () => {
-        const { fetchImpl, calls } = scriptedFetch([new TypeError('down'), sseResponse([])]);
-        const transport = new HttpTransport({
-            url: 'http://d',
-            token: 't',
-            fetch: fetchImpl,
-            sleep: () => new Promise(resolve => setTimeout(resolve, 20)),
-        });
-        const stop = transport.subscribe(
             0,
             () => undefined,
             () => undefined
         );
+        const snapshot = transport.getRootSnapshot();
+        const status = transport.getGitStatus('p', { folderId: 'f' });
 
-        await settled();
-        stop();
-        await new Promise(resolve => setTimeout(resolve, 60));
+        expect(sockets).toHaveLength(2);
+        for (const socket of sockets) socket.ready();
+        const [background, foreground] = sockets as [ScriptedSocket, ScriptedSocket];
+        expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+            ['subscribe', undefined, undefined],
+            ['request', 'background', '/v1/projects/p/git/status?folderId=f'],
+        ]);
+        expect(foreground.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+            ['request', 'interactive', '/v1/snapshot'],
+        ]);
+        foreground.reply({
+            type: 'response',
+            id: foreground.sent[0]!.id,
+            status: 200,
+            body: { cursor: 3, projects: [] },
+        });
+        background.reply({ type: 'response', id: background.sent[1]!.id, status: 200, body: { isRepository: false } });
+        expect(await snapshot).toEqual({ cursor: 3, projects: [] });
+        expect(await status).toEqual({ isRepository: false });
+    });
+});
 
-        expect(calls).toHaveLength(1);
+describe('history recovery', () => {
+    it('passes the opaque history cursor and preserves journal reset responses', async () => {
+        const result = { changes: [], cursor: 'epoch:5', more: false, reset: [] };
+        const { fetchImpl, calls } = scriptedFetch([json(result)]);
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+        expect(await transport.getHistoryChanges('run', 'epoch:4')).toEqual(result);
+        expect(calls[0].url).toBe('http://daemon/v1/runs/run/items?history=changes&cursor=epoch%3A4');
+    });
+
+    it('passes the exclusive older boundary and preserves the server page', async () => {
+        const { fetchImpl, calls } = scriptedFetch([json({ items: [], before: 20 })]);
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+        expect(await transport.getHistory('run', 40)).toEqual({ items: [], before: 20 });
+        expect(calls[0].url).toBe('http://daemon/v1/runs/run/items?history=page&before=40');
+    });
+});
+
+describe('HttpTransport over the interactive socket', () => {
+    function setup() {
+        const { open, sockets } = scriptedSockets();
+        const http: FetchCall[] = [];
+        const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+            http.push({ url: String(input), init });
+            return json({ over: 'http' });
+        }) as typeof fetch;
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'secret',
+            fetch: fetchImpl,
+            openSocket: open,
+            sleep: async () => undefined,
+        });
+        return { transport, sockets, http };
+    }
+
+    it('sends a write once: a socket that closes before the answer leaves it unknown', async () => {
+        const { transport, sockets, http } = setup();
+        const commit = transport.commitGit('p', { folderId: 'f' }, ['a.ts'], 'x');
+        sockets[0]!.ready();
+        expect(sockets[0]!.sent).toHaveLength(1);
+        sockets[0]!.drop(1006);
+
+        await expect(commit).rejects.toMatchObject({ code: 'disconnected', outcome: 'unknown' });
+        expect(sockets).toHaveLength(1);
+        expect(http).toEqual([]);
+    });
+
+    it('retries a command after a lost answer with the same request id, which the daemon deduplicates', async () => {
+        const { transport, sockets } = setup();
+        const result = transport.command({ type: 'chat.rename', chatId: 'c1', title: 'x' });
+        sockets[0]!.ready();
+        const first = sockets[0]!.sent[0]!;
+        sockets[0]!.drop(1006);
+        await vi.waitFor(() => expect(sockets).toHaveLength(2));
+        sockets[1]!.ready();
+        const second = sockets[1]!.sent[0]!;
+        expect(second.body.requestId).toBe(first.body.requestId);
+        expect(second.lane).toBe('control');
+        sockets[1]!.reply({
+            type: 'response',
+            id: second.id,
+            status: 200,
+            body: { ok: true, requestId: first.body.requestId, data: {} },
+        });
+
+        expect(await result).toMatchObject({ ok: true, requestId: first.body.requestId });
+    });
+
+    it('repeats a read over HTTP when its answer was too large for the socket', async () => {
+        const { transport, sockets, http } = setup();
+        const snapshot = transport.getRootSnapshot();
+        sockets[0]!.ready();
+        sockets[0]!.reply({
+            type: 'error',
+            id: sockets[0]!.sent[0]!.id,
+            code: 'response_too_large',
+            message: 'The answer is too large for the socket',
+            outcome: 'completed',
+        });
+
+        expect(await snapshot).toEqual({ over: 'http' });
+        expect(http.map(call => call.url)).toEqual(['http://daemon/v1/snapshot']);
+        expect(new Headers(http[0]!.init.headers).get('authorization')).toBe('Bearer secret');
+    });
+
+    it('sends a body too large for one frame over HTTP, as the contract says', async () => {
+        const { transport, sockets, http } = setup();
+        const query = 'x'.repeat(1024 * 1024);
+
+        await transport.replaceAnnotationDraftState('p', 'd', { revision: 1, annotations: [{ note: query } as never] });
+        expect(sockets).toHaveLength(0);
+        expect(http.map(call => [call.url, call.init.method])).toEqual([
+            ['http://daemon/v1/projects/p/annotation-draft-state?draftId=d', 'PUT'],
+        ]);
+    });
+
+    it('keeps the health probe, downloads and backend pairing on HTTP', async () => {
+        const { transport, sockets, http } = setup();
+        await transport.getHealth();
+        await transport.getAttachment('p', 'a');
+        await transport.getBackendWorker();
+
+        expect(sockets).toHaveLength(0);
+        expect(http.map(call => new URL(call.url).pathname)).toEqual([
+            '/v1/health',
+            '/v1/projects/p/attachments/a',
+            '/v1/backend-worker',
+        ]);
+    });
+
+    it('gives a route refusal on the socket the same error as over HTTP', async () => {
+        const { transport, sockets } = setup();
+        const detail = transport.getTaskDetailByKey('p1', 'CAR-999');
+        sockets[0]!.ready();
+        sockets[0]!.reply({
+            type: 'response',
+            id: sockets[0]!.sent[0]!.id,
+            status: 404,
+            body: { ok: false, error: { code: 'not_found', message: 'No task' } },
+        });
+
+        await expect(detail).rejects.toMatchObject({ status: 404 });
     });
 });

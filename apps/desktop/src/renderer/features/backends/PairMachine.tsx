@@ -35,10 +35,10 @@ export function PairMachine({ store, connection }: { store: Backends; connection
     const [running, setRunning] = useState<'code' | 'self'>();
     const [failure, setFailure] = useState('');
     const paired = membershipOn(store.worker.memberships, connection.backendId) !== undefined;
-    // The local backend listens on this computer's loopback only: no other computer can pair with it.
     const local = connection.kind === 'local';
 
-    if (local && paired) return null;
+    const pinnedCa = connection.ca !== null;
+    const enrollmentUrl = connection.ssh ? undefined : local ? connection.networkUrl : connection.url;
 
     const run = async (kind: 'code' | 'self', action: () => Promise<void>) => {
         setRunning(kind);
@@ -57,7 +57,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
         <SettingsLayout.Card divided>
             <SettingsLayout.Row
                 title="Add a machine"
-                description={local ? 'Run agents on this computer' : 'Pair a computer to run agents'}
+                description={`Machines are enrolled to ${connection.user?.name ?? 'your account'} on ${connection.name}`}
             >
                 <div className={styles.actions}>
                     {!paired && (
@@ -66,7 +66,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                             color="secondary"
                             size="sm"
                             isPending={running === 'self'}
-                            isDisabled={running === 'code'}
+                            isDisabled={!!connection.ssh || running === 'code'}
                             onPress={() =>
                                 void run('self', async () => {
                                     await pairThisComputer(store, connection);
@@ -77,7 +77,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                             Add this computer
                         </Button>
                     )}
-                    {!local && (
+                    {enrollmentUrl && (
                         <Button
                             variant="filling"
                             color="secondary"
@@ -93,13 +93,84 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                     )}
                 </div>
             </SettingsLayout.Row>
+            {connection.ssh && (
+                <SettingsLayout.Block>
+                    <Text variant="sm" color="secondary">
+                        Machine enrollment is unavailable over SSH: a machine needs an address it can reach on its own
+                    </Text>
+                </SettingsLayout.Block>
+            )}
+            {paired && (
+                <SettingsLayout.Block>
+                    <Text variant="sm" color="secondary">
+                        This computer is enrolled on this backend
+                    </Text>
+                </SettingsLayout.Block>
+            )}
+            {local && (
+                <SettingsLayout.Block className={styles.stack}>
+                    <Text variant="sm" color="secondary">
+                        {enrollmentUrl
+                            ? `Network enrollment is enabled at ${enrollmentUrl}`
+                            : 'Network enrollment is off'}
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Enable network enrollment with network.json in the backend data folder using an HTTPS address, a
+                        matching TLS certificate and private key. Other computers must trust the certificate authority
+                        and reach that address through your firewall. Changes apply when the backend next starts; Retry
+                        does not restart a running backend
+                    </Text>
+                    <CopyField
+                        label="Example network.json"
+                        value={JSON.stringify(
+                            {
+                                enabled: true,
+                                hostname: '0.0.0.0',
+                                port: 8443,
+                                url: 'https://my-machine.example:8443',
+                                certFile: '/absolute/private/cert-chain.pem',
+                                keyFile: '/absolute/private/key.pem',
+                            },
+                            null,
+                            4
+                        )}
+                    />
+                    <Text variant="sm" color="secondary">
+                        Replace the example address and file paths with your own. The certificate must match the address
+                        and be current; keep the private key on this computer
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        To recover private access, stop the backend, remove network.json or set enabled to false, then
+                        start it again. Existing data and enrollment stay in place
+                    </Text>
+                </SettingsLayout.Block>
+            )}
             {pairing && (
                 <SettingsLayout.Block className={styles.stack}>
                     <CopyField label="Pairing code" value={pairing.code} />
                     <Expiry expiresAt={pairing.expiresAt} />
+                    <Text variant="sm" color="secondary">
+                        Enrollment starts as personal access. Organization sharing and Space grants are managed
+                        separately
+                    </Text>
+                    {local && (
+                        <Text variant="sm" color="secondary">
+                            If this backend uses a private certificate authority, copy its public CA certificate to the
+                            other computer as ca.pem and add --ca ca.pem to the command
+                        </Text>
+                    )}
                     <CopyField
-                        label="Pair command"
-                        value={pairCommand(connection.url, pairing.code, '<name>', connection.ca !== null)}
+                        label="Pair command for a Linux server"
+                        value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa })}
+                    />
+                    <Text variant="sm" color="secondary">
+                        Run it on a server set up with the Clowdy server package. The machine is named after its host.
+                        On a computer with the Clowdy app, add this backend in Settings &gt; Backends and choose Add
+                        this computer instead.
+                    </Text>
+                    <CopyField
+                        label="From a source checkout, in apps/daemon"
+                        value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa, form: 'source' })}
                     />
                 </SettingsLayout.Block>
             )}

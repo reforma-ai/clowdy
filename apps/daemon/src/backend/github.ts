@@ -94,12 +94,8 @@ export class BackendGitHub {
     }
     put(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendGitHubGrant {
         const { space } = this.store.spaceFor(actor, spaceId);
-        if (
-            actor.kind !== 'client' ||
-            !this.store.db
-                .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
-                .get(space.teamId, actor.userId)
-        )
+        this.store.assertSpaceWritable(spaceId);
+        if (actor.kind !== 'client' || !this.store.access.isAdmin(space.teamId, actor.userId))
             throw new BackendError('forbidden');
         const repository = repositoryOf(body.repository);
         if (
@@ -154,6 +150,7 @@ export class BackendGitHub {
             throw new BackendError('forbidden');
         const { space } = this.store.spaceFor(lease.actor, lease.spaceId);
         this.assertInstallation(grant.installationId, space.teamId);
+        this.store.assertSpaceWritable(lease.spaceId);
         return grant;
     }
     authorize(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {

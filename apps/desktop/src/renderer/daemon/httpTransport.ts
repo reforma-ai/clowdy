@@ -1,6 +1,14 @@
-import { PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES, SSE_EVENT } from '@clowdy/protocol';
+import {
+    INTERACTIVE_SOCKET_PATH,
+    MAX_INTERACTIVE_TIMEOUT_MS,
+    PROTOCOL_HEADER,
+    PROTOCOL_VERSION,
+    ROUTES,
+} from '@clowdy/protocol';
 
 import { HttpFileSystem } from './httpFileSystem';
+import { interactiveLane } from './interactiveRoutes';
+import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
 import { scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
@@ -92,6 +100,8 @@ import type {
     GitViewedMark,
     GitViewedSet,
     Health,
+    InteractiveLane,
+    InteractiveMethod,
     PowerSettings,
     ProjectFileMatch,
     ProjectId,
@@ -130,12 +140,14 @@ export interface HttpTransportOptions {
     fetch?: typeof fetch;
     /** For tests: how long a retry waits. */
     sleep?: (ms: number) => Promise<void>;
+    /** For tests: opens the interactive sockets. */
+    openSocket?: OpenSocket;
 }
 
-export const RECONNECT_MIN_MS = 500;
-export const RECONNECT_MAX_MS = 10_000;
-/** Twice the daemon's heartbeat (15 s): a feed silent for this long is taken as hung and connected again. */
-export const FEED_IDLE_MS = 30_000;
+/** A background read waits this long at most, as the metadata reads did over HTTP. */
+export const BACKGROUND_TIMEOUT_MS = 30_000;
+/** A request body this close to the socket's frame limit goes over HTTP, as the contract says, with room for the envelope. */
+const ENVELOPE_BYTES = 4096;
 const COMMAND_ATTEMPTS = 3;
 const COMMAND_RETRY_MS = 500;
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
@@ -240,7 +252,19 @@ export function monitorBody(
     });
 }
 
-/** The daemon's HTTP + SSE API, as described by `@clowdy/protocol`. */
+/** A socket answer as the `Response` the route would have given over HTTP: its status and its JSON body. */
+function socketResponse({ status, body }: InteractiveAnswer): Response {
+    const empty = body === null || body === undefined || status === 204 || status === 205 || status === 304;
+    return new Response(empty ? null : JSON.stringify(body), {
+        status,
+        headers: empty ? {} : { 'content-type': 'application/json' },
+    });
+}
+
+function byteLength(text: string): number {
+    return text.length * 3 < 64 * 1024 ? text.length : new TextEncoder().encode(text).byteLength;
+}
+
 function browserSettings(value: unknown): BrowserSettings {
     if (typeof value !== 'object' || value === null || !('siteAccess' in value) || !('revision' in value))
         throw new Error('Browser settings could not be read');
@@ -256,6 +280,12 @@ function browserSettings(value: unknown): BrowserSettings {
     return { siteAccess: value.siteAccess, enabled, revision: value.revision };
 }
 
+/**
+ * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over two persistent interactive sockets
+ * (`interactiveSocket.ts`): one for `control` and `interactive` requests, one for `background` reads and the feed, so neither's queue or TCP
+ * buffer holds up the other. Streams, uploads, downloads and the few routes `interactiveRoutes.ts` lists stay on HTTP; terminals and folder
+ * watches keep their own sockets.
+ */
 export class HttpTransport implements Transport {
     #base: string;
     #token: string;
@@ -272,75 +302,148 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, Promise<string>>();
+    readonly #foreground: InteractiveSocket;
+    readonly #background: InteractiveSocket;
 
     constructor({
         url,
         token,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
+        openSocket,
     }: HttpTransportOptions) {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        const address = () => ({ url: this.#base, token: this.#token });
+        const diagnose = async () => {
+            const response = await fetchImpl(this.#base + INTERACTIVE_SOCKET_PATH, {
+                headers: this.#headers,
+                redirect: 'error',
+            });
+            void response.body?.cancel().catch(() => undefined);
+            return response.status;
+        };
+        this.#foreground = new InteractiveSocket({
+            name: 'fg',
+            lanes: ['control', 'interactive'],
+            address,
+            diagnose,
+            ...(openSocket && { open: openSocket }),
+        });
+        this.#background = new InteractiveSocket({
+            name: 'bg',
+            lanes: ['background'],
+            address,
+            diagnose,
+            ...(openSocket && { open: openSocket }),
+        });
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
+        const http: typeof fetch = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
+        const tracked =
+            (send: typeof fetch): typeof fetch =>
+            (input, init) => {
+                const url = new URL(String(input));
+                const method = init?.method ?? 'GET';
+                const kind = url.pathname.includes('/git')
+                    ? 'git'
+                    : url.pathname.includes('/attachments') ||
+                        /^\/v1\/runs\/[^/]+\/items\/[^/]+\/images\/[^/]+$/.test(url.pathname)
+                      ? 'attachment'
+                      : url.pathname === ROUTES.commands || url.pathname.includes('/messages')
+                        ? 'message'
+                        : url.pathname.includes('/fs/')
+                          ? 'files'
+                          : 'other';
+                const operation =
+                    kind === 'attachment'
+                        ? method === 'POST'
+                            ? 'upload'
+                            : 'download'
+                        : kind === 'message'
+                          ? 'command'
+                          : kind === 'git'
+                            ? url.pathname.endsWith('/git/status')
+                                ? 'git-status'
+                                : 'git-operation'
+                            : kind === 'files'
+                              ? method === 'GET'
+                                  ? 'file-read'
+                                  : 'file-write'
+                              : 'other';
+                const tracker = this.#tracker({
+                    kind,
+                    method,
+                    operation,
+                    background: kind === 'attachment' && method === 'GET' && !!init?.signal,
+                });
+                tracker.begin('headers');
+                return (async () => {
+                    try {
+                        const response = await send(input, init);
+                        tracker.end('progress');
+                        this.#bodyTrackers.set(response, tracker);
+                        return response;
+                    } catch (error) {
+                        tracker.end(init?.signal?.aborted ? 'cancelled' : 'failed');
+                        throw error;
+                    }
+                })();
+            };
+        // Only HTTP requests are scheduled here now (downloads and uploads): the sockets bound their own requests.
+        const overHttp = scheduleMetadataReads(tracked(http), 30_000, response => this.#body(response));
+        const overSocket = tracked((input, init) => this.#overSocket(input, init, http));
         this.#fetch = (input, init) => {
             const url = new URL(String(input));
-            const accept = new Headers(init?.headers).get('accept');
             const method = init?.method ?? 'GET';
+            const accept = new Headers(init?.headers).get('accept');
             // A read asked after a change is made after it: it does not join one that started before (`#shared`).
             if (method !== 'GET') this.#underWay.clear();
-            // Event feeds and watches are expected to stay open. Their connection status has its own indicator.
-            if (method === 'GET' && accept === 'text/event-stream') {
-                return fetchImpl(input, { ...init, redirect: 'error' });
-            }
-            const kind = url.pathname.includes('/git')
-                ? 'git'
-                : url.pathname.includes('/attachments') ||
-                    /^\/v1\/runs\/[^/]+\/items\/[^/]+\/images\/[^/]+$/.test(url.pathname)
-                  ? 'attachment'
-                  : url.pathname === ROUTES.commands || url.pathname.includes('/messages')
-                    ? 'message'
-                    : url.pathname.includes('/fs/')
-                      ? 'files'
-                      : 'other';
-            const operation =
-                kind === 'attachment'
-                    ? method === 'POST'
-                        ? 'upload'
-                        : 'download'
-                    : kind === 'message'
-                      ? 'command'
-                      : kind === 'git'
-                        ? url.pathname.endsWith('/git/status')
-                            ? 'git-status'
-                            : 'git-operation'
-                        : kind === 'files'
-                          ? method === 'GET'
-                              ? 'file-read'
-                              : 'file-write'
-                          : 'other';
-            const tracker = this.#tracker({
-                kind,
-                method,
-                operation,
-                background: kind === 'attachment' && method === 'GET' && !!init?.signal,
-            });
-            tracker.begin('headers');
-            return (async () => {
-                try {
-                    const response = await fetchImpl(input, { ...init, redirect: 'error' });
-                    tracker.end('progress');
-                    this.#bodyTrackers.set(response, tracker);
-                    return response;
-                } catch (error) {
-                    tracker.end(init?.signal?.aborted ? 'cancelled' : 'failed');
-                    throw error;
-                }
-            })();
+            // Streams (clone and sync progress) are expected to stay open. Their connection status has its own indicator.
+            if (accept === 'text/event-stream') return http(input, init);
+            return interactiveLane(method, url.pathname, accept) ? overSocket(input, init) : overHttp(input, init);
         };
-        this.#fetch = scheduleMetadataReads(this.#fetch, 30_000, response => this.#body(response));
         this.#sleep = sleep;
+    }
+
+    /**
+     * One request on the socket of its lane, answered as the `Response` HTTP would have given. A body that is not JSON or would not fit the
+     * socket's frame goes over HTTP, as does the repeat of a read whose answer was too large for the socket (`completed`): both by the contract.
+     * Every other socket failure is the caller's error, with its outcome; nothing is sent twice.
+     */
+    async #overSocket(input: RequestInfo | URL, init: RequestInit | undefined, http: typeof fetch): Promise<Response> {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET') as InteractiveMethod;
+        const lane = interactiveLane(method, url.pathname) as InteractiveLane;
+        const socket = lane === 'background' ? this.#background : this.#foreground;
+        let body: unknown;
+        if (init?.body !== undefined && init.body !== null) {
+            const json = new Headers(init.headers).get('content-type')?.startsWith('application/json');
+            if (
+                typeof init.body !== 'string' ||
+                !json ||
+                byteLength(init.body) > socket.limits.maxRequestBytes - ENVELOPE_BYTES
+            )
+                return http(input, init);
+            body = JSON.parse(init.body);
+        }
+        try {
+            return socketResponse(
+                await socket.request({
+                    lane,
+                    method,
+                    path: url.pathname + url.search,
+                    ...(body !== undefined && { body }),
+                    timeoutMs: lane === 'background' ? BACKGROUND_TIMEOUT_MS : MAX_INTERACTIVE_TIMEOUT_MS,
+                    ...(init?.signal && { signal: init.signal }),
+                })
+            );
+        } catch (error) {
+            if (method === 'GET' && error instanceof TransportError && error.outcome === 'completed')
+                return http(input, init);
+            throw error;
+        }
     }
 
     /** The original response remains native; only the body consumption is observed. */
@@ -450,13 +553,21 @@ export class HttpTransport implements Transport {
     }
 
     /**
-     * The daemon was replaced and listens elsewhere now. Requests made from here on go there, and the event feed,
-     * which retries until it connects, picks the new address up on its next attempt and resumes from its cursor.
+     * The daemon was replaced and listens elsewhere now. Requests made from here on go there. The sockets close (what they carried ends
+     * `unknown`) and open again to the new address; the event feed resumes from its cursor.
      */
     setAddress({ url, token }: { url: string; token: string }): void {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        this.#foreground.reset();
+        this.#background.reset();
+    }
+
+    /** Closes both sockets for good: the window or the target goes away. */
+    close(): void {
+        this.#foreground.close();
+        this.#background.close();
     }
 
     getRootSnapshot(): Promise<RootSnapshot> {
@@ -895,10 +1006,34 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.runPromptSuggestion(runId));
     }
 
-    getItems(target: StreamTarget, afterSeq = 0): Promise<StreamItem[]> {
+    async getHistory(
+        runId: string,
+        before?: number,
+        signal?: AbortSignal
+    ): Promise<import('@clowdy/protocol').HistoryPage> {
+        return this.#get<import('@clowdy/protocol').HistoryPage>(
+            `${ROUTES.runItems(runId)}?history=page${before === undefined ? '' : `&before=${before}`}`,
+            this.#headers,
+            signal
+        );
+    }
+
+    getHistoryChanges(
+        runId: string,
+        cursor?: string,
+        signal?: AbortSignal
+    ): Promise<import('@clowdy/protocol').HistoryChanges> {
+        return this.#get(
+            `${ROUTES.runItems(runId)}?history=changes${cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
+            this.#headers,
+            signal
+        );
+    }
+
+    getItems(target: StreamTarget, afterSeq = 0, signal?: AbortSignal): Promise<StreamItem[]> {
         const route = 'runId' in target ? ROUTES.runItems(target.runId) : ROUTES.chatItems(target.chatId);
 
-        return this.#get(`${route}?after=${afterSeq}`);
+        return this.#get(`${route}?after=${afterSeq}`, this.#headers, signal);
     }
 
     getTaskDetail(taskId: TaskId): Promise<TaskDetail> {
@@ -1343,11 +1478,7 @@ export class HttpTransport implements Transport {
         onEvent: (event: ClowdyEvent) => void,
         onStatus: (status: FeedStatus) => void
     ): () => void {
-        const controller = new AbortController();
-
-        void this.#follow(cursor, onEvent, onStatus, controller.signal);
-
-        return () => controller.abort();
+        return this.#background.subscribe(cursor, onEvent, onStatus);
     }
 
     /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */
@@ -1416,75 +1547,4 @@ export class HttpTransport implements Transport {
 
         return (await this.#body(response).json()) as T;
     }
-
-    async #follow(
-        cursor: number,
-        onEvent: (event: ClowdyEvent) => void,
-        onStatus: (status: FeedStatus) => void,
-        signal: AbortSignal
-    ): Promise<void> {
-        let backoff = RECONNECT_MIN_MS;
-
-        while (!signal.aborted) {
-            try {
-                const response = await this.#fetch(`${this.#base}${ROUTES.events}?cursor=${cursor}`, {
-                    headers: { ...this.#headers, accept: 'text/event-stream' },
-                    signal,
-                });
-
-                if (!response.ok || !response.body) {
-                    void response.body?.cancel().catch(() => undefined);
-
-                    if (response.status === 410) return onStatus('resync');
-
-                    throw new TransportError(
-                        `The daemon answered ${response.status} for the event feed`,
-                        response.status
-                    );
-                }
-
-                onStatus('connected');
-                backoff = RECONNECT_MIN_MS;
-
-                for await (const frame of readSse(response.body, FEED_IDLE_MS)) {
-                    if (frame.event !== SSE_EVENT) continue;
-
-                    cursor = deliver(frame.data, onEvent) ?? cursor;
-                }
-            } catch {
-                // Dropped, stalled or refused: fall through to the retry below.
-            }
-
-            if (signal.aborted) return;
-
-            onStatus('reconnecting');
-            await this.#sleep(backoff);
-            backoff = Math.min(backoff * 2, RECONNECT_MAX_MS);
-        }
-    }
-}
-
-/**
- * Hands one event of the feed to the app and answers its cursor, the place to resume after it. A handler that throws is the app's bug,
- * not the connection's: it is logged and the feed goes on, so the events after it are not lost to a reconnect. A frame that is not
- * JSON is logged and skipped.
- */
-function deliver(data: string, onEvent: (event: ClowdyEvent) => void): number | undefined {
-    let event: ClowdyEvent;
-
-    try {
-        event = JSON.parse(data) as ClowdyEvent;
-    } catch (error) {
-        console.error('Skipped an event the daemon sent that is not JSON', error);
-
-        return undefined;
-    }
-
-    try {
-        onEvent(event);
-    } catch (error) {
-        console.error(`Couldn't apply event ${event.cursor} (${event.data.type})`, error);
-    }
-
-    return event.cursor;
 }

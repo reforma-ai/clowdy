@@ -1,0 +1,21 @@
+# Current paths and route reuse
+
+## Daemon
+
+`apps/desktop/src/renderer/daemon/httpTransport.ts` calls daemon HTTP with a bearer. `apps/desktop/src/main/remote/connection.ts` supplies an SSH local forward for remote daemons. `apps/daemon/src/http/server.ts` builds `routes` from `createRoutes`, `fsRoutes`, and `terminalRoutes`. Its `handle` checks loopback Host and allowed Origin, handles upgrades and CORS, checks the protocol header, then `route` matches method/path, checks declared body limits and bearer, invalidates tree reads around mutations, decodes parameters, invokes `match.handle(request, url, params)` and maps exceptions. Individual handlers do further validation and streaming. Existing terminal and filesystem-watch upgrades demonstrate browser WebSocket token handling; they do not establish a general RPC contract.
+
+A plausible adapter constructs a limited internal `Request` and invokes the same route dispatch with server-established authentication and fixed local host/protocol context. Refactor the dispatch boundary if needed; do not let a client supply trusted headers, arbitrary origins, or bypass `forgetTreeReads`. Allowlist interactive JSON routes and methods, enforce route-specific declared and actual body limits and preserve response status/errors. Do not route SSE, upload, download, terminal or filesystem streams through a JSON envelope. Verify cancellation propagates to each handler: constructing a `Request` does not make all side effects cancellable.
+
+`httpTransport.ts` `command` assigns one request ID and retries its existing deduplicated command path; ordinary `#write` is sent once. `subscribe` follows `/v1/events?cursor=...`; HTTP 410 requires resync. Do not generalize the command's existing retry to arbitrary mutations.
+
+## Backend
+
+Renderer uses the checked Electron bridge; `apps/desktop/src/main/backends/service.ts`, `ipc.ts` and `client.ts` own calls and credentials. `BackendPool` retains bounded HTTP/1 connections by scope; `client.ts` enforces TLS/trust, response size, timeouts and no redirect. Keep backend WebSocket in main, bound to the same saved connection, authenticated account, endpoint and CA, never expose credentials to the renderer. Initial sign-in remains HTTPS. Close sockets and reject pending work when sign-out, removal, account or trust changes.
+
+`apps/daemon/src/backend/server.ts` has a `routes` table of method, pattern and handler, but its `fetch` owns allowed Host/no Origin, protocol, bearer authentication via `store.authenticate`, peer-only admin checks, `readBody`, decoded params, execution headers, special auth/pair/revoke/worker paths, and exception/status mapping. Refactor a common validated dispatch for explicitly admitted client routes; do not fabricate an admin peer or expose worker/pair/auth paths through a desktop socket. Recheck current credential and membership on each request or equivalent revocation-aware mechanism; a principal captured once at upgrade can otherwise outlive revocation. Route handlers receive actor and enforce domain access; do not trust a client-supplied actor or scope. Preserve chat/run execution context only from checked bridge inputs.
+
+Backend-to-worker is a separate existing authenticated socket (`/v1/worker/connect`, `backend/worker/worker.ts`), not the proposed desktop socket. Worker welcome checks backend/machine identity; 1 MiB message and 32 in-flight limits apply, with at most 16 Git operations. `backend/machines.ts` bounds request payloads and results and checks access. Persisted receipts and result/transcript acknowledgements survive reconnect; redelivery uses receipts, and restart fails previously running work. `backend/chats.ts` preserves command IDs and ordering. Desktop socket loss must not be interpreted as worker cancellation or successful durable execution.
+
+## Compatibility boundary
+
+The desktop uses the native WebSocket transport after a coordinated upgrade; it needs no old-daemon fallback. Preserve existing HTTP routes for CLI, web and integrations, as well as file and attachment transfers and initial HTTPS authentication. Protocol negotiation must fail explicitly on incompatible peers; it must not disguise authentication, TLS or authorization failures.

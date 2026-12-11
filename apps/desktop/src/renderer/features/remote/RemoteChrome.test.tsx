@@ -109,13 +109,13 @@ describe('RemoteIndicator', () => {
         expect(indicator()?.getAttribute('data-tone')).toBe('danger');
     });
 
-    it('names a refused direct credential as a token', async () => {
+    it('identifies a retired Direct connection', async () => {
         const state = stateOf('env_build', { state: 'failed', failure: 'auth', message: 'denied' });
         state.environments[0] = { ...state.environments[0], transport: 'direct' };
         await draw(state);
 
-        expect(indicator()?.getAttribute('aria-label')).toBe('Working on Build server: Token refused');
-        expect(indicator()?.textContent).toContain('Token refused');
+        expect(indicator()?.getAttribute('aria-label')).toBe('Working on Build server: Retired');
+        expect(indicator()?.textContent).toContain('Retired');
     });
 
     it('opens Settings > Environments when it is pressed', async () => {

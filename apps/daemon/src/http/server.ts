@@ -1,6 +1,7 @@
 import {
     browserDesktopMessageSchema,
     FS_VERSION_HEADER,
+    INTERACTIVE_SOCKET_PATH,
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
     PROTOCOL_VERSION,
@@ -13,6 +14,8 @@ import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
 import { fsRoutes } from './fs-routes';
 import { followFsWatchSocket, isFsWatchSocket, openFsWatchSocket } from './fs-watch-socket';
 import { ALLOWED_HEADERS, isAllowedOrigin, isLoopbackHost, protocolMismatch, tokenMatches } from './guard';
+import { InteractiveSession } from './interactive-session';
+import { daemonInteractiveHost, openInteractiveSocket } from './interactive-socket';
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
@@ -21,10 +24,10 @@ import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
 import type { Services } from '../commands';
 import type { FsWatchSocketData } from './fs-watch-socket';
-import type { Route } from './routes';
+import type { InteractiveSocketData } from './interactive-socket';
 import type { TerminalSocketData } from './terminals';
 
-type SocketData = TerminalSocketData | FsWatchSocketData | { browser: true };
+type SocketData = TerminalSocketData | FsWatchSocketData | InteractiveSocketData | { browser: true };
 
 export interface ServerOptions {
     services: Services;
@@ -33,9 +36,6 @@ export interface ServerOptions {
     heartbeatMs?: number;
     /** Stops the daemon after the response to `POST /v1/shutdown` went out. */
     shutdown(): void;
-    direct?: { host: string; port: number; token?: string; digest?: string };
-    /** Routes reserved for the loopback listener. They are never exposed via Direct. */
-    localRoutes?: Route[];
 }
 
 function decode(segment: string): string {
@@ -53,27 +53,25 @@ export function startServer({
     startedAt,
     heartbeatMs,
     shutdown,
-    direct,
-    localRoutes,
 }: ServerOptions): Server<SocketData> {
     const { config } = services;
-    const token = direct?.digest ? { digest: direct.digest } : (direct?.token ?? config.token);
+    const token = config.token;
+    /** Requests an interactive socket made: no connection of their own, so no idle timeout to lift. */
+    const socketRequests = new WeakSet<Request>();
     const context = {
         services,
         version,
         startedAt,
         heartbeatMs,
         shutdown,
-        keepOpen: (request: Request) => server.timeout(request, 0),
+        keepOpen: (request: Request) => {
+            if (!socketRequests.has(request)) server.timeout(request, 0);
+        },
     };
-    const routes = [
-        ...createRoutes(context),
-        ...fsRoutes(context),
-        ...terminalRoutes(context),
-        ...(direct ? [] : (localRoutes ?? [])),
-    ];
+    const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
 
-    async function route(request: Request): Promise<Response> {
+    /** `authenticated` when the caller already holds the bearer: an interactive socket, which checked it when it opened. */
+    async function route(request: Request, authenticated = false): Promise<Response> {
         const url = new URL(request.url);
         const candidates = routes.filter(candidate => candidate.pattern.test(url.pathname));
 
@@ -98,7 +96,7 @@ export function startServer({
             });
         }
 
-        if ((!match.open || direct) && !tokenMatches(request.headers.get('authorization'), token)) {
+        if (!match.open && !authenticated && !tokenMatches(request.headers.get('authorization'), token)) {
             return unauthorized();
         }
 
@@ -137,8 +135,7 @@ export function startServer({
         const origin = request.headers.get('origin');
 
         const host = request.headers.get('host');
-        const directHost = direct && (direct.host.includes(':') ? `[${direct.host}]` : direct.host);
-        if (!isLoopbackHost(host) && (!direct || (host !== `${directHost}:${direct.port}` && host !== directHost))) {
+        if (!isLoopbackHost(host)) {
             return forbidden('The request was not addressed to an allowed host');
         }
 
@@ -170,6 +167,13 @@ export function startServer({
                 ? undefined
                 : failure('internal', 'The connection could not be upgraded');
         }
+        if (pathname === INTERACTIVE_SOCKET_PATH && request.method === 'GET')
+            return openInteractiveSocket(
+                request,
+                socketServer as Server<InteractiveSocketData>,
+                token,
+                interactiveSockets.size
+            );
         const streamId = terminalStreamId(request, pathname);
 
         if (streamId !== undefined) {
@@ -204,13 +208,9 @@ export function startServer({
             });
         }
 
-        // The direct listener is reachable off the machine. Until the bearer is present it answers nothing else, not the
-        // protocol it speaks and not whether a path exists. A browser preflight carries no bearer and was answered above.
         let response: Response;
 
-        if (direct && !tokenMatches(request.headers.get('authorization'), token)) {
-            response = unauthorized();
-        } else if (protocolMismatch(request.headers.get(PROTOCOL_HEADER))) {
+        if (protocolMismatch(request.headers.get(PROTOCOL_HEADER))) {
             response = failure('invalid', `This daemon speaks protocol major ${PROTOCOL_VERSION}`, {
                 supported: PROTOCOL_VERSION,
             });
@@ -227,9 +227,14 @@ export function startServer({
 
     const terminal = terminalSocket(services.terminals);
     const browsers = new WeakMap<ServerWebSocket<SocketData>, BrowserConnection>();
+    const interactiveSockets = new Set<ServerWebSocket<SocketData>>();
+    const interactiveHost = daemonInteractiveHost(services.store, request => {
+        socketRequests.add(request);
+        return route(request, true);
+    });
     const server: Server<SocketData> = Bun.serve<SocketData>({
-        hostname: direct?.host ?? '127.0.0.1',
-        port: direct?.port ?? config.port,
+        hostname: '127.0.0.1',
+        port: config.port,
         // Bun applies one limit to every route; the biggest body any of them takes (an upload) is what it may let in.
         maxRequestBodySize: Math.max(JSON_BODY_LIMIT, ...routes.map(candidate => candidate.maxBody ?? 0)),
         fetch: (request, socketServer) => handle(request, socketServer),
@@ -238,6 +243,20 @@ export function startServer({
             sendPings: true,
             maxPayloadLength: 4 * 1024 * 1024 + 32768,
             open(socket) {
+                if ('interactive' in socket.data) {
+                    const session = new InteractiveSession(
+                        {
+                            send: text => socket.send(text),
+                            bufferedAmount: () => socket.getBufferedAmount(),
+                            close: (code, reason) => socket.close(code, reason),
+                        },
+                        interactiveHost
+                    );
+                    socket.data.interactive = session;
+                    interactiveSockets.add(socket);
+                    session.open();
+                    return;
+                }
                 if ('terminalId' in socket.data) return terminal.open?.(socket as ServerWebSocket<TerminalSocketData>);
                 if ('fsWatch' in socket.data) {
                     void followFsWatchSocket(socket as ServerWebSocket<FsWatchSocketData>);
@@ -254,6 +273,7 @@ export function startServer({
                 services.browser.connect(connection);
             },
             message(socket, message) {
+                if ('interactive' in socket.data) return socket.data.interactive?.message(message);
                 if ('fsWatch' in socket.data) return socket.close(1008, 'File watch is read only');
                 if ('terminalId' in socket.data) {
                     if (
@@ -282,9 +302,15 @@ export function startServer({
                 }
             },
             drain(socket) {
+                if ('interactive' in socket.data) return socket.data.interactive?.drain();
                 if ('terminalId' in socket.data) terminal.drain?.(socket as ServerWebSocket<TerminalSocketData>);
             },
             close(socket, code, reason) {
+                if ('interactive' in socket.data) {
+                    interactiveSockets.delete(socket);
+                    socket.data.interactive?.closedBySocket();
+                    return;
+                }
                 if ('fsWatch' in socket.data) {
                     void socket.data.fsWatch.cancel().catch(() => undefined);
                     return;
