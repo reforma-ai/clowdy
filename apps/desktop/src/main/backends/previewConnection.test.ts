@@ -1,7 +1,7 @@
 import { request } from 'node:http';
 import { afterEach, expect, it } from 'vitest';
 
-import { blocksPreviewRequest } from '../browser/previewOrigin';
+import { blocksPreviewRequest, onPreviewOriginRetired } from '../browser/previewOrigin';
 import { PreviewConnection } from './previewConnection';
 
 const previews: PreviewConnection[] = [];
@@ -70,4 +70,25 @@ it('rejects redirects instead of loading another endpoint', async () => {
     const origin = await preview.start();
     const result = await read(origin, '/');
     expect([result.status, result.headers.location]).toEqual([502, undefined]);
+});
+
+it('retires only its own preview tabs and removes lifecycle listeners on disposal', async () => {
+    const first = new PreviewConnection(async () => new Response('first'));
+    const second = new PreviewConnection(async () => new Response('second'));
+    previews.push(first, second);
+    const a = await first.start();
+    const b = await second.start();
+    const openTabs = new Set([a, b, 'https://example.com']);
+    const unsubscribe = onPreviewOriginRetired(origin => openTabs.delete(origin));
+    try {
+        first.stop();
+        expect([...openTabs]).toEqual([b, 'https://example.com']);
+        first.stop();
+        expect([...openTabs]).toEqual([b, 'https://example.com']);
+        unsubscribe();
+        second.stop();
+        expect([...openTabs]).toEqual([b, 'https://example.com']);
+    } finally {
+        unsubscribe();
+    }
 });

@@ -26,7 +26,7 @@ import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
-import { blocksPreviewRequest, previewOrigin } from './previewOrigin';
+import { blocksPreviewRequest, onPreviewOriginRetired, previewOrigin } from './previewOrigin';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
@@ -89,6 +89,7 @@ const PREVIEW_FALLBACK_AREA = { width: 1280, height: 800 };
 export class BrowserViews {
     readonly #window: BrowserWindow;
     readonly #session: Session;
+    readonly #stopPreviewRetirement: () => void;
     readonly #notify: (state: BrowserState) => void;
     readonly #tabs: Tab[] = [];
     readonly #popups = new Map<number, BaseWindow>();
@@ -308,6 +309,15 @@ export class BrowserViews {
             () => nativeTheme.shouldUseDarkColors
         );
         this.#session = session;
+        this.#stopPreviewRetirement = onPreviewOriginRetired(origin => {
+            for (const tab of [...this.#tabs]) {
+                if ((tab.previewOrigin ?? previewOrigin(tab.savedUrl ?? '')) !== origin) continue;
+                const contents = tab.view.webContents;
+                this.#userClosing.delete(contents.id);
+                // This is invalidated transport disposal, not a user close that a page may veto or reopen.
+                if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
+            }
+        });
         this.#notify = notify;
         window.once('closed', () => this.dispose());
     }
@@ -355,15 +365,21 @@ export class BrowserViews {
 
     /** Every tab of every space, and the tab each space has selected (by its index in `tabs`), for the saved session. */
     snapshot(): BrowserSnapshot {
+        const tabs = this.#tabs.filter(
+            tab =>
+                !tab.previewOrigin &&
+                !previewOrigin(tab.savedUrl ?? '') &&
+                !previewOrigin(tab.view.webContents.getURL())
+        );
         const chosen = new Map(this.#selection);
         if (this.#selected !== null) chosen.set(this.#space, this.#selected);
         const selected: Array<{ space: string | null; index: number }> = [];
         for (const [space, id] of chosen) {
-            const index = this.#tabs.findIndex(tab => tab.id === id);
+            const index = tabs.findIndex(tab => tab.id === id);
             if (index >= 0) selected.push({ space, index });
         }
         return {
-            tabs: this.#tabs.map(tab => ({
+            tabs: tabs.map(tab => ({
                 url: tab.view.webContents.getURL() || tab.savedUrl || '',
                 title: tab.view.webContents.getTitle() || tab.savedTitle || '',
                 space: tab.space,
@@ -412,8 +428,12 @@ export class BrowserViews {
     /** Restore background tabs without contacting their sites until selected. */
     restore(saved: SavedBrowserSession): void {
         if (this.#tabs.length || this.#closingAll) return;
-        const created: Tab[] = [];
+        const created: (Tab | undefined)[] = [];
         for (const item of saved.tabs) {
+            if (previewOrigin(item.url)) {
+                created.push(undefined);
+                continue;
+            }
             const tab = this.#create(undefined, false, item.space ?? null);
             tab.savedUrl = item.url;
             tab.savedTitle = item.title;
@@ -515,7 +535,7 @@ export class BrowserViews {
         contents.once('destroyed', () => {
             const closed = this.#userClosing.get(contents.id);
             this.#userClosing.delete(contents.id);
-            if (closed && !this.#closingAll) {
+            if (closed && !this.#closingAll && !tab.previewOrigin && !previewOrigin(closed.url)) {
                 this.#closedTabs.push(closed);
                 if (this.#closedTabs.length > 20) this.#closedTabs.shift();
             }
@@ -970,6 +990,8 @@ export class BrowserViews {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
         if (!safe) throw new Error('Invalid browser address');
+        const protectedOrigin = previewOrigin(safe);
+        if (protectedOrigin && blocksPreviewRequest(protectedOrigin, safe)) throw new Error('Preview is unavailable');
         if (this.#space === null) throw new Error('No space is open');
         const tab = this.#create(undefined, true, this.#space);
         tab.savedUrl = safe;
@@ -1279,6 +1301,7 @@ export class BrowserViews {
     }
 
     dispose(): void {
+        this.#stopPreviewRetirement();
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();

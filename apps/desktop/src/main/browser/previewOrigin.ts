@@ -1,8 +1,25 @@
+const retiredListeners = new Set<(origin: string) => void>();
+
+export function onPreviewOriginRetired(listener: (origin: string) => void): () => void {
+    retiredListeners.add(listener);
+    return () => {
+        retiredListeners.delete(listener);
+    };
+}
+
 const activePreviewOrigins = new Set<string>();
 
 export function setPreviewOriginActive(origin: string, active: boolean): void {
     if (active) activePreviewOrigins.add(origin);
-    else activePreviewOrigins.delete(origin);
+    else if (activePreviewOrigins.delete(origin)) {
+        for (const listener of retiredListeners) {
+            try {
+                listener(origin);
+            } catch {
+                /* A failed native-tab cleanup must not keep the transport alive */
+            }
+        }
+    }
 }
 
 /** Dedicated preview origins are capabilities, never a URL supplied by a remote page. */

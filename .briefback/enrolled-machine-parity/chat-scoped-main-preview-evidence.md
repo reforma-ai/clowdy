@@ -30,14 +30,20 @@ The dedicated browser-facing origin uses local HTTP even when the backend transp
 ## File hashes (SHA-256)
 
 - `apps/desktop/src/main/backends/previewConnection.ts`: `3677b3cdf113beeb2b71a8b0d24998df0f162bb31c4c796672787a42fb5d75bf`
-- `apps/desktop/src/main/backends/previewConnection.test.ts`: `fccc51b279f616d2d82fb58b91dc08b91a6c34781468d8aa7991bfff138f29cc`
+- `apps/desktop/src/main/backends/previewConnection.test.ts`: `1778ccbe98848df1e1c5887545b2bfadc67ee5cf12543a63c57092bb9c152dba`
 - `apps/desktop/src/main/backends/routedWorkspace.ts`: `fe9a6f94d72dbafb9065a8e21d083f6381c24dddb148248a0f04a20f34fbb155`
 - `apps/desktop/src/main/backends/workspaceService.test.ts`: `65696baaf7aefa325fd17b08a3e1ce1ed99e275f1b50ebeb17c1188ff614b650`
-- `apps/desktop/src/main/browser/previewOrigin.ts`: `6737829413130edb172dc78a8fce7f51a091bb0dc864dcacb9475039cf93d43c`
-- `apps/desktop/src/main/browser/browser.ts`: `ad50c35df74104cda898e4f9c7a72556da4cc09f4ba414508db94c92cc57308a`
+- `apps/desktop/src/main/browser/previewOrigin.ts`: `d7350a714367afcc02c68fd45a8145eccd9902bfeeec3bf129121c10872de33c`
+- `apps/desktop/src/main/browser/browser.ts`: `4d8231e6bc8f2ae175336a7ff14f8bfb481499a16f77365fc405fe32acc68176`
 - `apps/desktop/src/shared/routedWorkspace.ts`: `bf6b145536cd2843d735e25ef55543c225c33924e075c3d3002595221176f8ab`
 - `apps/desktop/src/preload/index.ts`: `11159bc23fbbc01adee58416861273ea1da49da6185fb8b98995e12308ba2020`
 
 ## Endpoint pinning follow-up
 
 The final focused run above includes exact configured URL digest, configured `/app/start?mode=dev` startup URL, and selection cancellation during a paused server lookup. Desktop typecheck and scoped Biome checks passed after the change (exit 0); diff whitespace check passed. The earlier desktop-wide lint passed before this follow-up; only the changed main and test files received the final scoped lint check. No Electron or live host was used. The renderer seam is unchanged.
+
+## Native tab retirement follow-up
+
+Preview-origin retirement now notifies BrowserViews in every window. Matching tabs close with `waitForBeforeUnload: false`, triggering the existing destroyed handler that removes the native container, cancels favicon work, clears annotations and repairs selection. Transport retirement cannot be vetoed by page before-unload handlers; it does not add reopen history. BrowserViews unregisters the observer on disposal. Preview tabs are excluded from saved snapshots and skipped when restoring older sessions, preserving non-preview selection indexes. A delayed attempt to create a tab for an already retired origin is refused before native tab allocation.
+
+One targeted fixture command: `clowdy with-lock tests -- bun run --cwd apps/desktop test src/main/backends/previewConnection.test.ts`, exit 0, 3 tests passed. The retirement fixture verifies exact-origin removal, sibling preservation, repeated stop and listener unsubscribe; it simulates the tab registry rather than starting Electron. Desktop typecheck passed before the final small inactive-origin creation guard; final scoped Biome and diff checks passed after it. No wide test run, Electron startup, commit or PR. Native WebContents destruction itself remains unverified in a live app.
