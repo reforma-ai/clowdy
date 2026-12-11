@@ -1,0 +1,39 @@
+function fields(value: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(keys.filter(key => Object.hasOwn(record, key)).map(key => [key, record[key]]));
+}
+
+/** Default receipts for writes. Read results and explicit JSON keep the full response. */
+export function actionResultText(tool: string, result: unknown): string | undefined {
+    if (tool === 'board_post') return '';
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined;
+    const value = result as Record<string, unknown>;
+
+    switch (tool) {
+        case 'task_create':
+        case 'task_update':
+        case 'task_link':
+        case 'task_location_add':
+        case 'task_location_update':
+        case 'task_location_remove': {
+            const task = fields(value.task, ['id', 'key', 'title', 'status']);
+            if (!task) return undefined;
+            const location = fields(value.location, ['id', 'path', 'prUrl']);
+            return JSON.stringify({ task, ...(location && { location }) });
+        }
+        case 'task_comment':
+            return JSON.stringify({ comment: fields(value.comment, ['id']), total: value.total });
+        case 'task_claim':
+        case 'task_release':
+            return JSON.stringify({ claim: fields(value.claim, ['id', 'state']) });
+        case 'task_start':
+            return JSON.stringify(fields(value, ['chatId', 'runId', 'worktree', 'preparation']));
+        case 'thread_spawn':
+            return JSON.stringify(fields(value, ['threadId', 'runId', 'title', 'state', 'worktree']));
+        case 'workflow_run':
+            return JSON.stringify(fields(value, ['runId', 'state']));
+        default:
+            return undefined;
+    }
+}

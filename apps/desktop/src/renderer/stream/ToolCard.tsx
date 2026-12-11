@@ -701,7 +701,13 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     );
     const browser = isBrowserCall(call.name);
     const input = isRecord(call.input) ? call.input : undefined;
-    const command = icon === 'terminal' ? commandOf(call.input) : undefined;
+    const hidesCommand =
+        (commandActivity?.group === 'thread' && ['spawn', 'tell'].includes(commandActivity.operation)) ||
+        (commandActivity?.group === 'chat' && commandActivity.operation === 'tell') ||
+        (commandActivity?.group === 'task' && ['start', 'comment'].includes(commandActivity.operation)) ||
+        (commandActivity?.group === 'workflow' && commandActivity.operation === 'run') ||
+        (commandActivity?.group === 'board' && commandActivity.operation === 'post');
+    const command = icon === 'terminal' && !hidesCommand ? commandOf(call.input) : undefined;
     const commandOutput = command !== undefined && hasOutput ? payloadText(call.output) : '';
     const commandError = call.error && !commandOutput.includes(call.error) ? payloadText(call.error) : '';
     const oldText = icon === 'edit' && input && input.old_string;
@@ -722,7 +728,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
         // A browser call shows its code alone: its title is the header, and the rest of its input is the daemon's own bookkeeping.
         const body = browser
             ? firstString(call.input, ['code'])
-            : !log && !compactInput && !edited
+            : !hidesCommand && !log && !compactInput && !edited
               ? inputText(call.input, shownKeys)
               : undefined;
 

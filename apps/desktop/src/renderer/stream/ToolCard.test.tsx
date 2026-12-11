@@ -111,7 +111,7 @@ describe('ToolCard', () => {
     it('shows a documented heredoc in a Codex wrapper without a completed shell disclosure', async () => {
         const command = `/bin/zsh -lc 'clowdy thread spawn --title "Fix the login bug" --prompt-file - <<'\\''EOF'\\''\nReview the login flow\nEOF'`;
         await draw({ name: 'exec_command', input: { command }, state: 'running', output: undefined });
-        expect(header().textContent).toContain('Starting thread: Fix the login bug');
+        expect(container.textContent).toContain('Starting thread: Fix the login bug');
         await draw({
             name: 'exec_command',
             input: { command },
@@ -126,6 +126,20 @@ describe('ToolCard', () => {
         expect(container.textContent).toContain('Fix the login bug');
         expect(container.querySelector('button')).toBeNull();
         expect(container.textContent).not.toContain('Review the login flow');
+    });
+
+    it('shows quiet board posts and inline thread starts without echoing the input', async () => {
+        await draw({ name: 'Bash', input: { command: 'clowdy board post "I own the schema"' }, output: '' });
+        expect(container.textContent).toContain('Posted to board');
+        expect(container.textContent).not.toContain('I own the schema');
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy thread spawn --title Check --prompt "Inspect the protocol"' },
+            output: '{"threadId":"cht_1","runId":"run_1","title":"Check","state":"working"}',
+        });
+        expect(container.textContent).toContain('Started thread');
+        expect(container.textContent).not.toContain('Inspect the protocol');
+        expect(container.querySelector('button')).toBeNull();
     });
 
     it('retains an exceptional spawn note in its details', async () => {
@@ -223,7 +237,7 @@ describe('ToolCard', () => {
             input,
             output: '{"delivery":"queued"}',
         });
-        expect(container.textContent).toContain('Please check');
+        expect(container.textContent).not.toContain('Please check');
         expect(container.textContent).toContain('cht_123');
         expect(container.querySelector('button')).toBeNull();
     });
@@ -362,7 +376,7 @@ describe('ToolCard', () => {
         const command =
             "clowdy thread spawn --role code --title 'Fix tools' --prompt-file - <<'EOF'\nInspect && fix\nEOF";
         await draw({ name: 'Bash', input: { command }, state: 'running', output: undefined });
-        expect(header().textContent).toContain('Starting thread: Fix tools');
+        expect(container.textContent).toContain('Starting thread: Fix tools');
         await draw({ name: 'Bash', input: { command }, output: '{"threadId":"cht_1","title":"Fix tools"}' });
         expect(container.textContent).toContain('Started thread');
         expect(container.textContent).toContain('Fix tools');
@@ -376,8 +390,8 @@ describe('ToolCard', () => {
             state: 'running',
             output: undefined,
         });
-        expect(header().textContent).toContain('Starting thread');
-        expect(header().textContent).not.toContain('Starting thread:');
+        expect(container.textContent).toContain('Starting thread');
+        expect(container.textContent).not.toContain('Starting thread:');
     });
 
     it('uses the returned thread title for a completed file-backed spawn', async () => {

@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 
+import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
@@ -171,6 +172,7 @@ function overview(tools: readonly CliTool[], group?: string): string {
         ...(examples.length > 0 ? ['', 'The common flow:', ...examples.map(example => `  ${example}`)] : []),
         '',
         'Run clowdy <group> <command> --help for its arguments and options. A text option also takes --<name>-file <path>; a path of - reads stdin.',
+        'Writes are silent or return a short receipt. Use --json for the full result.',
         '--json prints one JSON object: {"ok":true,"result":...}, or {"ok":false,"error":{"code":"...","message":"..."}} when it fails.',
         'Exit codes: 0 done; 1 the daemon refused (its message says why); 2 a command line it cannot understand; 4 the daemon cannot be reached, or your session has ended.',
     ].join('\n');
@@ -403,7 +405,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return fail('refused', answer.text);
     }
 
-    if (tool.name === 'board_post' && !json) return EXIT.done;
+    const result = parseResult(answer.text);
+    const receipt = json ? undefined : actionResultText(tool.name, result);
+    if (receipt === '') return EXIT.done;
 
     let imagePath: string | undefined;
     if (tool.name === 'computer_js') {
@@ -418,8 +422,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     await io.stdout(
         json
-            ? JSON.stringify({ ok: true, result: parseResult(answer.text), ...(imagePath && { imagePath }) })
-            : `${taskFilesText(tool.name, parseResult(answer.text)) ?? answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
+            ? JSON.stringify({ ok: true, result, ...(imagePath && { imagePath }) })
+            : `${receipt ?? taskFilesText(tool.name, result) ?? answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
     );
 
     return EXIT.done;

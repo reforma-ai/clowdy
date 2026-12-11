@@ -63,9 +63,7 @@ export function formatMessage(group: 'thread' | 'chat', { args, value }: FormatC
         positional.push(arg);
     }
     if (positional.length !== 2 || !['started', 'queued'].includes(String(value.delivery))) return undefined;
-    const [recipient, message] = positional;
+    const [recipient] = positional;
     const before = `${value.delivery === 'queued' ? 'Queued' : 'Sent'} ${group} message`;
-    if (message && message.length <= 40 && !/[\r\n]/.test(message))
-        return { before, after: `${recipient}: ${message}` };
-    return detailedResult(value, `Message: ${message}\n\n`)(before, recipient);
+    return { before, after: recipient };
 }

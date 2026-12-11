@@ -50,6 +50,8 @@ export function clowdyActivity(
     if (state !== 'done' || error) return undefined;
     const command = clowdyCommand(name, input);
     if (!command || command.args.includes('--help') || command.args.includes('-h')) return undefined;
+    if (command.group === 'board' && command.operation === 'post' && (output === undefined || output === ''))
+        return { before: 'Posted to board' };
     const value = parseOutput(output, command.group === 'workflow' && command.operation === 'list');
     if (!value) return undefined;
     const { group, operation, args } = command;

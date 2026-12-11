@@ -323,6 +323,9 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             return JSON.parse(ran.stdout);
         };
 
+        const full = async (script: string) =>
+            (await json(script.replace(/clowdy task (create|update|comment)\b/, '$& --json'))).result;
+
         return {
             h,
             project,
@@ -339,6 +342,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             on,
             shell,
             json,
+            full,
         };
     }
 
@@ -969,7 +973,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const path = join(h.config.workspacesDir, 'repo', key, 'repo');
 
         expect(spawned.worktree).toEqual({ path, branch: `clowdy/${key}`, base: 'main' });
-        expect(spawned.note).toContain('Bringing the work back is yours');
+        expect(spawned).not.toHaveProperty('note');
 
         // Its first turn makes the worktree, and its agent starts in it.
         const turn = await waitFor(
@@ -1043,7 +1047,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const task = h.ok('task.create', { projectId: project.id, title: 'Existing' }).task;
         const before = h.store.headCursor();
 
-        expect((await json(`clowdy task link ${task.key}`)).task).toMatchObject({ key: task.key, category: 'todo' });
+        expect((await json(`clowdy task link ${task.key}`)).task).toMatchObject({ key: task.key, status: 'To do' });
         expect((await shell(`clowdy task link ${task.key}`)).code).toBe(0);
         expect(h.events(before).map(event => event.data)).toEqual([
             { type: 'link.chatTask', link: { chatId: chat.id, taskId: task.id }, present: true },
@@ -1051,7 +1055,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('creates tasks from a heredoc, lists the work in flight, and changes a task with options', async () => {
-        const { shell, json } = await setup();
+        const { shell, json, full } = await setup();
         const description = 'Outcome: it exports.\nIt\'s "quoted"; $HOME and `date` stay as written.\nCheck: the page';
 
         const first = await json(`clowdy task create CSV export --description-file - <<'EOF'\n${description}\nEOF`);
@@ -1059,11 +1063,11 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(first.task).toMatchObject({
             key: 'REP-1',
             title: 'CSV export',
-            description,
             status: 'To do',
-            createdBy: 'agent',
         });
-        expect((await json('clowdy task create "Document it" --depends-on REP-1 --status todo')).task).toMatchObject({
+        expect(first.task).not.toHaveProperty('description');
+        expect((await json('clowdy task get REP-1')).task).toMatchObject({ description, createdBy: 'agent' });
+        expect((await full('clowdy task create "Document it" --depends-on REP-1 --status todo')).task).toMatchObject({
             key: 'REP-2',
             dependsOn: [{ key: 'REP-1', title: 'CSV export', status: 'To do' }],
         });
@@ -1075,7 +1079,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(open).toMatchObject({ total: 2, counts: { todo: 2, done: 0 } });
         expect(open.statuses.map((status: { name: string }) => status.name)).toContain('Done');
 
-        expect((await json('clowdy task update REP-1 --status done')).task).toMatchObject({ category: 'done' });
+        expect((await full('clowdy task update REP-1 --status done')).task).toMatchObject({ status: 'Done' });
         expect((await json('clowdy task list')).tasks.map((row: { key: string }) => row.key)).toEqual(['REP-2']);
         expect((await json('clowdy task list --status done --json')).result).toMatchObject({
             total: 1,
@@ -1089,7 +1093,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         ]);
         expect((await json('clowdy task list --all --limit 1 --sort number')).nextCursor).toBeDefined();
 
-        const replaced = await json(
+        const replaced = await full(
             'clowdy task update REP-2 --description "Verification passed: 41 tests" --add-depends-on REP-1'
         );
 
@@ -1115,13 +1119,13 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('points a task at files and folders with --references, and changes the list with --add-references and --remove-references', async () => {
-        const { shell, json } = await setup();
+        const { shell, json, full } = await setup();
 
-        const made = await json('clowdy task create "Sync the cache" --references .briefback/cache/plan.md,src/');
+        const made = await full('clowdy task create "Sync the cache" --references .briefback/cache/plan.md,src/');
 
         expect(made.task.references).toEqual(['.briefback/cache/plan.md', 'src/']);
         expect(
-            (await json('clowdy task update REP-1 --add-references notes.md --remove-references src/')).task.references
+            (await full('clowdy task update REP-1 --add-references notes.md --remove-references src/')).task.references
         ).toEqual(['.briefback/cache/plan.md', 'notes.md']);
         expect((await json('clowdy task get REP-1')).task.references).toEqual(['.briefback/cache/plan.md', 'notes.md']);
         const combined = await shell('clowdy task update REP-1 --references plan.md --add-references b.md');
@@ -1134,12 +1138,12 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('puts labels on a task with --labels, --add-labels and --remove-labels, makes a label on first use, and filters a list with --label', async () => {
-        const { h, project, shell, json } = await setup();
+        const { h, project, shell, json, full } = await setup();
         const keys = (answer: { tasks: { key: string }[] }) => answer.tasks.map(row => row.key);
         const space = () => listLabels(h.store.db, project.id);
 
         // An existing label is found in any case and keeps its own spelling; a new name makes a label with the next color of the palette.
-        const first = await json('clowdy task create "Pick a vendor" --labels blocked,"Needs design"');
+        const first = await full('clowdy task create "Pick a vendor" --labels blocked,"Needs design"');
 
         expect(first.task.labels).toEqual(['Blocked', 'Needs design']);
         expect(space().map(label => [label.name, label.color])).toEqual([
@@ -1147,7 +1151,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             ['Needs design', TASK_LABEL_COLORS[0]],
         ]);
 
-        await json('clowdy task create "Plain task"');
+        await full('clowdy task create "Plain task"');
 
         const listed = await json('clowdy task list');
 
@@ -1170,15 +1174,15 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(unknown.stderr).toContain('Blocked');
 
         // Add and remove work by name: a new name is made, a name the task does not carry or no label has is skipped.
-        const updated = await json('clowdy task update REP-2 --add-labels Blocked,design-system');
+        const updated = await full('clowdy task update REP-2 --add-labels Blocked,design-system');
 
         expect(updated.task.labels).toEqual(['Blocked', 'design-system']);
         expect(space().find(label => label.name === 'design-system')?.color).toBe(TASK_LABEL_COLORS[1]);
         expect(
-            (await json('clowdy task update REP-1 --remove-labels BLOCKED,not-a-label,design-system')).task.labels
+            (await full('clowdy task update REP-1 --remove-labels BLOCKED,not-a-label,design-system')).task.labels
         ).toEqual(['Needs design']);
         expect(keys(await json('clowdy task list --label blocked'))).toEqual(['REP-2']);
-        expect((await json('clowdy task update REP-2 --remove-labels blocked,design-system')).task).not.toHaveProperty(
+        expect((await full('clowdy task update REP-2 --remove-labels blocked,design-system')).task).not.toHaveProperty(
             'labels'
         );
 
@@ -1189,7 +1193,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(space().map(label => label.name)).not.toContain('x');
 
         // A closed task keeps its labels and is found by them once closed work is asked for.
-        await json('clowdy task update REP-1 --add-labels Blocked --status done');
+        await full('clowdy task update REP-1 --add-labels Blocked --status done');
         expect(keys(await json('clowdy task list --label blocked'))).toEqual([]);
         expect(keys(await json('clowdy task list --label blocked --all'))).toEqual(['REP-1']);
 
@@ -1203,18 +1207,18 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('puts a task inside another with --parent, lists a part of the tree, and takes a task out again with --clear-parent', async () => {
-        const { shell, json } = await setup();
+        const { shell, json, full } = await setup();
         const keys = (answer: { tasks: { key: string }[] }) => answer.tasks.map(row => row.key);
 
-        await json("clowdy task create Epic --description-file - <<'EOF'\n- [x] design\n- [ ] build\nEOF");
+        await full("clowdy task create Epic --description-file - <<'EOF'\n- [x] design\n- [ ] build\nEOF");
 
-        expect((await json('clowdy task create "Stage one" --parent REP-1')).task).toMatchObject({
+        expect((await full('clowdy task create "Stage one" --parent REP-1')).task).toMatchObject({
             key: 'REP-2',
             parent: { key: 'REP-1', title: 'Epic' },
         });
-        await json('clowdy task create "Stage two" --parent REP-1 --status done');
-        await json('clowdy task create Step --parent REP-2');
-        await json('clowdy task create "Another root"');
+        await full('clowdy task create "Stage two" --parent REP-1 --status done');
+        await full('clowdy task create Step --parent REP-2');
+        await full('clowdy task create "Another root"');
 
         expect(keys(await json('clowdy task list --parent REP-1 --sort number'))).toEqual(['REP-2']);
         expect(keys(await json('clowdy task list --parent REP-1 --all --sort number'))).toEqual(['REP-2', 'REP-3']);
@@ -1236,14 +1240,14 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             checklist: { done: 1, total: 2 },
         });
 
-        expect((await json('clowdy task update REP-4 --parent REP-1')).task).toMatchObject({
+        expect((await full('clowdy task update REP-4 --parent REP-1')).task).toMatchObject({
             parent: { key: 'REP-1' },
         });
-        expect((await json('clowdy task update REP-4 --no-clear-parent --title Stepper')).task).toMatchObject({
+        expect((await full('clowdy task update REP-4 --no-clear-parent --title Stepper')).task).toMatchObject({
             title: 'Stepper',
             parent: { key: 'REP-1' },
         });
-        expect((await json('clowdy task update REP-4 --clear-parent')).task).not.toHaveProperty('parent');
+        expect((await full('clowdy task update REP-4 --clear-parent')).task).not.toHaveProperty('parent');
         expect(keys(await json('clowdy task list --roots --sort number'))).toEqual(['REP-1', 'REP-4', 'REP-5']);
 
         const both = await shell('clowdy task update REP-4 --parent REP-1 --clear-parent');
@@ -1415,23 +1419,20 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('leaves a comment from words, --body, a heredoc or a pipe, reads them back page by page, and shows the latest in task get', async () => {
-        const { h, json } = await setup();
+        const { h, json, full } = await setup();
         const note = 'Found the cause.\nIt\'s "the cache"; $HOME and `date` stay as written.\n\n- [x] checked';
 
-        await json('clowdy task create Epic');
+        await full('clowdy task create Epic');
 
         const words = await json('clowdy task comment REP-1 The cache key ignores the locale');
 
-        expect(words).toMatchObject({
-            comment: { author: 'agent', body: 'The cache key ignores the locale' },
-            total: 1,
-        });
-        expect((await json('clowdy task comment REP-1 --body "Via the option"')).comment.body).toBe('Via the option');
+        expect(words).toEqual({ comment: { id: expect.any(String) }, total: 1 });
+        expect((await full('clowdy task comment REP-1 --body "Via the option"')).comment.body).toBe('Via the option');
 
         // A heredoc as --body-file -, and as a bare - in the body's place (the convention thread tell has): the text arrives as written, without the line break the heredoc ends with.
-        expect((await json(`clowdy task comment REP-1 --body-file - <<'EOF'\n${note}\nEOF`)).comment.body).toBe(note);
-        expect((await json(`clowdy task comment REP-1 - <<'EOF'\n${note}\nEOF`)).comment.body).toBe(note);
-        expect((await json("printf 'From a pipe\\n' | clowdy task comment REP-1 -")).comment.body).toBe('From a pipe');
+        expect((await full(`clowdy task comment REP-1 --body-file - <<'EOF'\n${note}\nEOF`)).comment.body).toBe(note);
+        expect((await full(`clowdy task comment REP-1 - <<'EOF'\n${note}\nEOF`)).comment.body).toBe(note);
+        expect((await full("printf 'From a pipe\\n' | clowdy task comment REP-1 -")).comment.body).toBe('From a pipe');
 
         const stored = taskCommentsPage(h.store, (await json('clowdy task get REP-1')).task.id).comments;
 
@@ -1472,7 +1473,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             )
         ).toEqual(['From a pipe']);
         expect((await json('clowdy task comments REP-1 --json')).result).toMatchObject({ total: 5, shown: 5 });
-        expect((await json('clowdy task create Quiet')).task).not.toHaveProperty('comments');
+        expect((await full('clowdy task create Quiet')).task).not.toHaveProperty('comments');
         expect(await json('clowdy task comments REP-2')).toEqual({ comments: [], total: 0, shown: 0 });
     });
 
@@ -1612,6 +1613,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'task_location_add',
             'task_location_remove',
             'task_location_update',
+            'task_start',
             'task_unarchive',
             'task_update',
             'thread_list',
