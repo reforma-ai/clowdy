@@ -516,8 +516,13 @@ describe('linked local project', () => {
                         ? [machine({ id: 'machine_build', name: 'Build server', ...capable })]
                         : []
                 ),
-            'GET /v1/spaces/space/folders': ok([{ id: 'folder_docs', spaceId: 'space', name: 'docs', git: null }]),
-            [`POST ${path}`]: ok({ chat: created, command: command({ kind: 'create' }) }),
+            'GET /v1/spaces/space/folders': ok([
+                { id: 'folder_docs', spaceId: 'space', name: 'docs', git: { url: 'https://example.invalid/docs.git' } },
+            ]),
+            [`POST ${path}`]: ok({
+                chat: { ...created, folderId: 'folder_docs', workspace: { mode: 'worktree' } },
+                command: command({ kind: 'create' }),
+            }),
         });
         const started = backends.start(bridge, mockDaemon({ memberships: [], links: [link] }).transport);
         await started.loaded;
@@ -530,6 +535,7 @@ describe('linked local project', () => {
         await store.load();
         const daemonCommands = vi.spyOn(transport, 'command');
         const back = vi.fn();
+        const onCreated = vi.fn();
         try {
             const choice = linkedSpaceChoice('project', 'App')!;
             await act(async () =>
@@ -539,6 +545,7 @@ describe('linked local project', () => {
                             choice={choice}
                             start={{ machineId: 'machine_build', at: 1 }}
                             onLocalChats={back}
+                            onCreated={onCreated}
                         />
                     </RootStoreProvider>
                 )
@@ -559,7 +566,8 @@ describe('linked local project', () => {
                     body: {
                         machineId: 'machine_build',
                         folderId: 'folder_docs',
-                        workspace: { mode: 'root' },
+                        workspace: { mode: 'worktree' },
+                        gitIdentities: { folder_docs: 'personal' },
                         visibility: 'private',
                         text: 'Fix the docs',
                         commandId: expect.any(String),
@@ -567,6 +575,9 @@ describe('linked local project', () => {
                 },
             ]);
             expect(daemonCommands).not.toHaveBeenCalled();
+            expect(onCreated).toHaveBeenCalledWith(
+                expect.objectContaining({ machineId: 'machine_build', workspace: { mode: 'worktree' } })
+            );
             await press(button(container, 'Local chats'));
             expect(back).toHaveBeenCalledOnce();
         } finally {

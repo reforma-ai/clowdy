@@ -42,6 +42,7 @@ export const SharedChatStart = observer(function SharedChatStart({
     const [folderError, setFolderError] = useState('');
     const [folderId, setFolderId] = useState<string>();
     const [worktree, setWorktree] = useState(Boolean(initialMachineId));
+    const [chosenIdentity, setChosenIdentity] = useState<'team' | 'personal'>();
     // A new chat is its creator's alone until they choose the team, here or later with Share.
     const [visibility, setVisibility] = useState<'private' | 'team'>('private');
     const [machineId, setMachineId] = useState<string | undefined>(initialMachineId);
@@ -90,6 +91,11 @@ export const SharedChatStart = observer(function SharedChatStart({
     // This computer is only a default before any choice: a chosen machine that leaves the directory is never replaced.
     const selected = machineId === undefined ? fallback : current;
     const folder = folders?.find(item => item.id === folderId);
+    const ownsMachine = Boolean(selected && connection.user && selected.machine.ownerUserId === connection.user.id);
+    const gitIdentity = ownsMachine
+        ? (chosenIdentity ??
+          (initialMachineId && selected?.machine.teamId === null && visibility === 'private' ? 'personal' : 'team'))
+        : 'team';
 
     const unavailable = !directory
         ? 'Loading machines…'
@@ -127,8 +133,8 @@ export const SharedChatStart = observer(function SharedChatStart({
             ...(text.trim() && { text: text.trim() }),
         };
         const gitFolders = (folders ?? []).filter(item => item.git);
-        // The team identity is the only default: a personal identity is chosen in repository setup, never assumed.
-        if (gitFolders.length > 0) body.gitIdentities = Object.fromEntries(gitFolders.map(item => [item.id, 'team']));
+        if (gitFolders.length > 0)
+            body.gitIdentities = Object.fromEntries(gitFolders.map(item => [item.id, gitIdentity]));
         const signature = JSON.stringify(body);
         if (attempt.current?.signature !== signature) attempt.current = { commandId: crypto.randomUUID(), signature };
         setSending(true);
@@ -187,7 +193,10 @@ export const SharedChatStart = observer(function SharedChatStart({
                                 onSelectionChange={keys => {
                                     if (keys === 'all') return;
                                     const key = [...keys][0];
-                                    if (typeof key === 'string') setMachineId(key);
+                                    if (typeof key === 'string') {
+                                        setMachineId(key);
+                                        setChosenIdentity(undefined);
+                                    }
                                     setError('');
                                 }}
                             >
@@ -236,6 +245,26 @@ export const SharedChatStart = observer(function SharedChatStart({
                         {item => <ListBoxItem id={item.id} text={item.label} />}
                     </Select>
                 )}
+                {ownsMachine && folders?.some(item => item.git) && (
+                    <Select
+                        aria-label="Git identity"
+                        size="sm"
+                        items={[
+                            { id: 'team', label: 'Team GitHub', description: 'Use the backend team repository access' },
+                            {
+                                id: 'personal',
+                                label: 'Machine account',
+                                description: 'Use Git credentials configured on this machine',
+                            },
+                        ]}
+                        selectedKey={gitIdentity}
+                        onSelectionChange={(key: unknown) => {
+                            if (key === 'team' || key === 'personal') setChosenIdentity(key);
+                        }}
+                    >
+                        {item => <ListBoxItem id={item.id} text={item.label} description={item.description} />}
+                    </Select>
+                )}
                 <Select
                     aria-label="Who can read the chat"
                     size="sm"
@@ -245,7 +274,10 @@ export const SharedChatStart = observer(function SharedChatStart({
                     ]}
                     selectedKey={visibility}
                     onSelectionChange={(key: unknown) => {
-                        if (key === 'private' || key === 'team') setVisibility(key);
+                        if (key === 'private' || key === 'team') {
+                            setVisibility(key);
+                            setChosenIdentity(undefined);
+                        }
                     }}
                 >
                     {item => (
