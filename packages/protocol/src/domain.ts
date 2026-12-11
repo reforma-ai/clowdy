@@ -223,6 +223,8 @@ export interface Chat {
     engine?: EngineId;
     model?: string;
     effort?: string;
+    /** Explicit opt-in to the model’s faster execution tier. */
+    fast?: boolean;
     /** The orchestrator run that answers this chat, once the first message started one. */
     orchestratorRunId?: RunId;
     /**
@@ -776,6 +778,7 @@ export interface Run {
     model?: string;
     /** The reasoning level, in the engine's own spelling; absent leaves the engine's own choice. */
     effort?: string;
+    fast?: boolean;
     /** The engine's own session id, for resuming. */
     sessionId?: string;
     /** Not filled in: the daemon has no git machinery, agents manage their own worktrees. */

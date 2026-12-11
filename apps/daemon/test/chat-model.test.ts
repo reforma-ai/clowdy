@@ -267,6 +267,27 @@ describe('the provider, model and reasoning level of a chat', () => {
         expect(engine.turns[1]).toMatchObject({ model: 'smart', effort: 'high', resumeSessionId: 's1' });
     });
 
+    test('fast mode persists to the run, applies on the next turn, and can be turned off', async () => {
+        const { h, engine, project } = await setup();
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake', model: 'smart', fast: true });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'first' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn to end');
+        expect(engine.turns[0].fast).toBe(true);
+        expect(h.run(runId).fast).toBe(true);
+
+        expect(h.ok('chat.setModel', { chatId: chat.id, fast: false }).chat.fast).toBeUndefined();
+        expect(h.run(runId).fast).toBeUndefined();
+        h.ok('chat.send', { chatId: chat.id, text: 'second' });
+        await waitFor(() => engine.turns.length === 2, 'the next turn to start');
+        expect(engine.turns[1].fast).toBeUndefined();
+    });
+
+    test('changing the model clears its fast mode opt-in', async () => {
+        const { h, project } = await setup();
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake', model: 'smart', fast: true });
+        expect(h.ok('chat.setModel', { chatId: chat.id, model: 'other' }).chat.fast).toBeUndefined();
+    });
+
     test('a change made while the orchestrator works waits for its next turn', async () => {
         const hold = latch();
         const { h, engine, project } = await setup(async function* ({ number, options }) {

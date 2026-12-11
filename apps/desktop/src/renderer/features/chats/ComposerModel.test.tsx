@@ -263,6 +263,23 @@ describe('where a new chat starts', () => {
         await pressEnter();
     }
 
+    it('creates a new chat with fast mode when explicitly enabled', async () => {
+        await mount(
+            {},
+            {
+                change: data => {
+                    data.agentModels.claude.models.find(model => model.id === 'opus')!.supportsFast = true;
+                },
+            }
+        );
+        await openPicker();
+        await pickModel('Opus 5.5');
+        await press(dialog()?.querySelector('button[aria-label="Fast mode"]'));
+        await key(dialog()!, 'Escape');
+        await send('hello');
+        expect(create()).toMatchObject({ type: 'chat.create', engine: 'claude', model: 'opus', fast: true });
+    });
+
     it('draws Autopilot on the line under the message box, not inside its card', async () => {
         await mount();
 
@@ -872,6 +889,25 @@ describe('in a chat', () => {
         await update({ chat: { ...chat, model: 'sonnet', effort: 'low' } });
 
         expect(trigger()!.getAttribute('aria-label')).toBe('Model: Sonnet 5.5, Low');
+    });
+
+    it('enables and disables fast mode for an existing chat', async () => {
+        const chat = chatOn();
+        const { update } = await mount(
+            { chat, run: runOf() },
+            {
+                change: data => {
+                    data.agentModels.claude.models.find(model => model.id === 'opus')!.supportsFast = true;
+                },
+            }
+        );
+        await openPicker();
+        const toggle = () => dialog()?.querySelector('button[aria-label="Fast mode"]');
+        await press(toggle());
+        expect(sent[0]).toMatchObject({ type: 'chat.setModel', chatId: chat.id, fast: true });
+        await update({ chat: { ...chat, fast: true } });
+        await press(toggle());
+        expect(sent[1]).toMatchObject({ type: 'chat.setModel', chatId: chat.id, fast: false });
     });
 
     it('sends a picked model to the chat with its level, and not the provider', async () => {

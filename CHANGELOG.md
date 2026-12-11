@@ -6,6 +6,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 - Enrolled-machine workspaces follow the selected chat: shared Files, Docs, Terminal and Changes panels, explicit per-member machine workspace grants, remote server controls and an initial configured HTTP preview (implemented on the development branch, awaiting integration; full Git/worktree and preview parity remain in progress).
 - Automatic Personal organizations and browser profile settings, with editable names, uploaded avatars, Gaze and optional Gravatar, appearance and session management (implemented, awaiting integration).
+- Per-chat fast mode on supported models, with a lightning toggle in the model picker (implemented, awaiting integration).
 - Optional parent-provider preference for delegated threads and workflow workers, with quota-aware fallback (implemented, awaiting integration).
 
 ## 2026-12-10

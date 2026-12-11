@@ -225,7 +225,8 @@ export function DraftChat({
                                             draftId,
                                             choice.engine,
                                             choice.model,
-                                            choice.effort
+                                            choice.effort,
+                                            choice.fast
                                         );
                                 },
                                 initialModel:
@@ -234,6 +235,7 @@ export function DraftChat({
                                               engine: savedDraft.engine,
                                               model: savedDraft.model,
                                               effort: savedDraft.effort,
+                                              fast: savedDraft.fast,
                                           }
                                         : undefined,
                             }}

@@ -162,7 +162,7 @@ const options = (mode = 'default'): SelectOption[] => [
 /** Runs `applyChoices` on `opened` and says what it sent, in order. */
 async function sent(
     opened: SelectOption[],
-    choices: { model?: string; effort?: string; mode?: string }
+    choices: { model?: string; effort?: string; mode?: string; fast?: boolean }
 ): Promise<ConfigChange[]> {
     const changes: ConfigChange[] = [];
 
@@ -179,6 +179,29 @@ async function sent(
 
     return changes;
 }
+
+describe('fast mode', () => {
+    test.each([
+        ['fast-mode', 'off', 'on'],
+        ['fast', 'off', 'on'],
+        ['fast', 'false', 'true'],
+    ])('selects and clears the provider speed option %s (%s/%s)', async (id, off, on) => {
+        const speed = {
+            id,
+            category: 'speed',
+            currentValue: off,
+            choices: [off, on].map(value => ({ value, name: value })),
+        };
+        expect(await sent([speed], { fast: true })).toEqual([{ configId: id, value: on, unchanged: false }]);
+        expect(await sent([{ ...speed, currentValue: on }], { fast: false })).toEqual([
+            { configId: id, value: off, unchanged: false },
+        ]);
+    });
+
+    test('refuses fast mode when the selected model offers no speed control', async () => {
+        await expect(sent(options(), { fast: true })).rejects.toThrow('fast mode');
+    });
+});
 
 describe('strict model selection', () => {
     test('a modern model selector takes precedence over a legacy model list', async () => {

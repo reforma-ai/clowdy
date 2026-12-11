@@ -1883,3 +1883,29 @@ it('keeps the picker working for model choices in a child document', async () =>
         await child.happyDOM.close();
     }
 });
+
+describe('fast mode', () => {
+    it('shows a toggle only for a model advertising fast mode and reflects the selected speed', async () => {
+        await setup(opus, {
+            change: data => {
+                const row = data.agentModels.claude.models.find(model => model.id === 'opus')!;
+                row.supportsFast = true;
+            },
+        });
+        props.allowFast = true;
+        await draw();
+        await open();
+        const toggle = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Fast mode"]');
+        expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+        await press(toggle());
+        expect(picks).toEqual([{ ...opus, fast: true }]);
+        props.choice = picks[0];
+        await draw();
+        expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+        await press(toggle());
+        expect(picks[1]).toEqual({ ...opus, fast: false });
+        props.choice = { engine: 'claude', model: 'unsupported' };
+        await draw();
+        expect(toggle()).toBeNull();
+    });
+});

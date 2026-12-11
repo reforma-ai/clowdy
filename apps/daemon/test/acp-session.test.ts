@@ -624,6 +624,27 @@ eachProtocol('a turn on an ACP agent', protocol => {
         });
     });
 
+    test.skipIf(protocol !== 'v2')(
+        'boolean speed toggles in ACP v2 are set natively on new and resumed sessions',
+        async () => {
+            const { session } = use({ agentEnv: { FAKE_ACP_FAST: 'off', FAKE_ACP_EFFORT: '1' } }).start('choice', {
+                model: 'smart',
+                effort: 'max',
+                fast: true,
+            });
+            const enabled = await collect(session);
+            await session.close();
+            expect(JSON.parse(textOf(enabled))).toEqual({ model: 'smart', effort: 'max', sets: 3, fastMode: true });
+
+            const resumed = use({ agentEnv: { FAKE_ACP_FAST: 'on' } }).start('choice', {
+                resumeSessionId: 'earlier-7',
+            }).session;
+            const disabled = await collect(resumed);
+            await resumed.close();
+            expect(JSON.parse(textOf(disabled))).toEqual({ model: 'fast', effort: 'high', sets: 1, fastMode: false });
+        }
+    );
+
     test('the warning of Codex about resuming a session recorded with another model is not shown as a message', async () => {
         const { session } = use({ agentEnv: { FAKE_ACP_RESUME_WARNING: '1' } }).start('say fresh', {
             resumeSessionId: 'earlier-7',

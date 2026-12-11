@@ -120,6 +120,7 @@ interface FakeSession {
     model: string;
     /** The reasoning level, when `FAKE_ACP_EFFORT` gives the agent a reasoning option. */
     effort: string;
+    fastMode: boolean;
     /** The permission mode `session/set_config_option` set (`FAKE_ACP_MODES=1`); absent until one was. */
     mode?: string;
     /** How many `session/set_config_option` requests the session took. */
@@ -224,6 +225,7 @@ function open(
         resumed,
         model: 'fast',
         effort: 'high',
+        fastMode: process.env.FAKE_ACP_FAST === 'on',
         sets: 0,
         cancel: new AbortController(),
         count: 0,
@@ -260,7 +262,12 @@ const LEVELS: Record<string, string[]> = { fast: ['low', 'high'], smart: ['low',
 const LEVEL_NAMES: Record<string, string> = { xhigh: 'Extra high' };
 
 /** The options an agent reports: the model, and with `FAKE_ACP_EFFORT=1` a reasoning level that follows the model (as Claude's and Codex's do). */
-const modelOptions = (model: string, effort = 'high', mode = 'default') => [
+const modelOptions = (
+    model: string,
+    effort = 'high',
+    mode = 'default',
+    fastMode = process.env.FAKE_ACP_FAST === 'on'
+) => [
     {
         configId: 'model',
         name: 'Model',
@@ -296,6 +303,17 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
                   type: 'select' as const,
                   currentValue: effort,
                   options: (LEVELS[model] ?? LEVELS.fast).map(value => ({ value, name: LEVEL_NAMES[value] ?? value })),
+              },
+          ]
+        : []),
+    ...(process.env.FAKE_ACP_FAST
+        ? [
+              {
+                  configId: 'fast-mode',
+                  name: 'Fast mode',
+                  category: 'speed',
+                  type: 'boolean' as const,
+                  currentValue: fastMode,
               },
           ]
         : []),
@@ -1464,6 +1482,7 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                             model: session.model,
                             effort: session.effort,
                             sets: session.sets,
+                            ...(process.env.FAKE_ACP_FAST && { fastMode: session.fastMode }),
                             ...(session.mode && { mode: session.mode }),
                         })
                     );
@@ -1763,7 +1782,19 @@ const app = agent({ name: 'fake-acp-agent-v2' })
             }
         }
 
-        return { configOptions: modelOptions(session?.model ?? 'fast', session?.effort, session?.mode) };
+        if (
+            session &&
+            params.type === 'boolean' &&
+            typeof params.value === 'boolean' &&
+            params.configId === 'fast-mode'
+        ) {
+            session.sets++;
+            session.fastMode = params.value;
+        }
+
+        return {
+            configOptions: modelOptions(session?.model ?? 'fast', session?.effort, session?.mode, session?.fastMode),
+        };
     })
     .onRequest(methods.agent.session.setTitle, async ({ params, client }) => {
         const session = sessions.get(params.sessionId);

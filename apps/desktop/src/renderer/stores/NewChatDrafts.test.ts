@@ -83,6 +83,19 @@ describe('NewChatDrafts', () => {
         drafts.updateDoc(first.id, emptyComposerDoc());
         expect(new NewChatDrafts('p', storage).drafts).toEqual([]);
     });
+    it('restores a draft fast mode opt-in and clears it when the provider changes', () => {
+        const storage = memory();
+        const drafts = new NewChatDrafts('p', storage);
+        const draft = drafts.createOrOpen(null, null);
+        drafts.updateDoc(draft.id, text('Saved'));
+        drafts.updateHandoffChoice(draft.id, 'codex', 'gpt-6.2-sol', 'low', true);
+
+        const restored = new NewChatDrafts('p', storage);
+        expect(restored.get(draft.id)?.fast).toBe(true);
+        restored.updateEngine(draft.id, 'claude');
+        expect(new NewChatDrafts('p', storage).get(draft.id)?.fast).toBeUndefined();
+    });
+
     it('restores an attachment-only pending first message and its request after restart', () => {
         const storage = memory();
         const drafts = new NewChatDrafts('p', storage);

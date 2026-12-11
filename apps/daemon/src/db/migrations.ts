@@ -966,4 +966,10 @@ export const MIGRATIONS: Migration[] = [
                 revision INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(run_id, revision));`);
         },
     },
+    {
+        version: 61,
+        up(db) {
+            db.run('ALTER TABLE chats ADD COLUMN fast INTEGER; ALTER TABLE runs ADD COLUMN fast INTEGER;');
+        },
+    },
 ];
