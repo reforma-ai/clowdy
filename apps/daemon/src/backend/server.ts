@@ -6,6 +6,7 @@ import {
     BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
     BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION,
     INTERACTIVE_SUBPROTOCOL,
+    MAX_ATTACHMENT_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
 } from '@clowdy/protocol';
 
@@ -15,6 +16,7 @@ import { InteractiveSession } from '../http/interactive-session';
 import { BackendAuth } from './auth';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, AUTH_RATE_WINDOW_MS, BackendAuthHttp } from './authHttp';
 import { BackendChats } from './chats';
+import { BackendChatUploads } from './chatUploads';
 import { BackendGitHub } from './github';
 import { EphemeralGitChannel } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
@@ -253,6 +255,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
     const chats = new BackendChats(store, machines, tasks);
+    const uploads = new BackendChatUploads(store, machines, chats);
+    chats.uploadFiles = uploads;
     const workspace = new WorkspaceSessions(store, machines, chats);
     const removals = new BackendWorktreeRemovals(
         store,
@@ -885,6 +889,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             const match = pattern.exec(url.pathname);
             if (!match || method !== request.method) continue;
             const body = method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
+            const bearer = request.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+            if (bearer) actor = store.authenticate(bearer);
             let params: string[];
             try {
                 params = match.slice(1).map(decodeURIComponent);
@@ -923,7 +929,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             port,
             ...(tls && { tls }),
             // Workspace file writes stream up to their own limit; every JSON body keeps `MAX_JSON_BODY`.
-            maxRequestBodySize: MAX_BACKEND_WORKSPACE_WRITE_BYTES + 64 * 1024,
+            maxRequestBodySize: Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_ATTACHMENT_BYTES) + 64 * 1024,
             websocket: {
                 maxPayloadLength: 1024 * 1024,
                 idleTimeout: 60,
@@ -973,9 +979,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/(?:folder|move|copy|delete|search)$/.test(
                                 ratePath
                             ));
-                    if (!workspaceWrite && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
+                    const uploadWrite =
+                        request.method === 'POST' && /^\/v1\/spaces\/[^/]+\/chats\/[^/]+\/uploads$/.test(ratePath);
+                    if (
+                        !workspaceWrite &&
+                        !uploadWrite &&
+                        Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY
+                    )
                         throw new BackendError('too_large');
                     const credentialRoute =
+                        uploadWrite ||
                         (request.method === 'POST' &&
                             (ratePath.startsWith('/auth/') ||
                                 ratePath === '/v1/pair' ||
@@ -1021,6 +1034,58 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
+                    const uploadPath = /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/uploads(?:\/([^/]+))?$/.exec(
+                        url.pathname
+                    );
+                    if (uploadPath) {
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        const [, rawSpace, rawChat, rawId] = uploadPath;
+                        const space = decodeURIComponent(rawSpace!);
+                        const chat = decodeURIComponent(rawChat!);
+                        if (request.method === 'POST' && !rawId) {
+                            browserAuth.limiter.consume(`principal:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                            if (
+                                [...url.searchParams.keys()].some(key => key !== 'name') ||
+                                url.searchParams.getAll('name').length !== 1
+                            )
+                                throw new BackendError('invalid');
+                            return Response.json(
+                                await uploads.upload(
+                                    () => store.authenticate(token),
+                                    space,
+                                    chat,
+                                    request,
+                                    url.searchParams.get('name')
+                                )
+                            );
+                        }
+                        if (url.searchParams.size || !rawId) throw new BackendError('invalid');
+                        const id = decodeURIComponent(rawId);
+                        if (request.method === 'GET') return Response.json(uploads.status(actor, space, chat, id));
+                        if (request.method === 'DELETE') {
+                            uploads.remove(actor, space, chat, id);
+                            return Response.json({ ok: true });
+                        }
+                        throw new BackendError('invalid');
+                    }
+                    const workerUpload = /^\/v1\/worker\/chat-uploads\/([^/]+)$/.exec(url.pathname);
+                    if (workerUpload) {
+                        if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                        if (
+                            !['GET', 'HEAD'].includes(request.method) ||
+                            [...url.searchParams.keys()].some(key => key !== 'requestId') ||
+                            url.searchParams.getAll('requestId').length !== 1
+                        )
+                            throw new BackendError('invalid');
+                        return uploads.download(
+                            () => store.authenticate(token),
+                            decodeURIComponent(workerUpload[1]!),
+                            url.searchParams.get('requestId'),
+                            request.signal,
+                            request.method === 'HEAD'
+                        );
+                    }
+
                     const removalVersion = request.headers.get(BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER);
                     const supportsRemovalPersonal = removalVersion === BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION;
                     const supportsRemovalOrigin =
@@ -1349,11 +1414,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
                 workspace.stop();
+                await uploads.stop();
                 for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
                 await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
             },
         });
     } catch (error) {
+        void uploads.stop();
         server.stop(true);
         throw error;
     }

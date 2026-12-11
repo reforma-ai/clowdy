@@ -5,12 +5,13 @@ import { BACKEND_CHAT_ATTACHMENT_BYTES } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { admitFiles } from '../chats/composerFiles';
 import { backends } from './backendsStore';
 import styles from './SharedChat.module.css';
 import { chatActionAllowed, chatPath, chatRunActive, failureText, useCommandIds } from './sharedChatActions';
 import { chatMachineBlock } from './sharedChatMachines';
 
-import type { BackendChat, BackendChatAttachmentUpload, BackendChatCommand } from '@clowdy/protocol';
+import type { BackendChat, BackendChatAttachmentUpload, BackendChatCommand, BackendChatUpload } from '@clowdy/protocol';
 import type { SharedSpace } from './sharedSpaceDirectory';
 
 /** Why the member cannot send to the chat now, or nothing. Reading never depends on the machine. */
@@ -76,7 +77,13 @@ export const SharedChatReply = observer(function SharedChatReply({
     const [files, setFiles] = useState<File[]>([]);
     const [sending, setSending] = useState(false);
     const [error, setError] = useState('');
-    const attempt = useRef<{ commandId: string; text: string; files: File[] }>(undefined);
+    const attempt = useRef<{
+        commandId: string;
+        text: string;
+        files: File[];
+        binary: boolean;
+        uploads: string[];
+    }>(undefined);
     const sendPending = useRef(false);
     const mounted = useRef(true);
 
@@ -92,6 +99,7 @@ export const SharedChatReply = observer(function SharedChatReply({
     const [withdrawing, setWithdrawing] = useState(false);
     const directory = backends.directories.get(connection.id);
     const machine = directory?.machines.find(item => item.id === chat.machineId);
+    const binary = machine?.capabilities?.ops.includes('chat.send.uploads') ?? false;
     const block = replyBlock(chat, machine, machineName);
     const notice = commandNotice(commands, connection.user?.id);
     const waiting = withdrawableCommand(commands, connection.user?.id);
@@ -161,18 +169,36 @@ export const SharedChatReply = observer(function SharedChatReply({
         const words = text.trim();
         if ((!words && !files.length) || sendPending.current) return;
         if (attempt.current?.text !== words || attempt.current.files !== files)
-            attempt.current = { commandId: crypto.randomUUID(), text: words, files };
-        const { commandId } = attempt.current;
+            attempt.current = { commandId: crypto.randomUUID(), text: words, files, binary, uploads: [] };
+        const current = attempt.current;
+        if (!current.binary && files.reduce((total, file) => total + file.size, 0) > BACKEND_CHAT_ATTACHMENT_BYTES) {
+            setError('Update the enrolled machine to send larger attachments');
+            return;
+        }
         sendPending.current = true;
         setSending(true);
         setError('');
         try {
-            const attachments = files.length ? await Promise.all(files.map(encodeAttachment)) : undefined;
+            const path = chatPath(chat);
+            if (current.binary) {
+                for (const file of files.slice(current.uploads.length)) {
+                    if (!mounted.current) return;
+                    const upload = await backends.upload<BackendChatUpload>(
+                        connection.id,
+                        `${path}/uploads?name=${encodeURIComponent(file.name)}`,
+                        file
+                    );
+                    current.uploads.push(upload.id);
+                }
+            }
+            const attachments =
+                !current.binary && files.length ? await Promise.all(files.map(encodeAttachment)) : undefined;
             if (!mounted.current) return;
-            await backends.request<BackendChatCommand>(connection.id, 'POST', `${chatPath(chat)}/messages`, {
-                commandId,
+            await backends.request<BackendChatCommand>(connection.id, 'POST', `${path}/messages`, {
+                commandId: current.commandId,
                 text: words,
                 ...(attachments && { attachments }),
+                ...(current.uploads.length > 0 && { uploadIds: current.uploads }),
             });
             if (!mounted.current) return;
             attempt.current = undefined;
@@ -196,21 +222,19 @@ export const SharedChatReply = observer(function SharedChatReply({
                 if (!event.dataTransfer.types.includes('Files')) return;
                 event.preventDefault();
                 if (sendPending.current || !event.dataTransfer.files.length) return;
-                const next = [...files, ...Array.from(event.dataTransfer.files)];
-                if (next.length > 10) {
-                    setError('Attach up to 10 files');
-                    return;
-                }
-                if (next.some(file => !file.size || !file.name.trim() || file.name.length > 200)) {
+                const incoming = Array.from(event.dataTransfer.files);
+                if (incoming.some(file => !file.size || !file.name.trim() || file.name.length > 200)) {
                     setError('Attachments must have a name and contain data');
                     return;
                 }
-                if (next.reduce((total, file) => total + file.size, 0) > BACKEND_CHAT_ATTACHMENT_BYTES) {
-                    setError(`Attachments can total up to ${BACKEND_CHAT_ATTACHMENT_BYTES / 1024} KB`);
+                const { accepted, refusals } = admitFiles(files, incoming);
+                const next = [...files, ...accepted];
+                if (!binary && next.reduce((total, file) => total + file.size, 0) > BACKEND_CHAT_ATTACHMENT_BYTES) {
+                    setError('Update the enrolled machine to send larger attachments');
                     return;
                 }
-                setFiles(next);
-                setError('');
+                if (accepted.length) setFiles(next);
+                setError(refusals.join(' '));
             }}
         >
             {files.length > 0 && (

@@ -249,7 +249,7 @@ export class InteractiveBackendPool extends BackendPool {
 
     override async call(target: BackendTarget, call: BackendCall): Promise<BackendResponse> {
         if (this.stopped) return failure('not_started', 'Backend connections are shutting down');
-        if (!target.token || call.path.startsWith('/auth/') || call.path === '/v1/session/revoke')
+        if (call.binary || !target.token || call.path.startsWith('/auth/') || call.path === '/v1/session/revoke')
             return callBackend(target, call);
         const scope = target.scope ?? randomUUID();
         const key = createHash('sha256')

@@ -603,6 +603,18 @@ export class BackendMachines {
         return null;
     }
 
+    /** The same admission policy used before queueing, for bounded chat uploads before any bytes are accepted. */
+    authorizeOperation(actor: BackendPrincipal, machineId: string, op: BackendMachineOp, spaceId: string): void {
+        const { machine, userId } = this.usable(actor, machineId);
+        const denied = this.allowed(machine, userId, op, spaceId);
+        if (denied === 'not_found') throw new BackendError('not_found');
+        if (denied) throw new BackendError('forbidden', 'The machine does not accept this request from you');
+        const capabilities = machine.capabilities
+            ? (JSON.parse(machine.capabilities) as BackendMachineCapabilities)
+            : null;
+        if (!capabilities?.ops.includes(op)) throw new BackendError('invalid', `The machine does not support ${op}`);
+    }
+
     /** `internal`: made by the backend's chat service, the only maker of `chat` operations. */
     createRequest(
         actor: BackendPrincipal,

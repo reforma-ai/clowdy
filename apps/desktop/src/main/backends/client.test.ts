@@ -108,6 +108,39 @@ async function backend(): Promise<Fake> {
     return listen(fake.server, fake, 'http');
 }
 
+test('sends raw attachment bytes with the connection bearer and exact length', async () => {
+    const bytes = new Uint8Array(128 * 1024);
+    bytes.set([0, 255, 42]);
+    const path = '/v1/spaces/s1/chats/c1/uploads?name=shot.png';
+    const fake = blank();
+    let received: { body: Buffer; type?: string; length?: string; authorization?: string; path?: string } | undefined;
+    fake.server = createServer(async (request, response) => {
+        const parts: Buffer[] = [];
+        for await (const part of request) parts.push(part);
+        received = {
+            body: Buffer.concat(parts),
+            type: request.headers['content-type'],
+            length: request.headers['content-length'],
+            authorization: request.headers.authorization,
+            path: request.url,
+        };
+        response.end('{"id":"upload"}');
+    });
+    await listen(fake.server, fake, 'http');
+    const response = await callBackend(
+        { url: fake.url, token: TOKEN },
+        { method: 'POST', path, binary: { bytes: bytes.buffer, mediaType: 'image/png' } }
+    );
+    expect(response).toMatchObject({ ok: true, body: { id: 'upload' } });
+    expect(received).toEqual({
+        body: Buffer.from(bytes),
+        type: 'image/png',
+        length: String(bytes.length),
+        authorization: `Bearer ${TOKEN}`,
+        path,
+    });
+});
+
 function pool(options?: ConstructorParameters<typeof BackendPool>[0]): BackendPool {
     const value = new BackendPool(options);
 

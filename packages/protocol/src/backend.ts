@@ -193,7 +193,14 @@ export interface BackendPairing {
  */
 export const BACKEND_MACHINE_OPS: Readonly<
     Record<
-        'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.edit' | 'chat.fork' | 'chat.respond',
+        | 'machine.ping'
+        | 'chat.create'
+        | 'chat.send'
+        | 'chat.send.uploads'
+        | 'chat.cancel'
+        | 'chat.edit'
+        | 'chat.fork'
+        | 'chat.respond',
         { access: 'user' | 'owner' | 'chat' }
     >
 > = {
@@ -205,6 +212,7 @@ export const BACKEND_MACHINE_OPS: Readonly<
      */
     'chat.create': { access: 'chat' },
     'chat.send': { access: 'chat' },
+    'chat.send.uploads': { access: 'chat' },
     'chat.cancel': { access: 'chat' },
     'chat.edit': { access: 'chat' },
     'chat.fork': { access: 'chat' },
@@ -333,6 +341,18 @@ export interface BackendChatAttachmentUpload {
     /** The bytes, base64. */
     data: string;
 }
+/** Opaque binary-upload reference; the backend binds it to one author/chat/machine request. */
+export interface BackendChatUploadRef {
+    id: string;
+    name: string;
+    mediaType: string;
+    size: number;
+    sha256: string;
+}
+export interface BackendChatUpload extends BackendChatUploadRef {
+    expiresAt: number;
+}
+export const BACKEND_CHAT_UPLOAD_TTL_MS = 60 * 60_000;
 /** One transcript row: the item as the machine last reported it, or a tombstone (`item: null`) after an edit removed it. */
 export interface BackendChatItem {
     seq: number;
@@ -380,7 +400,7 @@ export interface BackendChatRoutes {
      * accepted; one never delivered (expired, or its sender lost the machine) fails every later pending command of the chat with
      * `An earlier message of this chat was not delivered`, so no turn is skipped silently. `mode: 'steer'` hands the message to a
      * running turn when the agent can take one. `attachments` carry small files inline (`BACKEND_CHAT_ATTACHMENT_BYTES` in total,
-     * base64); larger files are refused as unsupported.
+     * base64). `uploadIds` reference bounded binary uploads; larger message bytes never enter command JSON.
      */
     'POST /v1/spaces/:space/chats/:chat/messages': {
         body: {
@@ -388,9 +408,19 @@ export interface BackendChatRoutes {
             text: string;
             mode?: 'queue' | 'steer';
             attachments?: BackendChatAttachmentUpload[];
+            /** Binary uploads from this actor/chat; mutually exclusive with inline attachments. */
+            uploadIds?: string[];
         };
         response: BackendChatCommand;
     };
+    /** Stream one file with a positive Content-Length, bounded by MAX_ATTACHMENT_BYTES. */
+    'POST /v1/spaces/:space/chats/:chat/uploads': {
+        query: { name: string };
+        body: Uint8Array;
+        response: BackendChatUpload;
+    };
+    'GET /v1/spaces/:space/chats/:chat/uploads/:upload': { response: BackendChatUpload };
+    'DELETE /v1/spaces/:space/chats/:chat/uploads/:upload': { response: { ok: true } };
     /**
      * Answers an open `question` item (`answer`) or decides an open `approval` item (`decision`, one the item offers) of the chat,
      * as the daemon's `run.answer` and `run.decide`. Any reader allowed on the chat's machine may respond, recorded as the

@@ -1,4 +1,9 @@
-import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    type BackendIdentity,
+    type BackendUser,
+    MAX_ATTACHMENT_BYTES,
+} from '@clowdy/protocol';
 
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { administrationAvailable } from './administration';
@@ -204,6 +209,7 @@ export class BackendService implements BackendsBridge {
     readonly #abort = new AbortController();
     #credentialQueue: Promise<unknown> = Promise.resolve();
     readonly #shared = new Set<Promise<void>>();
+    #uploads = 0;
     #local: Entry & { url: string; token: string | null; networkUrl?: string } = {
         status: 'starting',
         backendId: null,
@@ -825,7 +831,7 @@ export class BackendService implements BackendsBridge {
     async #request<T = unknown>(request: BackendRequest): Promise<BackendResponse<T>> {
         if (typeof request !== 'object' || request === null) throw new BackendInputError('The request is not valid');
 
-        const { connectionId, method, body } = request;
+        const { connectionId, method, body, binary } = request;
         const path = checkBackendPath(request.path);
         if (
             typeof connectionId === 'string' &&
@@ -838,21 +844,47 @@ export class BackendService implements BackendsBridge {
 
         if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
 
+        if (
+            binary !== undefined &&
+            (!binary ||
+                method !== 'POST' ||
+                !/^\/v1\/spaces\/[\w-]+\/chats\/[\w-]+\/uploads\?name=[^&]+$/.test(path) ||
+                body !== undefined ||
+                !(binary.bytes instanceof ArrayBuffer) ||
+                binary.bytes.byteLength === 0 ||
+                binary.bytes.byteLength > MAX_ATTACHMENT_BYTES ||
+                typeof binary.mediaType !== 'string' ||
+                binary.mediaType.length > 200 ||
+                !/^[\w.+-]+\/[\w.+-]+$/.test(binary.mediaType))
+        ) {
+            throw new BackendInputError('The attachment upload is not valid');
+        }
+
         if (body !== undefined && JSON.stringify(body)?.length > MAX_BODY_BYTES) {
             throw new BackendInputError('The request body is too large');
         }
 
         if (typeof connectionId !== 'string') throw new BackendInputError('The connection is not valid');
 
-        const resolved = await this.#target(connectionId);
+        if (binary && this.#uploads >= 2) throw new BackendInputError('Too many attachment uploads are running');
+        if (binary) this.#uploads++;
+        try {
+            const resolved = await this.#target(connectionId);
 
-        if ('failure' in resolved) return resolved.failure as BackendResponse<T>;
+            if ('failure' in resolved) return resolved.failure as BackendResponse<T>;
 
-        const response = await this.#call(resolved.target, { method, path, body });
+            const response = await this.#call(resolved.target, {
+                method,
+                path,
+                ...(binary ? { binary, timeoutMs: 70_000 } : { body }),
+            });
 
-        this.#observe(connectionId, response);
+            this.#observe(connectionId, response);
 
-        return response as BackendResponse<T>;
+            return response as BackendResponse<T>;
+        } finally {
+            if (binary) this.#uploads--;
+        }
     }
 
     // ---- browser sign-in

@@ -20,6 +20,7 @@ import type {
     BackendTranscriptEntry,
     StreamItem,
 } from '@clowdy/protocol';
+import type { BackendChatUploads } from './chatUploads';
 import type { BackendMachines } from './machines';
 import type { BackendStore } from './store';
 import type { BackendTasks } from './tasks';
@@ -113,6 +114,7 @@ function workspaceOf(value: unknown): BackendChatWorkspace {
  * check again before every delivery. Nothing here touches the machine's files, terminals or credentials.
  */
 export class BackendChats {
+    uploadFiles?: BackendChatUploads;
     constructor(
         private readonly store: BackendStore,
         private readonly machines: BackendMachines,
@@ -251,6 +253,11 @@ export class BackendChats {
             .map(row => this.chat(row));
     }
 
+    /** Current readable canonical chat, without enumerating command history during bounded binary streaming. */
+    requireReadable(actor: BackendPrincipal, spaceId: string, chatId: string): BackendChat {
+        return this.chat(this.readRow(actor, spaceId, chatId).row);
+    }
+
     get(
         actor: BackendPrincipal,
         spaceId: string,
@@ -353,7 +360,7 @@ export class BackendChats {
             row.machineId,
             {
                 requestId,
-                op: `chat.${kind}`,
+                op: kind === 'send' && payload.uploads ? 'chat.send.uploads' : `chat.${kind}`,
                 payload,
                 spaceId: row.spaceId,
                 chatId: row.id,
@@ -599,23 +606,32 @@ export class BackendChats {
         assertChatLifecycleMutable(this.store, chatId);
         this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
+        if (body.uploadIds !== undefined && body.attachments !== undefined)
+            throw invalid('Choose uploads or inline attachments');
         const attachments = attachmentsOf(body.attachments);
-        const text = attachments && body.text === '' ? '' : messageText(body.text);
+        const text = (attachments || body.uploadIds !== undefined) && body.text === '' ? '' : messageText(body.text);
         if (body.mode !== undefined && body.mode !== 'queue' && body.mode !== 'steer')
             throw invalid("mode is 'queue' or 'steer'");
         const mode = (body.mode as 'queue' | 'steer' | undefined) ?? 'queue';
         return this.db
             .transaction(() => {
                 this.requireUsable(chatId);
-                return this.route(
+                if (body.uploadIds !== undefined && !this.uploadFiles) throw invalid('File uploads are unavailable');
+                const batch =
+                    body.uploadIds === undefined
+                        ? undefined
+                        : this.uploadFiles!.prepare(actor, spaceId, chatId, body.uploadIds, commandId);
+                const command = this.route(
                     row,
                     actor,
                     userId,
                     commandId,
                     'send',
-                    { text, mode, ...(attachments && { attachments }) },
+                    { text, mode, ...(attachments && { attachments }), ...(batch && { uploads: batch.refs }) },
                     text
                 );
+                if (batch && !batch.retry) this.uploadFiles!.claim(actor, chatId, commandId, batch.refs);
+                return command;
             })
             .immediate();
     }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKEND_LOCAL_CHAT_PREFIX } from '@clowdy/protocol';
@@ -11,6 +12,7 @@ import { requireChat } from '../../domain/chats';
 import { requireProject } from '../../domain/projects';
 import { defaultWorktreeBase, readRepository } from '../../domain/workspaces';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
+import { stageChatUploads } from './chatUploads';
 import { settingsForProject } from './settings';
 import { teamWorktreeBase } from './teamBase';
 
@@ -90,16 +92,97 @@ export class WorkerChats {
             }),
         'chat.send': (payload, context) =>
             this.serial(context, async ({ backendId, chatId }) => {
-                const { text, mode, attachments } = (payload ?? {}) as {
+                const { text, mode, attachments, uploads } = (payload ?? {}) as {
                     text?: unknown;
                     mode?: unknown;
                     attachments?: BackendChatAttachmentUpload[];
+                    uploads?: unknown;
                 };
+                if (uploads !== undefined) throw new Error('Upload references require the negotiated upload operation');
                 if (typeof text !== 'string') throw new Error('The message is not text');
                 const local = this.local(backendId, chatId);
                 const attachmentIds = attachments?.length ? await this.upload(local, attachments) : undefined;
                 this.send(local, text, context.actor.userId, mode === 'steer' ? 'steer' : 'queue', attachmentIds);
                 return { queued: true };
+            }),
+        'chat.send.uploads': (payload, context) =>
+            this.serial(context, async ({ backendId, spaceId, chatId }) => {
+                const body = (payload ?? {}) as {
+                    text?: unknown;
+                    mode?: unknown;
+                    uploads?: unknown;
+                    attachments?: unknown;
+                };
+                if (
+                    Object.keys(body).some(key => !['text', 'mode', 'uploads'].includes(key)) ||
+                    typeof body.text !== 'string' ||
+                    body.attachments !== undefined ||
+                    !context.requestId ||
+                    (body.mode !== undefined && body.mode !== 'queue' && body.mode !== 'steer')
+                )
+                    throw new Error('The routed upload message is invalid');
+                const membership = this.store.membership(backendId);
+                const link = this.store.chatLink(backendId, chatId);
+                if (!membership || membership.machineId !== context.scope.machineId || !link || !link.folderId)
+                    throw new Error('The routed upload context is not on this machine');
+                const pinnedMembership = JSON.stringify(membership);
+                const pinnedLink = JSON.stringify(link);
+                const nativePlace = () => {
+                    const chat = requireChat(this.services.store, link.localChatId);
+                    return JSON.stringify({
+                        projectId: chat.projectId,
+                        folderId: chat.folderId,
+                        parentChatId: chat.parentChatId,
+                        workspace: chat.workspace && {
+                            id: chat.workspace.id,
+                            folderId: chat.workspace.folderId,
+                            path: chat.workspace.path,
+                        },
+                    });
+                };
+                const pinnedPlace = nativePlace();
+                const current = () => {
+                    if (
+                        JSON.stringify(this.store.membership(backendId)) !== pinnedMembership ||
+                        JSON.stringify(this.store.chatLink(backendId, chatId)) !== pinnedLink ||
+                        this.store.projectOf(backendId, spaceId) !== link.projectId
+                    )
+                        throw new Error('The routed upload membership or chat binding changed');
+                    const chat = requireChat(this.services.store, link.localChatId);
+                    if (chat.projectId !== link.projectId || nativePlace() !== pinnedPlace)
+                        throw new Error('The routed upload project or place changed');
+                    return requireProject(this.services.store, link.projectId);
+                };
+                current();
+                const requestId = `backend-upload-${createHash('sha256').update(`${backendId}:${context.requestId}`).digest('hex')}`;
+                const prior = this.services.store.commandResult(requestId);
+                if (prior) {
+                    ok(prior);
+                    return { queued: true };
+                }
+                const staged = await stageChatUploads(
+                    this.services,
+                    membership,
+                    context.requestId,
+                    body.uploads,
+                    current
+                );
+                try {
+                    await staged.authorize();
+                    current();
+                    this.send(
+                        link.localChatId,
+                        body.text,
+                        context.actor.userId,
+                        body.mode === 'steer' ? 'steer' : 'queue',
+                        staged.ids,
+                        requestId
+                    );
+                    return { queued: true };
+                } catch (error) {
+                    staged.cleanup();
+                    throw error;
+                }
             }),
         'chat.edit': (payload, context) =>
             this.serial(context, async ({ backendId, chatId }) => {
@@ -409,12 +492,19 @@ export class WorkerChats {
         text: string,
         userId: string,
         mode: 'queue' | 'steer' = 'queue',
-        attachmentIds?: string[]
+        attachmentIds?: string[],
+        requestId?: string
     ): void {
         this.store.expectAuthor(localChatId, userId, text.trim());
         const result = executeCommand(
             this.services,
-            this.command('chat.send', { chatId: localChatId, text, mode, ...(attachmentIds && { attachmentIds }) })
+            this.command('chat.send', {
+                chatId: localChatId,
+                text,
+                mode,
+                ...(attachmentIds && { attachmentIds }),
+                ...(requestId && { requestId }),
+            })
         );
         if (!result.ok) {
             this.store.takeAuthor(localChatId, text.trim());

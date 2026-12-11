@@ -233,7 +233,7 @@ class BackendConnection {
         const op = this.worker.ops[envelope.op] as NonNullable<WorkerOps[BackendMachineOp]>;
         this.inFlight++;
         Promise.resolve()
-            .then(() => op(envelope.payload, { actor: envelope.actor, scope: envelope.scope }))
+            .then(() => op(envelope.payload, { actor: envelope.actor, scope: envelope.scope, requestId: envelope.id }))
             .then(
                 result => ({ type: 'result', id: envelope.id, ok: true, result: result ?? null }) as const,
                 error =>

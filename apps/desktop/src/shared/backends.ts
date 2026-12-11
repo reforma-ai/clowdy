@@ -115,6 +115,7 @@ export interface BackendRequest {
     method: BackendMethod;
     path: string;
     body?: unknown;
+    binary?: { bytes: ArrayBuffer; mediaType: string };
 }
 
 /**

@@ -174,11 +174,12 @@ export function draftFileOf(file: File): DraftFile {
     };
 }
 
-const sameFile = (draft: DraftFile, file: File) => draft.name === file.name && draft.size === file.size;
+const sameFile = (draft: Pick<DraftFile, 'name' | 'size'>, file: File) =>
+    draft.name === file.name && draft.size === file.size;
 
 /** Which of the files may join those in the box, and why the others may not (one line each, for the person). */
 export function admitFiles(
-    held: readonly DraftFile[],
+    held: readonly Pick<DraftFile, 'name' | 'size'>[],
     incoming: readonly File[]
 ): { accepted: File[]; refusals: string[] } {
     const accepted: File[] = [];
