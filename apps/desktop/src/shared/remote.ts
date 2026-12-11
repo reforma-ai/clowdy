@@ -1,3 +1,19 @@
+/** Safe identity metadata for an enrolled workspace, distinct from an SSH environment. */
+export interface EnrolledEnvironment {
+    connectionId: string;
+    backendId: string;
+    userId: string;
+    machineId: string;
+}
+
+export function isEnrolledEnvironment(value: unknown): value is EnrolledEnvironment {
+    if (!value || typeof value !== 'object') return false;
+    const v = value as Record<string, unknown>;
+    return ['connectionId', 'backendId', 'userId', 'machineId'].every(
+        key => typeof v[key] === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(v[key] as string)
+    );
+}
+
 /**
  * The contract between the main process, the preload bridge and the renderer for remote environments: a Clowdy daemon that
  * runs on a Linux host the person controls, reached through an SSH local forward (`.briefback/clo-280-remote-linux/plan.md`).
@@ -57,6 +73,7 @@ export interface RemoteState {
     environments: RemoteEnvironment[];
     /** The environment the app is using, or null for this machine's own daemon. */
     activeId: string | null;
+    enrolled?: EnrolledEnvironment;
     /** The status of the active environment; `{ state: 'idle' }` when none is active. */
     status: RemoteStatus;
     /** The environment whose installation is still running, also after a window reload. */

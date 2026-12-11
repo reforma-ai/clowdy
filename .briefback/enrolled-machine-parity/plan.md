@@ -63,6 +63,7 @@
 - `ab051d6a5` — remaining file operations, workspace/Git reads and compatible desktop JSON/deadline handling; 71 focused daemon, 139 protocol and 86 desktop tests passed, protocol/desktop typecheck and lint passed. Known baseline daemon failures remain. Terminal streams, typed workspace mutations and UI integration are outstanding.
 - `59decc72d` — local-backend workspace resolution and trusted status callback, with refresh/identity lifecycle; 94 focused desktop tests, desktop typecheck and lint passed. Live enrollment acceptance and remote selection still outstanding.
 - `5de08170b` — backend/worker native terminal management and stream; independent review found no in-scope defect. 27 focused daemon and 140 protocol tests passed, protocol typecheck and lint passed. Desktop terminal adapter and sustained terminal/congestion acceptance remain.
+- `2892ab5a5` — desktop main native terminal attachment, independently reviewed; parent reran 41 desktop terminal/adapter/service tests, desktop typecheck and lint passed. Actual combined adapter/worker acceptance underway.
 
 ## Stage 3 — Workspace UI and sharing
 

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { sha256 } from '../bundleManifest';
 import { signServerManifest } from '../serverManifest';
 import { type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
-import { RemoteService } from './service';
+import { RemoteService, type RemoteServiceDeps } from './service';
 import { parseHostKey, type SshRunner, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
 import { KnownHosts } from './trust';
@@ -113,7 +113,8 @@ const folders: string[] = [];
 async function setup(
     scripts: Record<string, Script> = {},
     sshRunner: SshRunner = runner,
-    health: number | undefined = undefined
+    health: number | undefined = undefined,
+    enrolled?: RemoteServiceDeps['enrolled']
 ) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-remote-service-'));
 
@@ -130,6 +131,7 @@ async function setup(
 
     const service = new RemoteService({
         store,
+        enrolled,
         known,
         runner: sshRunner,
         paths: sshPaths(path.join(dir, 'known_hosts'), 'linux'),
@@ -909,4 +911,196 @@ test('refuses new Direct connection inputs', async () => {
         service.save({ transport: 'direct', host: '127.0.0.1', port: 4321, token: 'secret' })
     ).rejects.toBeInstanceOf(RemoteInputError);
     expect(store.list()).toEqual([]);
+});
+
+const enrolledSelection = { connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' };
+function enrolledFixture() {
+    let callback: Parameters<NonNullable<RemoteServiceDeps['enrolled']>['open']>[1];
+    const address = { url: 'http://127.0.0.1:52000', token: 'local-adapter-secret' };
+    const connection = { address: address as DaemonAddress | undefined };
+    const deps: NonNullable<RemoteServiceDeps['enrolled']> = {
+        resolve: async selection => ({ ...selection }),
+        open: async (_selection, status) => {
+            callback = status;
+            connection.address = address;
+            status?.('connected');
+            return connection;
+        },
+        stop: async () => {
+            connection.address = undefined;
+        },
+    };
+    return { deps, connection, status: (status: 'offline' | 'revoked' | 'connected') => callback?.(status) };
+}
+
+test('switches local to enrolled and back without SSH metadata or persisted secrets', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    expect([f.service.source(), f.service.state().activeId, f.service.state().enrolled]).toEqual([
+        'enrolled',
+        null,
+        enrolledSelection,
+    ]);
+    expect(readFileSync(f.store.file, 'utf8')).not.toContain('local-adapter-secret');
+    const restored = new EnvironmentStore(f.dir);
+    await restored.load();
+    expect(restored.enrolled).toEqual(enrolledSelection);
+    await f.service.disconnect();
+    expect([f.service.source(), f.service.state().enrolled, enrolled.connection.address]).toEqual([
+        'local',
+        undefined,
+        undefined,
+    ]);
+    expect(f.reloadWindows).toHaveBeenCalledTimes(2);
+});
+
+test('switches enrolled to SSH and back using separate selections', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    const ssh = await addEnvironment(f.service, 'host');
+    await f.service.connectEnrolled(enrolledSelection);
+    await f.service.connect(ssh.id);
+    expect([f.service.source(), f.service.state().enrolled]).toEqual(['tunnel', undefined]);
+    await f.service.connectEnrolled(enrolledSelection);
+    expect([f.service.source(), f.connections[0]?.disposed]).toEqual(['enrolled', true]);
+    f.service.dispose();
+});
+
+test('reports offline and revoked enrolled access without local fallback', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    enrolled.status('offline');
+    expect(f.service.state().status.state).toBe('reconnecting');
+    enrolled.status('revoked');
+    expect([f.service.state().status, f.service.source()]).toEqual([
+        { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' },
+        'enrolled',
+    ]);
+    await f.service.disconnect();
+    enrolled.status('connected');
+    expect([f.service.source(), f.service.state().status.state]).toEqual(['local', 'idle']);
+});
+
+test('refuses a directory identity mismatch', async () => {
+    const enrolled = enrolledFixture();
+    enrolled.deps.resolve = async selection => ({ ...selection, userId: 'other' });
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await expect(f.service.connectEnrolled(enrolledSelection)).rejects.toThrow();
+    expect(f.service.source()).toBe('local');
+});
+
+test('does not publish a stale enrolled open after disconnect', async () => {
+    const enrolled = enrolledFixture();
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>(resolve => {
+        started = resolve;
+    });
+    enrolled.deps.open = async () => {
+        started();
+        await new Promise<void>(resolve => {
+            release = resolve;
+        });
+        return enrolled.connection;
+    };
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    const opening = f.service.connectEnrolled(enrolledSelection);
+    await waiting;
+    await f.service.disconnect();
+    release();
+    await opening;
+    expect([f.service.source(), f.service.address()]).toEqual(['local', undefined]);
+});
+
+test('disconnect cancels a hung canonical directory lookup', async () => {
+    const enrolled = enrolledFixture();
+    let started!: () => void;
+    const waiting = new Promise<void>(resolve => {
+        started = resolve;
+    });
+    enrolled.deps.resolve = () => {
+        started();
+        return new Promise(() => undefined);
+    };
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    const opening = f.service.connectEnrolled(enrolledSelection);
+    await waiting;
+    await f.service.disconnect();
+    await opening;
+    expect(f.service.source()).toBe('local');
+});
+
+test('restores enrolled selection without falling back when directory access was removed', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.store.setEnrolled(enrolledSelection);
+    enrolled.deps.resolve = async () => undefined;
+    expect((await f.service.launch(100)).state).toBe('failed');
+    expect(f.service.source()).toBe('none');
+});
+
+test('main invalidation reports lost backend access and retains enrolled selection', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    f.service.enrolledInvalidated(enrolledSelection.connectionId);
+    expect([f.service.source(), f.service.state().status.state, f.service.state().enrolled]).toEqual([
+        'none',
+        'failed',
+        enrolledSelection,
+    ]);
+});
+
+test('a refused enrolled target keeps the working enrolled machine', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    const stop = vi.spyOn(enrolled.deps, 'stop');
+    const other = { ...enrolledSelection, connectionId: 'other-connection', machineId: 'other-machine' };
+    enrolled.deps.resolve = async selection => (selection.machineId === 'other-machine' ? undefined : selection);
+    await expect(f.service.connectEnrolled(other)).rejects.toThrow();
+    enrolled.deps.resolve = async () => {
+        throw new Error('directory unavailable');
+    };
+    await expect(f.service.connectEnrolled(other)).rejects.toThrow();
+    expect(stop).not.toHaveBeenCalled();
+    expect([f.service.source(), f.service.state().status.state, f.service.state().enrolled]).toEqual([
+        'enrolled',
+        'connected',
+        enrolledSelection,
+    ]);
+});
+
+test('connecting an unknown SSH environment keeps the working enrolled machine', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    const stop = vi.spyOn(enrolled.deps, 'stop');
+    await expect(f.service.connect('00000000-0000-4000-8000-000000000000')).rejects.toThrow();
+    expect(stop).not.toHaveBeenCalled();
+    expect([f.service.source(), f.service.state().enrolled]).toEqual(['enrolled', enrolledSelection]);
+});
+
+test('an enrolled target that fails to persist keeps the working environment', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    const stop = vi.spyOn(enrolled.deps, 'stop');
+    vi.spyOn(f.store, 'setEnrolled').mockRejectedValueOnce(new Error('disk full'));
+    await expect(f.service.connectEnrolled({ ...enrolledSelection, connectionId: 'next-connection' })).rejects.toThrow(
+        'disk full'
+    );
+    expect(stop).not.toHaveBeenCalled();
+    expect([f.service.source(), f.service.state().enrolled]).toEqual(['enrolled', enrolledSelection]);
+});
+
+test('invalidation reloads windows off the stale enrolled address', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    f.reloadWindows.mockClear();
+    f.service.enrolledInvalidated(enrolledSelection.connectionId);
+    expect(f.reloadWindows).toHaveBeenCalledTimes(1);
 });
