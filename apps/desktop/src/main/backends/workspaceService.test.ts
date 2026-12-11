@@ -17,17 +17,21 @@ afterEach(async () => {
     cleanups.length = 0;
 });
 
-async function fixture(options: { local?: boolean; deferLocalStart?: boolean } = {}) {
+async function fixture(options: { local?: boolean; deferLocalStart?: boolean; multipleMachines?: boolean } = {}) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     let userId = 'user';
     let releases = 0;
+    let releasePause: Promise<void> | undefined;
+    let releaseEntered: (() => void) | undefined;
     let pause: Promise<void> | undefined;
     let entered: (() => void) | undefined;
     let token = 'fixture_credential_1234567890';
     let backendId = 'backend';
     let revoked = false;
     let access = 'owner';
+    let sessionCounter = 0;
+    const sessions = new Map<string, string>();
     let localPause: Promise<void> | undefined;
     let localEntered: (() => void) | undefined;
     const server = createServer(async (req, res) => {
@@ -55,22 +59,30 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean } =
         else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
         else if (req.method === 'DELETE') {
             releases++;
+            releaseEntered?.();
+            await releasePause;
             res.end('{"ok":true}');
-        } else if (req.url?.endsWith('/workspace-sessions') || req.url?.endsWith('/renew'))
+        } else if (req.url?.endsWith('/workspace-sessions') || req.url?.endsWith('/renew')) {
+            const machineId = options.multipleMachines ? req.url.split('/')[3]! : 'machine';
+            const id = `session-${++sessionCounter}`;
+            sessions.set(id, machineId);
             res.end(
                 JSON.stringify({
-                    id: 'session',
+                    id,
                     backendId: 'backend',
                     userId: 'user',
-                    machineId: 'machine',
+                    machineId,
                     expiresAt: Date.now() + 30_000,
                     operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
                 })
             );
-        else if (req.url?.endsWith('/events')) {
+        } else if (req.url?.endsWith('/events')) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             res.write('id: 1\ndata: live\n\n');
-        } else res.end('{"machine":"machine"}');
+        } else {
+            const sessionId = req.url?.split('/')[3] ?? '';
+            res.end(JSON.stringify({ machine: sessions.get(sessionId) ?? 'machine' }));
+        }
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     cleanups.push(async () => {
@@ -124,6 +136,16 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean } =
         },
         secrets,
         releases: () => releases,
+        pauseRelease: () => {
+            let resume!: () => void;
+            releasePause = new Promise<void>(resolve => {
+                resume = resolve;
+            });
+            const waiting = new Promise<void>(resolve => {
+                releaseEntered = resolve;
+            });
+            return { waiting, resume };
+        },
         pauseLocal: () => {
             let resume!: () => void;
             localPause = new Promise<void>(resolve => {
@@ -233,8 +255,9 @@ it('rejects a malformed selection without touching a connection', async () => {
 
 it('removes a connection even while its workspace waits on a hung identity answer', async () => {
     const f = await fixture();
+    const sibling = await f.service.createWorkspaceContext().open(f.selection);
     const hung = f.pauseIdentity();
-    const opening = f.service.openWorkspace(f.selection);
+    const opening = f.service.createWorkspaceContext().open(f.selection);
     const refused = opening.then(
         () => 'opened',
         () => 'rejected'
@@ -242,6 +265,7 @@ it('removes a connection even while its workspace waits on a hung identity answe
     await hung.waiting;
     await f.service.remove(f.selection.connectionId);
     expect((await f.service.list()).some(c => c.id === f.selection.connectionId)).toBe(false);
+    expect(sibling.address).toBeUndefined();
     hung.resume();
     expect(await refused).toBe('rejected');
 }, 15_000);
@@ -262,10 +286,11 @@ it.each(['rotateLocal', 'replaceLocal'] as const)('stops local workspaces before
     const f = await fixture({ local: true });
     const states: string[] = [];
     const workspace = await f.service.openWorkspace(f.selection, state => states.push(state));
+    const independent = await f.service.createWorkspaceContext().open(f.selection);
     f[change]();
     const refresh = f.service.retry(LOCAL_BACKEND_CONNECTION_ID);
     await refresh;
-    expect(workspace.address).toBeUndefined();
+    expect([workspace.address, independent.address]).toEqual([undefined, undefined]);
     expect(states).toEqual(['connecting', 'connected']);
     if (change === 'replaceLocal') await expect(f.service.openWorkspace(f.selection)).rejects.toThrow();
     else expect((await f.service.openWorkspace(f.selection)).status).toBe('connected');
@@ -334,4 +359,101 @@ it('prepares local workspace identity before restoring a selected machine', asyn
     await f.service.prepareLocalWorkspace();
     const selected = await f.service.selectWorkspace('local', 'machine');
     expect([selected, (await f.service.openWorkspace(selected)).status]).toEqual([f.selection, 'connected']);
+});
+
+async function readMachine(workspace: Awaited<ReturnType<BackendService['openWorkspace']>>) {
+    const address = workspace.address!;
+    const response = await fetch(`${address.url}/v1/health`, {
+        headers: { authorization: `Bearer ${address.token}` },
+    });
+    return response.json();
+}
+
+it('keeps parallel machines and same-machine contexts independent of legacy replacement and context stop', async () => {
+    const f = await fixture({ multipleMachines: true });
+    const first = f.service.createWorkspaceContext();
+    const second = f.service.createWorkspaceContext();
+    const sameMachine = f.service.createWorkspaceContext();
+    const [a, b, c] = await Promise.all([
+        first.open(f.selection),
+        second.open({ ...f.selection, machineId: 'second' }),
+        sameMachine.open(f.selection),
+    ]);
+    const oldLegacy = await f.service.openWorkspace(f.selection);
+    const legacy = await f.service.openWorkspace(f.selection);
+    expect(oldLegacy.address).toBeUndefined();
+    expect(new Set([a.address?.url, b.address?.url, c.address?.url, legacy.address?.url]).size).toBe(4);
+    expect(await Promise.all([readMachine(a), readMachine(b), readMachine(c)])).toEqual([
+        { machine: 'machine' },
+        { machine: 'second' },
+        { machine: 'machine' },
+    ]);
+    await first.stop();
+    expect(a.address).toBeUndefined();
+    expect(await readMachine(b)).toEqual({ machine: 'second' });
+    expect(await readMachine(c)).toEqual({ machine: 'machine' });
+    await f.service.stopWorkspace(f.selection.connectionId);
+    expect([b.address, c.address, legacy.address]).toEqual([undefined, undefined, undefined]);
+});
+
+it('replaces only its own context and refuses a superseded in-flight open', async () => {
+    const f = await fixture({ multipleMachines: true });
+    const context = f.service.createWorkspaceContext();
+    const sibling = await f.service.createWorkspaceContext().open(f.selection);
+    const paused = f.pauseIdentity();
+    const opening = context.open(f.selection);
+    const rejected = expect(opening).rejects.toThrow();
+    await paused.waiting;
+    const replacement = context.open({ ...f.selection, machineId: 'second' });
+    paused.resume();
+    await rejected;
+    const current = await replacement;
+    expect(await readMachine(current)).toEqual({ machine: 'second' });
+    expect(await readMachine(sibling)).toEqual({ machine: 'machine' });
+});
+
+it.each(['signOut', 'remove'] as const)(
+    'invalidates every context including an in-flight open on %s',
+    async operation => {
+        const f = await fixture();
+        const a = await f.service.createWorkspaceContext().open(f.selection);
+        const b = await f.service.createWorkspaceContext().open(f.selection);
+        const paused = f.pauseIdentity();
+        const opening = f.service.createWorkspaceContext().open(f.selection);
+        const rejected = expect(opening).rejects.toThrow();
+        await paused.waiting;
+        const mutation = f.service[operation](f.selection.connectionId);
+        expect([a.address, b.address]).toEqual([undefined, undefined]);
+        paused.resume();
+        await mutation;
+        await rejected;
+    }
+);
+
+it('disposes every independent context', async () => {
+    const f = await fixture();
+    const a = await f.service.createWorkspaceContext().open(f.selection);
+    const b = await f.service.createWorkspaceContext().open(f.selection);
+    f.service.dispose();
+    expect([a.address, b.address]).toEqual([undefined, undefined]);
+});
+
+it('keeps sibling operations independent while repeated stops await their own cleanup', async () => {
+    const f = await fixture();
+    const first = f.service.createWorkspaceContext();
+    const sibling = f.service.createWorkspaceContext();
+    await first.open(f.selection);
+    const paused = f.pauseRelease();
+    const stopped = first.stop();
+    await paused.waiting;
+    let repeatedDone = false;
+    const repeated = first.stop().then(() => {
+        repeatedDone = true;
+    });
+    const workspace = await sibling.open(f.selection);
+    expect(await readMachine(workspace)).toEqual({ machine: 'machine' });
+    expect(repeatedDone).toBe(false);
+    paused.resume();
+    await Promise.all([stopped, repeated]);
+    await sibling.stop();
 });

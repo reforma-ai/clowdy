@@ -69,7 +69,7 @@
 
 ## Stage 3 — Workspace UI and sharing
 
-**Product correction (2026-12-11):** The user clarified that machine selection happens when creating a chat, and all side panels follow the selected chat and its remote worktree. No manual whole-machine selection is required. The earlier whole-window proof remains evidence for the transport; the stage is incomplete until the chat-scoped routing contract and implementation are verified. Research: `chat-scoped-routing-research.md` (in progress).
+**Product correction (2026-12-11):** The user clarified that machine selection happens when creating a chat, and all side panels follow the selected chat and its remote worktree. No manual whole-machine selection is required. The earlier whole-window proof remains evidence for the transport; the stage is incomplete until the chat-scoped routing contract and implementation are verified. Research: `chat-scoped-routing-research.md` (complete).
 
 **Depends on:** Stage 1 for the machine sharing controls (the grant contract is complete); Stage 2 for connection selection and activation. The grant UI is independently implementable while the transport is being finished.
 **Tasks:** `CLO-760`
@@ -90,6 +90,21 @@
 - `ccf0eedbd` — renderer enrolled HTTP/SSE transport, independent review fixed stale feed/watch deliveries; 179 focused tests, desktop typecheck and lint passed. Requires trusted mode and same-machine-only address wiring.
 - `d27404d4d` — main enrolled environment lifecycle/persistence, independent review fixed six lifecycle defects. 341 focused remote tests, desktop typecheck and lint passed. Canonical backend/IPC composition still in progress.
 - `0401b3160` — renderer enrolled machine status/guard/recovery UI; independent review plus parent banner regression, 205 scoped tests, desktop typecheck and lint passed. Connect action and trusted mode/identity checks underway.
+
+
+### Chat-scoped delivery sequence
+
+The existing backend chat creation already pins a chat to a machine and provisions its worktree. Window-level enrollment is only a transport proof. The normal flow must not reload or change the window daemon when selecting a chat.
+
+- [ ] Resolve a readable routed chat's canonical worker place through an authorized full-machine session. Bind backend/account/Space/chat/machine identity to the actual project, folder and worktree; do not trust client-local IDs. Pending, offline and revoked cases remain explicit.
+- [ ] Main-owned independent workspace adapters for different chat contexts under the same backend connection, with connection-wide invalidation and isolated cleanup.
+- [ ] Bind a renderer transport and scoped panel state to the selected chat's canonical place. Keep local transport active for local chats and backend actor-aware operations for routed chat messages/tasks.
+- [ ] Use the existing new-chat machine and worktree controls, and show local and routed chats together. A machine remains fixed to its chat.
+- [ ] Route Files, Docs, Terminal, Git and managed previews to the selected worktree. Preserve native confirmations, stale-response isolation, offline transcript readability and explicit unavailable state for panels.
+- [ ] Handle unlinked project provisioning according to the user's link decision, and remove the need for whole-window enrollment activation in the normal flow.
+- [ ] Verify local → remote A → remote B → local in one real Electron window, including a write on each distinct fixture, terminal and Git place, reload, offline/reconnect and grant removal.
+
+**Pending product decisions:** unlinked project linking UX, and whether scoped chat participants without a full-machine grant receive limited workspace access. The full-trust binding and independent main registry can proceed without changing either policy.
 
 ## Stage 4 — Workspace surface parity
 
