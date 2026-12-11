@@ -108,6 +108,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     route.operation === 'chat-git-viewed-clear' ||
                     route.operation === 'chat-git-commit' ||
                     route.operation === 'chat-git-discard' ||
+                    route.operation === 'chat-git-switch-local' ||
                     route.operation === 'chat-git-branch-create' ||
                     route.operation === 'chat-git-branch-delete' ||
                     route.operation === 'chat-server-start' ||

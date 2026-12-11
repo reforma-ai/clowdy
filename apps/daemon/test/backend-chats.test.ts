@@ -1497,3 +1497,98 @@ test('full machine sessions resolve readable chats through exact worker links', 
     ).toBe(404);
     f.gate.release('binding worktree');
 });
+
+test('routed clean local switch pins refs, preserves push identity and refuses queued revocation', async () => {
+    const f = await fixture();
+    const { BACKEND_WORKSPACE_CONFIRMATION, TERMINAL_RUN_STATUSES } = await import('@clowdy/protocol');
+    const { checkTeamPush } = await import('../src/backend/githubOperations');
+    const session = await until(async () => {
+        const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
+        return r.status === 200 && r.body;
+    }, 'session');
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'switch',
+        machineId: f.machineA.id,
+        workspace: { mode: 'worktree' },
+        text: 'switch gate',
+    });
+    const id = created.body.chat.id;
+    await until(async () => f.gate.isStarted('switch gate'), 'running');
+    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${id}`;
+    const binding = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    const expectedPlace = {
+        projectId: binding.projectId,
+        chatId: binding.chatId,
+        folderId: binding.folder.id,
+        workspaceId: binding.workspace.id,
+    };
+    const head = (await f.api(f.alice.token, 'GET', prefix + '/git/status')).body.head;
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', prefix + '/git/branch-create', {
+                expectedPlace,
+                expectedHead: head.commit,
+                branch: 'local-target',
+                create: { start: 'current' },
+            })
+        ).status
+    ).toBe(200);
+    const body = { expectedPlace, branch: 'local-target', expectedHead: head.commit, targetCommit: head.commit };
+    const call = (extra: Record<string, unknown> = {}) =>
+        f.api(f.alice.token, 'POST', prefix + '/git/switch-local', { ...body, ...extra });
+    expect((await call()).status).toBe(409); // Native active-run guard
+    f.gate.release('switch gate');
+    await until(async () => {
+        const runs = f.a.store.db.query('SELECT status FROM runs WHERE chat_id=?').all(binding.chatId) as {
+            status: string;
+        }[];
+        return runs.length && runs.every(r => (TERMINAL_RUN_STATUSES as readonly string[]).includes(r.status));
+    }, 'run finished');
+    expect((await call({ expectedHead: '0'.repeat(40) })).status).toBe(409);
+    expect((await call({ targetCommit: '0'.repeat(40) })).status).toBe(409);
+    expect((await call({ dirtyPolicy: 'carry' })).status).toBe(400);
+    expect((await call({ branch: 'missing-local' })).status).toBe(409);
+    writeFileSync(join(binding.workspace.path, 'dirty.txt'), 'dirty');
+    expect((await call()).status).toBe(409);
+    rmSync(join(binding.workspace.path, 'dirty.txt'));
+    const switched = await call();
+    expect(switched.status).toBe(200);
+    expect(switched.body.head.name).toBe('local-target');
+    const after = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
+    expect(after.workspace.id).toBe(binding.workspace.id);
+    expect(after.workspace.branch).toBe(binding.workspace.branch); // Creation/push identity is not reassigned
+    await expect(checkTeamPush(binding.workspace.path, binding.workspace.branch)).rejects.toThrow();
+    expect(
+        (
+            await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
+                confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+            })
+        ).status
+    ).toBe(200);
+    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
+    const held = latch();
+    const entered = latch();
+    const place = resolvePlace(
+        f.a.store,
+        requireProject(f.a.store, binding.projectId),
+        binding.folder.id,
+        binding.workspace.id
+    );
+    const holding = exclusive(f.a.store, writeLine(place), new AbortController().signal, async () => {
+        entered.release();
+        await held.wait();
+    });
+    await entered.wait();
+    const pending = f.api(
+        f.bob.credential.token,
+        'POST',
+        prefix.replace(session.id, granted.id) + '/git/switch-local',
+        { ...body, branch: binding.workspace.branch }
+    );
+    await Bun.sleep(100);
+    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    held.release();
+    await holding;
+    expect((await pending).status).not.toBe(200);
+    expect((await f.api(f.alice.token, 'GET', prefix + '/git/head')).body.branch).toBe('local-target');
+});

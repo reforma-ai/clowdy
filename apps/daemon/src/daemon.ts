@@ -542,7 +542,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     if (
                         route.operation === 'chat-git-commit' ||
                         route.operation === 'chat-git-discard' ||
-                        route.operation.startsWith('chat-git-branch-')
+                        route.operation.startsWith('chat-git-branch-') ||
+                        route.operation === 'chat-git-switch-local'
                     ) {
                         if (!membership || !binding || typeof body !== 'string')
                             throw new Error('Mutation context required');

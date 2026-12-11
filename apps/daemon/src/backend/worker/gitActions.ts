@@ -26,9 +26,12 @@ export async function mutateChatGit(
         if (
             route.operation !== 'chat-git-commit' &&
             route.operation !== 'chat-git-discard' &&
-            !['chat-git-branch-create', 'chat-git-branch-delete', 'chat-git-branch-delete-preview'].includes(
-                route.operation
-            )
+            ![
+                'chat-git-switch-local',
+                'chat-git-branch-create',
+                'chat-git-branch-delete',
+                'chat-git-branch-delete-preview',
+            ].includes(route.operation)
         )
             throw invalid('Unsupported Git action');
         const canonical = parseBackendWorkspaceBody(route.operation, raw);
@@ -71,7 +74,14 @@ export async function mutateChatGit(
             };
         };
         let result;
-        if (route.operation === 'chat-git-branch-create')
+        if (route.operation === 'chat-git-switch-local')
+            result = await services.gitSwitch.switchLocal(
+                requireProject(services.store, initial.projectId),
+                place,
+                { branch: body.branch, expectedHead: body.expectedHead, targetCommit: body.targetCommit },
+                start
+            );
+        else if (route.operation === 'chat-git-branch-create')
             result = await services.gitSwitch.createBranch(place, body.branch, body.create, {
                 expectedHead: body.expectedHead,
                 admit: start,

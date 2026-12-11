@@ -153,6 +153,38 @@ export class GitSwitch {
         });
     }
 
+    /** Exact-place routed switch: existing local ref, clean tree, no create/stash/network fallback. */
+    async switchLocal(
+        project: Project,
+        place: Place,
+        request: { branch: string; expectedHead: string; targetCommit: string },
+        admit: () => Promise<void | (() => void)>
+    ): Promise<GitSwitchResult> {
+        const name = await this.#nameOf(place, request.branch);
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+            const cwd = place.path;
+            if (!(await workingTreeRoot(cwd))) throw invalid('The folder is not the root of a git repository');
+            return exclusive(this.#store, await switchRepositoryKey(cwd), this.#stopper.signal, async () => {
+                const check = async () => {
+                    if ((await gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== request.expectedHead)
+                        throw conflict('The checkout changed, refresh and try again');
+                    await requireBranchTip(cwd, `refs/heads/${name}`, request.targetCommit);
+                    const plan = await this.#plan(place, name, undefined, request.expectedHead);
+                    if (plan?.created) throw conflict('The local branch changed, refresh and try again');
+                    return plan;
+                };
+                await check();
+                const env = await this.environment.of(cwd);
+                await this.#refuseWhileUnsettled(project, place);
+                const validate = await admit();
+                const plan = await check();
+                await this.#refuseWhileUnsettled(project, place);
+                validate?.();
+                return plan === undefined ? this.#where(cwd) : this.#run(cwd, plan, env);
+            });
+        });
+    }
+
     #stashes(cwd: string, env: Record<string, string>): ManagedStashes {
         return new ManagedStashes(async (args, extraEnv) => {
             if (args[0] === 'cat-file') {
