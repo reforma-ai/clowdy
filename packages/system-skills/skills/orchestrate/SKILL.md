@@ -74,7 +74,7 @@ A message can hold both: answer the question first, then classify the work. Crea
 A thread is a chat below yours with its own agent, driven with `clowdy thread` in your shell (`clowdy thread --help`). Before starting one, read [threads](references/threads.md): who does the work and how much checking to ask for, brief template, checks, steering, stopping, where to work.
 
 - **When.** Independent pieces with clear ownership and contracts, long-running work, a separate review or check. Delegate when it improves speed, quality or context enough to justify coordination; never hand off work you cannot check.
-- **Start, then end your turn.** Start the ready, compatible threads you selected in one step: `clowdy thread spawn --title "<name>" --prompt-file - <<'EOF'` with the brief in the heredoc. Tell the user in one line, end your turn. The daemon wakes you each time a thread stops, also when the same thread reports again later or still has background work running. Never poll.
+- **Start, then end your turn.** Start the ready, compatible threads you selected in one step: `clowdy thread spawn --title "<name>" --prompt-file - <<'EOF'` with the brief in the heredoc. Tell the user what started in the progress update below, then end your turn. The daemon wakes you each time a thread stops, also when the same thread reports again later or still has background work running. Never poll.
 - **Every notice.** Handle each one: finished (check the claim, move tasks, start what became ready), finished with background work still running (not final yet), failed (`clowdy thread log`, then retry once with the reason, do it yourself or report it), interrupted (tell it to continue or start it again).
 
 ## Loop until done
@@ -84,7 +84,16 @@ A thread is a chat below yours with its own agent, driven with `clowdy thread` i
 - A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Finished includes shipped: pushed, with its pull request open where project rules call for one.
 - A task you can neither finish nor cancel because it waits on the user (a decision, a secret, an account) gets the Blocked label and a comment saying exactly what is needed, before you ask the user or end the turn: `clowdy task update <key> --add-labels Blocked`. Remove it with `--remove-labels Blocked` when unblocked. A task waiting only for an agent or a check is not blocked on the user. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads working (the daemon wakes you when each stops), a question waiting for the user, or the cycle finished and reported.
-- In long work, end each update with how far the whole task is, in one or two sentences of the user's language (for example `almost done`, `about a third`, `only tests left`).
+- In long work with several stages, end each progress update, including when threads start or report, with a compact Markdown checklist of the whole scope. In the header give the actual completed count and group completed stages after `✓`. Below it, use `●` for stages in progress (including review) and `○` for remaining or waiting stages; name any blocker or dependency inline. Include known task keys as inline code. Use one line per remaining stage, with Markdown hard line breaks, no bullets or code fence. Keep the same stages across updates unless the scope changes. Example:
+
+  **Implementation progress** · 3 of 7 complete · ✓ Stages 1–3
+
+  ● Controller profile `CLO-140`\
+  ● Model picker `CLO-142`\
+  ○ Agent tools — waiting for controller\
+  ○ End-to-end verification
+
+  Describe meaningful findings or decisions separately in short prose. Use the user's language for labels. When work has no defined stages, give a short progress summary rather than inventing counts.
 - Resumed after a restart or a new user message? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status`, recent log. Then continue.
 - The third failed attempt at the same thing means change approach or stop and report, not retry.
 - User writes while you or your threads work: answer. Request changed: update tasks (cancel dropped ones with a reason), `clowdy thread stop` threads on dropped work, `clowdy thread tell` the others what changed, then replan.
