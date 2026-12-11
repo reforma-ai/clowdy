@@ -5,9 +5,9 @@ import { expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { CommitBox } from './CommitBox';
 import { PlaceFacts } from './gitFacts';
 import { PlaceChanges } from './PlaceChanges';
-import { RoutedCommitBox } from './RoutedCommitBox';
 
 import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 import type { DiscardDialogOptions } from './DiscardDialog';
@@ -68,7 +68,9 @@ it.each([false, true])(
         const refresh = vi.fn();
         try {
             await act(async () => {
-                root.render(<RoutedCommitBox workspace={workspace} model={model} refresh={refresh} />);
+                root.render(
+                    <CommitBox workspace={workspace} model={model} place={workspace.target.place} refresh={refresh} />
+                );
             });
             const row = container.querySelector('[role="row"][data-key]')!;
             expect(row).not.toBeNull();
@@ -97,9 +99,7 @@ it.each([false, true])(
                     input.dispatchEvent(new Event('input', { bubbles: true }));
                 });
                 await press(
-                    [...container.querySelectorAll('button')].find(button =>
-                        button.textContent?.includes('Commit selected files')
-                    )!
+                    [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Commit '))!
                 );
                 expect(commitGit).toHaveBeenCalledTimes(1);
                 expect(refresh).toHaveBeenCalled();

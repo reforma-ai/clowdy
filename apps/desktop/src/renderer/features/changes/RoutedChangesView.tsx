@@ -7,9 +7,10 @@ import { BranchPicker } from './BranchPicker';
 import { ChangesList } from './ChangesList';
 import { ChangesToolbar } from './ChangesToolbar';
 import styles from './ChangesView.module.css';
+import { CommitBox } from './CommitBox';
+import commitStyles from './CommitBox.module.css';
 import { githubBaseName } from './changesActions';
 import { placeChangesOf } from './PlaceChanges';
-import { RoutedCommitBox } from './RoutedCommitBox';
 import { RoutedTeamGitControls } from './RoutedTeamGitControls';
 import { useGitFacts, useGitFactsStore } from './useGitFacts';
 
@@ -69,7 +70,9 @@ export const RoutedChangesView = observer(function RoutedChangesView({ workspace
                 )}
                 <ChangesList model={state.model} place={workspace.target.place} />
             </div>
-            <RoutedCommitBox workspace={workspace} model={state.model} refresh={refresh} />
+            <div className={commitStyles.workspaceRoot}>
+                <CommitBox workspace={workspace} model={state.model} place={workspace.target.place} refresh={refresh} />
+            </div>
         </div>
     );
 });

@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
 
-import { routedGitWrites } from './routedGitWrites';
+import { selectedWorkspaceTransport } from './selectedWorkspaceTransport';
 
-import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
+import type { ChatWorkspaceScope } from '../features/sidePanel/workspaceTarget';
 
 it('pins native binding, gates operations and refuses retired scopes without replay', async () => {
     let available = true;
@@ -24,14 +24,14 @@ it('pins native binding, gates operations and refuses retired scopes without rep
             transport: { chatGitSelectedWrites: seam },
         },
     } as unknown as ChatWorkspaceScope;
-    const writes = routedGitWrites(workspace);
+    const writes = selectedWorkspaceTransport(workspace);
     expect(seam).toHaveBeenCalledWith('space', 'backend-chat', {
         projectId: 'project',
         chatId: 'native-chat',
         folderId: 'folder',
         workspaceId: null,
     });
-    expect(writes.discardGit).toBeUndefined();
+    await expect(writes.discardGit('project', { folderId: 'folder' }, ['a'])).rejects.toThrow('unavailable');
     await expect(writes.commitGit!('project', { folderId: 'folder' }, ['a'], 'message')).rejects.toThrow('uncertain');
     await expect(writes.commitGit!('project', { folderId: 'folder' }, ['a'], 'message')).rejects.toThrow(
         'Workspace changed'

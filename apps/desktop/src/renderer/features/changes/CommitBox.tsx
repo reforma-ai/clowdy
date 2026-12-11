@@ -12,11 +12,15 @@ import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { AiStar, Refresh, Undo } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
+import { runInAction } from 'mobx';
+import { observer } from 'mobx-react-lite';
 import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useState } from 'react';
 
+import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
 import { useAgents, useProjectUi, useRootStore } from '../../stores';
 import { appendTextIntoComposer } from '../chats/composerBridge';
 import { PathMenu, placeTarget } from '../openWith';
+import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import styles from './CommitBox.module.css';
 import { commitDraftOf } from './CommitDraft';
@@ -26,7 +30,7 @@ import { openDiscardDialog } from './DiscardDialog';
 import { discardChanges } from './discardChanges';
 import { discardableFiles } from './discardRules';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
-import { gitFactsOf } from './gitFacts';
+import { gitFactsOf, placeRef } from './gitFacts';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { GitChangedFile, GitStatusEntry } from '@clowdy/protocol';
@@ -119,14 +123,18 @@ function CommitFileList({
     place,
     draft,
     mergeGroup,
+    workspace,
+    refresh,
 }: {
+    workspace?: ChatWorkspaceScope;
+    refresh: () => void;
     files: readonly CommitFile[];
     place: Place;
     draft: CommitDraft;
     mergeGroup?: 'conflicts' | 'staged';
 }) {
     const { model } = draft;
-    const { transport } = useRootStore();
+    const transport = useWorkspaceTransport(workspace);
     const contextMenu = useContextMenu();
     const [menuPath, setMenuPath] = useState<string>();
     const { close } = contextMenu;
@@ -169,10 +177,41 @@ function CommitFileList({
     };
 
     const discard = () => {
-        if (!discardFile) return;
+        if (!discardFile || (workspace && !workspace.target.operations?.includes('chat-git-discard'))) return;
+        const generation = model.facts.generation;
         openDiscardDialog({
             file: discardFile,
-            discard: () => discardChanges(model, transport, discardFile.path),
+            context: workspace
+                ? `Machine ${workspace.target.machineId}, worktree ${place.workspace?.path ?? place.folder.path}`
+                : undefined,
+            discard: async () => {
+                if (!workspace) return discardChanges(model, transport, discardFile.path);
+                if (
+                    !workspace.isAvailable() ||
+                    model.facts.switching ||
+                    model.facts.generation !== generation ||
+                    draft.writing ||
+                    draft.merging ||
+                    draft.rebasing ||
+                    model.facts.status.stale ||
+                    model.uncommitted?.files.find(file => file.path === discardFile.path)?.revision !==
+                        discardFile.revision
+                )
+                    throw new Error('Selection changed; reopen the discard confirmation');
+                runInAction(() => {
+                    draft.busy = 'commit';
+                });
+                try {
+                    return await transport.discardGit(model.facts.key.projectId, placeRef(model.facts.key), [
+                        discardFile.path,
+                    ]);
+                } finally {
+                    runInAction(() => {
+                        draft.busy = undefined;
+                    });
+                    refresh();
+                }
+            },
         });
     };
 
@@ -197,24 +236,45 @@ function CommitFileList({
             </GridList>
             {contextMenu.isOpen && menuFile && (
                 <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                    <PathMenu
-                        target={placeTarget(model.facts.key.projectId, place, menuFile.path)}
-                        expectGone={menuFile.kind === 'deleted'}
-                        extra={
-                            discardFile
-                                ? [
-                                      {
-                                          id: 'discard',
-                                          label: 'Discard changes…',
-                                          icon: <Undo aria-hidden="true" />,
-                                          isDanger: true,
-                                          run: discard,
-                                      },
-                                  ]
-                                : undefined
-                        }
-                        onClose={close}
-                    />
+                    {workspace ? (
+                        <Menu
+                            aria-label="File actions"
+                            onAction={() => {
+                                close();
+                                discard();
+                            }}
+                        >
+                            <MenuItem
+                                id="discard"
+                                text="Discard changes…"
+                                isDanger
+                                isDisabled={
+                                    !discardFile ||
+                                    draft.writing ||
+                                    !workspace.target.operations?.includes('chat-git-discard')
+                                }
+                            />
+                        </Menu>
+                    ) : (
+                        <PathMenu
+                            target={placeTarget(model.facts.key.projectId, place, menuFile.path)}
+                            expectGone={menuFile.kind === 'deleted'}
+                            extra={
+                                discardFile
+                                    ? [
+                                          {
+                                              id: 'discard',
+                                              label: 'Discard changes…',
+                                              icon: <Undo aria-hidden="true" />,
+                                              isDanger: true,
+                                              run: discard,
+                                          },
+                                      ]
+                                    : undefined
+                            }
+                            onClose={close}
+                        />
+                    )}
                 </Popover>
             )}
         </div>
@@ -289,21 +349,57 @@ function CommitSectionHeading({
  * Shift or the menu offers the other action for this commit.
  * A clean checkout still has a message field and a disabled commit button.
  */
-export function CommitBox({ model, place }: { model: PlaceChanges; place: Place }) {
+type CommitBoxProps = { model: PlaceChanges; place: Place; workspace?: ChatWorkspaceScope; refresh?: () => void };
+
+export function CommitBox(props: CommitBoxProps) {
+    const context = useChatWorkspace();
+    const workspace = props.workspace ?? context;
+    if (workspace === null) return <Text>Workspace unavailable</Text>;
+    return workspace ? <CommitForm {...props} workspace={workspace} /> : <NativeCommitBox {...props} />;
+}
+
+function NativeCommitBox(props: CommitBoxProps) {
     const root = useRootStore();
     const { agents } = useAgents();
-    const remote = useRemoteActions(model.facts);
+    const remote = useRemoteActions(props.model.facts);
+    return (
+        <CommitForm {...props} device={{ root, remote, canWrite: writesCommitMessages(commitMessageAgent(agents)) }} />
+    );
+}
+
+const CommitForm = observer(function CommitForm({
+    model,
+    place,
+    workspace,
+    refresh: onRefresh,
+    device,
+}: CommitBoxProps & {
+    device?: { root: ReturnType<typeof useRootStore>; remote: RemoteActions; canWrite: boolean };
+}) {
+    const transport = useWorkspaceTransport(workspace);
+    const remote = device?.remote;
     const [shiftHeld, setShiftHeld] = useState(false);
+    const refresh = () => {
+        if (!workspace || workspace.isAvailable()) {
+            gitFactsOf(transport).refresh(model.facts.key);
+            onRefresh?.();
+        }
+    };
     const draft = commitDraftOf(
         model,
-        root.transport,
-        () => gitFactsOf(root.transport).refresh(model.facts.key),
-        remote
+        transport,
+        refresh,
+        remote ?? {
+            sync: async () => {
+                throw new Error('Sync unavailable');
+            },
+        }
     );
-    const canWrite = writesCommitMessages(commitMessageAgent(agents));
+    const canWrite = device?.canWrite ?? false;
+    const canCommit = !workspace || !!workspace.target.operations?.includes('chat-git-commit');
     const failure = draft.failure;
     useEffect(() => {
-        if (!failure || draft.failure !== failure) return;
+        if (!device || !remote || !failure || draft.failure !== failure) return;
         const retry =
             failure.what === 'sync' && isFetchFirst(failure.message) && failure.syncBranch
                 ? () => {
@@ -318,10 +414,10 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                   : 'Commit failed',
             failure,
             retry,
-            root.transport
+            transport
         );
         draft.dismissFailure();
-    }, [draft, failure, remote]);
+    }, [draft, failure, remote, device, transport]);
     const { generation } = model.facts;
     const scope = model.effectiveScope;
     const names = draft.files.map(file => file.path).join('\0');
@@ -380,9 +476,9 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
         ? mergeStatus.truncated && `Showing merge files from the first ${mergeStatus.entries.length} changed files`
         : draft.truncated && `Showing the first ${files.length} files`;
     const hasChangesToCommit = hasFiles || merging !== undefined;
-    const syncsByDefault = draft.syncsByDefault;
+    const syncsByDefault = device ? draft.syncsByDefault : false;
     const hasCommit = merging ? draft.concluding : ticked > 0;
-    const commitAndSync = hasCommit && syncsByDefault !== shiftHeld;
+    const commitAndSync = !!device && hasCommit && syncsByDefault !== shiftHeld;
     const target = commitTarget(status);
     const localLabel = merging ? 'Complete merge' : commitLabel(ticked);
     const localOnlyLabel = merging ? 'Complete merge locally' : 'Commit locally';
@@ -397,18 +493,24 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                   ? syncLabel
                   : localOnlyLabel
               : localLabel;
-    const alternateBlock = syncsByDefault ? undefined : draft.syncBlock;
+    const alternateBlock = device ? (syncsByDefault ? undefined : draft.syncBlock) : undefined;
     const reason = hasChangesToCommit
         ? (draft.commitReason ?? (commitAndSync && draft.busy === undefined ? draft.syncBlock : undefined))
         : undefined;
-    const commit = (shift: boolean) => void draft.commit(shift ? !syncsByDefault : undefined);
+    const commit = (shift: boolean) => {
+        if (canCommit && (!workspace || (!draft.merging && !draft.rebasing)))
+            void draft.commit(device ? (shift ? !syncsByDefault : undefined) : false);
+    };
     // The Commit button, alone while a merge has conflicts or with the menu of the other way to commit, where its label wraps at the narrowest sidebar.
     const commitProps = {
         color: 'contrast',
         size: 'sm',
         fullWidth: true,
         contentClassName: styles.commitContent,
-        isDisabled: !(commitAndSync ? draft.canCommitAndSync : draft.canCommit),
+        isDisabled:
+            !canCommit ||
+            (!!workspace && !!draft.merging) ||
+            !(commitAndSync ? draft.canCommitAndSync : draft.canCommit),
         disabledReason: reason,
         isPending: draft.writing,
         tooltip:
@@ -422,6 +524,26 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
 
     return (
         <section className={styles.root} aria-label="Commit">
+            {workspace && (
+                <>
+                    <Text variant="xs" color="secondary">
+                        Machine {workspace.target.machineId}, worktree {place.workspace?.path ?? place.folder.path}
+                    </Text>
+                    <Text variant="xs" color="secondary">
+                        Commits use this machine’s Git author, signing configuration and hooks
+                    </Text>
+                    {!canCommit && (
+                        <Text variant="xs" color="secondary">
+                            Read-only commit selection: commit is unavailable on this machine
+                        </Text>
+                    )}
+                    {failure && (
+                        <Text variant="xs" role="alert">
+                            {failure.message}
+                        </Text>
+                    )}
+                </>
+            )}
             {draft.rebasing && (
                 <Text variant="xs" color="warning" role="status">
                     Rebase paused. Continue or abort the rebase in this checkout
@@ -450,7 +572,7 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                     )
                 }
             />
-            {showConflicts && <ConflictActions writing={draft.writing} remote={remote} />}
+            {showConflicts && remote && <ConflictActions writing={draft.writing} remote={remote} />}
 
             {(hasFiles || conflicts > 0) && (
                 <Scrollable className={styles.list} contentClass={styles.rows}>
@@ -460,6 +582,8 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                                 files={mergeFiles.conflicts}
                                 place={place}
                                 draft={draft}
+                                workspace={workspace}
+                                refresh={refresh}
                                 mergeGroup="conflicts"
                             />
                             <CommitSectionHeading label={heading} count={count} />
@@ -469,6 +593,8 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                         files={commitFiles}
                         place={place}
                         draft={draft}
+                        workspace={workspace}
+                        refresh={refresh}
                         mergeGroup={mergeFiles ? 'staged' : undefined}
                     />
                 </Scrollable>
@@ -487,9 +613,10 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                 aria-label="Commit message"
                 placeholder={generating ? 'Writing the message' : 'Message'}
                 value={draft.message}
-                isReadOnly={draft.busy !== undefined}
+                isReadOnly={draft.busy !== undefined || !canCommit}
                 alwaysShowEndAction
                 endAction={
+                    device &&
                     ((!merging && !draft.rebasing) || generating) && (
                         <Button
                             variant="ghost"
@@ -508,7 +635,7 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                             onPress={() => {
                                 if (generating) draft.stopGenerating();
                                 else if (canWrite) void draft.generate();
-                                else root.ui.openSettings('source-control');
+                                else device.root.ui.openSettings('source-control');
                             }}
                         >
                             {generating ? (
@@ -528,7 +655,7 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                 }}
             />
 
-            {!merging || draft.concluding ? (
+            {device && (!merging || draft.concluding) ? (
                 <SplitButton
                     {...commitProps}
                     wrap
@@ -564,4 +691,4 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
             )}
         </section>
     );
-}
+});
