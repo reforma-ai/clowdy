@@ -15,6 +15,10 @@ export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
  * - `control`: mutations and the person's own actions (the default for every method but GET)
  * - `read`: the page's reads (the default for GET)
  * - `background`: the service's own checks
+ *
+ * Lanes share the link, and on a slow one a response the backend has sent holds up every answer behind it, whatever its
+ * lane. So `background` gives way: while a `control` or `read` call of the scope is in flight it runs fewer calls at once
+ * (`whileForeground`), and its other calls wait, at no cost to the link, instead of filling it.
  */
 export type BackendLane = 'control' | 'read' | 'background';
 
@@ -23,12 +27,17 @@ export interface BackendLaneLimit {
     sockets: number;
     /** Requests waiting for a socket at most; one more is refused at once. */
     queue: number;
+    /**
+     * Requests in flight at most while a `control` or `read` call of the same scope is (`background` only). At least 1,
+     * so a status check still goes out next to the person's own work.
+     */
+    whileForeground?: number;
 }
 
 export const BACKEND_LANES: Readonly<Record<BackendLane, BackendLaneLimit>> = {
     control: { sockets: 4, queue: 32 },
     read: { sockets: 4, queue: 64 },
-    background: { sockets: 2, queue: 16 },
+    background: { sockets: 2, queue: 16, whileForeground: 1 },
 };
 
 /**
@@ -241,15 +250,27 @@ interface Waiter {
     admit: (admitted: boolean) => void;
 }
 
-/** One lane of one scope: kept-alive sockets of its own, a bound on calls in flight and a bounded FIFO of the rest. */
+/**
+ * One lane of one scope: kept-alive sockets of its own, a bound on calls in flight and a bounded FIFO of the rest. The
+ * bound is `capacity()`, at most `limit.sockets`; `onChange` hears when the calls in flight change.
+ */
 class Lane {
     readonly #agent: HttpAgent;
     readonly #limit: BackendLaneLimit;
+    readonly #capacity: () => number;
+    readonly #onChange: () => void;
     readonly #waiting: Waiter[] = [];
     #active = 0;
     #closed = false;
 
-    constructor(secure: boolean, ca: string | null | undefined, limit: BackendLaneLimit, idleMs: number) {
+    constructor(
+        secure: boolean,
+        ca: string | null | undefined,
+        limit: BackendLaneLimit,
+        idleMs: number,
+        capacity: () => number = () => limit.sockets,
+        onChange: () => void = () => undefined
+    ) {
         const options = {
             keepAlive: true,
             maxSockets: limit.sockets,
@@ -260,6 +281,8 @@ class Lane {
         };
 
         this.#limit = limit;
+        this.#capacity = capacity;
+        this.#onChange = onChange;
         this.#agent = secure ? new HttpsAgent({ ...options, ...(ca && { ca }) }) : new HttpAgent(options);
     }
 
@@ -297,8 +320,9 @@ class Lane {
         if (this.#closed) return unreachable('The backend connection changed');
         if (signal.aborted) return unreachable(ABORTED);
 
-        if (this.#active < this.#limit.sockets) {
+        if (this.#active < this.#capacity()) {
             this.#active++;
+            this.#onChange();
 
             return true;
         }
@@ -334,15 +358,20 @@ class Lane {
 
     #release(): void {
         this.#active--;
+        this.pump();
+        this.#onChange();
 
-        const next = this.#waiting.shift();
-
-        if (next) {
-            this.#active++;
-            next.admit(true);
-        } else if (this.#closed && this.#active === 0) {
+        if (this.#closed && this.#active === 0) {
             // After the socket's own release, which follows the request's `close` in the same tick.
             setImmediate(() => this.#agent.destroy());
+        }
+    }
+
+    /** Admits waiting calls, in order, while the capacity allows: after a release, or once the capacity grows. */
+    pump(): void {
+        while (!this.#closed && this.#waiting.length > 0 && this.#active < this.#capacity()) {
+            this.#active++;
+            (this.#waiting.shift() as Waiter).admit(true);
         }
     }
 
@@ -423,10 +452,21 @@ export class BackendPool {
         if (current?.key === key) return current;
         if (current) this.#closeScope(current);
 
-        const lane = (name: BackendLane) => new Lane(secure, ca, this.#lanes[name], this.#idleMs);
+        const limit = this.#lanes;
+        const foreground = () => scope.lanes.control.active + scope.lanes.read.active;
+        const yieldTo = () => scope.lanes.background.pump();
+        const background = limit.background;
         const scope: Scope = {
             key,
-            lanes: { control: lane('control'), read: lane('read'), background: lane('background') },
+            lanes: {
+                control: new Lane(secure, ca, limit.control, this.#idleMs, undefined, yieldTo),
+                read: new Lane(secure, ca, limit.read, this.#idleMs, undefined, yieldTo),
+                background: new Lane(secure, ca, background, this.#idleMs, () =>
+                    foreground() > 0
+                        ? Math.min(background.sockets, Math.max(1, background.whileForeground ?? background.sockets))
+                        : background.sockets
+                ),
+            },
         };
 
         this.#scopes.set(id, scope);

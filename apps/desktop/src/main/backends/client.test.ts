@@ -194,6 +194,39 @@ describe('BackendPool', () => {
         expect(pooled.stats('c1')?.read).toEqual({ active: 0, waiting: 0 });
     });
 
+    test('background gives way to foreground: one call at a time while a read is in flight, both once it ends', async () => {
+        const fake = await backend();
+        const pooled = pool();
+        const target = { url: fake.url, token: TOKEN, scope: 'c1' };
+        const read = pooled.call(target, { method: 'GET', path: '/v1/hold' });
+
+        await until(() => fake.held.length === 1);
+
+        const checks = [1, 2].map(() => pooled.call(target, { method: 'GET', path: '/v1/hold', lane: 'background' }));
+
+        await until(() => fake.held.length === 2);
+        expect(pooled.stats('c1')?.background).toEqual({ active: 1, waiting: 1 });
+        expect(fake.seen.filter(seen => seen.url === '/v1/hold')).toHaveLength(2);
+
+        // The read answers (with the first check): the waiting check goes out, alone on the background lane again.
+        fake.release();
+        expect(await read).toMatchObject({ ok: true });
+        await until(() => fake.held.length === 1);
+        expect(pooled.stats('c1')?.background).toEqual({ active: 1, waiting: 0 });
+
+        // With nothing of the foreground in flight, background runs its full two calls at once.
+        const more = [1, 2].map(() => pooled.call(target, { method: 'GET', path: '/v1/hold', lane: 'background' }));
+
+        await until(() => fake.held.length === 2);
+        expect(pooled.stats('c1')?.background).toEqual({ active: 2, waiting: 1 });
+        fake.release();
+        await until(() => fake.held.length === 1);
+        fake.release();
+
+        for (const check of await Promise.all([...checks, ...more])) expect(check).toMatchObject({ ok: true });
+        expect(pooled.stats('c1')?.background).toEqual({ active: 0, waiting: 0 });
+    });
+
     test('the deadline counts the wait for a socket, and a call that waited out its deadline is never sent', async () => {
         const fake = await backend();
         const pooled = pool({ lanes: { read: { sockets: 1, queue: 4 } } });
