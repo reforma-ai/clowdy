@@ -101,10 +101,8 @@ export function loadBackendWeb(folder: string): BackendWeb | undefined {
     return {
         respond(method, pathname) {
             if (method !== 'GET' && method !== 'HEAD') return undefined;
-            const page = /^\/organizations\/[A-Za-z0-9_-]+\/(?:people|policy|spaces(?:\/[A-Za-z0-9_-]+)?)$/.test(
-                pathname
-            );
-            const file = files.get(pathname) ?? (page ? index : undefined);
+            const compactPage = /^\/o\/[a-z0-9]{6}\/(?:people|policy|spaces(?:\/[A-Za-z0-9_-]+)?)$/.test(pathname);
+            const file = files.get(pathname) ?? (compactPage ? index : undefined);
             if (!file) return undefined;
             return new Response(method === 'HEAD' ? null : file.body, {
                 headers: {

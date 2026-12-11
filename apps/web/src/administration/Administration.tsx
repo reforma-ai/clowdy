@@ -24,7 +24,7 @@ import type { BackendBrowserDirectory } from '@clowdy/protocol';
 export function adminRoute(organization?: string, page = 'overview', space?: string) {
     if (page === 'account') return '/account';
     if (!organization) return '/organizations';
-    const base = `/organizations/${encodeURIComponent(organization)}`;
+    const base = `/o/${encodeURIComponent(organization)}`;
     if (page === 'space' && space) return `${base}/spaces/${encodeURIComponent(space)}`;
     return `${base}/${page === 'people' || page === 'policy' ? page : 'spaces'}`;
 }
@@ -42,7 +42,7 @@ export function Administration({
     >;
     onAccountChange: () => void;
 }) {
-    const { organizationId: organization = '', spaceId = '' } = useParams();
+    const { organizationShortId: organization = '', spaceId = '' } = useParams();
     const location = useLocation();
     const routerNavigate = useNavigate();
     const page = spaceId
@@ -86,15 +86,15 @@ export function Administration({
     }, [revision, session.userId, onAccountChange]);
     // An address without an Organization (the page signed in on, reached again with Back) shows the first one.
     const org =
-        data?.organizations.find(item => item.id === organization) ??
+        data?.organizations.find(item => /^[a-z0-9]{6}$/.test(organization) && item.shortId === organization) ??
         (!organization ? data?.organizations[0] : undefined);
     const admin = org?.role === 'admin';
     // Keep old account links (including email and provider return links) as modal entry points.
     useEffect(() => {
         if (!data || location.pathname !== '/account') return;
         setSettingsSection('security');
-        void routerNavigate(adminRoute(org?.id), { replace: true });
-    }, [data, location.pathname, org?.id, routerNavigate]);
+        void routerNavigate(adminRoute(org?.shortId), { replace: true });
+    }, [data, location.pathname, org?.shortId, routerNavigate]);
     function navigate(nextOrg: string, nextPage: string, nextSpace = '') {
         void routerNavigate(adminRoute(nextOrg, nextPage, nextSpace));
     }
@@ -114,9 +114,9 @@ export function Administration({
     // On a Space's page, Spaces is already the chosen page: choosing it again goes back to the list.
     const pageKey = active === 'space' ? 'overview' : active;
     const back = (id: string) =>
-        active === 'space' && id === 'overview' ? () => navigate(org?.id ?? '', id) : undefined;
+        active === 'space' && id === 'overview' ? () => navigate(org?.shortId ?? '', id) : undefined;
     if (data && organization && !org) return <Text role="alert">You no longer have access to this Organization</Text>;
-    if (data && location.pathname === '/organizations' && org) return <Navigate to={adminRoute(org.id)} replace />;
+    if (data && location.pathname === '/organizations' && org) return <Navigate to={adminRoute(org.shortId)} replace />;
     return (
         <div className={styles.shell}>
             <aside className={styles.sidebar}>
@@ -160,7 +160,7 @@ export function Administration({
                                                     fallback={item.name.trim().slice(0, 1).toUpperCase()}
                                                 />
                                             }
-                                            href={adminRoute(item.id)}
+                                            href={adminRoute(item.shortId)}
                                         />
                                     ))}
                                     {canCreateOrganization && (
@@ -180,7 +180,7 @@ export function Administration({
                                 aria-label="Page"
                                 className={styles.pages}
                                 selectedKey={pageKey}
-                                onSelectionChange={(key: unknown) => navigate(org?.id ?? '', String(key))}
+                                onSelectionChange={(key: unknown) => navigate(org?.shortId ?? '', String(key))}
                                 items={items}
                             >
                                 {item => (
@@ -206,7 +206,7 @@ export function Administration({
                                             id={item.id}
                                             textValue={item.name}
                                             icon={item.icon}
-                                            href={adminRoute(org?.id, item.id)}
+                                            href={adminRoute(org?.shortId, item.id)}
                                         >
                                             {item.name}
                                         </ListBoxItem>

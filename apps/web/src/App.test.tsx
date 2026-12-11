@@ -143,7 +143,7 @@ it.each([
     ['Revoke desktop sign-in with no expiry', '/auth/credential-revoke', 'desktop-credential'],
     ['Confirm', '/auth/revoke-all', ''],
 ])('performs the requested access operation: %s', async (label, path, id) => {
-    window.history.replaceState(null, '', '/?page=account');
+    window.history.replaceState(null, '', '/account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const writes: string[] = [];
     const bodies: string[] = [];
@@ -209,7 +209,7 @@ it.each([
 });
 
 it('does not restore stale account data after a storage change during refresh', async () => {
-    window.history.replaceState(null, '', '/?page=account');
+    window.history.replaceState(null, '', '/account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let finishSession!: (value: Response) => void;
     let sessionReads = 0;
@@ -558,42 +558,45 @@ it.each([
     );
 });
 
-it.each(['/organizations/org/spaces/space', 'https://evil.test/account'])(
-    'validates social callback return %s',
-    async target => {
-        const fragment = 'social=single-use-code';
-        window.sessionStorage.setItem('clowdy-auth-return', target);
-        window.history.replaceState(null, '', `/#${fragment}`);
-        const reads: string[] = [];
-        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-        vi.stubGlobal('fetch', async (path: string) => {
-            reads.push(path);
-            return Response.json(
-                path === '/auth/session' || path === '/auth/social/exchange'
-                    ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'p' }
-                    : path === '/auth/directory'
-                      ? { account: { id: 'u', name: 'Person' }, organizations: [], spaces: [] }
-                      : path === '/auth/social/identities'
-                        ? {
-                              password: false,
-                              identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
-                          }
-                        : path === '/auth/preferences'
-                          ? { values: {}, revision: 1 }
-                          : path === '/auth/capabilities'
-                            ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
-                            : []
-            );
-        });
-        const { App } = await import('./App');
-        const host = document.createElement('div');
-        document.body.append(host);
-        const root = createRoot(host);
-        dispose = () => act(() => root.unmount());
-        await act(async () => root.render(<App />));
-        expect(window.location.pathname).toBe(target.startsWith('/organizations') ? target : '/organizations');
-        expect(window.sessionStorage.getItem('clowdy-auth-return')).toBeNull();
-        expect(window.location.hash).toBe('');
-        expect(reads).toContain('/auth/social/exchange');
-    }
-);
+it.each([
+    '/organizations/old/spaces/space',
+    '/o/c343d5/spaces/space',
+    '/o/c343d5/people',
+    '/o/C343d5/spaces',
+    'https://evil.test/account',
+])('validates social callback return %s', async target => {
+    const fragment = 'social=single-use-code';
+    window.sessionStorage.setItem('clowdy-auth-return', target);
+    window.history.replaceState(null, '', `/#${fragment}`);
+    const reads: string[] = [];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) => {
+        reads.push(path);
+        return Response.json(
+            path === '/auth/session' || path === '/auth/social/exchange'
+                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'p' }
+                : path === '/auth/directory'
+                  ? { account: { id: 'u', name: 'Person' }, organizations: [], spaces: [] }
+                  : path === '/auth/social/identities'
+                    ? {
+                          password: false,
+                          identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
+                      }
+                    : path === '/auth/preferences'
+                      ? { values: {}, revision: 1 }
+                      : path === '/auth/capabilities'
+                        ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
+                        : []
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(window.location.pathname).toBe(/^\/o\/[a-z0-9]{6}\//.test(target) ? target : '/organizations');
+    expect(window.sessionStorage.getItem('clowdy-auth-return')).toBeNull();
+    expect(window.location.hash).toBe('');
+    expect(reads).toContain('/auth/social/exchange');
+});

@@ -20,6 +20,7 @@ import type {
     BackendAuditAction,
     BackendAuditActor,
     BackendAuditEvent,
+    BackendBrowserOrganization,
     BackendCredential,
     BackendMembership,
     BackendPrincipal,
@@ -31,7 +32,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 20;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -67,6 +68,33 @@ const CORE_SCHEMA = `
     CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL, archivedAt INTEGER);
     CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
 `;
+const ORGANIZATION_ROUTE_SCHEMA = `
+    CREATE TABLE organization_routes (
+        teamId TEXT PRIMARY KEY REFERENCES teams(id),
+        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')
+    );
+`;
+
+/** The unique index arbitrates collisions; rejection sampling keeps all 36 characters equally likely. */
+export function allocateOrganizationRoute(db: Database, teamId: string): void {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    for (let attempt = 0; attempt < 100; attempt++) {
+        let shortId = '';
+        while (shortId.length < 6) {
+            for (const byte of randomBytes(12)) {
+                if (byte < 252) shortId += alphabet[byte % 36];
+                if (shortId.length === 6) break;
+            }
+        }
+        const result = db.run(
+            'INSERT INTO organization_routes (teamId,shortId) VALUES (?,?) ON CONFLICT(shortId) DO NOTHING',
+            [teamId, shortId]
+        );
+        if (result.changes === 1) return;
+    }
+    throw new Error('Could not allocate a unique organization route');
+}
+
 /** Tables v10 added; the v9 upgrade creates them without IF NOT EXISTS, so a clash fails the upgrade instead of mixing layouts. */
 const V10_TABLES = `
     CREATE TABLE membership_spaces (teamId TEXT NOT NULL, userId TEXT NOT NULL, spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(teamId,userId,spaceId), FOREIGN KEY(teamId,userId) REFERENCES memberships(teamId,userId) ON DELETE CASCADE);
@@ -125,6 +153,7 @@ export class BackendStore {
                 if (existing) return existing.teamId;
                 const teamId = id();
                 this.db.run('INSERT INTO teams VALUES (?,?)', [teamId, 'Personal']);
+                allocateOrganizationRoute(this.db, teamId);
                 this.db.run('INSERT INTO personal_organizations VALUES (?,?)', [userId, teamId]);
                 const actor = { kind: 'client' as const, backendId: this.backendId, userId };
                 this.audit(actor, 'organization.created', teamId, null, { name: 'Personal' });
@@ -171,6 +200,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 19 &&
             version !== 18 &&
             version !== 11 &&
             version !== 12 &&
@@ -342,9 +372,32 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 19) {
+            const backup = join(directory, `backend.v19-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 19)
+                        return;
+                    this.db.exec(ORGANIZATION_ROUTE_SCHEMA);
+                    for (const team of this.db.query('SELECT id FROM teams').all() as { id: string }[])
+                        allocateOrganizationRoute(this.db, team.id);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 19, to: 20, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=20');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
+            this.db.exec(ORGANIZATION_ROUTE_SCHEMA);
             this.db.exec(AUTH_SCHEMA);
             this.db.exec(INVITATION_SCHEMA);
             this.db.exec(ACCOUNT_EMAIL_SCHEMA);
@@ -475,12 +528,22 @@ export class BackendStore {
             .transaction(() => {
                 const team = { id: id(), name: nameOf(name) };
                 this.db.run('INSERT INTO teams VALUES (?,?)', [team.id, team.name]);
+                allocateOrganizationRoute(this.db, team.id);
                 this.audit(actor, 'organization.created', team.id, null, { name: team.name });
                 if (adminUserId !== undefined) this.setMembership(actor, team.id, adminUserId, { role: 'admin' });
                 return team;
             })
             .immediate();
     }
+    /** Enriches an already authorized team for browser routing; never resolves authorization IDs. */
+    browserOrganization(team: BackendTeam): BackendBrowserOrganization {
+        const route = this.db.query('SELECT shortId FROM organization_routes WHERE teamId=?').get(team.id) as {
+            shortId: string;
+        } | null;
+        if (!route) throw new Error('Organization route is missing');
+        return { ...team, shortId: route.shortId };
+    }
+
     private userRow(userId: string): { id: string; name: string; disabledAt: number | null } {
         const row = this.db.query('SELECT id, name, disabledAt FROM users WHERE id=?').get(userId) as {
             id: string;

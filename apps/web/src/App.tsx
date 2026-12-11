@@ -54,7 +54,7 @@ export function AppContent() {
         if (previousLocation.current === location.pathname) return;
         const wasAccount = previousLocation.current === '/account';
         previousLocation.current = location.pathname;
-        if (wasAccount && location.pathname.startsWith('/organizations')) return;
+        if (wasAccount && (location.pathname === '/organizations' || location.pathname.startsWith('/o/'))) return;
         setEmailFlow(null);
         setFinished(null);
         setError('');

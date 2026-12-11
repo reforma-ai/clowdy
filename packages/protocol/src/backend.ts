@@ -741,11 +741,17 @@ export type BackendDesktopPoll =
           expiresAt: number;
       };
 
+/** An Organization with its stable browser route identifier. */
+export interface BackendBrowserOrganization extends BackendTeam {
+    /** Stable browser route identifier: exactly six lowercase alphanumeric characters, unique on this backend */
+    shortId: string;
+}
+
 /** Only the signed-in account and its currently permitted Organizations and Spaces. */
 export interface BackendBrowserDirectory {
     personalOrganizationId?: string;
     account: BackendUser & { email?: string | null };
-    organizations: BackendTeam[];
+    organizations: BackendBrowserOrganization[];
     spaces: BackendSpace[];
 }
 /**
@@ -863,7 +869,7 @@ export interface BackendAuthRoutes {
     'POST /auth/email': { body: { email: string; password: string }; response: { ok: true } };
     /** Needs a session of the account that asked. */
     'POST /auth/email/confirm': { body: { token: string }; response: { ok: true } };
-    'POST /auth/organizations': { body: { name: string }; response: BackendTeam };
+    'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
     'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };

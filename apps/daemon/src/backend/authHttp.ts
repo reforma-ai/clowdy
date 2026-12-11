@@ -302,7 +302,9 @@ export class BackendAuthHttp {
             if (path === '/auth/directory') {
                 const account = new BackendProfiles(this.auth.store).get(session.userId);
                 const personalOrganizationId = this.accounts.personalOrganization(session.userId);
-                const organizations = this.auth.store.teams(actor);
+                const organizations = this.auth.store
+                    .teams(actor)
+                    .map(team => this.auth.store.browserOrganization(team));
                 organizations.sort(
                     (a, b) => Number(b.id === personalOrganizationId) - Number(a.id === personalOrganizationId)
                 );

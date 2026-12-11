@@ -42,7 +42,7 @@ export function SpacesPage() {
             spaces={data.spaces}
             admin={admin}
             session={session}
-            open={id => navigate(org.id, 'space', id)}
+            open={id => navigate(org.shortId, 'space', id)}
             refresh={reload}
         />
     ) : null;

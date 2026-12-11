@@ -10,14 +10,14 @@ afterEach(() => {
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
 });
-it.each([true, false])('creation returns the real organization ID or keeps its error visible: %s', async success => {
+it.each([true, false])('creation returns the short organization ID or keeps its error visible: %s', async success => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const created = vi.fn();
     vi.stubGlobal(
         'fetch',
         vi.fn(async () =>
             success
-                ? Response.json({ id: 'real-created-id' })
+                ? Response.json({ id: 'real-created-id', shortId: 'new123' })
                 : Response.json({ message: 'Creation denied' }, { status: 403 })
         )
     );
@@ -36,7 +36,7 @@ it.each([true, false])('creation returns the real organization ID or keeps its e
     await act(async () =>
         host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     );
-    if (success) expect(created).toHaveBeenCalledWith('real-created-id');
+    if (success) expect(created).toHaveBeenCalledWith('new123');
     else {
         expect(created).not.toHaveBeenCalled();
         expect(host.querySelector('[role="alert"]')?.textContent).toBe('Creation denied');

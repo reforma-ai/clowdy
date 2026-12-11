@@ -6,6 +6,8 @@ import { useRef, useState } from 'react';
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 
+import type { BackendBrowserOrganization } from '@clowdy/protocol';
+
 export function CreateOrganization({ session, created }: { session: Session; created: (id: string) => void }) {
     const [name, setName] = useState('');
     const [error, setError] = useState('');
@@ -20,10 +22,10 @@ export function CreateOrganization({ session, created }: { session: Session; cre
                 busy.current = true;
                 setPending(true);
                 setError('');
-                void auth<{ id: string }>('organizations', { name }, session.csrf)
+                void auth<BackendBrowserOrganization>('organizations', { name }, session.csrf)
                     .then(result => {
                         setName('');
-                        created(result.id);
+                        created(result.shortId);
                     })
                     .catch(cause =>
                         setError(cause instanceof AuthError ? cause.message : 'Couldn’t create the Organization')

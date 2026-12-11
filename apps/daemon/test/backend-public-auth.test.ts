@@ -258,6 +258,8 @@ test('a verified registration signs in by email and creates only its own Organiz
     });
     const directory = (await call('/auth/directory')).body;
     const personal = directory.personalOrganizationId as string;
+    expect(personal).toMatch(/^[0-9a-f-]{36}$/);
+    expect((directory.organizations as { shortId: string }[])[0]!.shortId).toMatch(/^[a-z0-9]{6}$/);
     expect(directory).toMatchObject({
         account: { email: 'ada@example.com' },
         organizations: [{ id: personal, name: 'Personal' }],
@@ -270,6 +272,7 @@ test('a verified registration signs in by email and creates only its own Organiz
     expect((await call('/auth/members?teamId=' + local.team.id)).status).toBe(403);
 
     const created = await call('/auth/organizations', { name: 'Ada Labs' });
+    expect(created.body.shortId).toMatch(/^[a-z0-9]{6}$/);
     expect(created.status).toBe(200);
     const teamId = created.body.id as string;
     expect(store.access.membership(teamId, userId)).toMatchObject({ role: 'admin', spaceAccess: 'all' });
@@ -650,6 +653,10 @@ test('existing verified users get isolated Personal organizations and revoked me
     await b.signIn('first');
     const directory = (await b.call('/auth/directory')).body;
     const personal = directory.personalOrganizationId as string;
+    expect(personal).toMatch(/^[0-9a-f-]{36}$/);
+    const routes = (directory.organizations as { shortId: string }[]).map(organization => organization.shortId);
+    expect(routes).toEqual([expect.stringMatching(/^[a-z0-9]{6}$/), expect.stringMatching(/^[a-z0-9]{6}$/)]);
+    expect(new Set(routes).size).toBe(2);
     expect(directory).toMatchObject({
         account: { email: 'first@example.test' },
         organizations: [
@@ -661,7 +668,14 @@ test('existing verified users get isolated Personal organizations and revoked me
     await b.signIn('second');
     const other = (await b.call('/auth/directory')).body;
     expect(other.personalOrganizationId).not.toBe(personal);
-    expect(other.organizations).toEqual([{ id: other.personalOrganizationId, name: 'Personal', role: 'admin' }]);
+    expect(other.organizations).toEqual([
+        {
+            id: other.personalOrganizationId,
+            name: 'Personal',
+            role: 'admin',
+            shortId: expect.stringMatching(/^[a-z0-9]{6}$/),
+        },
+    ]);
     b.store.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [personal, first.user.id]);
     await b.signIn('first');
     expect((await b.call('/auth/directory')).body).toMatchObject({

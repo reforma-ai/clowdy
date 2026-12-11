@@ -73,10 +73,10 @@ test('the backend serves its web pages to a browser without credentials and with
         '/desktop-authorize',
         '/organizations',
         '/account',
-        '/organizations/org/spaces',
-        '/organizations/org/spaces/space',
-        '/organizations/org/people',
-        '/organizations/org/policy',
+        '/o/c343d5/spaces',
+        '/o/c343d5/spaces/space_1',
+        '/o/c343d5/people',
+        '/o/c343d5/policy',
     ]) {
         const direct = await get(path);
         expect(direct.status).toBe(200);
@@ -114,6 +114,17 @@ test('only the files of a build are pages; everything else meets the API guards 
         '/organizations/org/spaces/space/unknown',
         '/organizations/org/people/unknown',
         '/account/unknown',
+        '/organizations/org/spaces',
+        '/organizations/org/spaces/space',
+        '/organizations/org/people',
+        '/organizations/org/policy',
+
+        '/o/C343d5/spaces',
+        '/o/c343d/spaces',
+        '/o/c343d55/spaces',
+        '/o/c343d5/secrets',
+        '/o/c343d5/spaces/space/unknown',
+        '/o/c343d5/people/unknown',
     ])
         expect((await get(path)).status).toBe(426);
     expect((await get('/', { method: 'POST' })).status).toBe(426);
