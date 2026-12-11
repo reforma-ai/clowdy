@@ -2,6 +2,7 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { SERVER_TERMINAL_COLS, SERVER_TERMINAL_ROWS } from '@clowdy/protocol';
 
+import { type ActorContext, actorKey, LOCAL_OWNER_ACTOR } from '../actor';
 import { getWorkspace } from '../db/workspaces';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
@@ -40,6 +41,7 @@ export interface ServerServiceOptions extends ServerTuning {
 
 /** A server the daemon started: the entry as it was then, and the terminal it runs in. */
 interface ServerRun {
+    ownerKey: string;
     projectId: string;
     folderId: string;
     workspaceId: string | undefined;
@@ -93,9 +95,9 @@ export class ServerService {
     }
 
     /** The servers of a place and the launch files that could not be read. Starts nothing. */
-    async list(project: Project, place: Place): Promise<ServerList> {
+    async list(project: Project, place: Place, actor: ActorContext = LOCAL_OWNER_ACTOR): Promise<ServerList> {
         const { entries, problems } = await readServerEntries(launchPlace(place));
-        const runs = this.#runsOf(project.id, place);
+        const runs = this.#runsOf(project.id, place, actorKey(actor));
         const claimed = new Set<string>();
         // A name that an invalid entry repeats belongs to the first entry that has it.
         const rows = entries.map(entry => {
@@ -117,12 +119,24 @@ export class ServerService {
     }
 
     /** Starts the server named `name` and answers how it is now. One that is already starting or running is answered as it is. */
-    start(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
-        return this.#serialize(project, place, name, () => this.#start(project, place, name, admit));
+    start(
+        project: Project,
+        place: Place,
+        name: string,
+        admit?: ServerAdmission,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<ServerInfo> {
+        return this.#serialize(project, place, name, actor, () => this.#start(project, place, name, admit, actor));
     }
 
-    #serialize(project: Project, place: Place, name: string, work: () => Promise<ServerInfo>): Promise<ServerInfo> {
-        const key = startKey(project, place, name);
+    #serialize(
+        project: Project,
+        place: Place,
+        name: string,
+        actor: ActorContext,
+        work: () => Promise<ServerInfo>
+    ): Promise<ServerInfo> {
+        const key = startKey(project, place, name, actorKey(actor));
         const previous = this.#starting.get(key);
         const next = previous ? previous.catch(() => undefined).then(work) : work();
         this.#starting.set(key, next);
@@ -134,12 +148,24 @@ export class ServerService {
     }
 
     /** Ends the server named `name`, its process tree and its terminal, and answers how it is now. One that is not running is answered as it is. */
-    stop(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
-        return this.#serialize(project, place, name, () => this.#stop(project, place, name, admit));
+    stop(
+        project: Project,
+        place: Place,
+        name: string,
+        admit?: ServerAdmission,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<ServerInfo> {
+        return this.#serialize(project, place, name, actor, () => this.#stop(project, place, name, admit, actor));
     }
 
-    async #stop(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
-        const run = this.#runsOf(project.id, place)?.get(name);
+    async #stop(
+        project: Project,
+        place: Place,
+        name: string,
+        admit: ServerAdmission | undefined,
+        actor: ActorContext
+    ): Promise<ServerInfo> {
+        const run = this.#runsOf(project.id, place, actorKey(actor))?.get(name);
 
         if (run) {
             const validate = await admit?.();
@@ -147,7 +173,7 @@ export class ServerService {
             await this.#end(run);
 
             // The server is ended whatever the files say now; a folder that has gone since is no reason to fail the stop.
-            const after = await this.#find(project, place, name).catch(() => undefined);
+            const after = await this.#find(project, place, name, actor).catch(() => undefined);
 
             return after ?? snapshot(run.started, 'stopped');
         }
@@ -178,8 +204,15 @@ export class ServerService {
         await Promise.all([...this.#runs.values()].flatMap(runs => [...runs.values()]).map(run => this.#end(run)));
     }
 
-    async #start(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
-        let run = this.#runsOf(project.id, place)?.get(name);
+    async #start(
+        project: Project,
+        place: Place,
+        name: string,
+        admit: ServerAdmission | undefined,
+        actor: ActorContext
+    ): Promise<ServerInfo> {
+        const owner = actorKey(actor);
+        let run = this.#runsOf(project.id, place, owner)?.get(name);
 
         // A server that is being ended is ended before another is started.
         if (run?.ending) {
@@ -190,7 +223,7 @@ export class ServerService {
         if (run && this.#terminals.find(run.terminalId)?.isRunning) {
             const validate = await admit?.();
             validate?.();
-            const row = await this.#find(project, place, name);
+            const row = await this.#find(project, place, name, actor);
 
             return row ?? snapshot(run.started, 'running');
         }
@@ -246,7 +279,8 @@ export class ServerService {
                 // A shell that is asked to `exec` a program it cannot find stays at its prompt (bash and sh do), and the server would look alive for good.
                 return `${shellFamily(shell) === 'posix' ? `${line} || exit 127` : line}\r`;
             },
-            { server: name, env: { ...(port !== null && { PORT: String(port) }), ...entry.env } }
+            { server: name, env: { ...(port !== null && { PORT: String(port) }), ...entry.env } },
+            actor
         );
 
         if (port !== null) {
@@ -254,6 +288,7 @@ export class ServerService {
         }
 
         const started: ServerRun = {
+            ownerKey: owner,
             projectId: project.id,
             folderId: place.folder.id,
             workspaceId: place.workspace?.id,
@@ -263,17 +298,17 @@ export class ServerService {
             startedAt: performance.now(),
             fingerprint: fingerprint(entry),
         };
-        const runs = this.#runs.get(placeKey(project.id, place)) ?? new Map<string, ServerRun>();
+        const runs = this.#runs.get(placeKey(project.id, place, owner)) ?? new Map<string, ServerRun>();
 
         runs.set(name, started);
-        this.#runs.set(placeKey(project.id, place), runs);
+        this.#runs.set(placeKey(project.id, place, owner), runs);
 
-        return (await this.#find(project, place, name)) ?? snapshot(entry, 'starting', terminal.id);
+        return (await this.#find(project, place, name, actor)) ?? snapshot(entry, 'starting', terminal.id);
     }
 
     /** The row of one name, as the list gives it. */
-    async #find(project: Project, place: Place, name: string): Promise<ServerInfo | undefined> {
-        return (await this.list(project, place)).servers.find(row => row.name === name);
+    async #find(project: Project, place: Place, name: string, actor: ActorContext): Promise<ServerInfo | undefined> {
+        return (await this.list(project, place, actor)).servers.find(row => row.name === name);
     }
 
     /** One listed entry: what it is doing now, from its process when it has one and from its port. */
@@ -467,7 +502,7 @@ export class ServerService {
     }
 
     #forget(run: ServerRun): void {
-        const key = `${run.projectId}\0${run.folderId}\0${run.workspaceId ?? ''}`;
+        const key = `${run.ownerKey}\0${run.projectId}\0${run.folderId}\0${run.workspaceId ?? ''}`;
         const runs = this.#runs.get(key);
 
         if (runs?.get(run.name) === run) {
@@ -483,8 +518,8 @@ export class ServerService {
         }
     }
 
-    #runsOf(projectId: string, place: Place): Map<string, ServerRun> | undefined {
-        return this.#runs.get(placeKey(projectId, place));
+    #runsOf(projectId: string, place: Place, ownerKey: string): Map<string, ServerRun> | undefined {
+        return this.#runs.get(placeKey(projectId, place, ownerKey));
     }
 
     /** Ends the servers of a project, a folder or a worktree that is gone, and forgets those whose terminal was closed. */
@@ -511,10 +546,11 @@ export class ServerService {
     }
 }
 
-const placeKey = (projectId: string, place: Place): string =>
-    `${projectId}\0${place.folder.id}\0${place.workspace?.id ?? ''}`;
+const placeKey = (projectId: string, place: Place, ownerKey: string): string =>
+    `${ownerKey}\0${projectId}\0${place.folder.id}\0${place.workspace?.id ?? ''}`;
 
-const startKey = (project: Project, place: Place, name: string): string => `${placeKey(project.id, place)}\0${name}`;
+const startKey = (project: Project, place: Place, name: string, ownerKey: string): string =>
+    `${placeKey(project.id, place, ownerKey)}\0${name}`;
 
 /** Where the files of a place are read: its own directory, and for a worktree the folder's own checkout in place of a file the worktree has not. */
 function launchPlace(place: Place): LaunchPlace {

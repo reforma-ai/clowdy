@@ -1,6 +1,14 @@
 import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
 
 import {
+    type ActorContext,
+    type ChatOwner,
+    canAccessProject,
+    getChatOwner,
+    getWorkflowRunOwner,
+    isOwnerVisible,
+} from '../actor';
+import {
     deleteChatAndRuns,
     detachChat,
     getChat,
@@ -70,10 +78,14 @@ export function isFirstWords(title: string, message: TitleMessage): boolean {
     return title === firstWords(message) || title === titleFrom(message.text || message.attachments?.[0]?.name || '');
 }
 
-export function requireChat(store: Store, chatId: string): Chat {
+export function requireChat(store: Store, chatId: string, actor?: ActorContext): Chat {
     const chat = getChat(store.db, chatId);
 
     if (!chat) {
+        throw notFound('Chat', chatId);
+    }
+
+    if (actor && (!canAccessProject(actor, chat.projectId) || !isOwnerVisible(getChatOwner(store.db, chatId), actor))) {
         throw notFound('Chat', chatId);
     }
 
@@ -84,7 +96,7 @@ export function requireChat(store: Store, chatId: string): Chat {
  * Writes the chat and publishes it. A chat that works in a worktree is published with the worktree as it is now: the copy the caller holds may be older than
  * the turn that made the worktree ready. It is published with the latest turn's changes as the daemon holds them (`Chat.lastRun`, which no save writes), for the same reason.
  */
-export function saveChat(store: Store, chat: Chat): Chat {
+export function saveChat(store: Store, chat: Chat, owner?: ChatOwner): Chat {
     const record = chat.workspace && getWorkspace(store.db, chat.workspace.id);
     const { lastRun: _held, ...rest } = chat;
     const lastRun = getChatLastRun(store.db, chat.id);
@@ -93,7 +105,7 @@ export function saveChat(store: Store, chat: Chat): Chat {
         ...(lastRun && { lastRun }),
     };
 
-    upsertChat(store.db, saved);
+    upsertChat(store.db, saved, owner);
     const current = getChat(store.db, saved.id)!;
     store.emit(current.projectId, { type: 'chat.upserted', chat: current });
 
@@ -146,6 +158,8 @@ export interface NewChat extends ChatChoice {
      */
     workflowRunId?: string;
     workflowCall?: number;
+    /** Non-owner identity recorded when a team member creates a chat on an enrolled machine. */
+    owner?: ChatOwner;
 }
 
 /** The folder of the project a new chat works in: the one named, which has to be one of the project's (`invalid` otherwise), else the main folder. */
@@ -218,28 +232,39 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
+        const owner =
+            input.owner ??
+            (input.parentChatId
+                ? getChatOwner(store.db, input.parentChatId)
+                : input.workflowRunId !== undefined
+                  ? getWorkflowRunOwner(store.db, input.workflowRunId)
+                  : undefined);
 
-        return saveChat(store, {
-            id,
-            projectId: input.projectId,
-            ...(input.sideChat && { sideChat: true }),
-            title: input.title?.trim() || DEFAULT_CHAT_TITLE,
-            mode: input.mode ?? 'autopilot',
-            ...(input.engine && { engine: input.engine }),
-            ...(input.model && { model: input.model }),
-            ...(input.effort && { effort: input.effort }),
-            ...(input.fast && { fast: true }),
-            ...(input.parentChatId && { parentChatId: input.parentChatId }),
-            ...(input.delegationRole && { delegationRole: input.delegationRole }),
-            ...(input.workflowRunId !== undefined && {
-                workflowRunId: input.workflowRunId,
-                workflowCall: input.workflowCall,
-            }),
-            ...(folderId && { folderId }),
-            ...(workspace && { workspace }),
-            createdAt: now,
-            updatedAt: now,
-        });
+        return saveChat(
+            store,
+            {
+                id,
+                projectId: input.projectId,
+                ...(input.sideChat && { sideChat: true }),
+                title: input.title?.trim() || DEFAULT_CHAT_TITLE,
+                mode: input.mode ?? 'autopilot',
+                ...(input.engine && { engine: input.engine }),
+                ...(input.model && { model: input.model }),
+                ...(input.effort && { effort: input.effort }),
+                ...(input.fast && { fast: true }),
+                ...(input.parentChatId && { parentChatId: input.parentChatId }),
+                ...(input.delegationRole && { delegationRole: input.delegationRole }),
+                ...(input.workflowRunId !== undefined && {
+                    workflowRunId: input.workflowRunId,
+                    workflowCall: input.workflowCall,
+                }),
+                ...(folderId && { folderId }),
+                ...(workspace && { workspace }),
+                createdAt: now,
+                updatedAt: now,
+            },
+            owner
+        );
     });
 }
 
@@ -327,11 +352,17 @@ export function deleteChat(store: Store, chatId: string, attachments: Attachment
         for (const each of chats) assertChatAvailable(store, each.id);
         const workspaceIds = new Set(chats.flatMap(each => (each.workspace ? [each.workspace.id] : [])));
         const runIds = chats.reverse().flatMap(each => {
+            const owner = getChatOwner(store.db, each.id);
             const runIdsOfChat = runsOfChat(store.db, each.id).map(run => run.id);
 
             attachments.removeOfChat(each.id);
             deleteChatAndRuns(store.db, each.id);
-            store.emit(each.projectId, { type: 'chat.deleted', chatId: each.id, runIds: runIdsOfChat });
+            store.emit(
+                each.projectId,
+                { type: 'chat.deleted', chatId: each.id, runIds: runIdsOfChat },
+                undefined,
+                owner
+            );
 
             return runIdsOfChat;
         });

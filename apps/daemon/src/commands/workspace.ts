@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto';
 
+import { getChatOwner, isOwnerVisible, LOCAL_OWNER_ACTOR } from '../actor';
 import { backendLinkOf, workerStoreFor } from '../backend/client';
 import { getChat } from '../db/chats';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../db/workspaces';
 import { mergeFolderSettings } from '../domain/folderSettings';
 import { requireProject } from '../domain/projects';
 import { removeWorktree, worktreeRemovalSnapshot } from '../domain/workspaceRemoval';
-import { assertWorkspaceAvailable, createStandaloneWorktree, openWorkspace, samePlace } from '../domain/workspaces';
+import {
+    assertManagedWorkspacePath,
+    assertWorkspaceAvailable,
+    createStandaloneWorktree,
+    openWorkspace,
+    samePlace,
+} from '../domain/workspaces';
 import { NativeWorktreeRemovalJournal } from '../domain/worktreeRemovalJournal';
-import { invalid, notFound } from '../errors';
+import { conflict, invalid, notFound } from '../errors';
 import { cancelWorkflowsOfTrees } from './chat';
 
 import type { AsyncHandlers, Handlers } from './context';
@@ -28,9 +35,14 @@ export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.set
         return { baseBranch: base };
     },
     /** The row of a worktree that exists, for a page that shows its places before a chat works there: `chat.create` with the same path shares it. */
-    'workspace.open': ({ store }, command) => ({
-        workspace: openWorkspace(store, requireProject(store, command.projectId), command.folderId, command.path),
-    }),
+    'workspace.open': ({ store, config, actor = LOCAL_OWNER_ACTOR }, command) => {
+        const project = requireProject(store, command.projectId);
+        if (!actor.owner) assertManagedWorkspacePath(config, project, command.path);
+
+        return {
+            workspace: openWorkspace(store, project, command.folderId, command.path),
+        };
+    },
 };
 
 export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'workspace.remove'> = {
@@ -46,7 +58,18 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
     },
     /** Waits for Git to remove the worktree and, when asked, its branch. The removal updates the store as it goes. */
     'workspace.remove': async (services, command) => {
-        const { store, config, attachments } = services;
+        const { store, config, attachments, actor = LOCAL_OWNER_ACTOR } = services;
+        const targetRecord = listWorkspacesOfProject(store.db, command.projectId).find(
+            workspace => workspace.folderId === command.folderId && samePlace(workspace.path, command.path)
+        );
+        if (
+            targetRecord &&
+            chatsOfWorkspace(store.db, targetRecord.id).some(
+                chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)
+            )
+        ) {
+            throw conflict('Another member has chats in this worktree');
+        }
         if (command.expectedOrigin) {
             if (backendLinkOf(config.dataDir, command.projectId))
                 throw invalid('Origin deletion for a linked project requires the backend actor route');

@@ -1,5 +1,16 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import {
+    type ActorContext,
+    type ChatOwner,
+    canAccessProject,
+    getChatOwner,
+    getRunOwner,
+    getWorkflowRunOwner,
+    isOwnerVisible,
+    LOCAL_OWNER_ACTOR,
+} from './actor';
+
 import type { Database } from 'bun:sqlite';
 import type { ClowdyEvent, CommandResult, EngineId, EventData } from '@clowdy/protocol';
 import type { LatePromptSuggestion } from './engine/types';
@@ -15,6 +26,50 @@ export interface EventRow {
     at: number;
     project_id: string;
     data: string;
+}
+
+interface RawEventRow extends EventRow {
+    owner_scoped: number;
+    owner_backend_id: string | null;
+    owner_user_id: string | null;
+}
+
+function resolveEventOwner(
+    db: Database,
+    data: EventData,
+    explicitOwner?: ChatOwner
+): { scoped: boolean; owner?: ChatOwner } {
+    switch (data.type) {
+        case 'chat.upserted':
+            return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chat.id) };
+        case 'chat.deleted':
+            return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chatId) };
+        case 'run.upserted':
+            return {
+                scoped: true,
+                owner:
+                    explicitOwner ??
+                    (data.run.chatId ? getChatOwner(db, data.run.chatId) : getRunOwner(db, data.run.id)),
+            };
+        case 'stream.item':
+            return { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.item.runId) };
+        case 'stream.truncated':
+            return { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.runId) };
+        case 'workflow.run.upserted':
+            return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.run.originChatId) };
+        case 'workflow.call.upserted':
+            return { scoped: true, owner: explicitOwner ?? getWorkflowRunOwner(db, data.runId) };
+        case 'link.chatTask':
+            return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.link.chatId) };
+        case 'link.runTask':
+            return { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.link.runId) };
+        case 'artifact.added':
+            return data.artifact.runId
+                ? { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.artifact.runId) }
+                : { scoped: false };
+        default:
+            return { scoped: false };
+    }
 }
 
 const toEvent = (row: EventRow): ClowdyEvent => ({
@@ -156,7 +211,7 @@ export class Store {
      * the newest event and ends where one that read them all ends, because the newest says everything the others said. Listeners and `beforeCommit` still get every event.
      * A key the store does not remember (after a restart, or a long while) only leaves the event before it in the log.
      */
-    emit(projectId: string, data: EventData, key?: string): ClowdyEvent {
+    emit(projectId: string, data: EventData, key?: string, explicitOwner?: ChatOwner): ClowdyEvent {
         if (this.depth === 0) {
             throw new Error('emit() called outside a transaction');
         }
@@ -177,9 +232,20 @@ export class Store {
         }
 
         const at = Date.now();
+        const { scoped, owner } = resolveEventOwner(this.db, data, explicitOwner);
         const row = this.db
-            .query('INSERT INTO events (at, project_id, type, data) VALUES (?, ?, ?, ?) RETURNING cursor')
-            .get(at, projectId, data.type, JSON.stringify(data)) as { cursor: number };
+            .query(
+                'INSERT INTO events (at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING cursor'
+            )
+            .get(
+                at,
+                projectId,
+                data.type,
+                JSON.stringify(data),
+                scoped ? 1 : 0,
+                scoped ? (owner?.backendId ?? null) : null,
+                scoped ? (owner?.userId ?? null) : null
+            ) as { cursor: number };
         const event: ClowdyEvent = { cursor: row.cursor, at, projectId, data };
 
         if (key !== undefined) {
@@ -259,33 +325,91 @@ export class Store {
         return row.oldest === null ? this.headCursor() : row.oldest - 1;
     }
 
-    eventsAfter(cursor: number, projectId: string | undefined, limit: number): ClowdyEvent[] {
-        return this.eventRowsAfter(cursor, projectId, limit).map(toEvent);
+    eventsAfter(
+        cursor: number,
+        projectId: string | undefined,
+        limit: number,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): ClowdyEvent[] {
+        return this.eventRowsAfter(cursor, projectId, limit, actor).map(toEvent);
     }
 
     /** `eventsAfter` as stored, with `data` not parsed: what a stream sends on as it is. */
-    eventRowsAfter(cursor: number, projectId: string | undefined, limit: number): EventRow[] {
-        const columns = 'SELECT cursor, at, project_id, data FROM events WHERE cursor > ?';
-
-        return (
-            projectId === undefined
-                ? this.db.query(`${columns} ORDER BY cursor LIMIT ?`).all(cursor, limit)
-                : this.db.query(`${columns} AND project_id = ? ORDER BY cursor LIMIT ?`).all(cursor, projectId, limit)
-        ) as EventRow[];
+    eventRowsAfter(
+        cursor: number,
+        projectId: string | undefined,
+        limit: number,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): EventRow[] {
+        return this.eventBatchAfter(cursor, projectId, limit, actor).rows;
     }
 
-    commandResult(requestId: string): CommandResult | undefined {
-        const row = this.db.query('SELECT result FROM commands WHERE request_id = ?').get(requestId) as {
+    /**
+     * Reads up to `limit` visible events strictly after `cursor` together with `nextCursor` (the highest raw event
+     * cursor scanned) so stream cursors advance past filtered teammate/inaccessible events without spin-looping or
+     * falling behind `floorCursor()`.
+     */
+    eventBatchAfter(
+        cursor: number,
+        projectId: string | undefined,
+        limit: number,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): { rows: EventRow[]; nextCursor: number } {
+        const rows: EventRow[] = [];
+        let nextCursor = cursor;
+        const pageSize = Math.max(limit, 1);
+
+        while (rows.length < pageSize) {
+            const batch = (
+                projectId === undefined
+                    ? this.db
+                          .query(
+                              'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
+                          )
+                          .all(nextCursor, pageSize)
+                    : this.db
+                          .query(
+                              'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND project_id = ? ORDER BY cursor LIMIT ?'
+                          )
+                          .all(nextCursor, projectId, pageSize)
+            ) as RawEventRow[];
+
+            if (batch.length === 0) break;
+
+            for (const row of batch) {
+                nextCursor = row.cursor;
+                if (!canAccessProject(actor, row.project_id)) continue;
+                if (row.owner_scoped === 1) {
+                    const rowOwner =
+                        row.owner_backend_id !== null && row.owner_user_id !== null
+                            ? { backendId: row.owner_backend_id, userId: row.owner_user_id }
+                            : undefined;
+                    if (!isOwnerVisible(rowOwner, actor)) continue;
+                }
+                rows.push({ cursor: row.cursor, at: row.at, project_id: row.project_id, data: row.data });
+                if (rows.length >= pageSize) break;
+            }
+
+            if (batch.length < pageSize) break;
+        }
+
+        return { rows, nextCursor };
+    }
+
+    commandResult(requestId: string, actorKey = 'owner'): CommandResult | undefined {
+        const row = this.db
+            .query('SELECT result FROM commands WHERE actor_key = ? AND request_id = ?')
+            .get(actorKey, requestId) as {
             result: string;
         } | null;
 
         return row ? (JSON.parse(row.result) as CommandResult) : undefined;
     }
 
-    saveCommandResult(result: CommandResult): void {
+    saveCommandResult(result: CommandResult, actorKey = 'owner'): void {
         this.db
-            .query('INSERT INTO commands (request_id, result, at) VALUES (?, ?, ?)')
-            .run(result.requestId, JSON.stringify(result), Date.now());
+            .query('INSERT INTO commands (actor_key, request_id, result, at) VALUES (?, ?, ?, ?)')
+            .run(actorKey, result.requestId, JSON.stringify(result), Date.now());
     }
 }
 

@@ -62,14 +62,14 @@
 
 **This stage:** Introduce app-level actor ownership natively in the daemon without needing a backend connection yet. Add migration v66 (`db/migrations.ts`) adding `owner_backend_id` + `owner_user_id` to `chats` (indexed), key `store.commandResult` cache by `(actorKey, requestId)` (`store.ts`, `commands/index.ts`), thread `ActorContext` (`{ backendId, userId, owner }` or local owner) in-process through `executeCommand` and HTTP/interactive handlers (never via HTTP headers), inherit ownership onto forks/threads/sideChats/workflows, and filter `domain/snapshots.ts`, `storeFeed`/`eventStream`, `/v1/chats/:id/items`, `/v1/runs/:id/items`, `/v1/terminals`, `/v1/servers`, and `/v1/projects/:id/worktrees` by actor (hiding teammates' backend chats from the owner's local UI too). Verify with standalone daemon unit tests.
 
-- [ ] Complete
-  - [ ] Migration v66 (`apps/daemon/src/db/migrations.ts`, `db/chats.ts`, `db/workspaces.ts`) adding `owner_backend_id TEXT`, `owner_user_id TEXT` on `chats`
-  - [ ] Scope command idempotency cache (`store.ts`, `commands/index.ts`) by `(actorKey, requestId)` and propagate actor ownership across `chat.create`, `chat.fork`, threads, side chats, workflows
-  - [ ] Filter snapshots (`domain/snapshots.ts`), feeds (`http/interactive-socket.ts`, `http/sse.ts`), items, terminals, servers, and worktree chats by actor (`owner` sees unowned local + own backend chats for that backend; members see only own backend chats; omit `home` for non-owners)
+- [x] Complete
+  - [x] Migration v66 (`apps/daemon/src/db/migrations.ts`, `db/chats.ts`, `db/runs.ts`, `db/workflowRuns.ts`, `db/projects.ts`) adding `owner_backend_id`/`owner_user_id` on `chats`, `owner_scoped`/`owner_backend_id`/`owner_user_id` on `events`, and composite `(actor_key, request_id)` PK on `commands`
+  - [x] Scope command idempotency cache (`store.ts`, `commands/index.ts`) and in-flight async commands by `(actorKey, requestId)` and propagate actor ownership across `chat.create`, `task.start`, `chat.fork`, threads, side chats, workflows, and `chat.deleted` events
+  - [x] Filter snapshots (`domain/snapshots.ts`), feeds (`http/interactive-socket.ts`, `http/interactive-session.ts`, `http/sse.ts`), items, terminals, servers, HTTP routes (`http/routes.ts`, `fs-routes.ts`, `fs-watch-socket.ts`, `terminals.ts`, `servers.ts`, `backendWorker.ts`, `worktreeRemoval.ts`), agent `chat_tools`, and worktree chats by actor (`owner` sees unowned local only; members see only own backend chats and accessible projects; omit `home` for non-owners; `run.decide` `allow_always` and configuration routes owner-only)
 
 **Done when:** Standalone daemon tests verify two actors on the same daemon project/Space only see and command their own chats/runs/streams/terminals/worktrees and never hit another user's cached command result.
 **Verify:** `cd apps/daemon && bun test` on new/affected daemon actor tests + `bunx turbo run typecheck --filter=@clowdy/protocol`.
-**Commits:** None yet.
+**Commits:** Committed on `clowdy/dev` (checked: `actor-isolation`, `storage`, `event-prune`, `database-compact`, `backend-chats`, `interactive-session` 133/133 pass; `commands`, `fork`, `terminals`, `servers-service`, `fs-http`, `worktrees` + `threads` 340 pass / 2 pre-existing `task_assignees` assertion failures; `bun run lint` clean across 12 packages).
 
 ---
 

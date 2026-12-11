@@ -12,6 +12,7 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
+import { getChatOwner } from '../actor';
 import { backendLinkOf } from '../backend/client';
 import {
     type DelegationSnapshot,
@@ -584,8 +585,10 @@ export class ThreadService {
     ): Chat {
         const { store, config } = this.deps;
 
+        const owner = input.owner ?? getChatOwner(store.db, parent.id);
+
         if (!own) {
-            return createChat(store, { ...input, workspaceId: parent.workspace?.id });
+            return createChat(store, { ...input, owner, workspaceId: parent.workspace?.id });
         }
 
         try {
@@ -611,6 +614,7 @@ export class ThreadService {
                 store,
                 {
                     ...input,
+                    owner,
                     id: chatId,
                     workspace: {
                         mode: 'new',

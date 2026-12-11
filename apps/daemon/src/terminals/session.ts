@@ -34,6 +34,7 @@ const PROMPT_MAX_WAIT_MS = 3000;
 const MOUSE_ENCODINGS = new Set([1005, 1006, 1015, 1016]);
 
 export interface TerminalSpec {
+    ownerKey?: string;
     projectId: ProjectId;
     folderId: FolderId;
     /** The worktree of the folder the shell runs in, in place of the folder's own checkout. */

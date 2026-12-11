@@ -1,5 +1,6 @@
 import { SSE_EVENT, SSE_RESYNC_EVENT } from '@clowdy/protocol';
 
+import { type ActorContext, LOCAL_OWNER_ACTOR } from '../actor';
 import { CommandError, HTTP_STATUS } from '../errors';
 
 import type { GitCloneEvent, GitErrorDetails, GitSyncEvent, GitSyncProgress, GitSyncResult } from '@clowdy/protocol';
@@ -163,7 +164,8 @@ export function eventStream(
     store: Store,
     cursor: number,
     projectId: string | undefined,
-    heartbeatMs = HEARTBEAT_MS
+    heartbeatMs = HEARTBEAT_MS,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
 ): ReadableStream<Uint8Array> {
     const closed = new AbortController();
     let position = cursor;
@@ -187,14 +189,16 @@ export function eventStream(
                     return;
                 }
 
-                const events = store.eventRowsAfter(position, projectId, BATCH);
+                const { rows: events, nextCursor } = store.eventBatchAfter(position, projectId, BATCH, actor);
+
+                if (nextCursor > position) {
+                    position = nextCursor;
+                }
 
                 if (events.length > 0) {
                     for (const event of events) {
                         controller.enqueue(frame(event));
                     }
-
-                    position = events[events.length - 1].cursor;
 
                     return;
                 }

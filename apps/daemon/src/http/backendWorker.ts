@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { assertMachineOwner, requestActor } from '../actor';
 import { workerStoreFor } from '../backend/client';
 import { pairWithBackend } from '../backend/worker/pair';
 import { getProject } from '../db/projects';
@@ -27,6 +28,8 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
     const { store, config } = context.services;
     const workerStore = () => workerStoreFor(config.dataDir);
 
+    const requireOwner = (request: Request) =>
+        assertMachineOwner(requestActor(context, request), 'Only the machine owner can manage backend pairing');
     const state = (): WorkerBackendState => {
         const worker = workerStore();
 
@@ -49,7 +52,7 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
         };
     };
 
-    return [
+    const routes: Route[] = [
         { method: 'GET', pattern: /^\/v1\/backend-worker$/, handle: () => json(state()) },
         {
             method: 'POST',
@@ -103,4 +106,12 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
             },
         },
     ];
+
+    return routes.map(route => ({
+        ...route,
+        handle: (request, url, params, workspace) => {
+            requireOwner(request);
+            return route.handle(request, url, params, workspace);
+        },
+    }));
 }

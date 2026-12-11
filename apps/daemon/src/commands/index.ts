@@ -1,7 +1,20 @@
+import {
+    type ActorContext,
+    actorKey,
+    assertMachineOwner,
+    assertProjectAccess,
+    getRunOwner,
+    isOwnerVisible,
+    LOCAL_OWNER_ACTOR,
+} from '../actor';
 import { writeBranchPrefix, writeDelegation, writeThreadLimit, writeWorktreeStart } from '../db/appSettings';
 import { listProjects } from '../db/projects';
+import { getRun } from '../db/runs';
+import { getLabel } from '../db/taskLabels';
+import { getTask } from '../db/tasks';
 import { writeWorkflowConcurrency } from '../db/workflowSettings';
-import { CommandError, errorMessage } from '../errors';
+import { requireChat } from '../domain/chats';
+import { CommandError, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
 import { projectHandlers } from './project';
@@ -55,21 +68,68 @@ const isAsync = (command: Command): boolean =>
 /** Whether the command waits (`AsyncHandlers`) for an agent or for git: its answer may take longer than the server's idle timeout lets a silent connection live. */
 export const waitsForAgent = (command: Command): boolean => isAsync(command);
 
-/** The async commands being run, by request id: a repeat that comes before the first has finished waits for it instead of acting twice. */
+/** The async commands being run, by actor and request id: a repeat before completion shares the flight; another actor stays isolated. */
 const flights = new WeakMap<Store, Map<string, Promise<CommandResult>>>();
+
+function assertCommandAccess(services: Services, command: Command, actor: ActorContext): void {
+    const { store } = services;
+    const type = command.type;
+
+    if (
+        type.startsWith('settings.') ||
+        type.startsWith('project.') ||
+        type.startsWith('agent.') ||
+        type.startsWith('agents.') ||
+        type.startsWith('skills.')
+    ) {
+        assertMachineOwner(actor, 'Only the machine owner can change workspace configuration');
+    }
+
+    if ('chatId' in command && typeof command.chatId === 'string') {
+        requireChat(store, command.chatId, actor);
+    }
+
+    if ('runId' in command && typeof command.runId === 'string') {
+        const run = getRun(store.db, command.runId);
+        if (!run) throw notFound('Run', command.runId);
+        assertProjectAccess(actor, run.projectId);
+        if (!isOwnerVisible(getRunOwner(store.db, run.id), actor)) {
+            throw notFound('Run', command.runId);
+        }
+    }
+
+    if ('projectId' in command && typeof command.projectId === 'string') {
+        assertProjectAccess(actor, command.projectId);
+    }
+
+    if ('taskId' in command && typeof command.taskId === 'string') {
+        const task = getTask(store.db, command.taskId);
+        if (task) assertProjectAccess(actor, task.projectId);
+    }
+
+    if ('labelId' in command && typeof command.labelId === 'string') {
+        const label = getLabel(store.db, command.labelId);
+        if (label) assertProjectAccess(actor, label.projectId);
+    }
+}
 
 /**
  * Runs `handler` in the transaction that also stores the command's result and returns that result: a command that fails rolls back completely, and a caller
  * error (`CommandError`) is remembered like a success; any other error is `internal` and is not, so a retry may succeed.
  */
-function settle(services: Services, command: Command, handler: () => unknown): CommandResult {
+function settle(
+    services: Services,
+    command: Command,
+    idempotencyActorKey: string,
+    handler: () => unknown
+): CommandResult {
     const { store } = services;
 
     try {
         return store.tx(() => {
             const result: CommandResult = { ok: true, requestId: command.requestId, data: handler() };
 
-            store.saveCommandResult(result);
+            store.saveCommandResult(result, idempotencyActorKey);
 
             return result;
         });
@@ -85,7 +145,7 @@ function settle(services: Services, command: Command, handler: () => unknown): C
                 },
             };
 
-            store.tx(() => store.saveCommandResult(result));
+            store.tx(() => store.saveCommandResult(result, idempotencyActorKey));
 
             return result;
         }
@@ -101,8 +161,13 @@ function settle(services: Services, command: Command, handler: () => unknown): C
  * (success or a caller error) is stored in the same transaction as the effects and returned again for a repeat, so a retried command never acts twice.
  * A command that fails rolls back completely. Unexpected errors are reported as `internal` and not remembered, so a retry may succeed.
  */
-export function executeCommand(services: Services, command: Command): CommandResult {
-    const prior = services.store.commandResult(command.requestId);
+export function executeCommand(
+    services: Services,
+    command: Command,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): CommandResult {
+    const key = actorKey(actor);
+    const prior = services.store.commandResult(command.requestId, key);
 
     if (prior) {
         return prior;
@@ -119,9 +184,13 @@ export function executeCommand(services: Services, command: Command): CommandRes
         };
     }
 
+    const scoped: Services = { ...services, actor };
     const handler = (handlers as Record<string, (services: Services, command: Command) => unknown>)[command.type];
 
-    return settle(services, command, () => handler(services, command));
+    return settle(scoped, command, key, () => {
+        assertCommandAccess(scoped, command, actor);
+        return handler(scoped, command);
+    });
 }
 
 /**
@@ -129,25 +198,32 @@ export function executeCommand(services: Services, command: Command): CommandRes
  * the rules of `executeCommand`; a refusal while it waited is a result like any other. The same `requestId` sent again while the first is still waiting is
  * answered with the first's result.
  */
-export async function executeCommandAsync(services: Services, command: Command): Promise<CommandResult> {
+export async function executeCommandAsync(
+    services: Services,
+    command: Command,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): Promise<CommandResult> {
     if (!isAsync(command)) {
-        return executeCommand(services, command);
+        return executeCommand(services, command, actor);
     }
 
+    const key = actorKey(actor);
     const { store } = services;
-    const prior = store.commandResult(command.requestId);
+    const prior = store.commandResult(command.requestId, key);
 
     if (prior) {
         return prior;
     }
 
+    const flightKey = `${key}\0${command.requestId}`;
     const running = flights.get(store) ?? new Map<string, Promise<CommandResult>>();
-    const waiting = running.get(command.requestId);
+    const waiting = running.get(flightKey);
 
     if (waiting) {
         return waiting;
     }
 
+    const scoped: Services = { ...services, actor };
     const handler = (asyncHandlers as Record<string, (services: Services, command: Command) => Promise<() => unknown>>)[
         command.type
     ];
@@ -155,18 +231,19 @@ export async function executeCommandAsync(services: Services, command: Command):
         let commit: () => unknown;
 
         try {
-            commit = await handler(services, command);
+            assertCommandAccess(scoped, command, actor);
+            commit = await handler(scoped, command);
         } catch (error) {
             commit = () => {
                 throw error;
             };
         }
 
-        return settle(services, command, commit);
-    })().finally(() => running.delete(command.requestId));
+        return settle(scoped, command, key, commit);
+    })().finally(() => running.delete(flightKey));
 
     flights.set(store, running);
-    running.set(command.requestId, flight);
+    running.set(flightKey, flight);
 
     return flight;
 }

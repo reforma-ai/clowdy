@@ -1,0 +1,498 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { type ActorContext, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
+import { executeCommand, executeCommandAsync } from '../src/commands';
+import { openDatabase } from '../src/db/connection';
+import { MIGRATIONS } from '../src/db/migrations';
+import { createChat, deleteChat } from '../src/domain/chats';
+import { projectsInfo } from '../src/domain/projects';
+import { projectSnapshot, rootSnapshot, taskDetail } from '../src/domain/snapshots';
+import { linkChatTask, linkRunTask } from '../src/domain/tasks';
+import { projectWorktrees } from '../src/domain/worktrees';
+import { fsRoutes } from '../src/http/fs-routes';
+import { storeFeed } from '../src/http/interactive-socket';
+import { createRoutes } from '../src/http/routes';
+import { serverRoutes } from '../src/http/servers';
+import { eventStream } from '../src/http/sse';
+import { terminalRoutes } from '../src/http/terminals';
+import { newId } from '../src/ids';
+import { prepareFork } from '../src/runs/fork';
+import { ServerService } from '../src/servers/service';
+import { Store } from '../src/store';
+import { TerminalService } from '../src/terminals/service';
+import { cleanTempDirs, command, git, makeRepo, ScriptEngine, startHarness, tempDir, waitFor } from './helpers';
+
+import type { Pty } from '../src/terminals/pty';
+
+afterAll(cleanTempDirs);
+
+const cleanup: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+    for (const stop of cleanup.splice(0).reverse()) {
+        await stop();
+    }
+});
+
+function routeActorMap(defaultActor: ActorContext = LOCAL_OWNER_ACTOR) {
+    const map = new WeakMap<Request, ActorContext>();
+    return {
+        bind: (request: Request, actor: ActorContext) => {
+            map.set(request, actor);
+            return request;
+        },
+        actorOf: (request: Request) => map.get(request) ?? defaultActor,
+    };
+}
+
+function fakePty(): Pty {
+    const exit = Promise.withResolvers<number>();
+    let killed = false;
+    return {
+        pid: 4242,
+        write() {},
+        resize() {},
+        kill() {
+            if (!killed) {
+                killed = true;
+                exit.resolve(0);
+            }
+        },
+        exited: exit.promise,
+    };
+}
+
+describe('daemon actor isolation (Stage B1)', () => {
+    test('migration v66 adds chat/event owner columns and composite command idempotency PK', () => {
+        const path = join(tempDir('actor-v66'), 'clowdy.db');
+        const before = openDatabase(
+            path,
+            MIGRATIONS.filter(m => m.version < 66)
+        );
+        before.run("INSERT INTO projects (id, name, task_prefix, created_at) VALUES ('prj_1', 'Space', 'SP', 1)");
+        before.run(
+            "INSERT INTO task_statuses (id, project_id, name, category, position) VALUES ('sts_1', 'prj_1', 'To do', 'todo', 0)"
+        );
+        before.run(
+            "INSERT INTO chats (id, project_id, title, mode, created_at, updated_at) VALUES ('cht_1', 'prj_1', 'Local', 'autopilot', 1, 1)"
+        );
+        before.run(
+            `INSERT INTO events (at, project_id, type, data) VALUES
+            (1, 'prj_1', 'chat.upserted', '{"type":"chat.upserted","chat":{"id":"cht_1"}}'),
+            (2, 'prj_1', 'task.upserted', '{"type":"task.upserted","task":{"id":"tsk_1"}}'),
+            (3, 'prj_1', 'artifact.added', '{"type":"artifact.added","artifact":{"id":"art_1","runId":"run_1"}}'),
+            (4, 'prj_1', 'artifact.added', '{"type":"artifact.added","artifact":{"id":"art_2"}}')`
+        );
+        before.run(
+            'INSERT INTO commands (request_id, result, at) VALUES (\'req_1\', \'{"ok":true,"requestId":"req_1","data":1}\', 1)'
+        );
+        before.close();
+
+        const upgraded = openDatabase(path);
+        expect(getChatOwner(upgraded, 'cht_1')).toBeUndefined();
+
+        const eventFlags = upgraded
+            .query('SELECT type, owner_scoped, owner_backend_id, owner_user_id FROM events ORDER BY cursor')
+            .all() as Array<{
+            type: string;
+            owner_scoped: number;
+            owner_backend_id: string | null;
+            owner_user_id: string | null;
+        }>;
+        expect(eventFlags).toEqual([
+            { type: 'chat.upserted', owner_scoped: 1, owner_backend_id: null, owner_user_id: null },
+            { type: 'task.upserted', owner_scoped: 0, owner_backend_id: null, owner_user_id: null },
+            { type: 'artifact.added', owner_scoped: 1, owner_backend_id: null, owner_user_id: null },
+            { type: 'artifact.added', owner_scoped: 0, owner_backend_id: null, owner_user_id: null },
+        ]);
+
+        const store = new Store(upgraded);
+        expect(store.commandResult('req_1', 'owner')).toEqual({ ok: true, requestId: 'req_1', data: 1 });
+        expect(store.commandResult('req_1', 'bnd_1\0usr_bob')).toBeUndefined();
+        store.tx(() => store.saveCommandResult({ ok: true, requestId: 'req_1', data: 2 }, 'bnd_1\0usr_bob'));
+        expect(store.commandResult('req_1', 'owner')?.data).toBe(1);
+        expect(store.commandResult('req_1', 'bnd_1\0usr_bob')?.data).toBe(2);
+        upgraded.close();
+    });
+
+    test('ownership persists and inherits across chat.create, task.start, threads, forks, and deletes', async () => {
+        const engine = new ScriptEngine(async function* ({ number }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            yield { type: 'text', delta: 'Done.', done: true, messageId: `msg-${number}` };
+            yield { type: 'done', result: 'Done.' };
+        });
+        engine.canFork = true;
+        engine.forkAnswer = async ({ sessionId }) => ({ sessionId: `${sessionId}-fork` });
+
+        const h = await startHarness({}, { engines: new Map([['fake', engine]]) });
+        cleanup.push(() => h.stop());
+
+        const sharedRepo = makeRepo(tempDir('shared'), 'shared-repo');
+        const privateRepo = makeRepo(tempDir('priv'), 'private-repo');
+        const { project: shared } = h.ok('project.add', { name: 'Shared Space', folders: [sharedRepo] });
+        const { project: priv } = h.ok('project.add', { name: 'Private Space', folders: [privateRepo] });
+
+        const bob = memberActor('bnd_1', 'usr_bob', new Set([shared.id]));
+        const carol = memberActor('bnd_1', 'usr_carol', new Set([shared.id]));
+
+        // Same requestId per actor produces isolated command cache entries.
+        const reqId = 'shared-request-id';
+        const aliceCreated = await executeCommandAsync(h.daemon.services, {
+            requestId: reqId,
+            type: 'chat.create',
+            projectId: shared.id,
+            title: 'Alice chat',
+        });
+        const bobCreated = await executeCommandAsync(
+            h.daemon.services,
+            { requestId: reqId, type: 'chat.create', projectId: shared.id, title: 'Bob chat' },
+            bob
+        );
+        const carolCreated = await executeCommandAsync(
+            h.daemon.services,
+            { requestId: reqId, type: 'chat.create', projectId: shared.id, title: 'Carol chat' },
+            carol
+        );
+
+        expect(aliceCreated.ok && bobCreated.ok && carolCreated.ok).toBe(true);
+        const aliceChatId = (aliceCreated as { ok: true; data: { chat: { id: string } } }).data.chat.id;
+        const bobChatId = (bobCreated as { ok: true; data: { chat: { id: string } } }).data.chat.id;
+        const carolChatId = (carolCreated as { ok: true; data: { chat: { id: string } } }).data.chat.id;
+
+        expect(aliceChatId).not.toBe(bobChatId);
+        expect(bobChatId).not.toBe(carolChatId);
+        expect(getChatOwner(h.store.db, aliceChatId)).toBeUndefined();
+        expect(getChatOwner(h.store.db, bobChatId)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
+        expect(getChatOwner(h.store.db, carolChatId)).toEqual({ backendId: 'bnd_1', userId: 'usr_carol' });
+
+        // task.start preserves actor ownership.
+        const { task: sharedTask } = h.ok('task.create', { projectId: shared.id, title: 'Team task' });
+        const bobTaskStart = executeCommand(
+            h.daemon.services,
+            command('task.start', { taskId: sharedTask.id, engine: 'fake' }),
+            bob
+        );
+        expect(bobTaskStart.ok).toBe(true);
+        const bobStartedChatId = (bobTaskStart as { ok: true; data: { chatId: string; runId: string } }).data.chatId;
+        const bobStartedRunId = (bobTaskStart as { ok: true; data: { chatId: string; runId: string } }).data.runId;
+        expect(getChatOwner(h.store.db, bobStartedChatId)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
+        expect(getRunOwner(h.store.db, bobStartedRunId)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
+        await waitFor(() => {
+            const run = h.daemon.services.runs.require(bobStartedRunId);
+            return run.status === 'succeeded';
+        });
+
+        // Thread creation inherits parent's owner even when invoked internally by the agent runtime.
+        const parentBobChat = h.daemon.services.store.read(() =>
+            h.store.db.query('SELECT id FROM chats WHERE id = ?').get(bobStartedChatId)
+        );
+        expect(parentBobChat).toBeTruthy();
+        const childThread = h.daemon.services.threads.createThreadChat(
+            projectSnapshot(h.store, shared.id, bob).chats.find(c => c.id === bobStartedChatId)!,
+            shared,
+            false,
+            {
+                projectId: shared.id,
+                parentChatId: bobStartedChatId,
+                title: 'Bob child thread',
+            }
+        );
+        expect(getChatOwner(h.store.db, childThread.id)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
+
+        // Fork inherits source chat's owner.
+        const bobStream = projectSnapshot(h.store, shared.id, bob);
+        const bobRun = bobStream.runs.find(r => r.id === bobStartedRunId)!;
+        expect(bobRun).toBeDefined();
+        const items = h.store.db
+            .query('SELECT id, seq, body FROM stream_items WHERE run_id = ? ORDER BY seq')
+            .all(bobRun.id) as Array<{ id: string; seq: number; body: string }>;
+        const assistantItem = items.find(i => JSON.parse(i.body).kind === 'assistant')!;
+        const commitFork = await prepareFork(h.daemon.services, bobStartedChatId, assistantItem.id);
+        const forked = h.store.tx(() => commitFork()) as { chat: { id: string } };
+        expect(getChatOwner(h.store.db, forked.chat.id)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
+
+        // Cross-actor mutations are refused cleanly; local owner also cannot touch teammates' chats.
+        expect(
+            executeCommand(h.daemon.services, command('chat.rename', { chatId: aliceChatId, title: 'Hijack' }), bob)
+        ).toMatchObject({ ok: false, error: { code: 'not_found' } });
+        expect(
+            executeCommand(
+                h.daemon.services,
+                command('chat.rename', { chatId: bobChatId, title: 'Leak' }),
+                LOCAL_OWNER_ACTOR
+            )
+        ).toMatchObject({ ok: false, error: { code: 'not_found' } });
+        expect(
+            executeCommand(h.daemon.services, command('project.update', { projectId: shared.id, name: 'No' }), bob)
+        ).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+        expect(
+            executeCommand(
+                h.daemon.services,
+                command('run.decide', { runId: bobStartedRunId, approvalId: 'app_1', decision: 'allow_always' }),
+                bob
+            )
+        ).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+        expect(
+            executeCommand(
+                h.daemon.services,
+                command('workspace.open', {
+                    projectId: shared.id,
+                    folderId: shared.folders[0]!.id,
+                    path: tempDir('outside-wt'),
+                }),
+                bob
+            )
+        ).toMatchObject({ ok: false, error: { code: 'invalid' } });
+
+        // Snapshots and task details hide teammates' chats & private projects; non-owners get no home path.
+        const aliceRoot = rootSnapshot(h.store, LOCAL_OWNER_ACTOR);
+        const bobRoot = rootSnapshot(h.store, bob);
+        expect(aliceRoot.home).toBeString();
+        expect(bobRoot.home).toBeUndefined();
+        expect(aliceRoot.projects.some(p => p.id === priv.id)).toBe(true);
+        expect(bobRoot.projects.map(p => p.id)).toEqual([shared.id]);
+        expect(aliceRoot.activity.chats.map(c => c.id)).toContain(aliceChatId);
+        expect(aliceRoot.activity.chats.map(c => c.id)).not.toContain(bobChatId);
+        expect(aliceRoot.activity.chats.map(c => c.id)).not.toContain(bobStartedChatId);
+        expect(bobRoot.activity.chats.map(c => c.id)).toContain(bobChatId);
+        expect(bobRoot.activity.chats.map(c => c.id)).not.toContain(aliceChatId);
+        expect(bobRoot.activity.chats.map(c => c.id)).not.toContain(carolChatId);
+
+        // Task detail filters chatIds, runIds, and run-linked artifacts while keeping shared task & general artifacts.
+        const aliceRun = h.store.tx(() =>
+            h.daemon.services.runs.createRun({
+                project: shared,
+                role: 'orchestrator',
+                chatId: aliceChatId,
+                summary: 'Alice work',
+                engine: 'fake',
+            })
+        );
+        h.store.tx(() => {
+            linkChatTask(h.store, shared.id, { chatId: aliceChatId, taskId: sharedTask.id });
+            linkRunTask(h.store, shared.id, { runId: aliceRun.id, taskId: sharedTask.id, relation: 'referenced' });
+            h.store.db
+                .query(
+                    'INSERT INTO artifacts (id, project_id, run_id, task_id, kind, title, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                )
+                .run(
+                    newId('art'),
+                    shared.id,
+                    aliceRun.id,
+                    sharedTask.id,
+                    'note',
+                    'Alice private artifact',
+                    '{}',
+                    Date.now()
+                );
+            h.store.db
+                .query(
+                    'INSERT INTO artifacts (id, project_id, run_id, task_id, kind, title, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                )
+                .run(newId('art'), shared.id, null, sharedTask.id, 'note', 'Shared task artifact', '{}', Date.now());
+        });
+
+        const bobDetail = taskDetail(h.store, sharedTask.id, bob);
+        expect(bobDetail.chatIds).toEqual([bobStartedChatId]);
+        expect(bobDetail.runIds).toEqual([bobStartedRunId]);
+        expect(bobDetail.artifacts.map(a => a.title)).toEqual(['Shared task artifact']);
+        expect(() => projectSnapshot(h.store, priv.id, bob)).toThrow();
+
+        // Worktrees view hides other members' chat titles on shared worktrees.
+        const wtPath = join(h.config.workspacesDir, 'shared-wt');
+        mkdirSync(h.config.workspacesDir, { recursive: true });
+        git(sharedRepo, 'worktree', 'add', '-b', 'shared-wt', wtPath);
+        const bobWtChat = (await executeCommandAsync(
+            h.daemon.services,
+            {
+                requestId: 'bob-wt',
+                type: 'chat.create',
+                projectId: shared.id,
+                title: 'Bob Secret Branch Chat',
+                workspace: { mode: 'existing', path: realpathSync(wtPath) },
+            },
+            bob
+        )) as { ok: true; data: { chat: { id: string } } };
+        expect(bobWtChat).toMatchObject({ ok: true });
+        const aliceWts = await projectWorktrees(h.store, shared, undefined, LOCAL_OWNER_ACTOR);
+        expect(aliceWts[0]!.worktrees.flatMap(w => w.chats).map(c => c.title)).not.toContain('Bob Secret Branch Chat');
+        const bobWts = await projectWorktrees(h.store, shared, undefined, bob);
+        expect(bobWts[0]!.worktrees.flatMap(w => w.chats).map(c => c.title)).toContain('Bob Secret Branch Chat');
+
+        // ProjectsInfo counts are scoped per actor.
+        const aliceInfo = await projectsInfo(h.store, shared.id, LOCAL_OWNER_ACTOR);
+        const bobInfo = await projectsInfo(h.store, shared.id, bob);
+        expect(aliceInfo[0]!.chats).toBe(1);
+        expect(bobInfo[0]!.chats).toBe(5); // bobChat + bobStarted + childThread + forked + bobWtChat
+
+        // chat.deleted captures owner before delete and publishes only to that owner.
+        const cursorBeforeDelete = h.store.headCursor();
+        deleteChat(h.store, bobChatId, h.daemon.services.attachments);
+        expect(h.store.eventsAfter(cursorBeforeDelete, shared.id, 50, LOCAL_OWNER_ACTOR)).toEqual([]);
+        expect(h.store.eventsAfter(cursorBeforeDelete, shared.id, 50, bob).map(e => e.data.type)).toEqual([
+            'chat.deleted',
+        ]);
+    });
+
+    test('eventBatchAfter, SSE, and interactive feed advance cursor across hidden event bursts without skipping or stalling', async () => {
+        const h = await startHarness();
+        cleanup.push(() => h.stop());
+        const repo = makeRepo(tempDir('feed'), 'feed-repo');
+        const { project } = h.ok('project.add', { name: 'Feed Space', folders: [repo] });
+        const bob = memberActor('bnd_1', 'usr_bob', new Set([project.id]));
+
+        const aliceChat = h.store.tx(() => createChat(h.store, { projectId: project.id, title: 'Alice' }));
+        const startCursor = h.store.headCursor();
+
+        // Emit >50 consecutive Bob-only events followed by 1 Alice event.
+        h.store.tx(() => {
+            const bobChat = createChat(h.store, {
+                projectId: project.id,
+                title: 'Bob',
+                owner: { backendId: 'bnd_1', userId: 'usr_bob' },
+            });
+            for (let i = 0; i < 60; i++) {
+                h.store.emit(project.id, { type: 'chat.upserted', chat: { ...bobChat, title: `Bob ${i}` } });
+            }
+            h.store.emit(project.id, { type: 'chat.upserted', chat: { ...aliceChat, title: 'Alice Next' } });
+        });
+
+        const feed = storeFeed(h.store, LOCAL_OWNER_ACTOR);
+        const batch = feed.batch!(startCursor, project.id, 10);
+        expect(batch.rows.length).toBe(1);
+        expect(JSON.parse(batch.rows[0]!.json).data.chat.title).toBe('Alice Next');
+        expect(batch.nextCursor).toBe(h.store.headCursor());
+
+        // Emit trailing Bob events at the tip; empty batch still advances nextCursor to head.
+        h.store.tx(() => {
+            const bobChat = h.store.db.query('SELECT id FROM chats WHERE owner_user_id = ?').get('usr_bob') as {
+                id: string;
+            };
+            h.store.emit(
+                project.id,
+                {
+                    type: 'chat.deleted',
+                    chatId: bobChat.id,
+                    runIds: [],
+                },
+                undefined,
+                { backendId: 'bnd_1', userId: 'usr_bob' }
+            );
+        });
+        const tailBatch = feed.batch!(batch.nextCursor, project.id, 10);
+        expect(tailBatch.rows).toEqual([]);
+        expect(tailBatch.nextCursor).toBe(h.store.headCursor());
+
+        // Verify SSE delivers only Alice's event and not Bob's 60 events.
+        const stream = eventStream(h.store, startCursor, project.id, 50, LOCAL_OWNER_ACTOR);
+        const reader = stream.getReader();
+        const chunks: string[] = [];
+        const retryChunk = await reader.read();
+        chunks.push(new TextDecoder().decode(retryChunk.value));
+        const aliceChunk = await reader.read();
+        chunks.push(new TextDecoder().decode(aliceChunk.value));
+        await reader.cancel();
+        expect(chunks.join('')).toContain('Alice Next');
+        expect(chunks.join('')).not.toContain('Bob ');
+    });
+
+    test('HTTP routes, terminals, and servers enforce actor project visibility and owner-only restrictions', async () => {
+        const h = await startHarness();
+        cleanup.push(() => h.stop());
+        const sharedRepo = makeRepo(tempDir('http-s'), 'http-shared');
+        const privRepo = makeRepo(tempDir('http-p'), 'http-priv');
+        const { project: shared } = h.ok('project.add', { name: 'Shared', folders: [sharedRepo] });
+        const { project: priv } = h.ok('project.add', { name: 'Private', folders: [privRepo] });
+        const aliceChat = h.store.tx(() => createChat(h.store, { projectId: shared.id, title: 'Alice HTTP' }));
+        const actors = routeActorMap(LOCAL_OWNER_ACTOR);
+        const bob = memberActor('bnd_1', 'usr_bob', new Set([shared.id]));
+
+        const ctx = {
+            services: h.daemon.services,
+            startedAt: Date.now(),
+            version: '1.0.0',
+            actorOf: actors.actorOf,
+            shutdown() {},
+            keepOpen() {},
+        };
+        const routes = [...createRoutes(ctx), ...fsRoutes(ctx), ...terminalRoutes(ctx), ...serverRoutes(ctx)];
+        const call = async (method: string, path: string, actor: ActorContext, body?: unknown) => {
+            const url = new URL(`http://127.0.0.1${path}`);
+            const request = actors.bind(
+                new Request(url, {
+                    method,
+                    ...(body !== undefined && {
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(body),
+                    }),
+                }),
+                actor
+            );
+            const match = routes.find(r => r.method === method && r.pattern.test(url.pathname));
+            if (!match) throw new Error(`No route matched ${method} ${path}`);
+            const params = (match.pattern.exec(url.pathname) ?? []).slice(1).map(decodeURIComponent);
+            try {
+                return await match.handle(request, url, params);
+            } catch (error) {
+                return error;
+            }
+        };
+
+        // Owner-only endpoints refuse non-owners with unauthorized.
+        expect(await call('GET', '/v1/power', bob)).toMatchObject({ code: 'unauthorized' });
+        expect(await call('GET', '/v1/backend-worker', bob)).toMatchObject({ code: 'unauthorized' });
+        expect(
+            await call('POST', `/v1/projects/${shared.id}/git/push`, bob, { folderId: shared.folders[0]!.id })
+        ).toMatchObject({ code: 'unauthorized' });
+        expect(
+            await call('POST', `/v1/projects/${shared.id}/git/branch-delete`, bob, {
+                action: 'delete',
+                folderId: shared.folders[0]!.id,
+                branch: 'feature',
+                originCommit: 'a'.repeat(40),
+            })
+        ).toMatchObject({ code: 'unauthorized' });
+
+        // Invisible project and peer chat routes fail closed with not_found.
+        expect(await call('GET', `/v1/projects/${priv.id}/fs/list?folderId=${priv.folders[0]!.id}`, bob)).toMatchObject(
+            {
+                code: 'not_found',
+            }
+        );
+        expect(await call('GET', `/v1/chats/${aliceChat.id}/items`, bob)).toMatchObject({ code: 'not_found' });
+
+        // Terminals and servers isolate state per actor.
+        const terminals = new TerminalService({ spawn: fakePty });
+        cleanup.push(() => terminals.stop());
+        const servers = new ServerService({ store: h.store, terminals });
+        cleanup.push(() => servers.stopAll());
+
+        const place = { folder: shared.folders[0]!, path: shared.folders[0]!.path };
+        const aliceTrm = terminals.create(
+            shared,
+            { projectId: shared.id, folderId: shared.folders[0]!.id, cols: 80, rows: 24 },
+            place,
+            undefined,
+            undefined,
+            LOCAL_OWNER_ACTOR
+        );
+        const bobTrm = terminals.create(
+            shared,
+            { projectId: shared.id, folderId: shared.folders[0]!.id, cols: 80, rows: 24 },
+            place,
+            undefined,
+            undefined,
+            bob
+        );
+
+        expect(terminals.list(shared.id, LOCAL_OWNER_ACTOR).map(t => t.id)).toEqual([aliceTrm.id]);
+        expect(terminals.list(shared.id, bob).map(t => t.id)).toEqual([bobTrm.id]);
+        expect(terminals.find(aliceTrm.id, bob)).toBeUndefined();
+        expect(() => terminals.remove(aliceTrm.id, bob)).toThrow();
+        terminals.remove(bobTrm.id, bob);
+        expect(terminals.find(aliceTrm.id, LOCAL_OWNER_ACTOR)).toBeDefined();
+        expect(await servers.list(shared, place, bob)).toEqual({ servers: [], problems: [] });
+    });
+});

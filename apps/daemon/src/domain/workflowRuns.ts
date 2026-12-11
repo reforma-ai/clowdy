@@ -1,3 +1,4 @@
+import { type ActorContext, assertProjectAccess, getChatOwner, isOwnerVisible, LOCAL_OWNER_ACTOR } from '../actor';
 import {
     countWorkflowCalls,
     countWorkflowRuns,
@@ -91,17 +92,20 @@ export interface WorkflowRunsQuery {
     limit?: number;
     /** The `nextCursor` of the previous page. */
     cursor?: string;
+    actor?: ActorContext;
 }
 
 /** One page of the project's workflow runs, newest first, read in one transaction so `total` and the page agree. */
 export function workflowRunsPage(store: Store, projectId: string, query: WorkflowRunsQuery = {}): WorkflowRunsPage {
     const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
     const after = query.cursor === undefined ? undefined : decodeRunCursor(query.cursor);
+    const actor = query.actor ?? LOCAL_OWNER_ACTOR;
 
     return store.read(() => {
+        assertProjectAccess(actor, projectId);
         requireProject(store, projectId);
 
-        const filter = { projectId, ...(query.chatId !== undefined && { originChatId: query.chatId }) };
+        const filter = { projectId, ...(query.chatId !== undefined && { originChatId: query.chatId }), actor };
         // One more than the page holds says whether another page follows without a second query.
         const found = listWorkflowRuns(store.db, filter, { limit: limit + 1, after });
         const runs = found.slice(0, limit);
@@ -120,15 +124,21 @@ export interface WorkflowRunQuery {
     limit?: number;
     /** The `nextCursor` of the previous page of calls. */
     cursor?: string;
+    actor?: ActorContext;
 }
 
 /** One run with a page of its calls by number and all the lines it logged, read in one transaction. */
 export function workflowRunDetail(store: Store, runId: string, query: WorkflowRunQuery = {}): WorkflowRunDetail {
     const limit = Math.min(Math.max(query.limit ?? MAX_LIMIT, 1), MAX_LIMIT);
     const after = query.cursor === undefined ? undefined : decodeCallCursor(query.cursor);
+    const actor = query.actor ?? LOCAL_OWNER_ACTOR;
 
     return store.read(() => {
         const run = requireWorkflowRun(store, runId);
+        assertProjectAccess(actor, run.projectId);
+        if (!isOwnerVisible(getChatOwner(store.db, run.originChatId), actor)) {
+            throw notFound('Workflow run', runId);
+        }
         const found = listWorkflowCalls(store.db, run.id, { limit: limit + 1, after });
         const calls = found.slice(0, limit);
         const last = calls.at(-1);

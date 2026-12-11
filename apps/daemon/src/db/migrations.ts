@@ -1025,4 +1025,38 @@ export const MIGRATIONS: Migration[] = [
                 ALTER TABLE worktree_removal_journal_next RENAME TO worktree_removal_journal;`);
         },
     },
+    {
+        version: 66,
+        rebuildsTables: true,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE chats ADD COLUMN owner_user_id TEXT;
+                CREATE INDEX chats_owner ON chats(project_id, owner_backend_id, owner_user_id);
+
+                ALTER TABLE events ADD COLUMN owner_scoped INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE events ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE events ADD COLUMN owner_user_id TEXT;
+                UPDATE events SET owner_scoped = 1
+                WHERE type IN (
+                    'chat.upserted', 'chat.deleted', 'run.upserted',
+                    'workflow.run.upserted', 'workflow.call.upserted',
+                    'stream.item', 'stream.truncated',
+                    'link.chatTask', 'link.runTask'
+                ) OR (type = 'artifact.added' AND json_extract(data, '$.artifact.runId') IS NOT NULL);
+
+                CREATE TABLE commands_next (
+                    actor_key TEXT NOT NULL DEFAULT 'owner',
+                    request_id TEXT NOT NULL,
+                    result TEXT NOT NULL,
+                    at INTEGER NOT NULL,
+                    PRIMARY KEY (actor_key, request_id)
+                );
+                INSERT INTO commands_next (actor_key, request_id, result, at)
+                SELECT 'owner', request_id, result, at FROM commands;
+                DROP TABLE commands;
+                ALTER TABLE commands_next RENAME TO commands;
+            `);
+        },
+    },
 ];

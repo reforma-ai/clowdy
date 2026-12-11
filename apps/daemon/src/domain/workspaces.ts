@@ -118,6 +118,21 @@ export function placeOf(path: string): string {
 /** Whether two paths are the same place. */
 export const samePlace = (a: string, b: string): boolean => pathKey(placeOf(a)) === pathKey(placeOf(b));
 
+/** Refuses non-owner registration of worktrees outside the daemon's managed workspaces or project folder roots. */
+export function assertManagedWorkspacePath(
+    config: Pick<Config, 'workspacesDir'>,
+    project: Project,
+    path: string
+): void {
+    const candidate = placeOf(path);
+    const inManaged = isBelow(placeOf(config.workspacesDir), candidate, { allowSelf: false });
+    const inProject = project.folders.some(folder => isBelow(placeOf(folder.path), candidate, { allowSelf: true }));
+
+    if (!inManaged && !inProject) {
+        throw invalid('Worktree paths outside managed roots require the machine owner');
+    }
+}
+
 /** A removal reserves its exact path and the stopped chats it will dispose of during Git's asynchronous mutation. */
 const removalReservations = new WeakMap<Store, Set<{ projectId: string; path: string; chats: ReadonlySet<string> }>>();
 const pendingChatChanges = new WeakMap<Store, Set<{ chatId: string }>>();

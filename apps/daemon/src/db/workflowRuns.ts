@@ -1,3 +1,4 @@
+import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -105,6 +106,7 @@ export interface WorkflowRunFilter {
     originChatId?: ChatId;
     states?: readonly WorkflowRunState[];
     notices?: readonly WorkflowNotice[];
+    actor?: ActorContext;
 }
 
 /** The place of a run in the newest-first order, to start a page after it. */
@@ -138,6 +140,18 @@ function whereOf(
     if (filter.notices !== undefined) {
         conditions.push(`notice IN (${filter.notices.map(() => '?').join(', ')})`);
         params.push(...filter.notices);
+    }
+
+    if (filter.actor !== undefined) {
+        const owner = sqlChatOwnerCondition(filter.actor, 'c');
+        conditions.push(`EXISTS (SELECT 1 FROM chats c WHERE c.id = workflow_runs.origin_chat_id AND ${owner.sql})`);
+        params.push(...owner.params);
+
+        if (!filter.actor.owner) {
+            const visible = [...(filter.actor.visibleProjectIds ?? [])];
+            conditions.push(visible.length > 0 ? `project_id IN (${visible.map(() => '?').join(', ')})` : '0');
+            params.push(...visible);
+        }
     }
 
     if (after) {

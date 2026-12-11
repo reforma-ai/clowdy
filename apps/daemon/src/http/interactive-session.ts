@@ -47,6 +47,12 @@ export interface InteractiveFeed {
     /** Why the feed cannot go on from `cursor`; `undefined` when it can. */
     refusal(cursor: number): InteractiveResync['details'] | undefined;
     rows(after: number, projectId: string | undefined, limit: number): InteractiveFeedRow[];
+    /** Optional batch reader that also returns `nextCursor` across filtered-out rows so cursor keeps advancing. */
+    batch?(
+        after: number,
+        projectId: string | undefined,
+        limit: number
+    ): { rows: InteractiveFeedRow[]; nextCursor: number };
     /** Resolves when something may have been added, after at most `ms`, or at once when `signal` aborts. */
     wait(ms: number, signal: AbortSignal): Promise<void>;
 }
@@ -586,14 +592,22 @@ export class InteractiveSession {
                     this.send(JSON.stringify(resync));
                     return;
                 }
-                const rows = feed.rows(subscription.position, subscription.projectId, FEED_BATCH);
-                if (rows.length === 0) {
+                const batch = feed.batch
+                    ? feed.batch(subscription.position, subscription.projectId, FEED_BATCH)
+                    : {
+                          rows: feed.rows(subscription.position, subscription.projectId, FEED_BATCH),
+                          nextCursor: subscription.position,
+                      };
+                if (batch.nextCursor > subscription.position) {
+                    subscription.position = batch.nextCursor;
+                }
+                if (batch.rows.length === 0) {
                     await feed.wait(FEED_IDLE_MS, signal);
                     continue;
                 }
-                for (const row of rows) {
+                for (const row of batch.rows) {
                     if (signal.aborted || !this.send(`${prefix}${row.json}}`)) return;
-                    subscription.position = row.cursor;
+                    subscription.position = Math.max(subscription.position, row.cursor);
                     // Stop mid-batch when the client falls behind; the loop waits for the drain and goes on from this cursor.
                     if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES) break;
                 }

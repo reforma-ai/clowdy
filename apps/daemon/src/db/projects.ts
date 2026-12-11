@@ -1,5 +1,6 @@
 import { TERMINAL_RUN_STATUSES } from '@clowdy/protocol';
 
+import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { parseJson, toJson } from './json';
 import { deleteViewedOfProject } from './viewed';
 import { deleteWorkspacesOfProject } from './workspaces';
@@ -143,16 +144,28 @@ export function deleteProjectRow(db: Database, projectId: string): void {
     db.query('DELETE FROM projects WHERE id = ?').run(projectId);
 }
 
-export function projectCounts(db: Database): Map<string, ProjectCounts> {
+export function projectCounts(db: Database, actor?: ActorContext): Map<string, ProjectCounts> {
+    const owner = actor ? sqlChatOwnerCondition(actor, 'c') : undefined;
+    const chatFilter = owner ? ` AND ${owner.sql}` : '';
+    const runOwnerFilter = actor
+        ? actor.owner
+            ? ' AND (c.id IS NULL OR (c.owner_backend_id IS NULL AND c.owner_user_id IS NULL))'
+            : ` AND ${owner!.sql}`
+        : '';
+    const runParams = actor ? (actor.owner ? [] : owner!.params) : [];
+    const params = [...(owner?.params ?? []), ...runParams];
     const rows = db
         .query(`
         SELECT p.id AS projectId,
-            (SELECT COUNT(*) FROM chats WHERE project_id = p.id) AS chats,
+            (SELECT COUNT(*) FROM chats c WHERE c.project_id = p.id${chatFilter}) AS chats,
             (SELECT COUNT(*) FROM tasks WHERE project_id = p.id) AS tasks,
-            (SELECT COUNT(*) FROM runs WHERE project_id = p.id AND status NOT IN (${TERMINAL})) AS activeRuns
+            (SELECT COUNT(*) FROM runs r
+                LEFT JOIN runs root ON root.id = r.root_run_id
+                LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
+                WHERE r.project_id = p.id AND r.status NOT IN (${TERMINAL})${runOwnerFilter}) AS activeRuns
         FROM projects p
     `)
-        .all() as (ProjectCounts & { projectId: string })[];
+        .all(...params) as (ProjectCounts & { projectId: string })[];
 
     return new Map(rows.map(({ projectId, ...counts }) => [projectId, counts]));
 }

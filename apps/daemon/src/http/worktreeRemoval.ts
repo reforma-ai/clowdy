@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { assertProjectAccess, getChatOwner, isOwnerVisible, requestActor } from '../actor';
 import { workerStoreFor } from '../backend/client';
 import { localWorkspaceProject } from '../backend/workspace/commands';
 import { resolvePlace } from '../domain/places';
@@ -9,7 +10,7 @@ import {
     previewWorktreeRemoval,
     worktreeRemovalSnapshot,
 } from '../domain/worktreeRemovalJournal';
-import { invalid, notFound } from '../errors';
+import { conflict, invalid, notFound } from '../errors';
 import { json } from './responses';
 
 import type { Route, RouteContext } from './routes';
@@ -24,7 +25,8 @@ const querySchema = z.strictObject({
 export function worktreeRemovalRoutes(context: RouteContext): Route[] {
     const { services } = context;
     const { store, config } = services;
-    const nativeProject = (id: string) => {
+    const nativeProject = (request: Request, id: string) => {
+        assertProjectAccess(requestActor(context, request), id);
         const worker = workerStoreFor(config.dataDir);
         if (!localWorkspaceProject(worker, id))
             throw invalid('Use the backend worktree removal route for a linked project');
@@ -35,6 +37,7 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/worktree-removal-options$/,
             handle: async (request, url, [id]) => {
+                const actor = requestActor(context, request);
                 const raw = Object.fromEntries(url.searchParams);
                 const parsed = querySchema.safeParse(raw);
                 if (
@@ -42,18 +45,19 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
                     [...url.searchParams.keys()].some(key => url.searchParams.getAll(key).length !== 1)
                 )
                     throw invalid('Expected one folderId and workspaceId, with optional tidy=true');
-                const { project, worker } = nativeProject(id);
+                const { project, worker } = nativeProject(request, id);
                 const { folderId, workspaceId, tidy } = parsed.data;
                 resolvePlace(store, project, folderId, workspaceId);
-                if (
-                    worktreeRemovalSnapshot(store, id, workspaceId).localChatIds.some(chatId =>
-                        worker.chatOfLocal(chatId)
-                    )
-                )
+                const initial = worktreeRemovalSnapshot(store, id, workspaceId);
+                if (initial.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
+                    throw conflict('Another member has chats in this worktree');
+                if (initial.localChatIds.some(chatId => worker.chatOfLocal(chatId)))
                     throw invalid('Use the backend worktree removal route for a routed chat');
                 context.keepOpen(request);
                 const result = await previewWorktreeRemoval(store, id, workspaceId, true, tidy === 'true');
-                nativeProject(id);
+                nativeProject(request, id);
+                if (result.snapshot.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
+                    throw conflict('Another member has chats in this worktree');
                 if (result.snapshot.localChatIds.some(chatId => worker.chatOfLocal(chatId)))
                     throw invalid('Use the backend worktree removal route for a routed chat');
                 return json({
@@ -70,11 +74,14 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/worktree-removal-operations\/([^/]+)$/,
-            handle: (_request, _url, [id, operationId]) => {
-                const { worker } = nativeProject(id);
+            handle: (request, _url, [id, operationId]) => {
+                const actor = requestActor(context, request);
+                const { worker } = nativeProject(request, id);
                 const journal = new NativeWorktreeRemovalJournal(services);
                 const record = operationId.startsWith('native-worktree:') ? journal.get(operationId) : undefined;
                 if (!record || record.projectId !== id) throw notFound('Worktree removal', operationId);
+                if (record.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
+                    throw notFound('Worktree removal', operationId);
                 if (record.localChatIds.some(chatId => worker.chatOfLocal(chatId)))
                     throw invalid('Use the backend worktree removal route for a routed chat');
                 const running = journal.isExecuting(operationId);

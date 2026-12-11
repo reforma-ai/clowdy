@@ -1,5 +1,6 @@
 import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
 
+import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -120,10 +121,26 @@ export function getStreamOwner(
         : undefined;
 }
 
-export function listRuns(db: Database, projectId: string): Run[] {
-    return (db.query('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at, id').all(projectId) as RunRow[]).map(
-        toRun
-    );
+export function listRuns(db: Database, projectId: string, actor?: ActorContext): Run[] {
+    if (!actor) {
+        return (
+            db.query('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at, id').all(projectId) as RunRow[]
+        ).map(toRun);
+    }
+
+    const owner = sqlChatOwnerCondition(actor, 'c');
+    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
+    return (
+        db
+            .query(`
+            SELECT runs.* FROM runs
+            LEFT JOIN runs root ON root.id = runs.root_run_id
+            LEFT JOIN chats c ON c.id = COALESCE(runs.chat_id, root.chat_id)
+            WHERE runs.project_id = ? AND ${cond}
+            ORDER BY runs.created_at, runs.id
+        `)
+            .all(projectId, ...owner.params) as RunRow[]
+    ).map(toRun);
 }
 
 /** Writes the run. `archivedAt` goes in with a new row only: a run saved again, from a copy that may be older than the archive, keeps the flag the row has (`setRunArchivedAt`). */
@@ -278,13 +295,28 @@ export function countRunsWithRole(db: Database, projectId: string, role: RunRole
     ).n;
 }
 
-export function listRunTaskLinks(db: Database, projectId: string): RunTaskLink[] {
+export function listRunTaskLinks(db: Database, projectId: string, actor?: ActorContext): RunTaskLink[] {
+    if (!actor) {
+        return db
+            .query(`
+            SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l JOIN runs r ON r.id = l.run_id
+            WHERE r.project_id = ? ORDER BY l.rowid
+        `)
+            .all(projectId) as RunTaskLink[];
+    }
+
+    const owner = sqlChatOwnerCondition(actor, 'c');
+    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
     return db
         .query(`
-        SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l JOIN runs r ON r.id = l.run_id
-        WHERE r.project_id = ? ORDER BY l.rowid
+        SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l
+        JOIN runs r ON r.id = l.run_id
+        LEFT JOIN runs root ON root.id = r.root_run_id
+        LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
+        WHERE r.project_id = ? AND ${cond}
+        ORDER BY l.rowid
     `)
-        .all(projectId) as RunTaskLink[];
+        .all(projectId, ...owner.params) as RunTaskLink[];
 }
 
 export function linksOfRun(db: Database, runId: string): RunTaskLink[] {
@@ -312,11 +344,28 @@ export function insertRunTaskLink(db: Database, link: RunTaskLink): boolean {
     );
 }
 
-export function runIdsOfTask(db: Database, taskId: string): string[] {
+export function runIdsOfTask(db: Database, taskId: string, actor?: ActorContext): string[] {
+    if (!actor) {
+        return (
+            db
+                .query('SELECT run_id FROM run_task_links WHERE task_id = ? GROUP BY run_id ORDER BY MIN(rowid)')
+                .all(taskId) as { run_id: string }[]
+        ).map(row => row.run_id);
+    }
+
+    const owner = sqlChatOwnerCondition(actor, 'c');
+    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
     return (
         db
-            .query('SELECT run_id FROM run_task_links WHERE task_id = ? GROUP BY run_id ORDER BY MIN(rowid)')
-            .all(taskId) as { run_id: string }[]
+            .query(`
+            SELECT l.run_id FROM run_task_links l
+            JOIN runs r ON r.id = l.run_id
+            LEFT JOIN runs root ON root.id = r.root_run_id
+            LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
+            WHERE l.task_id = ? AND ${cond}
+            GROUP BY l.run_id ORDER BY MIN(l.rowid)
+        `)
+            .all(taskId, ...owner.params) as { run_id: string }[]
     ).map(row => row.run_id);
 }
 

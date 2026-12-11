@@ -1,3 +1,4 @@
+import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { backendLinkOf } from '../backend/client';
 import { getLabel } from '../db/taskLabels';
 import { getTask } from '../db/tasks';
@@ -68,14 +69,14 @@ const handlers: Pick<
      * whose first message is the task itself. One active run per task unless `force`: the run of a chat already started from it. An archived task is
      * refused: it comes back first.
      */
-    'task.start': ({ store, runs, driver, agents }, command) => {
+    'task.start': ({ store, runs, driver, agents, actor = LOCAL_OWNER_ACTOR }, command) => {
         const task = requireStartableTask(store, runs, command.taskId, { force: command.force });
         const project = requireProject(store, task.projectId);
 
         requireEnabled(agents, runs.resolveEngine(project, command.engine));
 
         const title = titleFrom(task.title);
-        const chat = createChat(store, { projectId: project.id, title });
+        const chat = createChat(store, { projectId: project.id, title, owner: actorChatOwner(actor) });
         const text = taskMessage(task, project.folders);
         const run = runs.createRun({
             project,

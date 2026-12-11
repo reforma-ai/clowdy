@@ -1,4 +1,5 @@
 import type { Command, CommandType } from '@clowdy/protocol';
+import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
 import type { Config } from '../config';
@@ -40,6 +41,8 @@ import type { WorkflowService } from '../workflows/service';
 
 /** What a command handler may use. */
 export interface Services {
+    /** Caller identity for actor-scoped queries, command ownership, and command idempotency caching. */
+    actor?: ActorContext;
     browser: BrowserBroker;
     /** The GitHub App connection: device authorization, the repositories granted to Clowdy, and the token that only trusted daemon code receives. */
     githubApp: GitHubAppAuth;

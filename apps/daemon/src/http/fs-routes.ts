@@ -1,6 +1,7 @@
 import { FS_VERSION_HEADER, MAX_FS_FILE_BYTES } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { assertProjectAccess, requestActor } from '../actor';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { invalid } from '../errors';
@@ -58,7 +59,8 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
     });
     const location = (url: URL) => ({ ...target(url), path: url.searchParams.get('path') ?? '' });
     /** The project and the place (the folder's own checkout, or the worktree) that a request reads: judged here, so no route reaches a path the project does not own. */
-    const placed = (projectId: string, folderId: string, workspaceId: string | undefined) => {
+    const placed = (request: Request, projectId: string, folderId: string, workspaceId: string | undefined) => {
+        assertProjectAccess(requestActor(context, request), projectId);
         const project = requireProject(store, projectId);
 
         return { project, place: resolvePlace(store, project, folderId, workspaceId) };
@@ -68,13 +70,13 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/path\/resolve$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const { folderId, workspaceId } = target(url);
                 const written = url.searchParams.get('path');
 
                 if (written === null) throw invalid('The path is not given');
 
-                const { place } = placed(id, folderId, workspaceId);
+                const { place } = placed(request, id, folderId, workspaceId);
 
                 return Response.json(await resolveWrittenPath(place.path, written), {
                     headers: { 'cache-control': 'no-store' },
@@ -84,7 +86,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
         {
             method: 'GET',
             pattern: new RegExp(`${PREFIX}list$`),
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const { folderId, workspaceId, path } = location(url);
                 const raw = url.searchParams.get('depth');
 
@@ -93,7 +95,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                     throw invalid('depth must be a non-negative integer');
                 }
 
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 return json(await fs.list(project, place, path, raw === null ? undefined : Number(raw)));
             },
@@ -101,9 +103,9 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
         {
             method: 'GET',
             pattern: new RegExp(`${PREFIX}find$`),
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const { folderId, workspaceId } = target(url);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 return json(await fs.find(project, place, url.searchParams.get('query') ?? ''));
             },
@@ -111,9 +113,9 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
         {
             method: 'GET',
             pattern: new RegExp(`${PREFIX}file$`),
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const { folderId, workspaceId, path } = location(url);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
                 const { bytes, version } = await fs.read(project, place, path);
 
                 // A stranger's file next to the daemon's API: nothing here may be taken for a page, whatever its name says.
@@ -145,7 +147,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                     throw invalid('If-Match and If-None-Match cannot be given together');
                 }
 
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 return json(
                     await fs.write(project, place, path, request.body, {
@@ -161,7 +163,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             pattern: new RegExp(`${PREFIX}folder$`),
             handle: async (request, _url, [id]) => {
                 const { folderId, workspaceId, path } = await readJson(request, folderBody);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 await fs.makeFolder(project, place, path);
 
@@ -173,7 +175,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             pattern: new RegExp(`${PREFIX}move$`),
             handle: async (request, _url, [id]) => {
                 const { folderId, workspaceId, moves, overwrite } = await readJson(request, moveBody);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 await fs.move(project, place, moves, overwrite);
 
@@ -185,7 +187,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             pattern: new RegExp(`${PREFIX}copy$`),
             handle: async (request, _url, [id]) => {
                 const { folderId, workspaceId, copies, overwrite } = await readJson(request, copyBody);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 await fs.copy(project, place, copies, overwrite);
 
@@ -197,7 +199,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             pattern: new RegExp(`${PREFIX}delete$`),
             handle: async (request, _url, [id]) => {
                 const { folderId, workspaceId, paths } = await readJson(request, deleteBody);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
 
                 await fs.remove(project, place, paths);
 
@@ -209,7 +211,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             pattern: new RegExp(`${PREFIX}search$`),
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, searchBody);
-                const { project, place } = placed(id, body.folderId, body.workspaceId);
+                const { project, place } = placed(request, id, body.folderId, body.workspaceId);
 
                 // A search may run for a minute with nothing to send; its own time limit ends it, and the client leaving ends it sooner.
                 context.keepOpen(request);
@@ -222,7 +224,7 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             pattern: new RegExp(`${PREFIX}watch$`),
             handle: async (request, url, [id]) => {
                 const { folderId, workspaceId } = target(url);
-                const { project, place } = placed(id, folderId, workspaceId);
+                const { project, place } = placed(request, id, folderId, workspaceId);
                 const stream = await fs.watch(project, place, context.heartbeatMs);
 
                 context.keepOpen(request);

@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { folderNames } from '@clowdy/protocol';
 
+import { type ActorContext, getChatOwner, isOwnerVisible, LOCAL_OWNER_ACTOR } from '../actor';
 import { getChat } from '../db/chats';
 import { getRunWork, listActiveRuns } from '../db/runs';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../db/workspaces';
@@ -228,7 +229,8 @@ export async function inspectWorktree(
 /** What the database says of the project's worktrees: the records, and the chats that point at each (archived ones too, oldest first). */
 function readWorkspaces(
     store: Store,
-    projectId: string
+    projectId: string,
+    actor: ActorContext
 ): { records: WorkspaceRecord[]; chatsOf: Map<string, WorktreeChat[]> } {
     return store.read(() => {
         const records = listWorkspacesOfProject(store.db, projectId);
@@ -236,6 +238,7 @@ function readWorkspaces(
             records.map(record => [
                 record.id,
                 chatsOfWorkspace(store.db, record.id).flatMap(id => {
+                    if (!isOwnerVisible(getChatOwner(store.db, id), actor)) return [];
                     const chat = getChat(store.db, id);
 
                     return chat ? [{ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined }] : [];
@@ -389,9 +392,10 @@ async function folderWorktrees(
 export async function projectWorktrees(
     store: Store,
     project: Project,
-    target?: { folderId: string; path: string; workspaceId?: string; fresh?: boolean }
+    target?: { folderId: string; path: string; workspaceId?: string; fresh?: boolean },
+    actor: ActorContext = LOCAL_OWNER_ACTOR
 ): Promise<FolderWorktrees[]> {
-    const { records, chatsOf } = readWorkspaces(store, project.id);
+    const { records, chatsOf } = readWorkspaces(store, project.id, actor);
     const activePaths = store.read(() =>
         listActiveRuns(store.db).flatMap(run => {
             const { cwd } = getRunWork(store.db, run.id);

@@ -1,5 +1,6 @@
 import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
 
+import { type ActorContext, type ChatOwner, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
@@ -78,11 +79,14 @@ export function getChat(db: Database, id: string): Chat | undefined {
     return row ? toChat(row) : undefined;
 }
 
-export function listChats(db: Database, projectId: string): Chat[] {
+export function listChats(db: Database, projectId: string, actor?: ActorContext): Chat[] {
+    const owner = actor ? sqlChatOwnerCondition(actor, 'chats') : undefined;
+    const where = owner ? `chats.project_id = ? AND ${owner.sql}` : 'chats.project_id = ?';
+
     return (
         db
-            .query(`${SELECT_CHAT} WHERE chats.project_id = ? ORDER BY chats.created_at, chats.id`)
-            .all(projectId) as ChatRow[]
+            .query(`${SELECT_CHAT} WHERE ${where} ORDER BY chats.created_at, chats.id`)
+            .all(projectId, ...(owner?.params ?? [])) as ChatRow[]
     ).map(toChat);
 }
 
@@ -93,19 +97,28 @@ export function searchChats(
     query: string,
     taskId: string | undefined,
     after: string,
-    limit: number
+    limit: number,
+    actor?: ActorContext
 ): { chats: Chat[]; nextAfter?: string } {
+    const ownerClause = actor
+        ? actor.owner
+            ? ' AND chats.owner_backend_id IS NULL AND chats.owner_user_id IS NULL'
+            : actor.backendId && actor.userId
+              ? ' AND chats.owner_backend_id = ?5 AND chats.owner_user_id = ?6'
+              : ' AND 0'
+        : '';
+    const extraParams = actor && !actor.owner && actor.backendId && actor.userId ? [actor.backendId, actor.userId] : [];
     // SQLite's lower() only folds ASCII. Check a bounded window in JavaScript so other scripts work too.
     const rows = db
         .query(`${SELECT_CHAT}
-        WHERE chats.project_id = ?1 AND chats.archived_at IS NULL AND chats.id > ?2
+        WHERE chats.project_id = ?1 AND chats.archived_at IS NULL AND chats.id > ?2${ownerClause}
           AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_task_links l WHERE l.chat_id = chats.id AND l.task_id = ?3)
                OR EXISTS (SELECT 1 FROM run_task_links l JOIN runs r ON r.id = l.run_id
                           JOIN runs root ON root.id = r.root_run_id
                           WHERE root.chat_id = chats.id AND l.task_id = ?3 AND l.relation != 'created'
                             AND r.status IN (SELECT value FROM json_each(?4))))
         ORDER BY chats.id LIMIT 201`)
-        .all(projectId, after, taskId ?? null, JSON.stringify(ACTIVE_RUN_STATUSES)) as ChatRow[];
+        .all(projectId, after, taskId ?? null, JSON.stringify(ACTIVE_RUN_STATUSES), ...extraParams) as ChatRow[];
     const chats: Chat[] = [];
     const needle = query.toLowerCase();
     let examined = 0;
@@ -121,11 +134,11 @@ export function searchChats(
  * of a chat cannot bring back a folder `clearChatFolders` took away (`setForkPoint` moves where a fork's history ends). The run a worker belongs to
  * and its call are set when made and nothing changes them.
  */
-export function upsertChat(db: Database, chat: Chat): void {
+export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
     db.query(`
         INSERT INTO chats (id, project_id, side_chat, title, mode, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
-            archived_at, queue, queue_paused, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
@@ -152,7 +165,9 @@ export function upsertChat(db: Database, chat: Chat): void {
         chat.queue?.length ? toJson(chat.queue) : null,
         chat.queuePaused ?? null,
         chat.createdAt,
-        chat.updatedAt
+        chat.updatedAt,
+        owner?.backendId ?? null,
+        owner?.userId ?? null
     );
 }
 
@@ -195,12 +210,12 @@ export function clearChatFolders(db: Database, projectId: string, folderIds: rea
 }
 
 /** How many chats work in each folder by choice, by folder id (an id belongs to one project); a folder none chose is not there. */
-export function chatCountsByFolder(db: Database): Map<string, number> {
+export function chatCountsByFolder(db: Database, actor?: ActorContext): Map<string, number> {
+    const owner = actor ? sqlChatOwnerCondition(actor, 'chats') : undefined;
+    const where = owner ? `WHERE folder_id IS NOT NULL AND ${owner.sql}` : 'WHERE folder_id IS NOT NULL';
     const rows = db
-        .query(
-            'SELECT folder_id AS folderId, COUNT(*) AS chats FROM chats WHERE folder_id IS NOT NULL GROUP BY folder_id'
-        )
-        .all() as { folderId: string; chats: number }[];
+        .query(`SELECT folder_id AS folderId, COUNT(*) AS chats FROM chats ${where} GROUP BY folder_id`)
+        .all(...(owner?.params ?? [])) as { folderId: string; chats: number }[];
 
     return new Map(rows.map(row => [row.folderId, row.chats]));
 }
@@ -234,13 +249,16 @@ export function listChatDescendants(db: Database, chatId: string): { chat: Chat;
     return rows.map(({ tree_depth: depth, ...row }) => ({ chat: toChat(row), depth }));
 }
 
-export function listChatTaskLinks(db: Database, projectId: string): ChatTaskLink[] {
+export function listChatTaskLinks(db: Database, projectId: string, actor?: ActorContext): ChatTaskLink[] {
+    const owner = actor ? sqlChatOwnerCondition(actor, 'c') : undefined;
+    const where = owner ? `c.project_id = ? AND ${owner.sql}` : 'c.project_id = ?';
+
     return db
         .query(`
         SELECT l.chat_id AS chatId, l.task_id AS taskId FROM chat_task_links l JOIN chats c ON c.id = l.chat_id
-        WHERE c.project_id = ? ORDER BY l.rowid
+        WHERE ${where} ORDER BY l.rowid
     `)
-        .all(projectId) as ChatTaskLink[];
+        .all(projectId, ...(owner?.params ?? [])) as ChatTaskLink[];
 }
 
 /** The tasks linked to a chat: the ones it created and the one it was started from. */
@@ -252,11 +270,22 @@ export function taskIdsOfChat(db: Database, chatId: string): string[] {
     ).map(row => row.task_id);
 }
 
-export function chatIdsOfTask(db: Database, taskId: string): string[] {
+export function chatIdsOfTask(db: Database, taskId: string, actor?: ActorContext): string[] {
+    if (!actor) {
+        return (
+            db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(taskId) as {
+                chat_id: string;
+            }[]
+        ).map(row => row.chat_id);
+    }
+
+    const owner = sqlChatOwnerCondition(actor, 'c');
     return (
-        db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(taskId) as {
-            chat_id: string;
-        }[]
+        db
+            .query(
+                `SELECT l.chat_id FROM chat_task_links l JOIN chats c ON c.id = l.chat_id WHERE l.task_id = ? AND ${owner.sql} ORDER BY l.rowid`
+            )
+            .all(taskId, ...owner.params) as { chat_id: string }[]
     ).map(row => row.chat_id);
 }
 

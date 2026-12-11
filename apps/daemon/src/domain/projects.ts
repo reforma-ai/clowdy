@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, sep } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 
+import { type ActorContext, assertProjectAccess, canAccessProject, LOCAL_OWNER_ACTOR } from '../actor';
 import { chatCountsByFolder, clearChatFolders } from '../db/chats';
 import {
     deleteProjectRow,
@@ -614,18 +615,26 @@ async function workspaceInfo(
  * few seconds, so nothing here may stop the daemon: the folders are read asynchronously, one project after another, and a project's worktrees a few at a time, so a long list never
  * starts a crowd of processes. With a `projectId` only that project is read (`notFound` when there is none), for a screen that wants one folder's git facts.
  */
-export async function projectsInfo(store: Store, projectId?: string): Promise<ProjectInfo[]> {
-    if (projectId !== undefined) requireProject(store, projectId);
+export async function projectsInfo(
+    store: Store,
+    projectId?: string,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): Promise<ProjectInfo[]> {
+    if (projectId !== undefined) {
+        assertProjectAccess(actor, projectId);
+        requireProject(store, projectId);
+    }
 
     const { projects, counts, chatsIn, workspacesOf } = store.read(() => {
         const wanted = listProjects(store.db).filter(
-            candidate => projectId === undefined || candidate.id === projectId
+            candidate =>
+                canAccessProject(actor, candidate.id) && (projectId === undefined || candidate.id === projectId)
         );
 
         return {
             projects: wanted,
-            counts: projectCounts(store.db),
-            chatsIn: chatCountsByFolder(store.db),
+            counts: projectCounts(store.db, actor),
+            chatsIn: chatCountsByFolder(store.db, actor),
             workspacesOf: new Map(wanted.map(project => [project.id, listWorkspaceUses(store.db, project.id)])),
         };
     });
