@@ -118,6 +118,15 @@ export interface RendererCell {
     chats: string[];
     /** Cells that measure a dropped tunnel instead of foreground load. */
     reconnect?: boolean;
+    /**
+     * How a chat is opened: `page` is the candidate (`RunStream` asks `?history=page`, the latest 200 rows), `full` the stage 1 to 2
+     * behavior simulated on the same code (`RunStream` over a transport without `getHistory`: the whole history, `?after=0`).
+     */
+    open: 'page' | 'full';
+    /** Foreground samples hold the SSE feed: the daemon keeps its frames back until the samples end. */
+    feedHeld?: boolean;
+    /** A bulk download held open (`held`) or repeated 1 MiB downloads (`download`) runs beside the foreground samples. */
+    bulk?: 'held' | 'download';
 }
 
 export interface RequestTiming {
@@ -130,6 +139,10 @@ export interface RequestTiming {
     ttfb: number | null;
     body: number | null;
     server: number | null;
+    /** Encoded body bytes Chromium recorded for the request, when it exposes them. */
+    bytes: number | null;
+    /** Rows a chat open returned. */
+    rows?: number;
 }
 
 export interface RendererCellResult {
@@ -143,4 +156,14 @@ export interface RendererCellResult {
     /** Chromium's `nextHopProtocol` of the measured requests. */
     protocols: string[];
     errors: string[];
+    /** Background reads that failed (a deadline, a full queue): expected under a held Git remote, so not an error of the cell. */
+    backgroundFailures: Record<string, number>;
+    /** A chat reopened from the cache: time to ready and the requests it made (0 expected). */
+    reopen: { total: number; requests: number }[];
+    /** After a dropped link: the feed back, then every held stream reloaded (what the app does after a resync). */
+    recovery: { feedMs: number; reloadMs: number; reloadBytes: number | null }[];
+    /** A held feed: frames sent while it was held, delivered after release, and the time from release to the last one. */
+    heldFeed?: { sent: number; delivered: number; lastAfterReleaseMs: number };
+    /** The bulk probe: requests started, finished, cancelled, and the second download's admission after the first was cancelled. */
+    bulk?: { completed: number; bytes: number; secondAfterCancelMs: number | null; secondQueuedMs: number | null };
 }

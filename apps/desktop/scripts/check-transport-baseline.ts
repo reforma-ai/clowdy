@@ -45,9 +45,15 @@ function option(name: string, fallback: string): string {
 const SAMPLES = Number(option('samples', '20'));
 const RTTS = option('rtt', '0,50,100,200,500').split(',').map(Number);
 const ONLY = option('only', '');
+/** Runs only the renderer and backend cells whose name matches this pattern (for a smoke run or a repeat of one cell). */
+const CELLS = new RegExp(option('cells', '.'));
 const BACKEND_MODE = option('backend-mode', 'pool') as BackendMode;
 if (BACKEND_MODE !== 'pool' && BACKEND_MODE !== 'oneshot') throw new Error('--backend-mode is pool or oneshot');
+const OPEN = option('open', 'page') as 'page' | 'full';
+if (OPEN !== 'page' && OPEN !== 'full') throw new Error('--open is page or full');
 const SEED = 745;
+/** The daemon's page size (`listItemPage`: the latest 200 rows below the boundary); the synthetic route mirrors it. */
+const HISTORY_PAGE = 200;
 const GIT_MS = 250;
 const SLOW_GIT_MS = 3000;
 const temporary = await mkdtemp(join(tmpdir(), 'clowdy-transport-baseline-'));
@@ -81,6 +87,7 @@ const report: Record<string, unknown> = {
     samples: SAMPLES,
     seed: SEED,
     backendMode: BACKEND_MODE,
+    open: OPEN,
 };
 
 // ---------- Synthetic daemon ----------
@@ -92,6 +99,10 @@ interface DaemonCounters {
     inFlight: number;
     peakInFlight: number;
     commandPosts: Record<string, number>;
+    bytesByKind: Record<string, number>;
+    heldOpen: number;
+    heldReleased: number;
+    feedFramesHeld: number;
 }
 const freshCounters = (): DaemonCounters => ({
     requests: {},
@@ -100,6 +111,10 @@ const freshCounters = (): DaemonCounters => ({
     inFlight: 0,
     peakInFlight: 0,
     commandPosts: {},
+    bytesByKind: {},
+    heldOpen: 0,
+    heldReleased: 0,
+    feedFramesHeld: 0,
 });
 let counters = freshCounters();
 let gitMs = GIT_MS;
@@ -116,11 +131,10 @@ const deadline = (ms: number) => {
     return { promise, cancel: () => clearTimeout(timer) };
 };
 
-function emit(data: Record<string, unknown>) {
-    cursor++;
-    const frame = encoder.encode(
-        `event: clowdy\ndata: ${JSON.stringify({ cursor, at: new Date().toISOString(), data })}\n\n`
-    );
+/** A held feed keeps its frames back, as a stalled SSE stream does, and sends them in order when released. */
+let feedHeld = false;
+const heldFrames: Uint8Array[] = [];
+function deliver(frame: Uint8Array) {
     for (const feed of feeds) {
         try {
             feed.enqueue(frame);
@@ -128,6 +142,20 @@ function emit(data: Record<string, unknown>) {
             feeds.delete(feed);
         }
     }
+}
+function emit(data: Record<string, unknown>) {
+    cursor++;
+    const frame = encoder.encode(
+        `event: clowdy\ndata: ${JSON.stringify({ cursor, at: new Date().toISOString(), data })}\n\n`
+    );
+    if (feedHeld) {
+        heldFrames.push(frame);
+        counters.feedFramesHeld++;
+    } else deliver(frame);
+}
+function holdFeed(held: boolean) {
+    feedHeld = held;
+    if (!held) for (const frame of heldFrames.splice(0)) deliver(frame);
 }
 
 const classOf = (path: string, method: string) =>
@@ -137,11 +165,13 @@ const classOf = (path: string, method: string) =>
           ? 'command'
           : path === '/v1/health'
             ? 'health'
-            : path.endsWith('/items')
-              ? 'items'
-              : /\/git\/|\/worktrees$|\/projects\/info$/.test(path)
-                ? 'metadata'
-                : `other-${method}`;
+            : /\/(attachments|annotation-images)\//.test(path)
+              ? 'bulk'
+              : path.endsWith('/items')
+                ? 'items'
+                : /\/git\/|\/worktrees$|\/projects\/info$/.test(path)
+                  ? 'metadata'
+                  : `other-${method}`;
 
 const daemon = Bun.serve({
     hostname: '127.0.0.1',
@@ -179,7 +209,9 @@ const daemon = Bun.serve({
                     self = controller;
                     feeds.add(controller);
                     controller.enqueue(encoder.encode(': connected\n\n'));
-                    heartbeat = setInterval(() => controller.enqueue(encoder.encode(': heartbeat\n\n')), 5000);
+                    heartbeat = setInterval(() => {
+                        if (!feedHeld) controller.enqueue(encoder.encode(': heartbeat\n\n'));
+                    }, 5000);
                 },
                 cancel() {
                     feeds.delete(self);
@@ -187,6 +219,29 @@ const daemon = Bun.serve({
                 },
             });
             return new Response(body, { headers: { ...cors, 'content-type': 'text/event-stream' } });
+        }
+
+        if (kind === 'bulk') {
+            // `held` never finishes by itself (a download that stalls); the others are finite bodies of fixed size.
+            const id = url.pathname.split('/').pop() ?? '';
+            const headers = { ...cors, 'content-type': 'application/octet-stream' };
+            if (id === 'held') {
+                counters.heldOpen++;
+                let released = false;
+                const body = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(new Uint8Array(1024));
+                    },
+                    cancel() {
+                        if (!released) counters.heldReleased++;
+                        released = true;
+                    },
+                });
+                return new Response(body, { headers });
+            }
+            const size = id.startsWith('big-') ? 1024 * 1024 : 64 * 1024;
+            counters.bytesByKind.bulk = (counters.bytesByKind.bulk ?? 0) + size;
+            return new Response(new Uint8Array(size), { headers });
         }
 
         counters.inFlight++;
@@ -198,14 +253,22 @@ const daemon = Bun.serve({
             else if (kind === 'items') {
                 const chat = chats.get(decodeURIComponent(url.pathname.split('/')[3] ?? ''));
                 if (!chat) return new Response('{}', { status: 404, headers: cors });
-                const after = Number(url.searchParams.get('after') ?? 0);
-                payload = chat.items
-                    .filter(item => item.seq > after)
-                    .map(item => ({
-                        seq: item.seq,
-                        id: `itm_${chat.id}_${item.seq}`,
-                        body: { kind: item.kind, text: item.text },
-                    }));
+                const wire = (item: (typeof chat.items)[number]) => ({
+                    seq: item.seq,
+                    id: `itm_${chat.id}_${item.seq}`,
+                    body: { kind: item.kind, text: item.text },
+                });
+                if (url.searchParams.get('history') === 'page') {
+                    // `listItemPage`: the latest 200 rows below `before`, ascending, and the boundary when older rows remain. The
+                    // daemon also prepends open approvals and unanswered questions to the latest page; this data has none.
+                    const before = Number(url.searchParams.get('before') ?? Number.MAX_SAFE_INTEGER);
+                    const below = chat.items.filter(item => item.seq < before);
+                    const page = below.slice(-HISTORY_PAGE).map(wire);
+                    payload = { items: page, ...(below.length > HISTORY_PAGE && { before: page[0]?.seq }) };
+                } else {
+                    const after = Number(url.searchParams.get('after') ?? 0);
+                    payload = chat.items.filter(item => item.seq > after).map(wire);
+                }
             } else if (kind === 'command') {
                 const command = (await request.json()) as { requestId: string; chatId?: string };
                 counters.commandPosts[command.requestId] = (counters.commandPosts[command.requestId] ?? 0) + 1;
@@ -232,6 +295,7 @@ const daemon = Bun.serve({
             } else payload = {};
             const text = JSON.stringify(payload);
             counters.bytesOut += text.length;
+            counters.bytesByKind[kind] = (counters.bytesByKind[kind] ?? 0) + text.length;
             return new Response(text, {
                 headers: {
                     ...cors,
@@ -262,6 +326,7 @@ const rendererCell = (name: string, shape: LinkShape, loaded: boolean, extra: Pa
         seed: SEED,
         places: dataset.places,
         chats: dataset.chats.map(chat => chat.id),
+        open: OPEN,
         ...extra,
     },
     shape,
@@ -274,13 +339,37 @@ for (const rttMs of RTTS) {
     rendererPlans.push(rendererCell(`rtt${rttMs}-loaded`, { rttMs }, true, { samples }));
 }
 rendererPlans.push({ ...rendererCell('rtt100-loaded-slowgit', { rttMs: 100 }, true), gitMs: SLOW_GIT_MS });
+// Slow Git remotes at the task's 10 to 30 s: each read outlives the app's 30 s read deadline or fills the metadata queue.
+rendererPlans.push({ ...rendererCell('rtt100-loaded-git10s', { rttMs: 100 }, true), gitMs: 10_000 });
+rendererPlans.push({ ...rendererCell('rtt100-loaded-git30s', { rttMs: 100 }, true), gitMs: 30_000 });
 rendererPlans.push(rendererCell('rtt100-jitter40-loaded', { rttMs: 100, jitterMs: 40 }, true));
+rendererPlans.push(rendererCell('rtt200-jitter100-loaded', { rttMs: 200, jitterMs: 100 }, true));
+for (const mbps of [1, 2, 5])
+    rendererPlans.push(
+        rendererCell(`rtt100-${mbps}mbps-loaded`, { rttMs: 100, bandwidthBitsPerSecond: mbps * 1_000_000 }, true, {
+            samples: Math.max(6, Math.ceil(SAMPLES / 2)),
+        })
+    );
+rendererPlans.push(rendererCell('rtt50-reconnect', { rttMs: 50 }, false, { reconnect: true, samples: 5 }));
+rendererPlans.push(rendererCell('rtt200-reconnect', { rttMs: 200 }, false, { reconnect: true, samples: 5 }));
 rendererPlans.push(
-    rendererCell('rtt100-5mbps-loaded', { rttMs: 100, bandwidthBitsPerSecond: 5_000_000 }, true, {
+    rendererCell('rtt100-5mbps-reconnect', { rttMs: 100, bandwidthBitsPerSecond: 5_000_000 }, false, {
+        reconnect: true,
+        samples: 3,
+    })
+);
+// Probes: a held feed, a held bulk download with a second queued behind it, and a bulk stream sharing a constrained link.
+rendererPlans.push(rendererCell('rtt100-feedheld-loaded', { rttMs: 100 }, true, { feedHeld: true }));
+rendererPlans.push(rendererCell('rtt100-bulkheld-loaded', { rttMs: 100 }, true, { bulk: 'held' }));
+rendererPlans.push(
+    rendererCell('rtt100-5mbps-bulkdownload', { rttMs: 100, bandwidthBitsPerSecond: 5_000_000 }, true, {
+        bulk: 'download',
         samples: Math.max(6, Math.ceil(SAMPLES / 2)),
     })
 );
-rendererPlans.push(rendererCell('rtt50-reconnect', { rttMs: 50 }, false, { reconnect: true, samples: 5 }));
+
+for (let index = rendererPlans.length - 1; index >= 0; index--)
+    if (!CELLS.test(rendererPlans[index]?.cell.name ?? '')) rendererPlans.splice(index, 1);
 
 const rendererResults: Record<string, unknown>[] = [];
 let rendererIndex = 0;
@@ -313,6 +402,8 @@ function summarizeTimings(timings: (RequestTiming | BackendTiming)[]) {
                 'ttfb',
                 'body',
                 'server',
+                'bytes',
+                'rows',
             ];
             return [
                 op,
@@ -361,12 +452,17 @@ const page = Bun.serve({
             console.log(`renderer cell ${plan.cell.name}`);
             return Response.json({ cell: plan.cell });
         }
+        if (url.pathname === '/control/feed') {
+            holdFeed(((await request.json()) as { held: boolean }).held);
+            return Response.json({});
+        }
         if (url.pathname === '/control/drop') {
             proxy.dropAll();
             return Response.json({});
         }
         if (url.pathname === '/control/result') {
             clearInterval(activeEvents);
+            holdFeed(false);
             const result = (await request.json()) as RendererCellResult & { fatal?: string };
             const plan = rendererPlans[rendererIndex - 1] as RendererPlan;
             if (result.fatal) failures.push(`${result.name}: renderer cell failed`);
@@ -389,6 +485,21 @@ const page = Bun.serve({
                           reconnectHealth: summarize(result.reconnect.map(item => item.healthMs)),
                           protocols: result.protocols,
                           errors: result.errors.length,
+                          errorSamples: result.errors.slice(0, 5),
+                          backgroundFailures: result.backgroundFailures,
+                          reopen: {
+                              total: summarize(result.reopen.map(item => item.total)),
+                              requests: result.reopen.reduce((sum, item) => sum + item.requests, 0),
+                          },
+                          recovery: result.recovery.length
+                              ? {
+                                    feedMs: summarize(result.recovery.map(item => item.feedMs)),
+                                    reloadMs: summarize(result.recovery.map(item => item.reloadMs)),
+                                    reloadBytes: summarize(result.recovery.flatMap(item => item.reloadBytes ?? [])),
+                                }
+                              : undefined,
+                          heldFeed: result.heldFeed,
+                          bulk: result.bulk,
                       }),
                 server: { ...counters, commandPosts: undefined, commandRetries: retries },
                 link: proxy.counters(),
@@ -408,6 +519,10 @@ const page = Bun.serve({
             console.log(`backend cell ${plan.cell.name}`);
             return Response.json({ cell: plan.cell });
         }
+        if (url.pathname === '/control/backend/drop') {
+            backendProxy?.dropAll();
+            return Response.json({});
+        }
         if (url.pathname === '/control/backend/result') {
             const result = (await request.json()) as {
                 name: string;
@@ -421,7 +536,8 @@ const page = Bun.serve({
             const plan = backendPlans[backendIndex - 1];
             if (result.fatal) failures.push(`${result.name}: backend cell failed`);
             const all = [...(result.foreground ?? []), ...(result.background ?? [])];
-            if (all.some(item => !item.ok)) failures.push(`${result.name}: backend calls failed`);
+            // A cell that drops the link on purpose reports its failed calls as a result, not as a failure of the run.
+            if (!plan?.cell.drop && all.some(item => !item.ok)) failures.push(`${result.name}: backend calls failed`);
             if (result.stats?.unmatched)
                 failures.push(`${result.name}: ${result.stats.unmatched} requests without a marker`);
             backendResults.push({
@@ -437,6 +553,7 @@ const page = Bun.serve({
                           calls: all.length,
                           protocols: [...new Set(all.map(item => item.protocol))],
                           failed: all.filter(item => !item.ok).length,
+                          failures: [...new Set(all.flatMap(item => (item.failure ? [item.failure] : [])))].slice(0, 5),
                           stats: result.stats,
                       }),
                 link: backendProxy?.counters(),
@@ -529,23 +646,46 @@ async function runBackend() {
     const runWith = async (target: typeof plainProxy, secureLink: boolean) => {
         backendProxy = target;
         backendIndex = 0;
-        backendPlans = RTTS.flatMap(rttMs =>
-            [false, true].map(loaded => ({
-                shape: { rttMs },
-                cell: {
-                    name: `${secureLink ? 'tls' : 'http'}-rtt${rttMs}-${loaded ? 'loaded' : 'idle'}`,
-                    mode: BACKEND_MODE,
-                    url: `${secureLink ? 'https' : 'http'}://127.0.0.1:${target.port}`,
-                    token: boot.client.token,
-                    ca: secureLink ? cert : null,
-                    samples: rttMs >= 500 ? Math.max(5, Math.ceil(SAMPLES / 2)) : SAMPLES,
-                    loaded,
-                    seed: SEED,
-                    foregroundSpace: spaceA.id,
-                    backgroundSpace: spaceB.id,
-                },
-            }))
-        );
+        const make = (name: string, shape: LinkShape, loaded: boolean, samples: number, drop = false) => ({
+            shape,
+            cell: {
+                name: `${secureLink ? 'tls' : 'http'}-${name}`,
+                mode: BACKEND_MODE,
+                url: `${secureLink ? 'https' : 'http'}://127.0.0.1:${target.port}`,
+                token: boot.client.token,
+                ca: secureLink ? cert : null,
+                samples,
+                loaded,
+                drop,
+                seed: SEED,
+                foregroundSpace: spaceA.id,
+                backgroundSpace: spaceB.id,
+            },
+        });
+        backendPlans = [
+            ...RTTS.flatMap(rttMs =>
+                [false, true].map(loaded =>
+                    make(
+                        `rtt${rttMs}-${loaded ? 'loaded' : 'idle'}`,
+                        { rttMs },
+                        loaded,
+                        rttMs >= 500 ? Math.max(5, Math.ceil(SAMPLES / 2)) : SAMPLES
+                    )
+                )
+            ),
+            make('rtt100-jitter40-loaded', { rttMs: 100, jitterMs: 40 }, true, SAMPLES),
+            make('rtt200-jitter100-loaded', { rttMs: 200, jitterMs: 100 }, true, SAMPLES),
+            ...[1, 2, 5].map(mbps =>
+                make(
+                    `rtt100-${mbps}mbps-loaded`,
+                    { rttMs: 100, bandwidthBitsPerSecond: mbps * 1_000_000 },
+                    true,
+                    Math.max(6, Math.ceil(SAMPLES / 2))
+                )
+            ),
+            // The link is dropped before every fourth sample and the next calls follow at once.
+            make('rtt100-linkdrop', { rttMs: 100 }, false, Math.max(8, SAMPLES), true),
+        ].filter(plan => CELLS.test(plan.cell.name));
         const clientBundle = await Bun.build({
             entrypoints: [new URL('./transport-baseline-backend-client.ts', import.meta.url).pathname],
             target: 'node',

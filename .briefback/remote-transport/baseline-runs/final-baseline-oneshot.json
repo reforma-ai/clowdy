@@ -1,0 +1,5070 @@
+{
+  "revision": "5568dbd1e6fbb10a09a2a99cdf104c46daef9008",
+  "dirty": true,
+  "platform": "darwin arm64",
+  "startedAt": "2026-12-10T23:54:45.030Z",
+  "samples": 20,
+  "seed": 745,
+  "backendMode": "oneshot",
+  "open": "page",
+  "backend": [
+    {
+      "name": "http-rtt0-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 0
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 10.2,
+            "p95": 12.8,
+            "max": 15
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 1.6
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.2,
+            "max": 1.7
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 8.8,
+            "p95": 11.2,
+            "max": 11.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.5
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 11.2,
+            "p95": 13.5,
+            "max": 13.5
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 10.4,
+            "p95": 12.2,
+            "max": 12.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 11.3,
+            "p95": 13.5,
+            "max": 14.4
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 1.1,
+            "max": 1.2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 9.2,
+            "p95": 11.4,
+            "max": 12
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.1,
+            "max": 1.2
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 16600,
+        "bytesDown": 7108725
+      }
+    },
+    {
+      "name": "http-rtt0-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 0
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 8.9,
+            "p95": 11.5,
+            "max": 13.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 7.9,
+            "p95": 10.3,
+            "max": 13.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 9,
+            "p95": 11.9,
+            "max": 14.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 8.3,
+            "p95": 11,
+            "max": 13.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 9.7,
+            "p95": 13,
+            "max": 14.9
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 8.2,
+            "p95": 10.8,
+            "max": 13.3
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.1,
+            "max": 1.3
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 109,
+            "p50": 11.8,
+            "p95": 20.2,
+            "max": 25.4
+          },
+          "queue": {
+            "n": 109,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 109,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 109,
+            "p50": 10.2,
+            "p95": 18.1,
+            "max": 23.2
+          },
+          "body": {
+            "n": 109,
+            "p50": 0.9,
+            "p95": 3.7,
+            "max": 5.4
+          }
+        }
+      },
+      "calls": 169,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 169,
+        "calls": 169,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 169,
+        "peakOpen": 6,
+        "bytesUp": 43593,
+        "bytesDown": 45771472
+      }
+    },
+    {
+      "name": "http-rtt50-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 50
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 106.9,
+            "p95": 109.2,
+            "max": 109.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 105.9,
+            "p95": 107.9,
+            "max": 108.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 107.5,
+            "p95": 109.9,
+            "max": 110.4
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 106.7,
+            "p95": 109.1,
+            "max": 109.7
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 108.3,
+            "p95": 110.5,
+            "max": 110.7
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 106.5,
+            "p95": 108.8,
+            "max": 108.9
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.5,
+            "max": 1.9
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 16690,
+        "bytesDown": 7566935
+      }
+    },
+    {
+      "name": "http-rtt50-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 50
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 108.2,
+            "p95": 111,
+            "max": 115.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 1.2,
+            "max": 2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 107.3,
+            "p95": 109.9,
+            "max": 114.5
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 109.3,
+            "p95": 115.2,
+            "max": 124.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 1.2,
+            "max": 2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 108.3,
+            "p95": 114.7,
+            "max": 123.3
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 110,
+            "p95": 116.4,
+            "max": 127.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 1.2,
+            "max": 2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 108,
+            "p95": 114.6,
+            "max": 122.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.1,
+            "p95": 1.5,
+            "max": 4.3
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 101,
+            "p50": 115.7,
+            "p95": 123.5,
+            "max": 126.1
+          },
+          "queue": {
+            "n": 101,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 101,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 1.7
+          },
+          "ttfb": {
+            "n": 101,
+            "p50": 113.7,
+            "p95": 121,
+            "max": 124.4
+          },
+          "body": {
+            "n": 101,
+            "p50": 1.6,
+            "p95": 5.4,
+            "max": 11
+          }
+        }
+      },
+      "calls": 161,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 161,
+        "calls": 161,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 161,
+        "peakOpen": 7,
+        "bytesUp": 41677,
+        "bytesDown": 43409258
+      }
+    },
+    {
+      "name": "http-rtt100-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 208.9,
+            "p95": 213.9,
+            "max": 216.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.3,
+            "p95": 0.5,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.1,
+            "max": 1.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 207.9,
+            "p95": 212.5,
+            "max": 215.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 209.9,
+            "p95": 215.5,
+            "max": 217.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 209.2,
+            "p95": 214.8,
+            "max": 216.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 1.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 210.9,
+            "p95": 215.5,
+            "max": 217.9
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1,
+            "max": 1.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 208.9,
+            "p95": 213.6,
+            "max": 216.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.2,
+            "p95": 1.5,
+            "max": 2
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 16710,
+        "bytesDown": 8025945
+      }
+    },
+    {
+      "name": "http-rtt100-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 209,
+            "p95": 218,
+            "max": 221.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 1.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 208,
+            "p95": 215.6,
+            "max": 220.8
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 210.3,
+            "p95": 219.5,
+            "max": 222.6
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 1.6
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 208.4,
+            "p95": 215.9,
+            "max": 221
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.2,
+            "p95": 7.3,
+            "max": 8.6
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 209.3,
+            "p95": 218.8,
+            "max": 221.7
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 1.6
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 208.5,
+            "p95": 217,
+            "max": 221
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 97,
+            "p50": 214.9,
+            "p95": 221,
+            "max": 222.9
+          },
+          "queue": {
+            "n": 97,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 97,
+            "p50": 0.4,
+            "p95": 0.7,
+            "max": 2.8
+          },
+          "ttfb": {
+            "n": 97,
+            "p50": 212.4,
+            "p95": 217.7,
+            "max": 219
+          },
+          "body": {
+            "n": 97,
+            "p50": 1.8,
+            "p95": 7.8,
+            "max": 11.6
+          }
+        }
+      },
+      "calls": 157,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 157,
+        "calls": 157,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 157,
+        "peakOpen": 7,
+        "bytesUp": 40709,
+        "bytesDown": 42458256
+      }
+    },
+    {
+      "name": "http-rtt200-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 200
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 410.1,
+            "p95": 413.7,
+            "max": 418
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.3,
+            "p95": 0.3,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 408.9,
+            "p95": 412.9,
+            "max": 416.8
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 410.8,
+            "p95": 414.6,
+            "max": 419.6
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.9,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 410,
+            "p95": 414,
+            "max": 418.8
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 412,
+            "p95": 415.5,
+            "max": 419.6
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 0.9,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 409.8,
+            "p95": 413.8,
+            "max": 417.8
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.1,
+            "p95": 1.5,
+            "max": 1.6
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 16710,
+        "bytesDown": 8485545
+      }
+    },
+    {
+      "name": "http-rtt200-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 200
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 409.1,
+            "p95": 413.3,
+            "max": 414.9
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 408.2,
+            "p95": 412.2,
+            "max": 414
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 410.1,
+            "p95": 415.1,
+            "max": 415.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 409.4,
+            "p95": 414.4,
+            "max": 414.5
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 410.9,
+            "p95": 415.2,
+            "max": 416.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.7,
+            "p95": 0.8,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 409,
+            "p95": 413.1,
+            "max": 414.3
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.1,
+            "p95": 1.3,
+            "max": 1.5
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 92,
+            "p50": 415.5,
+            "p95": 421.1,
+            "max": 422.4
+          },
+          "queue": {
+            "n": 92,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 92,
+            "p50": 0.4,
+            "p95": 0.7,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 92,
+            "p50": 413,
+            "p95": 419.1,
+            "max": 420
+          },
+          "body": {
+            "n": 92,
+            "p50": 1.6,
+            "p95": 5.2,
+            "max": 11.7
+          }
+        }
+      },
+      "calls": 152,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 152,
+        "calls": 152,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 152,
+        "peakOpen": 7,
+        "bytesUp": 39474,
+        "bytesDown": 41154841
+      }
+    },
+    {
+      "name": "http-rtt500-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 500
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 1007.9,
+            "p95": 1012.6,
+            "max": 1012.6
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.3,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1006.8,
+            "p95": 1011.7,
+            "max": 1011.7
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 1009.2,
+            "p95": 1014.2,
+            "max": 1014.2
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1007,
+            "p95": 1012.7,
+            "max": 1012.7
+          },
+          "body": {
+            "n": 10,
+            "p50": 1.3,
+            "p95": 1.8,
+            "max": 1.8
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 1008.9,
+            "p95": 1013.7,
+            "max": 1013.7
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.7,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1008.3,
+            "p95": 1012.9,
+            "max": 1012.9
+          },
+          "body": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {},
+      "calls": 30,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 30,
+        "calls": 30,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 30,
+        "peakOpen": 3,
+        "bytesUp": 8350,
+        "bytesDown": 4443895
+      }
+    },
+    {
+      "name": "http-rtt500-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 500
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 1009.9,
+            "p95": 1014.7,
+            "max": 1014.7
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.2,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.7,
+            "p95": 2,
+            "max": 2
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1009.1,
+            "p95": 1013.4,
+            "max": 1013.4
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 1011.2,
+            "p95": 1016.8,
+            "max": 1016.8
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.7,
+            "p95": 1.7,
+            "max": 1.7
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1009.3,
+            "p95": 1014.4,
+            "max": 1014.4
+          },
+          "body": {
+            "n": 10,
+            "p50": 1.2,
+            "p95": 1.8,
+            "max": 1.8
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 1010.2,
+            "p95": 1015.6,
+            "max": 1015.6
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.6,
+            "p95": 1.6,
+            "max": 1.6
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1009.4,
+            "p95": 1014.6,
+            "max": 1014.6
+          },
+          "body": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 44,
+            "p50": 1012.9,
+            "p95": 1019.8,
+            "max": 1020.5
+          },
+          "queue": {
+            "n": 44,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 44,
+            "p50": 0.3,
+            "p95": 0.7,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 44,
+            "p50": 1010.4,
+            "p95": 1017.6,
+            "max": 1018
+          },
+          "body": {
+            "n": 44,
+            "p50": 1.7,
+            "p95": 3.7,
+            "max": 9.2
+          }
+        }
+      },
+      "calls": 74,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 74,
+        "calls": 74,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 74,
+        "peakOpen": 7,
+        "bytesUp": 19238,
+        "bytesDown": 20015837
+      }
+    },
+    {
+      "name": "http-rtt100-jitter40-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "jitterMs": 40
+      },
+      "foreground": {
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 224.4,
+            "p95": 241,
+            "max": 241.9
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 223.9,
+            "p95": 240.4,
+            "max": 241.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 224.1,
+            "p95": 237.5,
+            "max": 241.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 223.2,
+            "p95": 236.9,
+            "max": 240.6
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 241.3,
+            "p95": 249.5,
+            "max": 253.7
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.5,
+            "p95": 0.7,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 232.1,
+            "p95": 243.9,
+            "max": 252.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 4.2,
+            "p95": 19.8,
+            "max": 25.1
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 96,
+            "p50": 243.4,
+            "p95": 248.9,
+            "max": 252
+          },
+          "queue": {
+            "n": 96,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 96,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "ttfb": {
+            "n": 96,
+            "p50": 226.9,
+            "p95": 243.8,
+            "max": 246
+          },
+          "body": {
+            "n": 96,
+            "p50": 14.6,
+            "p95": 34,
+            "max": 38.2
+          }
+        }
+      },
+      "calls": 156,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 156,
+        "calls": 156,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 156,
+        "peakOpen": 7,
+        "bytesUp": 40781,
+        "bytesDown": 43026943
+      }
+    },
+    {
+      "name": "http-rtt200-jitter100-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 200,
+        "jitterMs": 100
+      },
+      "foreground": {
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 447.2,
+            "p95": 501.8,
+            "max": 502.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.5,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 446.7,
+            "p95": 501.2,
+            "max": 501.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 452.5,
+            "p95": 507.7,
+            "max": 511.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 451.6,
+            "p95": 507.1,
+            "max": 509.9
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 486.7,
+            "p95": 502.9,
+            "max": 506
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 450.8,
+            "p95": 488.8,
+            "max": 490.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 36.8,
+            "p95": 73.6,
+            "max": 80.1
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 92,
+            "p50": 495.6,
+            "p95": 506.4,
+            "max": 508.8
+          },
+          "queue": {
+            "n": 92,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 92,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 1.2
+          },
+          "ttfb": {
+            "n": 92,
+            "p50": 456.9,
+            "p95": 494.6,
+            "max": 501
+          },
+          "body": {
+            "n": 92,
+            "p50": 32.9,
+            "p95": 81.6,
+            "max": 94.9
+          }
+        }
+      },
+      "calls": 152,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 152,
+        "calls": 152,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 152,
+        "peakOpen": 7,
+        "bytesUp": 39826,
+        "bytesDown": 41850541
+      }
+    },
+    {
+      "name": "http-rtt100-1mbps-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 1000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 10978.9,
+            "p95": 11065.6,
+            "max": 11065.6
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.6,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 10977.5,
+            "p95": 11064.8,
+            "max": 11064.8
+          },
+          "body": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 13639.5,
+            "p95": 14867.7,
+            "max": 14867.7
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.6,
+            "p95": 0.9,
+            "max": 0.9
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 13638.9,
+            "p95": 14866.8,
+            "max": 14866.8
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 14809.9,
+            "p95": 14891,
+            "max": 14891
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.7,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 13595.2,
+            "p95": 14861.5,
+            "max": 14861.5
+          },
+          "body": {
+            "n": 10,
+            "p50": 1208.7,
+            "p95": 1238.4,
+            "max": 1238.4
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 44,
+            "p50": 14914,
+            "p95": 14938,
+            "max": 14938.4
+          },
+          "queue": {
+            "n": 44,
+            "p50": 0.2,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 44,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 0.7
+          },
+          "ttfb": {
+            "n": 44,
+            "p50": 12367.3,
+            "p95": 12880.1,
+            "max": 13124
+          },
+          "body": {
+            "n": 44,
+            "p50": 2559.3,
+            "p95": 2560.9,
+            "max": 2821.6
+          }
+        }
+      },
+      "calls": 74,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 74,
+        "calls": 74,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 74,
+        "peakOpen": 7,
+        "bytesUp": 19372,
+        "bytesDown": 20307667
+      }
+    },
+    {
+      "name": "http-rtt100-2mbps-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 2000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 5336.8,
+            "p95": 5421.6,
+            "max": 5421.6
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 5335.8,
+            "p95": 5420.7,
+            "max": 5420.7
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 6697.9,
+            "p95": 6872.7,
+            "max": 6872.7
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 6697.4,
+            "p95": 6871.9,
+            "max": 6871.9
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 7276,
+            "p95": 7358.8,
+            "max": 7358.8
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 6644.4,
+            "p95": 6729.7,
+            "max": 6729.7
+          },
+          "body": {
+            "n": 10,
+            "p50": 631,
+            "p95": 643.4,
+            "max": 643.4
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 44,
+            "p50": 7380,
+            "p95": 7391,
+            "max": 7392.8
+          },
+          "queue": {
+            "n": 44,
+            "p50": 0.2,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 44,
+            "p50": 0.3,
+            "p95": 0.7,
+            "max": 0.8
+          },
+          "ttfb": {
+            "n": 44,
+            "p50": 6111.5,
+            "p95": 6613.6,
+            "max": 6616.5
+          },
+          "body": {
+            "n": 44,
+            "p50": 1215.3,
+            "p95": 1281.1,
+            "max": 1281.3
+          }
+        }
+      },
+      "calls": 74,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 74,
+        "calls": 74,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 74,
+        "peakOpen": 7,
+        "bytesUp": 19372,
+        "bytesDown": 20365767
+      }
+    },
+    {
+      "name": "http-rtt100-5mbps-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 5000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 1950.8,
+            "p95": 2035.8,
+            "max": 2035.8
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.5,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1949.3,
+            "p95": 2035.1,
+            "max": 2035.1
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 2513,
+            "p95": 2714.6,
+            "max": 2714.6
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.4,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 2511.9,
+            "p95": 2714.1,
+            "max": 2714.1
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 2735.6,
+            "p95": 2820.1,
+            "max": 2820.1
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.5,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 2472.4,
+            "p95": 2558.2,
+            "max": 2558.2
+          },
+          "body": {
+            "n": 10,
+            "p50": 262.1,
+            "p95": 266.5,
+            "max": 266.5
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 44,
+            "p50": 2840.2,
+            "p95": 2845.6,
+            "max": 2845.7
+          },
+          "queue": {
+            "n": 44,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 44,
+            "p50": 0.4,
+            "p95": 0.7,
+            "max": 1.2
+          },
+          "ttfb": {
+            "n": 44,
+            "p50": 2332.3,
+            "p95": 2796.5,
+            "max": 2801.3
+          },
+          "body": {
+            "n": 44,
+            "p50": 486.7,
+            "p95": 513.1,
+            "max": 564.6
+          }
+        }
+      },
+      "calls": 74,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 74,
+        "calls": 74,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 74,
+        "peakOpen": 7,
+        "bytesUp": 19372,
+        "bytesDown": 20423867
+      }
+    },
+    {
+      "name": "http-rtt100-linkdrop",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 209.5,
+            "p95": 212.6,
+            "max": 213
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 1,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 208.5,
+            "p95": 211.6,
+            "max": 212
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 210.3,
+            "p95": 214.2,
+            "max": 215.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.9,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 209.7,
+            "p95": 213.6,
+            "max": 214.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 211.8,
+            "p95": 215.1,
+            "max": 215.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.9,
+            "max": 1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 209.5,
+            "p95": 212.7,
+            "max": 212.9
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.3,
+            "p95": 2,
+            "max": 2.5
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 16850,
+        "bytesDown": 9992185
+      }
+    },
+    {
+      "name": "tls-rtt0-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 0
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 14.1,
+            "p95": 16.3,
+            "max": 21.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 3.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1,
+            "p95": 1.6,
+            "max": 2
+          },
+          "tls": {
+            "n": 20,
+            "p50": 3.6,
+            "p95": 4.2,
+            "max": 6
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 8.9,
+            "p95": 9.8,
+            "max": 10.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.5
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 16.3,
+            "p95": 19.1,
+            "max": 19.6
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.4,
+            "max": 1.6
+          },
+          "tls": {
+            "n": 20,
+            "p50": 3.8,
+            "p95": 4.5,
+            "max": 6.2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 9.7,
+            "p95": 10.9,
+            "max": 11
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.4,
+            "p95": 2.4,
+            "max": 2.5
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 16.3,
+            "p95": 19.2,
+            "max": 19.4
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.2,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 4,
+            "p95": 4.8,
+            "max": 6.4
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 11,
+            "p95": 13.1,
+            "max": 13.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 110300,
+        "bytesDown": 10368321
+      }
+    },
+    {
+      "name": "tls-rtt0-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 0
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 14,
+            "p95": 21.2,
+            "max": 21.5
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.3,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.1,
+            "max": 1.2
+          },
+          "tls": {
+            "n": 20,
+            "p50": 3.7,
+            "p95": 6.8,
+            "max": 8.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 8.8,
+            "p95": 12,
+            "max": 13.3
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 16.3,
+            "p95": 22.3,
+            "max": 25.5
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.1,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 3.9,
+            "p95": 7,
+            "max": 9.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 9.4,
+            "p95": 13.1,
+            "max": 14
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.4,
+            "p95": 2.5,
+            "max": 6.4
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 16.3,
+            "p95": 22.4,
+            "max": 24.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.1,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 4.1,
+            "p95": 7.2,
+            "max": 9.2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 10.9,
+            "p95": 14.3,
+            "max": 19
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 113,
+            "p50": 15.1,
+            "p95": 21.7,
+            "max": 26.4
+          },
+          "queue": {
+            "n": 113,
+            "p50": 0.3,
+            "p95": 0.4,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 113,
+            "p50": 0.4,
+            "p95": 0.8,
+            "max": 2.2
+          },
+          "tls": {
+            "n": 113,
+            "p50": 3.7,
+            "p95": 9.5,
+            "max": 15
+          },
+          "ttfb": {
+            "n": 113,
+            "p50": 9.1,
+            "p95": 12.3,
+            "max": 20.3
+          },
+          "body": {
+            "n": 113,
+            "p50": 0.8,
+            "p95": 1.7,
+            "max": 2.3
+          }
+        }
+      },
+      "calls": 173,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 173,
+        "calls": 173,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 173,
+        "peakOpen": 7,
+        "bytesUp": 314787,
+        "bytesDown": 50745854
+      }
+    },
+    {
+      "name": "tls-rtt50-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 50
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 156,
+            "p95": 164.9,
+            "max": 167.5
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.4,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 102.4,
+            "p95": 103,
+            "max": 103
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 51.6,
+            "p95": 60.7,
+            "max": 62.5
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 164.9,
+            "p95": 168.4,
+            "max": 168.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.2,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 20,
+            "p50": 102.9,
+            "p95": 103.5,
+            "max": 103.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 61.4,
+            "p95": 63.6,
+            "max": 64.5
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 165.9,
+            "p95": 168.8,
+            "max": 169.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 102.7,
+            "p95": 103.3,
+            "max": 103.4
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 61,
+            "p95": 62.5,
+            "max": 63
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.6,
+            "p95": 2.4,
+            "max": 2.7
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 110390,
+        "bytesDown": 10826297
+      }
+    },
+    {
+      "name": "tls-rtt50-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 50
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 155.9,
+            "p95": 163.8,
+            "max": 168.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.5
+          },
+          "tls": {
+            "n": 20,
+            "p50": 102.3,
+            "p95": 103.5,
+            "max": 107.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 51.4,
+            "p95": 59.8,
+            "max": 64.7
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 163.7,
+            "p95": 169.2,
+            "max": 170.7
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.2,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 102.7,
+            "p95": 103.9,
+            "max": 107.4
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 60,
+            "p95": 63.1,
+            "max": 67.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 165.2,
+            "p95": 170.5,
+            "max": 170.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.2,
+            "max": 1.5
+          },
+          "tls": {
+            "n": 20,
+            "p50": 102.5,
+            "p95": 103.8,
+            "max": 107.3
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 60.1,
+            "p95": 61.3,
+            "max": 65.8
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.6,
+            "p95": 2.4,
+            "max": 4.2
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 100,
+            "p50": 163.6,
+            "p95": 170.5,
+            "max": 172.7
+          },
+          "queue": {
+            "n": 100,
+            "p50": 0.3,
+            "p95": 0.5,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 100,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 1.2
+          },
+          "tls": {
+            "n": 100,
+            "p50": 102,
+            "p95": 104.9,
+            "max": 109.6
+          },
+          "ttfb": {
+            "n": 100,
+            "p50": 57.1,
+            "p95": 63.6,
+            "max": 64
+          },
+          "body": {
+            "n": 100,
+            "p50": 1.5,
+            "p95": 9.1,
+            "max": 12.5
+          }
+        }
+      },
+      "calls": 160,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 160,
+        "calls": 160,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 160,
+        "peakOpen": 7,
+        "bytesUp": 291330,
+        "bytesDown": 46585495
+      }
+    },
+    {
+      "name": "tls-rtt100-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 307,
+            "p95": 317.3,
+            "max": 317.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1,
+            "p95": 1.5,
+            "max": 1.7
+          },
+          "tls": {
+            "n": 20,
+            "p50": 202.3,
+            "p95": 203.4,
+            "max": 203.5
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 101.9,
+            "p95": 113,
+            "max": 113.5
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 316.5,
+            "p95": 318.5,
+            "max": 318.5
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1,
+            "p95": 1.3,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 20,
+            "p50": 202.8,
+            "p95": 203.9,
+            "max": 204.7
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 111.9,
+            "p95": 113.5,
+            "max": 115.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 317.8,
+            "p95": 319.9,
+            "max": 320
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 202.6,
+            "p95": 203.7,
+            "max": 204.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 111.2,
+            "p95": 113.5,
+            "max": 113.5
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.8,
+            "p95": 2.9,
+            "max": 3
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 110410,
+        "bytesDown": 11285125
+      }
+    },
+    {
+      "name": "tls-rtt100-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 313.1,
+            "p95": 319.2,
+            "max": 325.9
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 202.1,
+            "p95": 204.5,
+            "max": 204.5
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 109.4,
+            "p95": 116.5,
+            "max": 121.8
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 315.9,
+            "p95": 321.3,
+            "max": 328.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 202.6,
+            "p95": 204.8,
+            "max": 207.2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 110.4,
+            "p95": 114.6,
+            "max": 122.6
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.6,
+            "p95": 2.1,
+            "max": 5.9
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 315,
+            "p95": 319.3,
+            "max": 328.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.2,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 202.9,
+            "p95": 205,
+            "max": 207.5
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 110.7,
+            "p95": 115.6,
+            "max": 124.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 96,
+            "p50": 312.2,
+            "p95": 323,
+            "max": 327.8
+          },
+          "queue": {
+            "n": 96,
+            "p50": 0.3,
+            "p95": 0.5,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 96,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 1.7
+          },
+          "tls": {
+            "n": 96,
+            "p50": 202.2,
+            "p95": 211.1,
+            "max": 211.6
+          },
+          "ttfb": {
+            "n": 96,
+            "p50": 106.9,
+            "p95": 113.8,
+            "max": 114.6
+          },
+          "body": {
+            "n": 96,
+            "p50": 1.2,
+            "p95": 8.5,
+            "max": 9.9
+          }
+        }
+      },
+      "calls": 156,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 156,
+        "calls": 156,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 156,
+        "peakOpen": 7,
+        "bytesUp": 284114,
+        "bytesDown": 45623435
+      }
+    },
+    {
+      "name": "tls-rtt200-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 200
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 617.6,
+            "p95": 620.2,
+            "max": 620.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.5,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 403.9,
+            "p95": 404.8,
+            "max": 405
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 212.2,
+            "p95": 213.9,
+            "max": 214.4
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 618.9,
+            "p95": 621.6,
+            "max": 622.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 404.3,
+            "p95": 405.2,
+            "max": 405.3
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 213.2,
+            "p95": 215.6,
+            "max": 216.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 619.4,
+            "p95": 621.7,
+            "max": 622.2
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 404,
+            "p95": 405.1,
+            "max": 405.2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 212.3,
+            "p95": 213.8,
+            "max": 214.3
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.8,
+            "p95": 2.3,
+            "max": 2.7
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 110410,
+        "bytesDown": 11744608
+      }
+    },
+    {
+      "name": "tls-rtt200-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 200
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 617,
+            "p95": 623.5,
+            "max": 625.1
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.3,
+            "p95": 0.5,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 20,
+            "p50": 403.3,
+            "p95": 406.1,
+            "max": 407.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 211.9,
+            "p95": 218.7,
+            "max": 221.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 618.2,
+            "p95": 623.4,
+            "max": 624.9
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1.2,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 20,
+            "p50": 403.9,
+            "p95": 406.5,
+            "max": 408.2
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 213,
+            "p95": 218,
+            "max": 221.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 619.7,
+            "p95": 626.2,
+            "max": 629.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 20,
+            "p50": 403.6,
+            "p95": 406.3,
+            "max": 408.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 213,
+            "p95": 218.3,
+            "max": 221.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 1.7,
+            "p95": 4.3,
+            "max": 5.3
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 90,
+            "p50": 614.1,
+            "p95": 623,
+            "max": 630.9
+          },
+          "queue": {
+            "n": 90,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 90,
+            "p50": 0.5,
+            "p95": 0.9,
+            "max": 2.9
+          },
+          "tls": {
+            "n": 90,
+            "p50": 403.2,
+            "p95": 406.2,
+            "max": 407.4
+          },
+          "ttfb": {
+            "n": 90,
+            "p50": 208.7,
+            "p95": 215.8,
+            "max": 224.7
+          },
+          "body": {
+            "n": 90,
+            "p50": 1.2,
+            "p95": 4.8,
+            "max": 12.8
+          }
+        }
+      },
+      "calls": 150,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 150,
+        "calls": 150,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 150,
+        "peakOpen": 7,
+        "bytesUp": 273260,
+        "bytesDown": 43951113
+      }
+    },
+    {
+      "name": "tls-rtt500-idle",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 500
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 1519,
+            "p95": 1522.2,
+            "max": 1522.2
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.5,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.5,
+            "max": 1.5
+          },
+          "tls": {
+            "n": 10,
+            "p50": 1004.2,
+            "p95": 1005.5,
+            "max": 1005.5
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 513.3,
+            "p95": 515.2,
+            "max": 515.2
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 1520.9,
+            "p95": 1525.4,
+            "max": 1525.4
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.5,
+            "max": 1.5
+          },
+          "tls": {
+            "n": 10,
+            "p50": 1004.5,
+            "p95": 1005.7,
+            "max": 1005.7
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 513.7,
+            "p95": 515.5,
+            "max": 515.5
+          },
+          "body": {
+            "n": 10,
+            "p50": 2,
+            "p95": 3.4,
+            "max": 3.4
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 1520.2,
+            "p95": 1525.5,
+            "max": 1525.5
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1.1,
+            "p95": 1.6,
+            "max": 1.6
+          },
+          "tls": {
+            "n": 10,
+            "p50": 1004.7,
+            "p95": 1006,
+            "max": 1006
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 515.3,
+            "p95": 518.2,
+            "max": 518.2
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        }
+      },
+      "background": {},
+      "calls": 30,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 30,
+        "calls": 30,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 30,
+        "peakOpen": 3,
+        "bytesUp": 55200,
+        "bytesDown": 6073303
+      }
+    },
+    {
+      "name": "tls-rtt500-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 500
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 1517.2,
+            "p95": 1521.3,
+            "max": 1521.3
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.4,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.1,
+            "max": 1.1
+          },
+          "tls": {
+            "n": 10,
+            "p50": 1003.5,
+            "p95": 1003.9,
+            "max": 1003.9
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 512.5,
+            "p95": 516,
+            "max": 516
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 1519.2,
+            "p95": 1522.9,
+            "max": 1522.9
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.9,
+            "p95": 1.3,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 10,
+            "p50": 1004,
+            "p95": 1004.3,
+            "max": 1004.3
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 513.8,
+            "p95": 517.7,
+            "max": 517.7
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 1519.2,
+            "p95": 1523,
+            "max": 1523
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.1,
+            "max": 1.1
+          },
+          "tls": {
+            "n": 10,
+            "p50": 1003.8,
+            "p95": 1004.1,
+            "max": 1004.1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 512.8,
+            "p95": 516.1,
+            "max": 516.1
+          },
+          "body": {
+            "n": 10,
+            "p50": 1.8,
+            "p95": 2.5,
+            "max": 2.5
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 44,
+            "p50": 1517.6,
+            "p95": 1522.4,
+            "max": 1524.6
+          },
+          "queue": {
+            "n": 44,
+            "p50": 0.3,
+            "p95": 0.5,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 44,
+            "p50": 0.5,
+            "p95": 0.8,
+            "max": 0.9
+          },
+          "tls": {
+            "n": 44,
+            "p50": 1003.3,
+            "p95": 1004.4,
+            "max": 1004.7
+          },
+          "ttfb": {
+            "n": 44,
+            "p50": 510.8,
+            "p95": 516,
+            "max": 517.3
+          },
+          "body": {
+            "n": 44,
+            "p50": 1.2,
+            "p95": 5.8,
+            "max": 10.1
+          }
+        }
+      },
+      "calls": 74,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 74,
+        "calls": 74,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 74,
+        "peakOpen": 7,
+        "bytesUp": 134816,
+        "bytesDown": 21763775
+      }
+    },
+    {
+      "name": "tls-rtt100-jitter40-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "jitterMs": 40
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 372.3,
+            "p95": 390.1,
+            "max": 402.3
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.3,
+            "p95": 0.4,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 0.9,
+            "max": 1
+          },
+          "tls": {
+            "n": 20,
+            "p50": 228.5,
+            "p95": 242.8,
+            "max": 242.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 138.5,
+            "p95": 163.3,
+            "max": 178.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 365.4,
+            "p95": 399.9,
+            "max": 402
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 1,
+            "max": 1
+          },
+          "tls": {
+            "n": 20,
+            "p50": 219.7,
+            "p95": 240.6,
+            "max": 242.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 144.7,
+            "p95": 171,
+            "max": 181.7
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 384.8,
+            "p95": 416.6,
+            "max": 423.6
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.8,
+            "p95": 0.9,
+            "max": 1
+          },
+          "tls": {
+            "n": 20,
+            "p50": 220.5,
+            "p95": 241.9,
+            "max": 244.8
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 146.8,
+            "p95": 181.3,
+            "max": 183.9
+          },
+          "body": {
+            "n": 20,
+            "p50": 8.9,
+            "p95": 27.7,
+            "max": 30.2
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 94,
+            "p50": 385.7,
+            "p95": 413.1,
+            "max": 422.7
+          },
+          "queue": {
+            "n": 94,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 94,
+            "p50": 0.4,
+            "p95": 0.8,
+            "max": 1.9
+          },
+          "tls": {
+            "n": 94,
+            "p50": 222.3,
+            "p95": 240.4,
+            "max": 244.7
+          },
+          "ttfb": {
+            "n": 94,
+            "p50": 148.9,
+            "p95": 172.5,
+            "max": 182.3
+          },
+          "body": {
+            "n": 94,
+            "p50": 10.7,
+            "p95": 34.2,
+            "max": 39.9
+          }
+        }
+      },
+      "calls": 154,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 154,
+        "calls": 154,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 154,
+        "peakOpen": 7,
+        "bytesUp": 280813,
+        "bytesDown": 45839093
+      }
+    },
+    {
+      "name": "tls-rtt200-jitter100-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 200,
+        "jitterMs": 100
+      },
+      "foreground": {
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 753.4,
+            "p95": 848.9,
+            "max": 855.7
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.1,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 481.2,
+            "p95": 499.2,
+            "max": 500.4
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 298.1,
+            "p95": 353.6,
+            "max": 369.3
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.3,
+            "max": 0.4
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 763.1,
+            "p95": 840.6,
+            "max": 862.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.1,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 20,
+            "p50": 441.9,
+            "p95": 473.2,
+            "max": 492.9
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 290.5,
+            "p95": 368.1,
+            "max": 399.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 34.9,
+            "p95": 70.6,
+            "max": 84.2
+          }
+        },
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 735.8,
+            "p95": 829.9,
+            "max": 839.5
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.4,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 20,
+            "p50": 0.9,
+            "p95": 1.1,
+            "max": 1.3
+          },
+          "tls": {
+            "n": 20,
+            "p50": 436.3,
+            "p95": 496.9,
+            "max": 498
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 288.9,
+            "p95": 369.7,
+            "max": 392.2
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 90,
+            "p50": 788.8,
+            "p95": 846.4,
+            "max": 889.6
+          },
+          "queue": {
+            "n": 90,
+            "p50": 0.4,
+            "p95": 0.5,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 90,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 1.5
+          },
+          "tls": {
+            "n": 90,
+            "p50": 446.4,
+            "p95": 495.5,
+            "max": 501.5
+          },
+          "ttfb": {
+            "n": 90,
+            "p50": 304,
+            "p95": 372.3,
+            "max": 396.4
+          },
+          "body": {
+            "n": 90,
+            "p50": 18.1,
+            "p95": 76,
+            "max": 82.9
+          }
+        }
+      },
+      "calls": 150,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 150,
+        "calls": 150,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 150,
+        "peakOpen": 7,
+        "bytesUp": 273610,
+        "bytesDown": 44650650
+      }
+    },
+    {
+      "name": "tls-rtt100-1mbps-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 1000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 11031.9,
+            "p95": 11264.3,
+            "max": 11264.3
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.5,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.9,
+            "max": 1.9
+          },
+          "tls": {
+            "n": 10,
+            "p50": 6696.5,
+            "p95": 11227.4,
+            "max": 11227.4
+          },
+          "ttfb": {
+            "n": 8,
+            "p50": 2929.8,
+            "p95": 8557.3,
+            "max": 8557.3
+          },
+          "body": {
+            "n": 8,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 14708.8,
+            "p95": 15002.6,
+            "max": 15002.6
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.2,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.6,
+            "max": 1.6
+          },
+          "tls": {
+            "n": 10,
+            "p50": 6710.2,
+            "p95": 11241.2,
+            "max": 11241.2
+          },
+          "ttfb": {
+            "n": 8,
+            "p50": 4247.2,
+            "p95": 9193.6,
+            "max": 9193.6
+          },
+          "body": {
+            "n": 8,
+            "p50": 3175.4,
+            "p95": 4543.5,
+            "max": 4543.5
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 14716.1,
+            "p95": 15002.7,
+            "max": 15002.7
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.8,
+            "p95": 1.6,
+            "max": 1.6
+          },
+          "tls": {
+            "n": 10,
+            "p50": 6723.1,
+            "p95": 11254.9,
+            "max": 11254.9
+          },
+          "ttfb": {
+            "n": 4,
+            "p50": 7934.2,
+            "p95": 13627.5,
+            "max": 13627.5
+          },
+          "body": {
+            "n": 4,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 46,
+            "p50": 13506.2,
+            "p95": 15002.7,
+            "max": 15003.2
+          },
+          "queue": {
+            "n": 46,
+            "p50": 0.4,
+            "p95": 0.7,
+            "max": 0.7
+          },
+          "connect": {
+            "n": 46,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.9
+          },
+          "tls": {
+            "n": 46,
+            "p50": 6806.7,
+            "p95": 13517.1,
+            "max": 13528
+          },
+          "ttfb": {
+            "n": 36,
+            "p50": 5826.9,
+            "p95": 11986,
+            "max": 12023.4
+          },
+          "body": {
+            "n": 36,
+            "p50": 1773.1,
+            "p95": 2304.9,
+            "max": 2306.2
+          }
+        }
+      },
+      "calls": 76,
+      "protocols": [
+        "HTTP/1.1 no ALPN",
+        "HTTP/? no ALPN"
+      ],
+      "failed": 32,
+      "failures": [
+        "0 unreachable The operation was aborted",
+        "0 unreachable socket hang up"
+      ],
+      "stats": {
+        "socketsOpened": 76,
+        "calls": 76,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 76,
+        "peakOpen": 7,
+        "bytesUp": 137802,
+        "bytesDown": 18305979
+      }
+    },
+    {
+      "name": "tls-rtt100-2mbps-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 2000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 5529.9,
+            "p95": 5663.2,
+            "max": 5663.2
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.9,
+            "p95": 1.4,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 10,
+            "p50": 2628.7,
+            "p95": 5554.2,
+            "max": 5554.2
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1516.1,
+            "p95": 4334.2,
+            "max": 4334.2
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 8098.2,
+            "p95": 8232.4,
+            "max": 8232.4
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 1.4,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 10,
+            "p50": 2635.8,
+            "p95": 5561.5,
+            "max": 5561.5
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1965.7,
+            "p95": 5376.6,
+            "max": 5376.6
+          },
+          "body": {
+            "n": 10,
+            "p50": 2097.3,
+            "p95": 2438.3,
+            "max": 2438.3
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 8085.7,
+            "p95": 8232.8,
+            "max": 8232.8
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.9,
+            "p95": 1.4,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 10,
+            "p50": 2642.9,
+            "p95": 5568.9,
+            "max": 5568.9
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 4069.5,
+            "p95": 6891.4,
+            "max": 6891.4
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 44,
+            "p50": 8140.6,
+            "p95": 8260.5,
+            "max": 8271.2
+          },
+          "queue": {
+            "n": 44,
+            "p50": 0.4,
+            "p95": 0.7,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 44,
+            "p50": 0.6,
+            "p95": 1,
+            "max": 1.1
+          },
+          "tls": {
+            "n": 44,
+            "p50": 3795.7,
+            "p95": 6733.6,
+            "max": 6743.9
+          },
+          "ttfb": {
+            "n": 44,
+            "p50": 2997.6,
+            "p95": 6007.6,
+            "max": 6091.6
+          },
+          "body": {
+            "n": 44,
+            "p50": 958,
+            "p95": 1284.3,
+            "max": 1285.5
+          }
+        }
+      },
+      "calls": 74,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 74,
+        "calls": 74,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 74,
+        "peakOpen": 7,
+        "bytesUp": 134950,
+        "bytesDown": 22101998
+      }
+    },
+    {
+      "name": "tls-rtt100-5mbps-loaded",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100,
+        "bandwidthBitsPerSecond": 5000000
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 10,
+            "p50": 2152.2,
+            "p95": 2257.4,
+            "max": 2257.4
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.3,
+            "p95": 0.6,
+            "max": 0.6
+          },
+          "connect": {
+            "n": 10,
+            "p50": 1,
+            "p95": 2.2,
+            "max": 2.2
+          },
+          "tls": {
+            "n": 10,
+            "p50": 984.2,
+            "p95": 2150.1,
+            "max": 2150.1
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 674.1,
+            "p95": 1799.4,
+            "max": 1799.4
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 10,
+            "p50": 3048.7,
+            "p95": 3303.1,
+            "max": 3303.1
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.9,
+            "p95": 2.5,
+            "max": 2.5
+          },
+          "tls": {
+            "n": 10,
+            "p50": 989.9,
+            "p95": 2155.5,
+            "max": 2155.5
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1702.5,
+            "p95": 2739.2,
+            "max": 2739.2
+          },
+          "body": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "board": {
+          "total": {
+            "n": 10,
+            "p50": 3188.4,
+            "p95": 4978.2,
+            "max": 4978.2
+          },
+          "queue": {
+            "n": 10,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 10,
+            "p50": 0.9,
+            "p95": 2.4,
+            "max": 2.4
+          },
+          "tls": {
+            "n": 10,
+            "p50": 987,
+            "p95": 2152.6,
+            "max": 2152.6
+          },
+          "ttfb": {
+            "n": 10,
+            "p50": 1195,
+            "p95": 2320.3,
+            "max": 2320.3
+          },
+          "body": {
+            "n": 10,
+            "p50": 793.4,
+            "p95": 2492.5,
+            "max": 2492.5
+          }
+        }
+      },
+      "background": {
+        "board-background": {
+          "total": {
+            "n": 47,
+            "p50": 3209.8,
+            "p95": 3752.1,
+            "max": 4458.6
+          },
+          "queue": {
+            "n": 47,
+            "p50": 0.4,
+            "p95": 0.8,
+            "max": 2.4
+          },
+          "connect": {
+            "n": 47,
+            "p50": 0.7,
+            "p95": 1.1,
+            "max": 1.4
+          },
+          "tls": {
+            "n": 47,
+            "p50": 1402,
+            "p95": 2647.4,
+            "max": 2661.2
+          },
+          "ttfb": {
+            "n": 47,
+            "p50": 1238.2,
+            "p95": 2481.1,
+            "max": 2832.3
+          },
+          "body": {
+            "n": 47,
+            "p50": 329.8,
+            "p95": 607.5,
+            "max": 1187.9
+          }
+        }
+      },
+      "calls": 77,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 77,
+        "calls": 77,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 77,
+        "peakOpen": 7,
+        "bytesUp": 140380,
+        "bytesDown": 23226029
+      }
+    },
+    {
+      "name": "tls-rtt100-linkdrop",
+      "mode": "oneshot",
+      "shape": {
+        "rttMs": 100
+      },
+      "foreground": {
+        "revision": {
+          "total": {
+            "n": 20,
+            "p50": 322.2,
+            "p95": 326.9,
+            "max": 327
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.6,
+            "p95": 0.8,
+            "max": 0.8
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1.4,
+            "p95": 1.7,
+            "max": 1.7
+          },
+          "tls": {
+            "n": 20,
+            "p50": 204.5,
+            "p95": 206.5,
+            "max": 206.5
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 115.4,
+            "p95": 117.9,
+            "max": 118.1
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.2,
+            "max": 0.2
+          }
+        },
+        "create-task": {
+          "total": {
+            "n": 20,
+            "p50": 324.9,
+            "p95": 328.4,
+            "max": 328.6
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1.4,
+            "p95": 1.7,
+            "max": 1.7
+          },
+          "tls": {
+            "n": 20,
+            "p50": 205.1,
+            "p95": 207.2,
+            "max": 207.5
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 118.2,
+            "p95": 119.8,
+            "max": 120
+          },
+          "body": {
+            "n": 20,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          }
+        },
+        "board": {
+          "total": {
+            "n": 20,
+            "p50": 325.2,
+            "p95": 328.6,
+            "max": 328.8
+          },
+          "queue": {
+            "n": 20,
+            "p50": 0.2,
+            "p95": 0.3,
+            "max": 0.3
+          },
+          "connect": {
+            "n": 20,
+            "p50": 1.4,
+            "p95": 1.7,
+            "max": 1.7
+          },
+          "tls": {
+            "n": 20,
+            "p50": 204.8,
+            "p95": 206.9,
+            "max": 207.1
+          },
+          "ttfb": {
+            "n": 20,
+            "p50": 116.8,
+            "p95": 117.9,
+            "max": 118.9
+          },
+          "body": {
+            "n": 20,
+            "p50": 2.1,
+            "p95": 2.8,
+            "max": 2.9
+          }
+        }
+      },
+      "background": {},
+      "calls": 60,
+      "protocols": [
+        "HTTP/1.1 no ALPN"
+      ],
+      "failed": 0,
+      "failures": [],
+      "stats": {
+        "socketsOpened": 60,
+        "calls": 60,
+        "reusedCalls": 0,
+        "retriedCalls": 0,
+        "busy": 0,
+        "unmatched": 0
+      },
+      "link": {
+        "connections": 60,
+        "peakOpen": 3,
+        "bytesUp": 110550,
+        "bytesDown": 13227374
+      }
+    }
+  ],
+  "finishedAt": "2026-12-11T00:09:14.099Z",
+  "failures": [
+    "tls-rtt100-1mbps-loaded: backend calls failed"
+  ]
+}

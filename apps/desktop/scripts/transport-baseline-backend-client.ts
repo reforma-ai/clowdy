@@ -29,6 +29,8 @@ export interface BackendCell {
     ca: string | null;
     samples: number;
     loaded: boolean;
+    /** Drop every link connection before every fourth sample, so the pool meets sockets the far side has closed. */
+    drop?: boolean;
     seed: number;
     foregroundSpace: string;
     backgroundSpace: string;
@@ -81,6 +83,8 @@ interface Track {
 }
 
 const control = process.env.TRANSPORT_BASELINE_CONTROL as string;
+const post = (path: string, body: unknown) =>
+    fetch(`${control}${path}`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const MARKER = /[?&]fixture=(\d+)(?:&|$)/;
 const tracks = new Map<number, Track>();
@@ -195,6 +199,7 @@ async function runCell(cell: BackendCell) {
         await sleep(cell.loaded ? 300 : 0);
         for (let index = 0; index < cell.samples; index++) {
             await sleep(150 + random() * 200);
+            if (cell.drop && index % 4 === 3) await post('/control/backend/drop', {});
             await Promise.all([
                 timed(
                     send,
@@ -243,8 +248,6 @@ async function runCell(cell: BackendCell) {
 }
 
 async function main() {
-    const post = (path: string, body: unknown) =>
-        fetch(`${control}${path}`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
     for (;;) {
         const next = (await post('/control/backend/next', {})) as { done: true } | { cell: BackendCell };
         if ('done' in next) break;
