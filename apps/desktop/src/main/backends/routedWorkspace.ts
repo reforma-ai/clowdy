@@ -123,12 +123,16 @@ export class RoutedWorkspaces {
         try {
             const connection = (await this.service.list()).find(c => c.id === selection.connectionId);
             if (!current()) return { requestId, status: active.ended ?? 'cancelled' };
+            if (!connection || connection.status === 'signedOut' || connection.status === 'unauthorized')
+                return unavailable('revoked');
             if (
-                !connection ||
-                connection.backendId !== selection.backendId ||
-                connection.user?.id !== selection.accountId
+                (connection.backendId && connection.backendId !== selection.backendId) ||
+                (connection.user && connection.user.id !== selection.accountId)
             )
                 return unavailable('revoked');
+            // A restored selection can precede local backend readiness. Unknown identity is never an authorization grant,
+            // but it is not a confirmed revocation either.
+            if (!connection.backendId || !connection.user) return unavailable('offline');
             const selected = await this.service.selectWorkspace(selection.connectionId, selection.machineId);
             if (!current()) return { requestId, status: active.ended ?? 'cancelled' };
             if (selected.backendId !== selection.backendId || selected.userId !== selection.accountId)

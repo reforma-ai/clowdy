@@ -295,7 +295,11 @@ export class BackendService implements BackendsBridge {
             throw new BackendInputError('Invalid machine selection');
         return this.#concurrent(async () => {
             const resolved = await this.#target(connectionId);
-            if ('failure' in resolved) throw new BackendInputError('Workspace access is unavailable');
+            if ('failure' in resolved) {
+                if (resolved.failure.status === 0 || resolved.failure.status >= 500 || resolved.failure.status === 429)
+                    throw new BackendCheckError('unreachable', 'The workspace backend is unavailable');
+                throw new BackendInputError('Workspace access is unavailable');
+            }
             const identity = await this.#identity(resolved.target, 'control');
             const entry = connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local : this.#remote(connectionId);
             const userId =
@@ -307,6 +311,8 @@ export class BackendService implements BackendsBridge {
             )
                 throw new BackendInputError('Backend or account identity changed');
             const response = await this.#call(resolved.target, { method: 'GET', path: `/v1/machines/${machineId}` });
+            if (!response.ok && (response.status === 0 || response.status >= 500 || response.status === 429))
+                throw new BackendCheckError('unreachable', 'The machine directory is unavailable');
             const machine = response.ok
                 ? (response.body as {
                       id?: unknown;

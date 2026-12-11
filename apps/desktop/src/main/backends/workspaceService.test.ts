@@ -35,6 +35,7 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
     let backendId = 'backend';
     let revoked = false;
     let offline = false;
+    let directoryOffline = false;
     let access = 'owner';
     let sessionCounter = 0;
     const sessions = new Map<string, string>();
@@ -64,9 +65,10 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
                     principal: { kind: 'client', userId, backendId: 'backend' },
                 })
             );
-        } else if (req.url === '/v1/machines/machine')
-            res.end(JSON.stringify({ id: 'machine', workspace: { access } }));
-        else if (req.url === '/v1/spaces/space/chats')
+        } else if (req.url === '/v1/machines/machine') {
+            if (directoryOffline) res.writeHead(503).end();
+            else res.end(JSON.stringify({ id: 'machine', workspace: { access } }));
+        } else if (req.url === '/v1/spaces/space/chats')
             res.end(JSON.stringify([{ id: 'chat', spaceId: 'space', machineId: 'machine' }]));
         else if (req.url?.endsWith('/binding'))
             res.end(
@@ -186,6 +188,9 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
         },
         offline: () => {
             offline = true;
+        },
+        directoryOffline: () => {
+            directoryOffline = true;
         },
         revoke: () => {
             revoked = true;
@@ -572,6 +577,13 @@ it('withdraws every routed window on account invalidation', async () => {
     await f.service.signOut(f.selection.connectionId);
     expect(sender.send).toHaveBeenCalledWith(ROUTED_WORKSPACE_CHANNELS.status, { requestId: 'a', status: 'revoked' });
     if (result.status === 'connected') await expect(fetch(result.address.url)).rejects.toThrow();
+});
+
+it('reports a transient directory failure as offline rather than revoking the workspace', async () => {
+    const f = await fixture();
+    f.directoryOffline();
+    const result = await new RoutedWorkspaces(f.service).open(windowFixture(), 'a', routedSelection(f));
+    expect(result).toEqual({ requestId: 'a', status: 'offline' });
 });
 
 it('reports backend refusal without an address and rejects untrusted workspace IPC', async () => {
