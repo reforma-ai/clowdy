@@ -71,17 +71,7 @@ const FULL_TABS: readonly SidePanelTab[] = [];
 const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
-export interface RoutedChatIdentity {
-    connectionId: string;
-    backendId: string;
-    accountId: string;
-    spaceId: string;
-    chatId: string;
-    machineId: string;
-}
-
 export interface ProjectView {
-    routedChat?: RoutedChatIdentity | null;
     chatId: ChatId | null;
     runId: RunId | null;
     /** Agents: the new-chat row is selected, and no chat exists yet. */
@@ -114,7 +104,6 @@ export interface PanelScopeResolvers {
 }
 
 interface StoredProjectUi {
-    routedChat?: RoutedChatIdentity | null;
     chatId: ChatId | null;
     taskId: TaskId | null;
     runId: RunId | null;
@@ -164,28 +153,6 @@ const uiKey = (projectId: ProjectId) => `clowdy:ui:${projectId}`;
 const completionsKey = (projectId: ProjectId) => `${uiKey(projectId)}:chat-completions`;
 
 const idOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
-/** Saved navigation is only a hint: the backend and the main process revalidate identity and access before use. */
-function storedRoutedChat(value: unknown): RoutedChatIdentity | null {
-    if (!value || typeof value !== 'object') return null;
-    const { connectionId, backendId, accountId, spaceId, chatId, machineId } = value as Record<string, unknown>;
-    if (
-        typeof connectionId !== 'string' ||
-        !connectionId ||
-        typeof backendId !== 'string' ||
-        !backendId ||
-        typeof accountId !== 'string' ||
-        !accountId ||
-        typeof spaceId !== 'string' ||
-        !spaceId ||
-        typeof chatId !== 'string' ||
-        !chatId ||
-        typeof machineId !== 'string' ||
-        !machineId
-    )
-        return null;
-    return { connectionId, backendId, accountId, spaceId, chatId, machineId };
-}
 
 function normalizeExpandedTabs(raw: unknown): Partial<Record<SidePanelTab, boolean>> {
     const result: Partial<Record<SidePanelTab, boolean>> = {};
@@ -290,7 +257,6 @@ export class ProjectUi {
     navigationVersion = 0;
     sidePanelPlace: Place | null = null;
     sidePanelPlaceVersion = 0;
-    routedChat: RoutedChatIdentity | null = null;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
     runId: RunId | null = null;
@@ -509,10 +475,9 @@ export class ProjectUi {
         const stored = readStored(storage, key) as Partial<Record<keyof StoredProjectUi, unknown>> | undefined;
 
         if (stored && typeof stored === 'object') {
-            this.routedChat = storedRoutedChat(stored.routedChat);
-            this.chatId = this.routedChat ? null : idOrNull(stored.chatId);
+            this.chatId = idOrNull(stored.chatId);
             this.taskId = idOrNull(stored.taskId);
-            this.runId = this.routedChat ? null : idOrNull(stored.runId);
+            this.runId = idOrNull(stored.runId);
             this.expandedChats = Array.isArray(stored.expandedChats)
                 ? stored.expandedChats.filter(id => typeof id === 'string')
                 : [];
@@ -579,7 +544,6 @@ export class ProjectUi {
         }
 
         Object.assign(this, initialView);
-        if (initialView.chatId !== undefined || initialView.runId !== undefined) this.routedChat = null;
         if (initialView.groupByFolder === false && initialView.groupByWorktree === undefined)
             this.groupByWorktree = false;
         if (this.groupByWorktree) this.groupByFolder = true;
@@ -600,7 +564,6 @@ export class ProjectUi {
         });
         reaction(
             (): StoredProjectUi => ({
-                routedChat: this.routedChat,
                 chatId: this.chatId,
                 taskId: this.taskId,
                 runId: this.runId,
@@ -709,7 +672,6 @@ export class ProjectUi {
     /** The place the window shows, as a value that can be kept and shown again with `show`. */
     get view(): ProjectView {
         return {
-            routedChat: this.routedChat,
             chatId: this.chatId,
             runId: this.runId,
             draft: this.draft,
@@ -721,13 +683,11 @@ export class ProjectUi {
     }
 
     /** Shows a place kept from `view`, as one change. */
-    show({ routedChat, chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
-        this.routedChat = null;
+    show({ chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
         this.navigationVersion++;
         this.sidePanelPlace = null;
         const changed = chatId !== this.chatId || runId !== this.runId || draft !== this.draft;
 
-        this.routedChat = routedChat ?? null;
         this.chatId = chatId;
         this.runId = runId;
         this.draft = draft;
@@ -743,13 +703,7 @@ export class ProjectUi {
     }
 
     /** Shows the chat; `null` leaves none selected. */
-    openRoutedChat(identity: RoutedChatIdentity): void {
-        this.openChat(null);
-        this.routedChat = identity;
-    }
-
     openChat(chatId: ChatId | null): void {
-        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.chatId = chatId;
@@ -799,7 +753,6 @@ export class ProjectUi {
         engine: string | null,
         attach: readonly File[]
     ): void {
-        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.runId = null;
@@ -918,7 +871,6 @@ export class ProjectUi {
 
     /** Shows the run, below its chat; a root run is its chat. */
     openRun(runId: RunId | null): void {
-        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.runId = runId;

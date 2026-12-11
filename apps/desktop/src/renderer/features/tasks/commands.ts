@@ -2,8 +2,6 @@ import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { type ComposerDoc, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 
-import { requestStart } from '../backends/linkedSharedChats';
-
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -70,30 +68,7 @@ export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId):
 
     if (!task) return false;
 
-    // The chat of a task of a shared Space is started on a machine of the backend, from the shared chat screen's new-chat form.
-    if (project.source) {
-        if (!project.source.supports('start')) {
-            toast.error({ message: project.source.whyNot('start')! });
-
-            return false;
-        }
-
-        const { id, key, title } = task;
-
-        if (
-            !requestStart(
-                { id: project.id, name: project.project.name, backendOnly: project.backendOnly },
-                { id, key, title }
-            )
-        ) {
-            toast.error({ message: 'Sign in to the backend of this Space to start its chats' });
-
-            return false;
-        }
-
-        return true;
-    }
-
+    if (project.source || project.backendOnly) return false;
     ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' });
 
     return true;

@@ -15,7 +15,7 @@ export function BrowserLinks() {
         const stop = reaction(
             // With the built-in browser off, or no space open, there is no panel to show a link in: main then sends every link to the system browser.
             () =>
-                root.selectedProjectId && !root.sharedChatsShown && root.browserSettings.enabled
+                root.selectedProjectId && !root.backendOnlySelected && root.browserSettings.enabled
                     ? browserPreference.destinations
                     : SYSTEM_LINK_DESTINATIONS,
             destinations => void browser.setLinkDestinations(destinations),
@@ -47,7 +47,7 @@ export function BrowserLinks() {
         );
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
-            if (!root.browserSettings.enabled || root.sharedChatsShown) {
+            if (!root.browserSettings.enabled || root.backendOnlySelected) {
                 window.open(url, '_blank', 'noopener');
                 return;
             }
@@ -90,7 +90,7 @@ export function BrowserLinks() {
             const projectId = root.selectedProjectId;
             if (
                 root.browserSettings.enabled &&
-                !root.sharedChatsShown &&
+                !root.backendOnlySelected &&
                 projectId &&
                 root.ui.forProject(projectId).chatId === chatId
             )

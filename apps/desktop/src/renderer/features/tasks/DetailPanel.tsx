@@ -12,7 +12,6 @@ import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { backends } from '../backends/backendsStore';
-import { linkedSharedChats, openSharedChat } from '../backends/linkedSharedChats';
 import { localChatResolver } from '../backends/taskChatActivity';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { AssigneeProperty } from './AssigneeProperty';
@@ -101,7 +100,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
 
     const { source } = project;
     // The backend's words for what a Space of it cannot do yet; the local project can do everything.
-    const whyNotStart = source?.whyNot('start');
+    const whyNotStart = source ? 'Chat creation is unavailable for this Space' : undefined;
     const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
@@ -252,22 +251,12 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         onOpenLocal={localChatId => {
                             // The member's own local chat lives in the linked project's local chats, not in the shared ones.
                             if (project.backendOnly) return;
-                            linkedSharedChats.hide(project.id);
                             void openChat(root, project, ui, localChatId);
-                        }}
-                        onOpen={chatId => {
-                            if (
-                                !openSharedChat(
-                                    { id: project.id, name: project.project.name, backendOnly: project.backendOnly },
-                                    chatId
-                                )
-                            )
-                                toast.error({ message: 'Sign in to the backend of this Space to open its chats' });
                         }}
                     />
                 ) : (
                     !project.backendOnly &&
-                    !root.sharedChatsShown && (
+                    !root.backendOnlySelected && (
                         <TaskChats
                             rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
                             onOpen={chatId => void openChat(root, project, ui, chatId)}
@@ -303,16 +292,18 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
             <div className={styles.foot}>
                 <div className={styles.actions}>
                     {/* The keys act on the cursor task, which is this one while the panel follows the cursor. A task that cannot start has no hint (the command is off). */}
-                    <Button
-                        color="primary"
-                        size="sm"
-                        isDisabled={blocked !== null}
-                        disabledReason={blocked ?? undefined}
-                        tooltip={commandTooltip('Start in new chat', 'tasks.start')}
-                        onPress={start}
-                    >
-                        Start in new chat
-                    </Button>
+                    {!source && (
+                        <Button
+                            color="primary"
+                            size="sm"
+                            isDisabled={blocked !== null}
+                            disabledReason={blocked ?? undefined}
+                            tooltip={commandTooltip('Start in new chat', 'tasks.start')}
+                            onPress={start}
+                        >
+                            Start in new chat
+                        </Button>
+                    )}
                     <span className={styles.spacer} />
                     <MenuTrigger>
                         <Button iconOnly size="sm" variant="filling" aria-label="Task actions" tooltip="Task actions">

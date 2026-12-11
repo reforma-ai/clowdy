@@ -28,16 +28,10 @@ export interface SidePanelControl {
 export function useSidePanel(): SidePanelControl {
     const root = useRootStore();
     const ui =
-        root.projectScreenReady && !root.sharedChatsShown && root.selectedProjectId
+        root.projectScreenReady && !root.backendOnlySelected && root.selectedProjectId
             ? root.ui.forProject(root.selectedProjectId)
             : undefined;
-    const hasChat = !!(
-        alwaysShowInfo.enabled &&
-        ui &&
-        !ui.routedChat &&
-        root.selectedProject &&
-        infoChat(root.selectedProject, ui)
-    );
+    const hasChat = !!(alwaysShowInfo.enabled && ui && root.selectedProject && infoChat(root.selectedProject, ui));
     const hiddenInfo = !!(alwaysShowInfo.enabled && ui?.sidePanelTab === 'info' && !hasChat);
     const fallback = !!(alwaysShowInfo.enabled && ui && !ui.sidePanelOpen && hasChat);
 

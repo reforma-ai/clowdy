@@ -32,7 +32,6 @@ export default function ChangesTab() {
 const LocalChangesTab = observer(function LocalChangesTab() {
     const project = useProjectState();
     const ui = useProjectUi();
-    if (ui.routedChat) return <PanelEmptyState title="Workspace unavailable for this chat" />;
     const place = currentPlace(project, ui);
     // The chat whose last run the tab offers: the open one, and none while the new-chat page is shown (its place is the page's, not the chat's).
     const chat = ui.draft || !ui.chatId ? undefined : project.chats.get(ui.chatId);

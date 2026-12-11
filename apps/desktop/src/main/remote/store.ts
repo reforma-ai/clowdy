@@ -44,7 +44,7 @@ export class EnvironmentStore {
     }
 
     /** Reads the file. One that cannot be read or parsed is set aside as `environments.json.bad` and the store starts empty. */
-    async load(): Promise<void> {
+    async load({ restoreEnrolled = true } = {}): Promise<void> {
         const text = await readFile(this.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
             if (error.code !== 'ENOENT') this.#options.log?.(`The environments file cannot be read: ${error.code}`);
 
@@ -84,7 +84,7 @@ export class EnvironmentStore {
             }
         }
 
-        if (isEnrolledEnvironment(stored.enrolled)) {
+        if (restoreEnrolled && isEnrolledEnvironment(stored.enrolled)) {
             const { connectionId, backendId, userId, machineId } = stored.enrolled;
             this.#enrolled = { connectionId, backendId, userId, machineId };
             return;

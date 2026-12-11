@@ -126,8 +126,7 @@ export function useServers(
                     .find(session => session.id === server.terminalId);
                 if (!session) throw new Error('Server terminal is no longer available in this worktree');
                 scope.terminals.select(session);
-                if (root?.selectedProjectUi?.routedChat?.chatId === scope.target.chatId)
-                    root.selectedProjectUi.openSidePanelTab('terminal');
+                root?.selectedProjectUi?.openSidePanelTab('terminal');
             };
             const run = async (action: () => Promise<unknown>): Promise<ServerResult> => {
                 try {

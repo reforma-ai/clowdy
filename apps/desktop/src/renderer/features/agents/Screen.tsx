@@ -1,12 +1,8 @@
-import { Text } from '@clowdy/components/Text';
 import { isBusyRunStatus } from '@clowdy/protocol';
 import { useEffect, useRef } from 'react';
 
 import { SidebarLayout } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { linkedSpaceChoice } from '../backends/linkedSharedChats';
-import { matchesRoutedChoice } from '../backends/routedChats';
-import { SharedHistory } from '../backends/SharedHistory';
 import { ChatView } from '../chats/ChatView';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -28,8 +24,6 @@ export function Screen() {
     const project = useProjectState();
     const ui = useProjectUi();
     const root = useRootStore();
-    const choice = linkedSpaceChoice(project.id, project.project.name);
-    const routed = ui.routedChat;
     const { settingsOpen } = root.ui;
     const sidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree);
     // The expanded side panel is drawn over the chat, which stays where it is: hidden, so it takes no click, no key and no reader.
@@ -41,7 +35,7 @@ export function Screen() {
     const { chat, run } = selection;
     const chatRun = chat && orchestratorOf(chat, project.runs);
     useEffect(() => {
-        if (routed || expanded || settingsOpen || run || !chat) return;
+        if (expanded || settingsOpen || run || !chat) return;
 
         const markSeen = () => {
             if (document.visibilityState === 'visible' && document.hasFocus()) {
@@ -62,7 +56,7 @@ export function Screen() {
             window.removeEventListener('focus', markSeen);
             document.removeEventListener('visibilitychange', markSeen);
         };
-    }, [routed, expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
+    }, [expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
 
     // The list and the new-chat page share the read that detects folders gone from disk.
     const { info } = useProjectsInfo({ poll: false, refreshOnFocus: true, refreshProjectId: project.id });
@@ -114,18 +108,7 @@ export function Screen() {
                 aria-label={run ? 'Sub-agent' : 'Chat'}
                 data-covered={expanded || undefined}
             >
-                {routed ? (
-                    matchesRoutedChoice(routed, choice) && choice ? (
-                        <SharedHistory
-                            key={JSON.stringify(routed)}
-                            choice={choice}
-                            selectedChatId={routed.chatId}
-                            embedded
-                        />
-                    ) : (
-                        <Text>Chat unavailable for this backend account or Space</Text>
-                    )
-                ) : run ? (
+                {run ? (
                     <RunDetail key={run.id} run={run} />
                 ) : chat ? (
                     <ChatView

@@ -14,20 +14,18 @@ import type { BackendTaskChatActivity } from '@clowdy/protocol';
 import type { BackendTaskSource } from '../backends/taskSource';
 
 /**
- * The chats working on a task of a shared Space, read from the backend while the task is open. A chat the member reads opens; another
+ * The chats working on a task of a shared Space, read from the backend while the task is open. Another
  * member's private chat is listed as `Private chat` with who works in it and how far, and nothing more: the backend sends no title,
  * message or history of it.
  */
 export const SharedTaskChats = observer(function SharedTaskChats({
     taskId,
     source,
-    onOpen,
     onOpenLocal,
     localChatOf,
 }: {
     taskId: string;
     source: BackendTaskSource;
-    onOpen: (chatId: string) => void;
     /** Opens the member's own local chat of this computer. */
     onOpenLocal?: (localChatId: string) => void;
     /** Finds the member's own local chat on this computer: its title never comes from the backend. */
@@ -91,19 +89,13 @@ export const SharedTaskChats = observer(function SharedTaskChats({
                         textValue={`${row.title}, ${row.who}, ${row.status}`}
                         icon={row.private ? <EyeOff aria-label="Private" /> : undefined}
                         description={
-                            row.chatId || row.localChatId
+                            row.localChatId || row.chatId
                                 ? row.who
                                 : row.where
                                   ? `${row.who}, ${row.where}`
                                   : `${row.who}, only they can open it`
                         }
-                        onAction={
-                            row.chatId
-                                ? () => onOpen(row.chatId!)
-                                : row.localChatId && onOpenLocal
-                                  ? () => onOpenLocal(row.localChatId!)
-                                  : undefined
-                        }
+                        onAction={row.localChatId && onOpenLocal ? () => onOpenLocal(row.localChatId!) : undefined}
                         endAffix={
                             <Chip
                                 tone="neutral"

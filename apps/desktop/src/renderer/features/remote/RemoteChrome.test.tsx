@@ -159,6 +159,18 @@ describe('RemoteBanner', () => {
         expect(container.textContent).toContain("Can't reach the daemon");
     });
 
+    it('can return to this computer from a retired selection on an older shell', async () => {
+        const bridge = await draw({
+            ...stateOf(null),
+            enrolled: { connectionId: 'conn', backendId: 'backend', userId: 'user', machineId: 'machine' },
+        });
+        const disconnect = [...container.querySelectorAll('button')].find(button =>
+            button.textContent?.startsWith('Use This')
+        );
+        await press(disconnect);
+        expect(bridge.disconnect).toHaveBeenCalledOnce();
+    });
+
     it('says what failed once the main process has given up, and leads to the environments', async () => {
         await draw(stateOf('env_build', { state: 'failed', failure: 'host-key-changed', message: 'mismatch' }));
 
@@ -166,24 +178,6 @@ describe('RemoteBanner', () => {
         expect(banner()?.textContent).toContain("Build server: The server's identity changed");
 
         await press(buttonNamed(container, 'Open environments'));
-
-        expect(store.ui.settingsPage).toBe('machines');
-    });
-
-    it('shows enrolled access loss in the shell banner and opens Machines', async () => {
-        store.bannerVisible = true;
-        await draw({
-            ...stateOf(null, { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' }),
-            enrolled: { connectionId: 'conn', backendId: 'backend', userId: 'user', machineId: 'machine' },
-        });
-
-        expect(banner()?.getAttribute('role')).toBe('status');
-        expect(banner()?.getAttribute('data-state')).toBe('failed');
-        expect(banner()?.textContent).toContain('Enrolled machine: Workspace access is unavailable');
-        expect(container.querySelector('[role="dialog"], [aria-modal]')).toBeNull();
-        expect(container.textContent).not.toContain("Can't reach the daemon");
-
-        await press(buttonNamed(container, 'Open machines'));
 
         expect(store.ui.settingsPage).toBe('machines');
     });

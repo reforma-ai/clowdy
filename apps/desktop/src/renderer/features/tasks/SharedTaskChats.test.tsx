@@ -35,17 +35,16 @@ const activity: BackendTaskChatActivity[] = [
 ];
 
 describe('shared task chats', () => {
-    it("lists another member's private chat without a title or a way in, and opens a readable one", async () => {
+    it("lists another member's private chat without a title or a way in, and lists an unavailable chat", async () => {
         const source = {
             taskChats: vi.fn(async () => activity),
             memberName: (userId: string) => (userId === 'user_max' ? 'You' : 'Bob'),
         } as unknown as BackendTaskSource;
-        const onOpen = vi.fn();
         const container = document.createElement('div');
         document.body.append(container);
         const root = createRoot(container);
         try {
-            await act(async () => root.render(<SharedTaskChats taskId="tsk_1" source={source} onOpen={onOpen} />));
+            await act(async () => root.render(<SharedTaskChats taskId="tsk_1" source={source} />));
             await settle();
             expect(source.taskChats).toHaveBeenCalledWith('tsk_1');
             const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
@@ -55,9 +54,8 @@ describe('shared task chats', () => {
             expect(rows[0].textContent).toContain('Working');
             expect(rows[1].textContent).toContain('Team work');
             await act(async () => rows[0].click());
-            expect(onOpen).not.toHaveBeenCalled();
             await act(async () => rows[1].click());
-            expect(onOpen).toHaveBeenCalledWith('chat_team');
+            expect(container.querySelector('[aria-selected], a')).toBeNull();
         } finally {
             act(() => root.unmount());
             container.remove();
@@ -80,7 +78,6 @@ describe('shared task chats', () => {
             memberName: () => 'You',
             machineNames: new Map([['machine_other', 'Studio Mac']]),
         } as unknown as BackendTaskSource;
-        const onOpen = vi.fn();
         const onOpenLocal = vi.fn();
         const container = document.createElement('div');
         document.body.append(container);
@@ -91,7 +88,6 @@ describe('shared task chats', () => {
                     <SharedTaskChats
                         taskId="tsk_1"
                         source={source}
-                        onOpen={onOpen}
                         onOpenLocal={onOpenLocal}
                         localChatOf={(machineId, id) =>
                             machineId === 'machine_here' && id === 'chat_local' ? { title: 'Footer fix' } : undefined
@@ -108,7 +104,6 @@ describe('shared task chats', () => {
             expect(onOpenLocal).not.toHaveBeenCalled();
             await act(async () => rows[0].click());
             expect(onOpenLocal).toHaveBeenCalledWith('chat_local');
-            expect(onOpen).not.toHaveBeenCalled();
         } finally {
             act(() => root.unmount());
             container.remove();

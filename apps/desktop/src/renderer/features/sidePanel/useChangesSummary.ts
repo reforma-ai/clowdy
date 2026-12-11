@@ -22,10 +22,7 @@ export interface RailChanges extends ChangesSummary {
  */
 export function useChangesSummary(): RailChanges | undefined {
     const root = useRootStore();
-    const project =
-        root.projectScreenReady && !root.sharedChatsShown && !root.selectedProjectUi?.routedChat
-            ? root.selectedProject
-            : undefined;
+    const project = root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined;
     const ui = project ? root.ui.forProject(project.id) : undefined;
     const place = project && ui ? currentPlace(project, ui) : undefined;
     const facts = useGitFacts(project?.id, place);

@@ -14,7 +14,6 @@ import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
 import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
-import { openWorkspaceRemoval } from '../worktrees/WorkspaceRemoval';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
@@ -36,7 +35,6 @@ import { gitHubLookupBlock } from './gitHubIdentityGate';
 import { TEAM_PR_STATUS, TEAM_UPSTREAM } from './gitHubIdentityRules';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
-import { RoutedTeamGitControls } from './RoutedTeamGitControls';
 import { TeamPullRequest } from './TeamPullRequest';
 import { useActionGate } from './useChatGitHubIdentity';
 
@@ -88,9 +86,6 @@ const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
 }: ChangesSidebarProps & { workspace: ChatWorkspaceScope }) {
     const transport = useWorkspaceTransport(workspace);
     const [baseAnchor, setBaseAnchor] = useState<Element | null>(null);
-    const refresh = useCallback(() => {
-        if (workspace.isAvailable()) gitFactsOf(transport).refresh(model.facts.key);
-    }, [workspace, transport, model]);
     const status = model.facts.status.value;
     const branch = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     return (
@@ -100,17 +95,6 @@ const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
                 <PanelHeader.Actions>{toggle}</PanelHeader.Actions>
             </PanelHeader>
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                <Text variant="xs" color="secondary">
-                    Machine {workspace.target.machineId}, worktree {place.workspace?.path ?? place.folder.path}
-                </Text>
-                {status?.isRepository && status.origin && (
-                    <RoutedTeamGitControls
-                        workspace={workspace}
-                        refresh={refresh}
-                        head={branch}
-                        base={githubBaseName(status.base)}
-                    />
-                )}
                 {workspace.target.place.workspace &&
                     workspace.target.operations?.includes('chat-worktree-comparison-base') &&
                     workspace.target.operations.includes('chat-git-branches') && (
@@ -140,11 +124,6 @@ const WorkspaceSidebarActions = observer(function WorkspaceSidebarActions({
                         </>
                     )}
                 {branch && <BranchStashEntry workspace={workspace} facts={model.facts} branch={branch} />}
-                {place.workspace && workspace.target.operations?.includes('chat-worktree-removal-preview') && (
-                    <Button variant="filling" color="danger" size="sm" onPress={() => openWorkspaceRemoval(workspace)}>
-                        Remove worktree…
-                    </Button>
-                )}
                 <CommitBox workspace={workspace} model={model} place={place} />
             </Scrollable>
         </Panel>

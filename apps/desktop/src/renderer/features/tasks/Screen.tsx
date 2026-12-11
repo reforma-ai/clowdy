@@ -277,7 +277,7 @@ export function Screen() {
             statuses: () => project.statuses,
             startBlocked: taskId =>
                 source
-                    ? (source.whyNot('start') ?? null)
+                    ? 'Chat creation is unavailable for this Space'
                     : startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf),
             supports: capability => !waiting && !unavailable && (source?.supports(capability) ?? true),
             send: inputs => sendWithUndo(root, project, inputs),

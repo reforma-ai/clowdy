@@ -208,7 +208,7 @@ describe('Machines page', () => {
         expect(buttonNamed(document.body, 'Revoke workspace access for Unavailable member (missing)')).toBeUndefined();
     });
 
-    it('offers workspace activation only for explicit authority and reports bridge failure', async () => {
+    it('does not activate the retired enrolled window from a machine row', async () => {
         const connectEnrolled = vi.fn(async () => {
             throw new Error('Peer does not support workspaces');
         });
@@ -223,10 +223,8 @@ describe('Machines page', () => {
                 ]
             );
             expect(buttonNamed(group('Ana laptop'), 'Open workspace')).toBeUndefined();
-            await press(buttonNamed(group('Build box'), 'Open workspace'));
-            await settle();
-            expect(connectEnrolled).toHaveBeenCalledExactlyOnceWith(TEAM_BACKEND.id, SHARED.id);
-            expect(toasts.error).toHaveBeenCalledWith({ message: 'Peer does not support workspaces' });
+            expect(buttonNamed(group('Build box'), 'Open workspace')).toBeUndefined();
+            expect(connectEnrolled).not.toHaveBeenCalled();
         } finally {
             remoteEnvironments.bridge = previous;
         }

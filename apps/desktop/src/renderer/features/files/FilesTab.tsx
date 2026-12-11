@@ -158,7 +158,7 @@ export default function FilesTab({ variant = 'files' }: { variant?: 'files' | 'd
     const project = useProjectState();
     const ui = useProjectUi();
     const scope = useChatWorkspace();
-    if (scope === null || (!scope && ui.routedChat)) return <Text>Workspace unavailable for this chat</Text>;
+    if (scope === null) return <Text>Workspace unavailable for this chat</Text>;
     const place = scope?.target.place ?? panelPlace(project, ui);
 
     return isPlaceReady(place) ? <PlaceFiles place={place} variant={variant} /> : <PlaceWaiting />;

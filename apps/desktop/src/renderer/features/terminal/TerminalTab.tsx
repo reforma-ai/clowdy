@@ -178,7 +178,7 @@ function TerminalBar({
 export default function TerminalTab() {
     const scope = useChatWorkspace();
     const ui = useProjectUi();
-    if (scope === null || (!scope && ui.routedChat)) return <Text>Workspace unavailable for this chat</Text>;
+    if (scope === null) return <Text>Workspace unavailable for this chat</Text>;
     return <ReadyTerminalTab />;
 }
 

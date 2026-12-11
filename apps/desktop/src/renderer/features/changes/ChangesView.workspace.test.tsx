@@ -55,7 +55,7 @@ it.each([undefined, [], ['chat-git-viewed-set'], ['chat-git-viewed-set', 'chat-g
             else expect(chatGitViewedWrites).not.toHaveBeenCalled();
             expect(chatGitReads).toHaveBeenCalledWith('space', 'backend-chat');
             expect(status).toHaveBeenCalledWith('remote-project', { folderId: 'remote-folder' });
-            expect(container.textContent).toContain('remote-machine');
+            expect(container.textContent).not.toContain('remote-machine');
             expect(container.querySelector('[aria-label="Source control"]')).not.toBeNull();
         } finally {
             await act(async () => root.unmount());

@@ -28,7 +28,7 @@ export function FloatingSideChats() {
     } | null>(null);
     const windowRef = useRef<HTMLDivElement>(null);
     const [retainedProject, setRetainedProject] = useState<string | null>(null);
-    const projectId = root.sharedChatsShown ? null : root.selectedProjectId;
+    const projectId = root.backendOnlySelected ? null : root.selectedProjectId;
     const store = projectId ? sideChatsOf(projectId) : undefined;
     const open = root.showsProjectScreen && !!store && !store.docked && store.visible;
     const projectUi = projectId ? root.ui.forProject(projectId) : undefined;
