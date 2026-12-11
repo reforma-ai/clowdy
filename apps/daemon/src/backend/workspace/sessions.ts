@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     BACKEND_WORKSPACE_SESSION_TTL_MS,
@@ -216,6 +217,29 @@ export class WorkspaceSessions {
         this.drop(id);
     }
 
+    /** An internal pin to this live session's credential, epochs and exact worker peer. Never caller authority. */
+    removalPin(token: string, id: string): { sessionId: string; proof: string; machineId: string; userId: string } {
+        const s = this.owned(token, id);
+        return {
+            sessionId: id,
+            proof: this.removalProof(id, s),
+            machineId: s.machineId,
+            userId: s.userId,
+        };
+    }
+
+    assertRemovalPin(pin: { sessionId: string; proof: string }, machineId: string, userId: string): void {
+        const s = this.valid(pin.sessionId);
+        if (s.machineId !== machineId || s.userId !== userId || this.removalProof(pin.sessionId, s) !== pin.proof)
+            throw new BackendError('forbidden');
+    }
+
+    private removalProof(id: string, s: Session): string {
+        return createHash('sha256')
+            .update(JSON.stringify([id, s.token, s.epochs, s.peer.data.workspaceToken]))
+            .digest('hex');
+    }
+
     /**
      * One native daemon request through a session. `rest` is the native target after `/v1/`, `search` its query
      * (with the `?`). `keepOpen` is told the connection's idle limit in seconds, 0 for a long-lived event stream.
@@ -263,6 +287,7 @@ export class WorkspaceSessions {
             route.operation === 'chat-binding' ||
             route.operation === 'chat-binding-status' ||
             route.operation === 'chat-worktree-comparison-base' ||
+            route.operation === 'chat-worktree-removal-preview' ||
             route.operation === 'chat-preview-http' ||
             route.operation.startsWith('chat-git-') ||
             route.operation.startsWith('chat-server-')

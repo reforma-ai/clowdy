@@ -129,7 +129,10 @@ test('worker HTTP admission uses the recorded user and exact set, with durable r
     expect((await call(f.workerToken, `/${op.id}/refuse`, {})).status).toBe(200);
     f.grant();
     const next = f.reserve([a], 'archive', f.bob.credential.principal);
-    expect((await call(f.workerToken, `/${next.id}/admit`, { participants: [a] })).status).toBe(200);
+    // Production cannot start a legacy internal reservation without a real initiating workspace session.
+    expect((await call(f.workerToken, `/${next.id}/admit`, { participants: [a] })).status).toBe(409);
+    // Exercise post-start durable worker reconciliation separately; the public fixture covers live-session admission.
+    f.service.admit(f.bob.credential.principal, next.id, [a]);
     expect((await call(f.workerToken, `/${next.id}/admit`, { participants: [a] })).status).toBe(409);
     f.revoke();
     const outcome = {

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { getChat } from '../src/db/chats';
@@ -12,7 +12,11 @@ import {
     exclusive,
     pathKey,
 } from '../src/domain/workspaces';
-import { NativeWorktreeRemovalJournal, worktreeRemovalSnapshot } from '../src/domain/worktreeRemovalJournal';
+import {
+    NativeWorktreeRemovalJournal,
+    previewWorktreeRemoval,
+    worktreeRemovalSnapshot,
+} from '../src/domain/worktreeRemovalJournal';
 import { cleanTempDirs, git, latch, makeRepo, startHarness, tempDir } from './helpers';
 
 import type { Chat, Project } from '@clowdy/protocol';
@@ -271,4 +275,140 @@ test('durable reservation blocks project structure changes without in-memory res
         .run(record.operationId);
     h.store.db.query('DELETE FROM chats WHERE id = ?').run(chat.id);
     expect(() => assertProjectChatsAvailable(h.store, project.id)).toThrow('being removed');
+});
+
+for (const disposition of ['archive', 'delete'] as const) {
+    test(`positive tree-removed ${disposition} recovers metadata atomically without touching a replacement directory`, async () => {
+        const { h, repo, tree, chat, journal, prepare } = await setup();
+        const child = h.store.tx(() =>
+            createChat(h.store, {
+                projectId: chat.projectId,
+                parentChatId: chat.id,
+                title: 'Recovery descendant',
+            })
+        );
+        const record = prepare('recovery', disposition);
+        h.store.beforeCommit = events => {
+            if (events.length) throw new Error('Disposition transaction interrupted');
+        };
+        expect((await journal.execute(record, async () => undefined)).phase).toBe('tree-removed');
+        h.store.beforeCommit = () => undefined;
+        expect(getChat(h.store.db, chat.id)?.archivedAt).toBeUndefined();
+        expect(getChat(h.store.db, child.id)).toBeDefined();
+        mkdirSync(tree);
+        writeFileSync(join(tree, 'replacement.txt'), 'Do not remove replacement\n');
+        const restarted = new NativeWorktreeRemovalJournal(h.daemon.services);
+        let admissions = 0;
+        expect(
+            (
+                await restarted.execute(record, async () => {
+                    admissions++;
+                })
+            ).phase
+        ).toBe('completed');
+        expect(admissions).toBe(1);
+        expect(readFileSync(join(tree, 'replacement.txt'), 'utf8')).toBe('Do not remove replacement\n');
+        expect(git(repo, 'rev-parse', 'feature')).toBeTruthy();
+        if (disposition === 'archive') {
+            expect(getChat(h.store.db, chat.id)?.archivedAt).toBeDefined();
+            expect(getChat(h.store.db, child.id)?.archivedAt).toBeDefined();
+        } else {
+            expect(getChat(h.store.db, chat.id)).toBeUndefined();
+            expect(getChat(h.store.db, child.id)).toBeUndefined();
+        }
+        expect(
+            (
+                await restarted.execute(record, async () => {
+                    throw new Error('Must not replay');
+                })
+            ).phase
+        ).toBe('completed');
+    });
+}
+
+test('metadata recovery rechecks exact pinned records, revocation and native idle safeguards', async () => {
+    const { h, tree, chat, journal, prepare } = await setup();
+    const record = prepare();
+    h.store.beforeCommit = events => {
+        if (events.length) throw new Error('Interrupted');
+    };
+    expect((await journal.execute(record, async () => undefined)).phase).toBe('tree-removed');
+    h.store.beforeCommit = () => undefined;
+    const revoked = await journal.execute(record, async () => {
+        throw new Error('Revoked during recovery');
+    });
+    expect(revoked.phase).toBe('tree-removed');
+    expect(revoked.error).toBe('Revoked during recovery');
+    h.store.assertIdleSessionsStopped = () => {
+        throw new Error('Retained session');
+    };
+    expect((await journal.execute(record, async () => undefined)).error).toBe('Retained session');
+    h.store.assertIdleSessionsStopped = () => undefined;
+    h.store.db.query("UPDATE workspaces SET branch = 'changed' WHERE id = ?").run(chat.workspace!.id);
+    const changed = await journal.execute(record, async () => {
+        throw new Error('Must not reach admission');
+    });
+    expect(changed.phase).toBe('tree-removed');
+    expect(changed.error).toBe('The pinned worktree records or affected chats changed');
+    expect(getChat(h.store.db, chat.id)?.archivedAt).toBeUndefined();
+    expect(existsSync(tree)).toBe(false);
+});
+
+test('legacy positive journal without a native record pin stays reserved instead of guessing', async () => {
+    const { h, chat, journal, prepare } = await setup();
+    const record = prepare();
+    h.store.db
+        .query(
+            "UPDATE worktree_removal_journal SET phase = 'tree-removed', native_snapshot = NULL WHERE operation_id = ?"
+        )
+        .run(record.operationId);
+    const outcome = await journal.execute(record, async () => {
+        throw new Error('Must not readmit legacy state');
+    });
+    expect(outcome.phase).toBe('tree-removed');
+    expect(outcome.error).toBe('This journal lacks the native record pin needed for safe recovery');
+    expect(getChat(h.store.db, chat.id)?.archivedAt).toBeUndefined();
+    expect(() => assertChatAvailable(h.store, chat.id)).toThrow('being removed');
+});
+
+test('explicit clean preview allows unmerged shared trees with branch retained and refuses dirty or missing trees', async () => {
+    const { h, tree, chat, project } = await setup();
+    const { chat: second } = (await h.okAsync('chat.create', {
+        projectId: project.id,
+        workspace: { mode: 'existing', path: tree },
+    })) as { chat: Chat };
+    writeFileSync(join(tree, 'unique.txt'), 'Unmerged work\n');
+    git(tree, 'add', 'unique.txt');
+    git(tree, 'commit', '-q', '-m', 'Keep branch commit');
+    const preview = await previewWorktreeRemoval(h.store, project.id, chat.workspace!.id);
+    expect(preview.removable).toBe(true);
+    expect(preview.snapshot.localChatIds).toEqual([chat.id, second.id].sort());
+    writeFileSync(join(tree, 'dirty.txt'), 'Keep dirty file\n');
+    expect((await previewWorktreeRemoval(h.store, project.id, chat.workspace!.id)).removable).toBe(false);
+    rmSync(tree, { recursive: true });
+    expect((await previewWorktreeRemoval(h.store, project.id, chat.workspace!.id)).removable).toBe(false);
+});
+
+test('explicit durable pre-tree evidence settles interrupted backend admission without Git or chat changes', async () => {
+    const { h, tree, chat, journal, prepare } = await setup();
+    const record = prepare();
+    h.store.db
+        .query("UPDATE worktree_removal_journal SET phase = 'admitted' WHERE operation_id = ?")
+        .run(record.operationId);
+    const outcome = await journal.execute(record, async () => {
+        throw new Error('Must not readmit');
+    });
+    expect(outcome.phase).toBe('refused');
+    expect(existsSync(tree)).toBe(true);
+    expect(getChat(h.store.db, chat.id)?.archivedAt).toBeUndefined();
+    const second = prepare('backend-admitted');
+    expect(
+        journal.refuseBeforeTreeRemoval(second, 'Backend admitted but native admission response was lost').phase
+    ).toBe('refused');
+    const ambiguous = prepare('ambiguous');
+    h.store.db
+        .query("UPDATE worktree_removal_journal SET phase = 'removing' WHERE operation_id = ?")
+        .run(ambiguous.operationId);
+    expect(() => journal.refuseBeforeTreeRemoval(ambiguous, 'Unsafe guess')).toThrow('may already have started');
+    expect(journal.get(ambiguous.operationId)?.phase).toBe('removing');
 });

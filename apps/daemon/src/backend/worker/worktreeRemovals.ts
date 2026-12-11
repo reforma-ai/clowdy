@@ -1,14 +1,103 @@
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { createHash } from 'node:crypto';
+import { BACKEND_PROTOCOL_VERSION, parseBackendWorkspaceBody } from '@clowdy/protocol';
 
-import { worktreeRemovalSnapshot } from '../../domain/worktreeRemovalJournal';
-import { resolveChatBinding } from './binding';
+import { previewWorktreeRemoval, worktreeRemovalSnapshot } from '../../domain/worktreeRemovalJournal';
+import { conflict, invalid } from '../../errors';
+import { resolveChatBindingStatus } from './binding';
+import { chatWorkspaceContext } from './workspaceContext';
 
+import type { BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { NativeWorktreeRemovalJournal, NativeWorktreeRemovalRecord } from '../../domain/worktreeRemovalJournal';
 import type { Store } from '../../store';
-import type { RemovalOperation, RemovalParticipant } from '../worktreeRemovals';
+import type { RemovalOperation, RemovalParticipant, WorkerRemovalPreview } from '../worktreeRemovals';
 import type { WorkerMembership, WorkerStore } from './store';
 
 export type WorktreeRemovalReconcile = (membership: WorkerMembership, signal: AbortSignal) => Promise<void>;
+
+const nativeFingerprint = (snapshot: ReturnType<typeof worktreeRemovalSnapshot>) =>
+    createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+
+/** Internal attestation for the backend to authorize and turn into a bounded confirmation token. */
+export async function previewWorkerWorktreeRemoval(
+    store: Store,
+    worker: WorkerStore,
+    membership: WorkerMembership,
+    binding: { folderId: string; mode: 'root' | 'worktree' },
+    managedRoot: string,
+    route: BackendWorkspaceRoute,
+    raw: string,
+    signal: AbortSignal
+): Promise<Response> {
+    const canonical = parseBackendWorkspaceBody(route.operation, raw);
+    if (canonical === null) throw invalid('Invalid worktree removal preview');
+    const context = chatWorkspaceContext(
+        store,
+        worker,
+        membership,
+        route.target,
+        binding,
+        managedRoot,
+        signal,
+        JSON.parse(canonical).expectedPlace
+    );
+    if (context.state !== 'ready' || !context.binding.workspace) throw conflict('Worktree is not ready');
+    const snapshot = worktreeRemovalSnapshot(store, context.binding.projectId, context.binding.workspace.id);
+    const attest = () =>
+        snapshot.localChatIds.map(localChatId => {
+            const link = worker.chatOfLocal(localChatId);
+            const projectLink = link && worker.linkOf(link.projectId);
+            if (
+                !link ||
+                !projectLink ||
+                projectLink.membership.backendId !== membership.backendId ||
+                link.backendId !== membership.backendId ||
+                link.projectId !== snapshot.projectId ||
+                !link.folderId
+            )
+                throw conflict('Every affected chat must have an exact link to this backend');
+            const actual = resolveChatBindingStatus(
+                store,
+                worker,
+                membership,
+                `/v1/spaces/${projectLink.spaceId}/chats/${link.chatId}`,
+                { folderId: link.folderId, mode: 'worktree' },
+                managedRoot
+            );
+            if (
+                actual.state !== 'ready' ||
+                actual.chatId !== localChatId ||
+                actual.projectId !== snapshot.projectId ||
+                actual.workspace?.id !== snapshot.workspaceId ||
+                actual.folder.id !== snapshot.folderId
+            )
+                throw conflict('An affected worktree chat binding changed');
+            return {
+                spaceId: projectLink.spaceId,
+                chatId: link.chatId,
+                localChatId,
+                projectId: snapshot.projectId,
+                folderId: link.folderId,
+                workspaceId: snapshot.workspaceId,
+            };
+        });
+    const participants = attest();
+    const preview = await previewWorktreeRemoval(store, snapshot.projectId, snapshot.workspaceId);
+    context.assertCurrent();
+    if (JSON.stringify(attest()) !== JSON.stringify(participants)) throw conflict('The affected chat links changed');
+    if (nativeFingerprint(snapshot) !== nativeFingerprint(preview.snapshot))
+        throw conflict('The affected worktree changed');
+    const result: WorkerRemovalPreview = {
+        scope: {
+            projectId: snapshot.projectId,
+            workspaceId: snapshot.workspaceId,
+            nativeFingerprint: nativeFingerprint(snapshot),
+        },
+        participants,
+        removable: preview.removable,
+        ...(preview.reason && { reason: preview.reason }),
+    };
+    return Response.json(result);
+}
 
 /** Internal worker reconciliation only; neither destinations nor native places come from a client request. */
 export function workerWorktreeRemovals(
@@ -54,6 +143,8 @@ export function workerWorktreeRemovals(
         const attest = (operation: RemovalOperation, pinned?: NativeWorktreeRemovalRecord): RemovalParticipant[] => {
             current();
             const snapshot = worktreeRemovalSnapshot(store, operation.scope.projectId, operation.scope.workspaceId);
+            if (operation.scope.nativeFingerprint && nativeFingerprint(snapshot) !== operation.scope.nativeFingerprint)
+                throw new Error('The confirmed native worktree changed');
             if (
                 pinned &&
                 (snapshot.path !== pinned.path ||
@@ -75,7 +166,7 @@ export function workerWorktreeRemovals(
                     expected.workspaceId !== snapshot.workspaceId
                 )
                     throw new Error('The affected worktree chat links changed');
-                const binding = resolveChatBinding(
+                const binding = resolveChatBindingStatus(
                     store,
                     worker,
                     membership,
@@ -84,7 +175,8 @@ export function workerWorktreeRemovals(
                     managedRoot
                 );
                 if (
-                    binding.state !== 'ready' ||
+                    (binding.state !== 'ready' &&
+                        !(pinned?.phase === 'tree-removed' && binding.state === 'missing-worktree')) ||
                     binding.chatId !== localChatId ||
                     binding.projectId !== snapshot.projectId ||
                     binding.workspace?.id !== snapshot.workspaceId ||
@@ -116,9 +208,24 @@ export function workerWorktreeRemovals(
                     ...(record.error && { error: record.error }),
                 });
             } else if (record.phase === 'tree-removed') {
-                await request(`${path}/progress`, { ...evidence, phase: 'tree-removed' });
-            } else if (record.phase === 'refused' && operation.state === 'reserved') {
-                await request(`${path}/refuse`, { error: record.error ?? 'Native worktree removal refused' });
+                await request(`${path}/progress`, {
+                    ...evidence,
+                    phase: 'tree-removed',
+                    ...(record.error && { error: record.error }),
+                });
+            } else if (record.phase === 'removing' || record.phase === 'uncertain') {
+                const previous = operation.outcome && 'phase' in operation.outcome ? operation.outcome.phase : null;
+                await request(`${path}/progress`, {
+                    ...evidence,
+                    phase: previous === 'tree-removed' || previous === 'local-disposed' ? previous : 'uncertain',
+                    error: record.error ?? 'The interrupted removal needs reconciliation',
+                });
+            } else if (record.phase === 'refused') {
+                await request(`${path}/refuse`, {
+                    ...evidence,
+                    treeRemovalStarted: false,
+                    error: record.error ?? 'Native worktree removal refused',
+                });
             }
         };
         try {
@@ -148,11 +255,24 @@ export function workerWorktreeRemovals(
                         );
                     }
                     if (!record) continue;
-                    if (record.phase === 'prepared' && operation.state === 'reserved') {
+                    if (record.phase === 'admitted' || (operation.state === 'started' && record.phase === 'prepared'))
+                        record = journal.refuseBeforeTreeRemoval(
+                            record,
+                            'The interrupted admission had no tree effect'
+                        );
+                    if (
+                        (record.phase === 'prepared' && operation.state === 'reserved') ||
+                        (record.phase === 'tree-removed' && operation.state === 'started')
+                    ) {
                         const pinned = record;
+                        const recovery = record.phase === 'tree-removed';
+                        if (recovery) await report(operation, record);
                         record = await journal.execute(record, async () => {
                             const participants = attest(operation, pinned);
-                            await request(`/${encodeURIComponent(operation.id)}/admit`, { participants });
+                            await request(`/${encodeURIComponent(operation.id)}/admit`, {
+                                participants,
+                                ...(recovery && { recovery: 'local-disposition' }),
+                            });
                             return () => {
                                 attest(operation, pinned);
                             };

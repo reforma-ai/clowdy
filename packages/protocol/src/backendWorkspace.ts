@@ -16,6 +16,7 @@ export type BackendWorkspaceOperation =
     | 'chat-server-start'
     | 'chat-server-stop'
     | 'chat-git-switch-dirty'
+    | 'chat-worktree-removal-preview'
     | 'chat-worktree-comparison-base'
     | 'chat-git-switch-local'
     | 'chat-git-stash-inspect'
@@ -124,6 +125,7 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
+    'chat-worktree-removal-preview',
     'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
@@ -216,6 +218,7 @@ const JSON_BODIES = [
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
+    'chat-worktree-removal-preview',
     'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
@@ -256,6 +259,7 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',
+    'chat-worktree-removal-preview',
     'chat-worktree-comparison-base',
     'chat-git-switch-local',
     'chat-git-stash-inspect',
@@ -421,6 +425,7 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-worktree-removal-preview', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/removal-preview`),
     shape('chat-worktree-comparison-base', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/worktree/comparison-base`),
     shape('chat-git-switch-dirty', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/switch-dirty`),
     shape('chat-git-stash-inspect', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/stash-inspect`),
@@ -628,6 +633,7 @@ const expectedPlace$ = z.strictObject({
 });
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-worktree-removal-preview': z.strictObject({ expectedPlace: expectedPlace$ }),
     'chat-worktree-comparison-base': z.strictObject({
         expectedPlace: expectedPlace$,
         expectedBase: branch$.nullable(),
@@ -917,3 +923,27 @@ export type BackendChatBindingStatus =
           folder: Pick<ProjectFolder, 'id' | 'path'>;
           workspace: ChatWorkspace;
       };
+
+/** Backend-owned confirmation token; native IDs in expectedPlace are stale-selection preconditions only. */
+export interface BackendChatWorktreeRemovalPreview {
+    state: 'ready';
+    previewId: string;
+    /** Retain before confirming so a lost confirmation response can be reconciled by a status read. */
+    operationId: string;
+    expiresAt: number;
+    expectedPlace: BackendChatExpectedPlace;
+    participants: { spaceId: string; chatId: string; title: string }[];
+}
+export interface BackendChatWorktreeRemovalConfirm {
+    previewId: string;
+    disposition: 'archive' | 'delete';
+}
+/** Readable by the initiating actor after native/backend chat disposition, while machine access remains current. */
+export interface BackendChatWorktreeRemovalStatus {
+    id: string;
+    state: 'reserved' | 'started' | 'finalized' | 'refused';
+    disposition: 'archive' | 'delete';
+    participants: { spaceId: string; chatId: string }[];
+    progress: 'tree-removed' | 'local-disposed' | 'completed' | 'reconciliation-required' | null;
+    error?: string;
+}

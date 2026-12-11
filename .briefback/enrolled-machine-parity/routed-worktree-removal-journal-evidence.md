@@ -62,3 +62,9 @@ bun test ./test/backend-worktree-removal-foundation.test.ts ./test/worktree-remo
 Result: exit 0, **19 tests, 143 assertions**. Scoped Biome passed all 14 changed source/test files, exit 0. `git diff --check` passed. The daemon typecheck had no changed-path errors but exited 1 on existing Electron browser tests and imported desktop renderer ambient-type errors. No broader typecheck pass is claimed.
 
 Combined authorization/crash review found and fixed a durable project-structure guard gap: project deletion and folder/settings changes could previously skip durable holds when no in-memory reservation survived. The corrected fixture exercises the real `project.delete` command and its conflict code, including a journal whose local chats have already disappeared. Review found no remaining defect in the internal worker path. The client-capability gates above remain unresolved and are not advertised as complete.
+
+## Session confirmation and recovery follow-up
+
+The backend now previews the exact affected chats and binds confirmation to the initiating workspace session, chat and machine. Status stays available to the initiating user through an authorized machine session after chat disposition. Positive native journal evidence can resume metadata work under the original live session. Ambiguous Git outcomes hold reservations and report reconciliation required. Removal currently supports clean worktrees and retains their branches.
+
+The combined daemon command above passed on the integrated patch with 34 tests and 252 assertions, including exact shared archive and delete, queued session closure, private participants, lost finalization and valid versus ambiguous recovery. Desktop integration and Electron verification remain separate.

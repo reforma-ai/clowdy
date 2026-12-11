@@ -990,4 +990,11 @@ export const MIGRATIONS: Migration[] = [
             )`);
         },
     },
+    {
+        version: 63,
+        up(db) {
+            // Older unfinished journals lack an attested native participant snapshot and remain manual reconciliation only.
+            db.run('ALTER TABLE worktree_removal_journal ADD COLUMN native_snapshot TEXT');
+        },
+    },
 ];

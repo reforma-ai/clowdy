@@ -12,7 +12,7 @@ import { defaultWorkerOps } from './backend/worker/ops';
 import { chatPreview } from './backend/worker/preview';
 import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
-import { workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
+import { previewWorkerWorktreeRemoval, workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
 import { nativeTerminal } from './backend/workspace/terminal';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
@@ -551,6 +551,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation === 'chat-worktree-removal-preview') {
+                        if (!membership || !binding || typeof body !== 'string')
+                            throw new Error('Worktree removal preview context unavailable');
+                        return previewWorkerWorktreeRemoval(
+                            services.store,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            body,
+                            signal
+                        );
+                    }
                     if (route.operation === 'chat-preview-http') {
                         if (!membership || !binding || typeof body !== 'string')
                             throw new Error('Preview context unavailable');

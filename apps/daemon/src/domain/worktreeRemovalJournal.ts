@@ -3,14 +3,14 @@ import { statSync } from 'node:fs';
 
 import { getProject } from '../db/projects';
 import { conflict } from '../errors';
-import { removeWorktree, worktreeRemovalSnapshot } from './workspaceRemoval';
+import { completeRemovedWorktreeDisposition, removeWorktree, worktreeRemovalSnapshot } from './workspaceRemoval';
 import { assertChatAvailable, assertWorkspaceAvailable } from './workspaces';
 
-export { worktreeRemovalSnapshot } from './workspaceRemoval';
+export { previewWorktreeRemoval, worktreeRemovalSnapshot } from './workspaceRemoval';
 
 import type { Services } from '../commands/context';
 import type { Store } from '../store';
-import type { WorktreeRemovalHooks } from './workspaceRemoval';
+import type { WorktreeRemovalHooks, WorktreeRemovalSnapshot } from './workspaceRemoval';
 
 export type NativeWorktreeRemovalPhase =
     | 'prepared'
@@ -33,6 +33,7 @@ export interface NativeWorktreeRemovalRecord {
     localChatIds: string[];
     disposition: 'archive' | 'delete';
     phase: NativeWorktreeRemovalPhase;
+    nativeSnapshot?: WorktreeRemovalSnapshot;
     error?: string;
 }
 
@@ -48,6 +49,7 @@ type Row = {
     disposition: 'archive' | 'delete';
     phase: NativeWorktreeRemovalPhase;
     error: string | null;
+    native_snapshot: string | null;
 };
 
 const recordOf = (row: Row): NativeWorktreeRemovalRecord => ({
@@ -61,6 +63,7 @@ const recordOf = (row: Row): NativeWorktreeRemovalRecord => ({
     localChatIds: JSON.parse(row.local_chat_ids),
     disposition: row.disposition,
     phase: row.phase,
+    ...(row.native_snapshot !== null && { nativeSnapshot: JSON.parse(row.native_snapshot) as WorktreeRemovalSnapshot }),
     ...(row.error !== null && { error: row.error }),
 });
 
@@ -130,8 +133,8 @@ export class NativeWorktreeRemovalJournal {
             if (conflicting) throw conflict('The worktree has an unfinished removal');
             store.db
                 .query(`INSERT INTO worktree_removal_journal
-                (operation_id,journal_id,fingerprint,project_id,workspace_id,folder_id,path,local_chat_ids,disposition,phase)
-                VALUES (?,?,?,?,?,?,?,?,?,'prepared')`)
+                (operation_id,journal_id,fingerprint,project_id,workspace_id,folder_id,path,local_chat_ids,disposition,phase,native_snapshot)
+                VALUES (?,?,?,?,?,?,?,?,?,'prepared',?)`)
                 .run(
                     operationId,
                     randomUUID(),
@@ -141,7 +144,8 @@ export class NativeWorktreeRemovalJournal {
                     snapshot.folderId,
                     snapshot.path,
                     JSON.stringify(ids),
-                    disposition
+                    disposition,
+                    JSON.stringify(snapshot)
                 );
             return this.get(operationId)!;
         });
@@ -155,6 +159,18 @@ export class NativeWorktreeRemovalJournal {
         });
     }
 
+    /** Explicit worker evidence for backend admission whose native tree mutation never started. */
+    refuseBeforeTreeRemoval(input: NativeWorktreeRemovalRecord, error: string): NativeWorktreeRemovalRecord {
+        const record = this.get(input.operationId);
+        if (!record || record.journalId !== input.journalId || record.fingerprint !== input.fingerprint)
+            throw conflict('The native removal journal changed');
+        if (this.running.has(record.operationId)) throw conflict('The worktree removal is already running');
+        if (!['prepared', 'admitted', 'refused'].includes(record.phase))
+            throw conflict('The native tree removal may already have started');
+        this.phase(record.operationId, 'refused', error);
+        return this.get(record.operationId)!;
+    }
+
     async execute(
         input: NativeWorktreeRemovalRecord,
         admit: () => Promise<void | (() => void)>
@@ -165,15 +181,13 @@ export class NativeWorktreeRemovalJournal {
         if (this.running.has(record.operationId)) throw conflict('The worktree removal is already running');
         if (record.phase === 'completed' || record.phase === 'local-disposed' || record.phase === 'refused')
             return record;
-        if (record.phase === 'tree-removed') {
-            this.phase(
-                record.operationId,
-                'tree-removed',
-                'The tree was removed; local disposition needs reconciliation'
+        if (record.phase === 'admitted')
+            return this.refuseBeforeTreeRemoval(
+                record,
+                'The interrupted operation stopped before native tree removal started'
             );
-            return this.get(record.operationId)!;
-        }
-        if (record.phase !== 'prepared') {
+        const recovery = record.phase === 'tree-removed';
+        if (record.phase !== 'prepared' && !recovery) {
             // An interrupted Git call may have succeeded. Neither retry nor disk absence proves its outcome.
             this.phase(record.operationId, 'uncertain', 'The interrupted removal needs reconciliation');
             return this.get(record.operationId)!;
@@ -183,7 +197,11 @@ export class NativeWorktreeRemovalJournal {
         let validateAdmission: (() => void) | undefined;
         try {
             await store.withWorktreeRemoval(record.operationId, async () => {
+                if (!record.nativeSnapshot)
+                    throw conflict('This journal lacks the native record pin needed for safe recovery');
                 const snapshot = worktreeRemovalSnapshot(store, record.projectId, record.workspaceId);
+                if (JSON.stringify(snapshot) !== JSON.stringify(record.nativeSnapshot))
+                    throw conflict('The pinned worktree records or affected chats changed');
                 if (
                     snapshot.path !== record.path ||
                     snapshot.folderId !== record.folderId ||
@@ -192,6 +210,27 @@ export class NativeWorktreeRemovalJournal {
                     throw conflict('The worktree binding or affected chats changed');
                 const project = getProject(store.db, record.projectId);
                 if (!project) throw conflict('The space no longer exists');
+                if (recovery) {
+                    await completeRemovedWorktreeDisposition(
+                        store,
+                        record.nativeSnapshot,
+                        record.disposition,
+                        attachments,
+                        {
+                            beforeEffects: async () => {
+                                validateAdmission = (await admit()) || undefined;
+                                validateAdmission?.();
+                            },
+                            beforeChatDisposition: roots => {
+                                validateAdmission?.();
+                                this.services.beforeChatDisposition?.(roots);
+                            },
+                            afterLocalDisposition: () => this.phase(record.operationId, 'local-disposed'),
+                        }
+                    );
+                    this.phase(record.operationId, 'completed');
+                    return;
+                }
                 await removeWorktree(
                     store,
                     config,

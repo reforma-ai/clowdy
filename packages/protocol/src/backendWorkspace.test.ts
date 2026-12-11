@@ -12,6 +12,31 @@ import {
 } from './backendWorkspace';
 
 describe('workspace route boundary', () => {
+    test('negotiates only the finite chat worktree removal preview with strict stale-place input', () => {
+        const target = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-preview';
+        const expectedPlace = { projectId: 'prj_1', chatId: 'local_1', folderId: 'fld_1', workspaceId: 'wsp_1' };
+        expect(classifyBackendWorkspaceRoute('POST', target, 'http')?.operation).toBe('chat-worktree-removal-preview');
+        expect(classifyBackendWorkspaceRoute('GET', target, 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', `${target}?path=elsewhere`, 'http')).toBeNull();
+        expect(parseBackendWorkspaceBody('chat-worktree-removal-preview', JSON.stringify({ expectedPlace }))).toBe(
+            JSON.stringify({ expectedPlace })
+        );
+        expect(
+            parseBackendWorkspaceBody(
+                'chat-worktree-removal-preview',
+                JSON.stringify({ expectedPlace, path: '/other' })
+            )
+        ).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(BACKEND_WORKSPACE_BASE_OPERATIONS)).not.toContain(
+            'chat-worktree-removal-preview'
+        );
+        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-preview'])).toContain(
+            'chat-worktree-removal-preview'
+        );
+        expect(
+            classifyBackendWorkspaceRoute('POST', '/v1/spaces/spc_1/chats/cht_1/worktree/removals', 'http')
+        ).toBeNull();
+    });
     test.each([
         ['/v1/spaces/spc_1/chats/cht_1/binding', 'http', 'chat-binding'],
         ['/v1/health', 'http', 'health'],

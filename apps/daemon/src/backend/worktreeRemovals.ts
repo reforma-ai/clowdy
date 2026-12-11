@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 
 import { BackendError } from './store';
 
-import type { BackendPrincipal } from '@clowdy/protocol';
+import type {
+    BackendChatExpectedPlace,
+    BackendChatWorktreeRemovalPreview,
+    BackendChatWorktreeRemovalStatus,
+    BackendPrincipal,
+} from '@clowdy/protocol';
 import type { BackendChats } from './chats';
 import type { BackendMachines } from './machines';
 import type { BackendStore } from './store';
@@ -19,7 +24,12 @@ export interface RemovalParticipant {
 export interface RemovalReservation {
     machineId: string;
     disposition: 'archive' | 'delete';
-    scope: { projectId: string; workspaceId: string };
+    scope: {
+        projectId: string;
+        workspaceId: string;
+        nativeFingerprint?: string;
+        session?: { sessionId: string; proof: string };
+    };
     participants: RemovalParticipant[];
 }
 interface PinnedParticipant extends RemovalParticipant {
@@ -35,14 +45,14 @@ export interface RemovalOperation {
     participants: PinnedParticipant[];
     fingerprint: string;
     scope: RemovalReservation['scope'];
-    outcome: RemovalProgress | RemovalCompletion | null;
+    outcome: RemovalProgress | RemovalCompletion | RemovalNoEffect | null;
     createdAt: number;
     updatedAt: number;
 }
 export interface RemovalProgress {
     journalId: string;
     fingerprint: string;
-    phase: 'tree-removed' | 'local-disposed';
+    phase: 'tree-removed' | 'local-disposed' | 'uncertain';
     error?: string;
 }
 export interface RemovalCompletion {
@@ -53,6 +63,32 @@ export interface RemovalCompletion {
     branchDeleted: boolean;
     error?: string;
 }
+export interface RemovalNoEffect {
+    journalId: string;
+    fingerprint: string;
+    treeRemovalStarted: false;
+    error?: string;
+}
+export interface WorkerRemovalPreview {
+    scope: { projectId: string; workspaceId: string; nativeFingerprint: string };
+    participants: RemovalParticipant[];
+    removable: boolean;
+    reason?: string;
+}
+interface PublicPreview {
+    id: string;
+    operationId: string;
+    expiresAt: number;
+    actorUserId: string;
+    machineId: string;
+    session: { sessionId: string; proof: string };
+    initiating: { spaceId: string; chatId: string };
+    expectedPlace: BackendChatExpectedPlace;
+    scope: WorkerRemovalPreview['scope'];
+    participants: PinnedParticipant[];
+}
+const PREVIEW_TTL_MS = 60_000;
+const MAX_PREVIEWS = 256;
 const conflict = (message: string) => new BackendError('conflict', message);
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value);
 
@@ -71,11 +107,143 @@ export function assertChatLifecycleMutable(store: BackendStore, chatId: string):
 
 /** Durable backend foundation only. No method executes or retries filesystem removal. */
 export class BackendWorktreeRemovals {
+    private previews = new Map<string, PublicPreview>();
     constructor(
         private store: BackendStore,
         private machines: BackendMachines,
-        private chats: BackendChats
+        private chats: BackendChats,
+        private sessionAdmission?: (
+            pin: { sessionId: string; proof: string },
+            machineId: string,
+            userId: string
+        ) => void
     ) {}
+
+    private session(scope: RemovalReservation['scope'], machineId: string, userId: string): void {
+        if (!scope.session) {
+            if (this.sessionAdmission) throw conflict('A live initiating workspace session is required');
+            return;
+        }
+        if (!this.sessionAdmission) throw conflict('The initiating workspace session is unavailable');
+        this.sessionAdmission(scope.session, machineId, userId);
+    }
+
+    /** Consumes only a worker attestation requested under the initiating live session. No caller native IDs are stored. */
+    preview(
+        actor: BackendPrincipal,
+        machineId: string,
+        session: PublicPreview['session'],
+        initiating: PublicPreview['initiating'],
+        expectedPlace: BackendChatExpectedPlace,
+        attested: WorkerRemovalPreview
+    ): BackendChatWorktreeRemovalPreview | { state: 'blocked'; reason: string } {
+        if (actor.kind !== 'client' || actor.backendId !== this.store.backendId) throw new BackendError('forbidden');
+        this.session({ ...attested.scope, session }, machineId, actor.userId);
+        const participants = this.pin(actor, machineId, this.participants(attested.participants, attested.scope));
+        const first = participants.find(p => p.spaceId === initiating.spaceId && p.chatId === initiating.chatId);
+        if (
+            !first ||
+            first.localChatId !== expectedPlace.chatId ||
+            first.projectId !== expectedPlace.projectId ||
+            first.workspaceId !== expectedPlace.workspaceId ||
+            !/^[a-f0-9]{64}$/.test(attested.scope.nativeFingerprint)
+        )
+            throw conflict('The worktree preview changed');
+        for (const p of participants) assertChatLifecycleMutable(this.store, p.chatId);
+        if (!attested.removable)
+            return { state: 'blocked', reason: attested.reason ?? 'The worktree cannot be removed' };
+        for (const [id, value] of this.previews) if (value.expiresAt <= Date.now()) this.previews.delete(id);
+        if (this.previews.size >= MAX_PREVIEWS) throw conflict('Too many worktree removal previews');
+        const id = crypto.randomUUID();
+        const operationId = crypto.randomUUID();
+        const expiresAt = Date.now() + PREVIEW_TTL_MS;
+        this.previews.set(id, {
+            id,
+            operationId,
+            expiresAt,
+            actorUserId: actor.userId,
+            machineId,
+            session,
+            initiating,
+            expectedPlace,
+            scope: attested.scope,
+            participants,
+        });
+        return {
+            state: 'ready',
+            previewId: id,
+            operationId,
+            expiresAt,
+            expectedPlace,
+            participants: participants.map(p => ({
+                spaceId: p.spaceId,
+                chatId: p.chatId,
+                title: this.chats.get(actor, p.spaceId, p.chatId).chat.title,
+            })),
+        };
+    }
+
+    confirm(
+        actor: BackendPrincipal,
+        session: PublicPreview['session'],
+        initiating: PublicPreview['initiating'],
+        previewId: string,
+        disposition: 'archive' | 'delete'
+    ): BackendChatWorktreeRemovalStatus {
+        const preview = this.previews.get(previewId);
+        if (
+            !preview ||
+            preview.expiresAt <= Date.now() ||
+            actor.kind !== 'client' ||
+            preview.actorUserId !== actor.userId ||
+            preview.session.sessionId !== session.sessionId ||
+            preview.session.proof !== session.proof ||
+            preview.initiating.spaceId !== initiating.spaceId ||
+            preview.initiating.chatId !== initiating.chatId
+        )
+            throw conflict('The worktree removal preview expired or changed');
+        this.session({ ...preview.scope, session }, preview.machineId, actor.userId);
+        const current = this.pin(actor, preview.machineId, preview.participants);
+        if (JSON.stringify(current) !== JSON.stringify(preview.participants))
+            throw conflict('The confirmed removal participants changed');
+        const operation = this.reserve(
+            actor,
+            {
+                machineId: preview.machineId,
+                disposition,
+                scope: { ...preview.scope, session },
+                participants: preview.participants,
+            },
+            preview.operationId
+        );
+        this.previews.delete(previewId);
+        return this.statusOf(operation);
+    }
+
+    private statusOf(op: RemovalOperation): BackendChatWorktreeRemovalStatus {
+        return {
+            id: op.id,
+            state: op.state,
+            disposition: op.disposition,
+            participants: op.participants.map(p => ({ spaceId: p.spaceId, chatId: p.chatId })),
+            progress: op.outcome
+                ? 'phase' in op.outcome
+                    ? op.outcome.phase === 'uncertain'
+                        ? 'reconciliation-required'
+                        : op.outcome.phase
+                    : op.state === 'finalized'
+                      ? 'completed'
+                      : null
+                : null,
+            ...(op.outcome?.error && { error: op.outcome.error }),
+        };
+    }
+
+    status(actor: BackendPrincipal, id: string, machineId: string): BackendChatWorktreeRemovalStatus {
+        const operation = this.get(actor, id);
+        if (actor.kind !== 'client' || operation.machineId !== machineId) throw new BackendError('not_found');
+        return this.statusOf(operation);
+    }
 
     private participants(values: RemovalParticipant[], scope: RemovalReservation['scope']): RemovalParticipant[] {
         if (
@@ -220,7 +388,7 @@ export class BackendWorktreeRemovals {
         return op;
     }
 
-    reserve(actor: BackendPrincipal, input: RemovalReservation): RemovalOperation {
+    reserve(actor: BackendPrincipal, input: RemovalReservation, operationId?: string): RemovalOperation {
         if (
             actor.backendId !== this.store.backendId ||
             actor.kind !== 'client' ||
@@ -230,6 +398,7 @@ export class BackendWorktreeRemovals {
             throw new BackendError('invalid');
         return this.store.db
             .transaction(() => {
+                this.session(input.scope, input.machineId, actor.userId);
                 const participants = this.pin(
                     actor,
                     input.machineId,
@@ -239,7 +408,7 @@ export class BackendWorktreeRemovals {
                     if (this.store.db.query('SELECT 1 FROM worktree_removal_reservations WHERE chatId=?').get(p.chatId))
                         throw conflict('A removal participant is already reserved');
                 const now = Date.now();
-                const id = crypto.randomUUID();
+                const id = operationId ?? crypto.randomUUID();
                 const fingerprint = createHash('sha256')
                     .update(
                         JSON.stringify([
@@ -272,13 +441,24 @@ export class BackendWorktreeRemovals {
             .immediate();
     }
 
-    admit(actor: BackendPrincipal, id: string, confirmed: RemovalParticipant[]): RemovalOperation {
+    admit(actor: BackendPrincipal, id: string, confirmed: RemovalParticipant[], recovery = false): RemovalOperation {
         return this.store.db
             .transaction(() => {
                 const op = this.row(id);
                 this.owner(actor, op);
-                if (op.state !== 'reserved') throw conflict('The removal is not awaiting admission');
+                if (
+                    (!recovery && op.state !== 'reserved') ||
+                    (recovery &&
+                        !(
+                            op.state === 'started' &&
+                            op.outcome &&
+                            'phase' in op.outcome &&
+                            op.outcome.phase === 'tree-removed'
+                        ))
+                )
+                    throw conflict('The removal is not awaiting admission');
                 const pinned = this.pin(actor, op.machineId, this.participants(confirmed, op.scope));
+                this.session(op.scope, op.machineId, op.actorUserId);
                 if (JSON.stringify(pinned) !== JSON.stringify(op.participants))
                     throw conflict('The confirmed removal participants changed');
                 for (const p of op.participants) {
@@ -297,16 +477,46 @@ export class BackendWorktreeRemovals {
     }
 
     /** The exact enrolled worker attests the native set; authority remains the recorded initiating user. */
-    admitWorker(actor: BackendPrincipal, id: string, confirmed: RemovalParticipant[]): RemovalOperation {
+    admitWorker(
+        actor: BackendPrincipal,
+        id: string,
+        confirmed: RemovalParticipant[],
+        recovery = false
+    ): RemovalOperation {
         const op = this.row(id);
         this.worker(actor, op);
-        return this.admit({ backendId: this.store.backendId, kind: 'client', userId: op.actorUserId }, id, confirmed);
+        return this.admit(
+            { backendId: this.store.backendId, kind: 'client', userId: op.actorUserId },
+            id,
+            confirmed,
+            recovery
+        );
     }
 
     /** A pre-effect worker refusal can release intent even after the initiating user's grant was revoked. */
-    refuseWorker(actor: BackendPrincipal, id: string): RemovalOperation {
+    refuseWorker(
+        actor: BackendPrincipal,
+        id: string,
+        evidence?: { journalId: string; fingerprint: string; treeRemovalStarted: false; error?: string }
+    ): RemovalOperation {
         const op = this.row(id);
         this.worker(actor, op);
+        if (op.state === 'started') {
+            if (!evidence || evidence.treeRemovalStarted !== false)
+                throw conflict('A started removal requires native no-effect evidence');
+            this.evidence(op, evidence);
+            if (op.outcome) throw conflict('The tree removal already has positive outcome evidence');
+            this.store.db
+                .transaction(() => {
+                    this.store.db.run(
+                        "UPDATE worktree_removal_operations SET state='refused',outcome=?,updatedAt=? WHERE id=?",
+                        [JSON.stringify(evidence), Date.now(), id]
+                    );
+                    this.store.db.run('DELETE FROM worktree_removal_reservations WHERE operationId=?', [id]);
+                })
+                .immediate();
+            return this.row(id);
+        }
         return this.refuse({ backendId: this.store.backendId, kind: 'client', userId: op.actorUserId }, id);
     }
 
@@ -327,7 +537,7 @@ export class BackendWorktreeRemovals {
             .immediate();
     }
 
-    private evidence(op: RemovalOperation, outcome: RemovalProgress | RemovalCompletion): void {
+    private evidence(op: RemovalOperation, outcome: RemovalProgress | RemovalCompletion | RemovalNoEffect): void {
         if (
             !validId(outcome.journalId) ||
             outcome.fingerprint !== op.fingerprint ||
@@ -349,13 +559,13 @@ export class BackendWorktreeRemovals {
                 const op = this.row(id);
                 this.worker(actor, op);
                 this.evidence(op, progress);
-                if (op.state !== 'started' || !['tree-removed', 'local-disposed'].includes(progress.phase))
+                if (op.state !== 'started' || !['tree-removed', 'local-disposed', 'uncertain'].includes(progress.phase))
                     throw conflict('The removal is not in progress');
                 if (
                     op.outcome &&
                     'phase' in op.outcome &&
-                    op.outcome.phase === 'local-disposed' &&
-                    progress.phase !== 'local-disposed'
+                    ((op.outcome.phase === 'local-disposed' && progress.phase !== 'local-disposed') ||
+                        (op.outcome.phase === 'tree-removed' && progress.phase === 'uncertain'))
                 )
                     throw conflict('Removal progress cannot go backwards');
                 this.store.db.run('UPDATE worktree_removal_operations SET outcome=?,updatedAt=? WHERE id=?', [

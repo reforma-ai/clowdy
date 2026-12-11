@@ -662,7 +662,128 @@ export function worktreeRemovalSnapshot(store: Store, projectId: string, workspa
         folderId: record.folderId,
         path: record.path,
         localChatIds: [...affectedChats(store, record).ids].sort(),
+        folderPath: getProject(store.db, projectId)?.folders.find(folder => folder.id === record.folderId)?.path,
+        workspace: record,
+        participantRecords: [...affectedChats(store, record).ids].sort().map(id => {
+            const chat = requireChat(store, id);
+            return {
+                id: chat.id,
+                projectId: chat.projectId,
+                parentChatId: chat.parentChatId,
+                folderId: chat.folderId,
+                workspace: chat.workspace,
+            };
+        }),
     };
+}
+
+export type WorktreeRemovalSnapshot = ReturnType<typeof worktreeRemovalSnapshot>;
+
+/** Explicit clean removal keeps the branch and may dispose of the whole confirmed shared closure. */
+export async function previewWorktreeRemoval(store: Store, projectId: string, workspaceId: string) {
+    const snapshot = worktreeRemovalSnapshot(store, projectId, workspaceId);
+    const record = getWorkspace(store.db, workspaceId)!;
+    const project = getProject(store.db, projectId);
+    if (!project || !snapshot.folderPath) throw conflict('The folder of this worktree is gone');
+    assertWorkspaceAvailable(store, snapshot.path);
+    const verdict = await checkWorkspaceRemoval(
+        store,
+        {
+            folder: snapshot.folderPath,
+            siblings: otherProjectFolders(store, projectId, snapshot.folderId),
+            path: snapshot.path,
+            record,
+            allowed: new Set(snapshot.localChatIds),
+        },
+        { allowMissing: false, discard: false }
+    );
+    if (!verdict.removable) return { snapshot, removable: false as const, reason: verdict.reason };
+    try {
+        if (otherWorkspaceChatUse(store, snapshot.path, workspaceId) || activeRunInWorktree(store, snapshot.path))
+            throw conflict('Another workspace or run is using this worktree');
+        for (const root of affectedChats(store, record).roots) stoppedSubtree(store, root);
+        store.assertIdleSessionsStopped({ chatIds: new Set(snapshot.localChatIds), path: snapshot.path });
+        if (JSON.stringify(worktreeRemovalSnapshot(store, projectId, workspaceId)) !== JSON.stringify(snapshot))
+            throw conflict('The worktree binding or affected chats changed');
+        assertWorkspaceAvailable(store, snapshot.path);
+    } catch (error) {
+        return {
+            snapshot,
+            removable: false as const,
+            reason: error instanceof Error ? error.message : 'The worktree is unavailable',
+        };
+    }
+    return { snapshot, removable: true as const };
+}
+
+/** Shared synchronous disposition, atomic with the journal checkpoint when supplied. */
+function disposeWorktreeChats(
+    store: Store,
+    record: WorkspaceRecord,
+    affected: ReturnType<typeof affectedChats>,
+    disposition: 'archive' | 'delete' | undefined,
+    attachments: AttachmentsService,
+    afterLocalDisposition?: () => void
+): void {
+    store.tx(() => {
+        if (disposition === 'delete') {
+            for (const root of affected.roots) deleteChat(store, root.id, attachments);
+        } else if (disposition === 'archive') {
+            archiveStoppedChats(
+                store,
+                [...affected.ids].map(id => requireChat(store, id))
+            );
+        }
+        if (chatsOfWorkspace(store.db, record.id).length === 0) deleteWorkspace(store.db, record.id);
+        afterLocalDisposition?.();
+    });
+}
+
+/** Internal recovery only after a durable positive tree-removed checkpoint; this never calls Git or examines disk absence. */
+export async function completeRemovedWorktreeDisposition(
+    store: Store,
+    snapshot: WorktreeRemovalSnapshot,
+    disposition: 'archive' | 'delete',
+    attachments: AttachmentsService,
+    hooks: Pick<WorktreeRemovalHooks, 'beforeEffects' | 'beforeChatDisposition' | 'afterLocalDisposition'>
+): Promise<void> {
+    await exclusive(store, pathKey(snapshot.path), undefined, async () => {
+        assertWorkspaceAvailable(store, snapshot.path);
+        const check = () => {
+            if (
+                JSON.stringify(worktreeRemovalSnapshot(store, snapshot.projectId, snapshot.workspaceId)) !==
+                JSON.stringify(snapshot)
+            )
+                throw conflict('The pinned worktree records or affected chats changed');
+            if (otherWorkspaceChatUse(store, snapshot.path, snapshot.workspaceId))
+                throw conflict('Another space or folder has chats in this worktree');
+            if (
+                otherProjectFolders(store, snapshot.projectId, snapshot.folderId).some(
+                    path => samePlace(path, snapshot.path) || isBelow(placeOf(snapshot.path), placeOf(path))
+                )
+            )
+                throw conflict('The space folders changed. Try again');
+            if (activeRunInWorktree(store, snapshot.path)) throw conflict('A run is still working in this worktree');
+            store.assertIdleSessionsStopped({ chatIds: new Set(snapshot.localChatIds), path: snapshot.path });
+        };
+        check();
+        let release = reserveRemoval(store, snapshot.projectId, snapshot.path, new Set(snapshot.localChatIds));
+        try {
+            await hooks.beforeEffects?.();
+            check();
+            const record = getWorkspace(store.db, snapshot.workspaceId)!;
+            const affected = affectedChats(store, record);
+            hooks.beforeChatDisposition?.(affected.roots);
+            for (const root of affected.roots) stoppedSubtree(store, root);
+            check();
+            // Disposition is synchronous; release only the ephemeral self-reservation, retaining the durable journal reservation.
+            release();
+            release = () => undefined;
+            disposeWorktreeChats(store, record, affected, disposition, attachments, hooks.afterLocalDisposition);
+        } finally {
+            release();
+        }
+    });
 }
 
 function sameIds(first: ReadonlySet<string>, second: ReadonlySet<string>): boolean {
@@ -1007,19 +1128,16 @@ export async function removeWorktree(
                         return;
                     }
                     release();
-                    store.tx(() => {
-                        if (request.chatDisposition === 'delete') {
-                            for (const root of affected.roots) deleteChat(store, root.id, attachments);
-                        } else if (request.chatDisposition === 'archive') {
-                            archiveStoppedChats(
-                                store,
-                                [...affected.ids].map(id => requireChat(store, id))
-                            );
-                        }
-                        if (record && chatsOfWorkspace(store.db, record.id).length === 0)
-                            deleteWorkspace(store.db, record.id);
-                        hooks.afterLocalDisposition?.();
-                    });
+                    if (record)
+                        disposeWorktreeChats(
+                            store,
+                            record,
+                            affected,
+                            request.chatDisposition,
+                            attachments,
+                            hooks.afterLocalDisposition
+                        );
+                    else store.tx(() => hooks.afterLocalDisposition?.());
                     release = reserveRemoval(store, project.id, request.path, new Set());
                 };
                 if (request.forgetMissing) {

@@ -18,7 +18,7 @@ import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
 import { WorkspaceSessions } from './workspace/sessions';
 import { WorkspaceTerminal } from './workspace/terminal';
-import { worktreeRemovalWorkerRequest } from './worktreeRemovalHttp';
+import { worktreeRemovalSessionRequest, worktreeRemovalWorkerRequest } from './worktreeRemovalHttp';
 import { BackendWorktreeRemovals } from './worktreeRemovals';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
@@ -240,8 +240,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
     const chats = new BackendChats(store, machines, tasks);
-    const removals = new BackendWorktreeRemovals(store, machines, chats);
     const workspace = new WorkspaceSessions(store, machines, chats);
+    const removals = new BackendWorktreeRemovals(store, machines, chats, (pin, machineId, userId) =>
+        workspace.assertRemovalPin(pin, machineId, userId)
+    );
     const hub = new WorkerHub(machines, chats);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
     const machineOf = (chatId: string) =>
@@ -1033,6 +1035,26 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const workspaceSession = /^\/v1\/workspace-sessions\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
                     if (workspaceSession) {
                         const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
+                        if (
+                            rest &&
+                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removals)$/.test(
+                                rest
+                            ) ||
+                                /^worktree-removals\/[A-Za-z0-9_-]{1,200}$/.test(rest))
+                        ) {
+                            const body = request.method === 'POST' ? await readBody(request) : undefined;
+                            return await worktreeRemovalSessionRequest(
+                                removals,
+                                workspace,
+                                store,
+                                token,
+                                id,
+                                rest,
+                                request,
+                                body,
+                                seconds => server.timeout(request, seconds)
+                            );
+                        }
                         if (
                             rest &&
                             /^terminals\/[A-Za-z0-9_-]{1,200}\/stream$/.test(rest) &&
