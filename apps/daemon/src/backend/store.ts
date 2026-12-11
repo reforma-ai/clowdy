@@ -35,7 +35,14 @@ import type {
 export const SCHEMA_VERSION = 22;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
+export type BackendErrorCode =
+    | 'unauthorized'
+    | 'forbidden'
+    | 'invalid'
+    | 'not_found'
+    | 'conflict'
+    | 'rate_limited'
+    | 'too_large';
 export class BackendError extends Error {
     constructor(
         public readonly code: BackendErrorCode,

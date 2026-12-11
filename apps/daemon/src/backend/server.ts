@@ -1,5 +1,5 @@
 import { networkInterfaces } from 'node:os';
-import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL, MAX_BACKEND_WORKSPACE_WRITE_BYTES } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
@@ -16,7 +16,7 @@ import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
-import { WorkspacePilot } from './workspacePilot';
+import { WorkspaceSessions } from './workspace/sessions';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
@@ -34,9 +34,25 @@ const STATUS = {
     not_found: 404,
     conflict: 409,
     rate_limited: 429,
+    too_large: 413,
 } as const;
 
 type Body = Record<string, unknown>;
+const MAX_JSON_BODY = 256 * 1024;
+
+/** The body as text, refused at the limit while it streams in rather than after it is all in memory. */
+async function readText(request: Request, limit: number): Promise<string> {
+    if (Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    if (request.body)
+        for await (const chunk of request.body) {
+            total += chunk.length;
+            if (total > limit) throw new BackendError('too_large');
+            chunks.push(chunk);
+        }
+    return Buffer.concat(chunks).toString();
+}
 type Route = (context: {
     actor: BackendPrincipal;
     params: string[];
@@ -219,7 +235,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
-    const workspace = new WorkspacePilot(store, machines);
+    const workspace = new WorkspaceSessions(store, machines);
     const chats = new BackendChats(store, machines, tasks);
     const hub = new WorkerHub(machines, chats);
     /** A chat route that made a machine request puts it on the machine's connection at once. */
@@ -823,7 +839,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     ];
 
     const readBody = async (request: Request): Promise<Body> => {
-        const text = await request.text();
+        const text = await readText(request, MAX_JSON_BODY);
         if (!text) return {};
         let body: unknown;
         try {
@@ -878,7 +894,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             hostname,
             port,
             ...(tls && { tls }),
-            maxRequestBodySize: 256 * 1024,
+            // Workspace file writes stream up to their own limit; every JSON body keeps `MAX_JSON_BODY`.
+            maxRequestBodySize: MAX_BACKEND_WORKSPACE_WRITE_BYTES + 64 * 1024,
             websocket: {
                 maxPayloadLength: 1024 * 1024,
                 idleTimeout: 60,
@@ -915,6 +932,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             async fetch(request, server) {
                 try {
                     const ratePath = new URL(request.url).pathname;
+                    // Preserve the old listener limit on routes that do not consume a JSON body as well.
+                    const workspaceWrite =
+                        request.method === 'PUT' &&
+                        /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/file$/.test(ratePath);
+                    if (!workspaceWrite && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
+                        throw new BackendError('too_large');
                     const credentialRoute =
                         (request.method === 'POST' &&
                             (ratePath.startsWith('/auth/') ||
@@ -974,14 +997,20 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const workspaceOpen = /^\/v1\/machines\/([^/]+)\/workspace-sessions$/.exec(url.pathname);
                     if (workspaceOpen && request.method === 'POST')
                         return Response.json(workspace.create(token, workspaceOpen[1]!));
-                    const workspaceClose = /^\/v1\/workspace-sessions\/([^/]+)$/.exec(url.pathname);
-                    if (workspaceClose && request.method === 'DELETE') {
-                        workspace.remove(token, workspaceClose[1]!);
-                        return Response.json({ ok: true });
+                    const workspaceSession = /^\/v1\/workspace-sessions\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
+                    if (workspaceSession) {
+                        const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
+                        if (!rest && request.method === 'DELETE') {
+                            workspace.remove(token, id);
+                            return Response.json({ ok: true });
+                        }
+                        if (rest === 'renew' && request.method === 'POST')
+                            return Response.json(workspace.renew(token, id));
+                        if (rest && (request.method === 'GET' || request.method === 'PUT'))
+                            return await workspace.request(token, id, request, rest, url.search, stream =>
+                                server.timeout(request, stream ? 0 : 60)
+                            );
                     }
-                    const workspaceRead = /^\/v1\/workspace-sessions\/([^/]+)\/(health|snapshot)$/.exec(url.pathname);
-                    if (workspaceRead && request.method === 'GET')
-                        return Response.json(await workspace.read(token, workspaceRead[1]!, workspaceRead[2]!));
 
                     if (url.pathname === '/v1/interactive') {
                         if (actor.kind !== 'client') throw new BackendError('forbidden');
@@ -1082,7 +1111,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
-                    return await dispatch(request, actor);
+                    const answer = await dispatch(request, actor);
+                    // A grant, credential, account or enrollment change closes affected workspace streams now, not at the next sweep.
+                    if (request.method !== 'GET') workspace.sweep();
+                    return answer;
                 } catch (error) {
                     if (error instanceof BackendError)
                         return Response.json(

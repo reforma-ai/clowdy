@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
+import { classifyBackendWorkspaceRoute, isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
@@ -515,28 +515,17 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 version: pkg.version,
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
-                workspaceRead: async (operation, signal) => {
-                    const response = await fetch(`http://127.0.0.1:${info.port}/v1/${operation}`, {
-                        headers: { authorization: `Bearer ${config.token}` },
+                // The only door from the workspace channel into this daemon: its own loopback listener, the route checked again.
+                workspaceFetch: (route, { headers, body, signal }) => {
+                    if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
+                        throw new Error('Workspace route refused');
+                    return fetch(`http://127.0.0.1:${info.port}${route.target}`, {
+                        method: route.method,
+                        headers: { ...headers, authorization: `Bearer ${config.token}` },
+                        ...(body && { body, duplex: 'half' }),
                         redirect: 'error',
                         signal,
-                    });
-                    if (!response.ok) throw new Error('Workspace read failed');
-                    const reader = response.body!.getReader();
-                    const chunks: Uint8Array[] = [];
-                    let size = 0;
-                    try {
-                        for (;;) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            size += value.length;
-                            if (size > 900_000) throw new Error('Workspace read too large');
-                            chunks.push(value);
-                        }
-                    } finally {
-                        await reader.cancel();
-                    }
-                    return JSON.parse(Buffer.concat(chunks).toString());
+                    } as RequestInit);
                 },
                 githubResolve: workerGitResolver(
                     services,

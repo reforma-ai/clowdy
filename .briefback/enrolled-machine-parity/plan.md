@@ -55,7 +55,7 @@
 
 **Done when:** disposable enrolled daemon requests and live streams operate under the selected authorized session, are closed on revocation and recover safely from disconnect; unauthorized users cannot open the workspace.
 **Verify:** focused daemon/backend transport and desktop connection suites, typecheck and scoped lint; real disposable worker round trip.
-**Commits:** None yet.
+**Commits:** `1efebb793` — read-only health/snapshot pilot with transactional session invalidation; independent review and parent integration: 53 focused daemon and migration tests, 25 protocol tests, protocol typecheck and lint passed. Existing unrelated daemon typecheck errors remain. Live streaming, wider workspace operations, desktop integration and packaged acceptance are outstanding.
 
 ## Stage 3 — Workspace UI and sharing
 

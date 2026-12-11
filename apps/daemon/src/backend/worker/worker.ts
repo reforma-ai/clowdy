@@ -3,7 +3,7 @@ import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { EphemeralGitReceiver } from '../githubChannel';
 import { defaultWorkerOps, refusal } from './ops';
-import { connectWorkspacePilot, type WorkspacePilotRead } from './workspacePilot';
+import { connectWorkspace, type WorkspaceLocalFetch } from './workspace';
 
 import type {
     BackendMachineOp,
@@ -58,7 +58,7 @@ export function machinePlatform(platform: NodeJS.Platform = process.platform): B
 
 export interface BackendWorkerOptions {
     ops?: WorkerOps;
-    workspaceRead?: WorkspacePilotRead;
+    workspaceFetch?: WorkspaceLocalFetch;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
     version?: string;
     /** How often memberships are read again, so a pairing made by the CLI is picked up. */
@@ -88,7 +88,7 @@ class BackendConnection {
     ) {
         this.delay = worker.options.backoffMs;
         this.open();
-        if (worker.workspaceRead) this.stopWorkspace = connectWorkspacePilot(this.membership, worker.workspaceRead);
+        if (worker.workspaceFetch) this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch);
     }
 
     private open(): void {
@@ -264,9 +264,9 @@ class BackendConnection {
  * a firewall needs no open port; a backend on the same machine is reached over loopback with the same protocol.
  */
 export class BackendWorker {
-    readonly workspaceRead?: WorkspacePilotRead;
+    readonly workspaceFetch?: WorkspaceLocalFetch;
     readonly ops: WorkerOps;
-    readonly options: Required<Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceRead'>>;
+    readonly options: Required<Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch'>>;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
     private readonly connections = new Map<string, BackendConnection>();
@@ -281,7 +281,7 @@ export class BackendWorker {
         if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
         this.platform = platform;
         this.githubResolve = options.githubResolve;
-        this.workspaceRead = options.workspaceRead;
+        this.workspaceFetch = options.workspaceFetch;
         this.ops = options.ops ?? defaultWorkerOps;
         this.options = {
             version: options.version ?? '0.0.0',
