@@ -8,6 +8,7 @@ export type {
     DocumentStatus,
     DocumentView,
     TextDocument,
+    TextDocumentDraft,
     TextPosition,
     TextSelection,
 } from './documents/TextDocument';

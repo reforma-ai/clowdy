@@ -1,5 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
-import { FileManager, type TabsSnapshot } from '@clowdy/file-manager';
+import { FileManager, type TabsSnapshot, type TextDocumentDraft } from '@clowdy/file-manager';
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, reaction } from 'mobx';
 
@@ -53,17 +53,26 @@ export class FilesStore {
     /** What writes down a manager's tabs as they change, stopped with the manager. */
     readonly #keepers = new Map<string, () => void>();
     #disposed = false;
+    readonly #hydrated = new Map<string, Set<string>>();
 
     /** In the desktop app the tree has the system's clipboard, for the files of the place's own path (the worktree's, for a worktree); in a page that is not the desktop app it has no Copy and no Paste. */
     constructor(
         readonly transport: Pick<Transport, 'fileSystem'>,
-        readonly storage?: KeyValueStorage
+        readonly storage?: KeyValueStorage,
+        readonly nativeClipboard = true,
+        readonly drafts?: Map<string, TextDocumentDraft[]>
     ) {
-        makeAutoObservable<FilesStore, 'transport' | 'storage'>(this, { transport: false, storage: false });
+        makeAutoObservable<FilesStore, 'transport' | 'storage' | 'nativeClipboard' | 'drafts'>(this, {
+            transport: false,
+            storage: false,
+            nativeClipboard: false,
+            drafts: false,
+        });
     }
 
     /** The file manager of a place of a project, the Files tab's or the Docs tab's. */
     managerOf(projectId: ProjectId, place: Place, kind: FilesKind = 'files'): FileManager {
+        if (this.#disposed) throw new Error('Files unavailable');
         const key = tabsKey(projectId, place, kind);
         const placeId = `${projectId}/${placeKey(place)}`;
         const keys = this.#places.get(placeId) ?? new Set<string>();
@@ -109,7 +118,22 @@ export class FilesStore {
 
     /** Stops every watch the folders hold. */
     dispose(): void {
+        if (this.#disposed) return;
         this.#disposed = true;
+        if (this.drafts)
+            for (const [key, manager] of this.#managers) {
+                const drafts = new Map(
+                    (this.drafts.get(key) ?? [])
+                        .filter(draft => !this.#hydrated.get(key)?.has(draft.path))
+                        .map(draft => [draft.path, draft])
+                );
+                for (const document of manager.tabs.documents) {
+                    const draft = document.draft();
+                    if (draft) drafts.set(draft.path, draft);
+                }
+                if (drafts.size) this.drafts.set(key, [...drafts.values()]);
+                else this.drafts.delete(key);
+            }
 
         for (const stop of this.#keepers.values()) stop();
 
@@ -150,7 +174,7 @@ export class FilesStore {
             provider: files,
             search: files.search?.bind(files),
             hidden: HIDDEN_GLOBS,
-            clipboard: clipboardOf(placePath(place)),
+            clipboard: this.nativeClipboard ? clipboardOf(placePath(place)) : undefined,
             notify: (message, error) =>
                 void toast.error({ title: message, message: error === undefined ? undefined : errorMessage(error) }),
         });
@@ -159,7 +183,22 @@ export class FilesStore {
         // The tabs are kept as they change, from the moment they are reopened: a reopened tab that no longer has a file is dropped from what is kept.
         const started = manager
             .start()
-            .then(() => (saved ? manager.restore(saved) : undefined))
+            .then(() => (!this.#disposed && saved ? manager.restore(saved) : undefined))
+            .then(async () => {
+                for (const draft of this.drafts?.get(key) ?? []) {
+                    if (this.#disposed) return;
+                    const document = await manager.open(draft.path);
+                    if (this.#disposed) return;
+                    if (document && !document.dirty) {
+                        document.restoreDraft(draft);
+                        const hydrated = this.#hydrated.get(key) ?? new Set<string>();
+                        hydrated.add(draft.path);
+                        this.#hydrated.set(key, hydrated);
+                    } else if (!document) {
+                        manager.notify(`Couldn’t restore unsaved edits for ${draft.path}; the draft is kept in memory`);
+                    }
+                }
+            })
             .then(() => {
                 // A store that was disposed, or a place that was closed, while the place was still being listed has nobody left to keep the tabs for.
                 if (this.#disposed || this.#managers.get(key) !== manager) return;

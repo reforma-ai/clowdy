@@ -88,6 +88,16 @@ function messageOf(error: unknown): string {
  * One open file. Text lives in a CodeMirror `EditorState` owned here, so undo history, selection
  * and unsaved edits survive the view unmounting. Loads, saves and disk changes run one at a time.
  */
+export interface TextDocumentDraft {
+    path: string;
+    text: string;
+    baseText: string;
+    baseVersion: string | null;
+    lineBreak: string;
+    conflict: boolean;
+    deleted: boolean;
+}
+
 export class TextDocument {
     /** Follows renames and moves; see `Tabs.retarget`. */
     @observable accessor path: string;
@@ -344,6 +354,44 @@ export class TextDocument {
         return this.#enqueue(() => this.#gone());
     }
 
+    /** In-memory edits only; contains no provider, editor or credential references */
+    draft(): TextDocumentDraft | undefined {
+        if (!this.dirty || !this.state) return undefined;
+        return {
+            path: this.path,
+            text: this.state.doc.toString(),
+            baseText: this.savedDoc.toString(),
+            baseVersion: this.#version,
+            lineBreak: this.#lineBreak,
+            conflict: this.conflict,
+            deleted: this.deleted,
+        };
+    }
+
+    /** Apply only after a fresh authorized read; retain the original write precondition */
+    @action
+    restoreDraft(draft: TextDocumentDraft): void {
+        if (this.#disposed || draft.path !== this.path) return;
+        const diskText = this.status === 'text' ? this.savedDoc.toString() : undefined;
+        const diskVersion = this.status === 'text' ? this.#version : undefined;
+        this.#diskVersion = diskVersion;
+        this.#version = draft.baseVersion;
+        this.#lineBreak = draft.lineBreak;
+        this.savedDoc = Text.of(draft.baseText.split('\n'));
+        this.state = EditorState.create({
+            doc: draft.text,
+            extensions: [viewExtensions.of([]), EditorState.readOnly.of(this.#manager.readonly)],
+        });
+        this.status = 'text';
+        this.error = null;
+        this.deleted = draft.deleted;
+        this.conflict =
+            draft.conflict ||
+            diskVersion === undefined ||
+            diskVersion !== draft.baseVersion ||
+            diskText !== draft.baseText;
+    }
+
     dispose(): void {
         this.#disposed = true;
         this.#editor = null;
@@ -420,6 +468,8 @@ export class TextDocument {
         if (this.#disposed || this.status !== 'text' || !this.state || (!force && !this.dirty)) {
             return !this.dirty;
         }
+
+        if (this.conflict && !force) return false;
 
         if (this.#manager.readonly) {
             return false;

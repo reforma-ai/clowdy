@@ -53,6 +53,7 @@ function xtermOptions(host: HTMLElement): ConstructorParameters<typeof XTerm>[0]
 }
 
 export interface TerminalViewOptions {
+    allowLinks?: boolean;
     transport: Pick<Transport, 'openTerminal'>;
     /** The daemon no longer has the terminal. */
     onGone: () => void;
@@ -254,6 +255,7 @@ export class TerminalView implements TerminalViewHandle {
 
     /** Cmd+click (Ctrl+click off Mac) opens a link using the browser preference. */
     #openLink(event: MouseEvent, uri: string): void {
+        if (this.#options.allowLinks === false) return;
         if (hotkeys.platform === 'darwin' ? event.metaKey : event.ctrlKey)
             window.open(uri, PREFERRED_BROWSER_TARGET, 'noopener,noreferrer');
     }

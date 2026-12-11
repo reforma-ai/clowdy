@@ -15,6 +15,7 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { RoutedWorkspaceStateContext } from '../backends/useRoutedWorkspace';
 import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { alwaysShowInfo } from './alwaysShowInfo';
@@ -148,6 +149,50 @@ afterEach(() => {
     act(() => root.unmount());
     container.remove();
     store.dispose();
+});
+
+it('keeps the existing rail for a routed chat and never draws a local panel while its workspace is unavailable', async () => {
+    const identity = {
+        connectionId: 'connection',
+        backendId: 'backend',
+        accountId: 'account',
+        spaceId: 'space',
+        chatId: 'remote-chat',
+        machineId: 'machine',
+    };
+    act(() => {
+        ui().openRoutedChat(identity);
+        ui().openSidePanelTab('files');
+    });
+    await draw(
+        <RoutedWorkspaceStateContext.Provider value={{ status: 'offline', retry: vi.fn() }}>
+            <Frame />
+        </RoutedWorkspaceStateContext.Provider>
+    );
+    expect(rail()).not.toBeNull();
+    expect(panel()?.textContent).toContain('machine is offline');
+    expect(panel()?.textContent).not.toContain('The files');
+    const transport = new FixtureTransport();
+    const project = (await transport.getRootSnapshot()).projects[0]!;
+    const target = {
+        ...identity,
+        authorization: 'full-workspace' as const,
+        transport,
+        projectId: project.id,
+        place: { folder: project.folders[0]! },
+    };
+    await draw(
+        <RoutedWorkspaceStateContext.Provider value={{ status: 'connected', target, retry: vi.fn() }}>
+            <Frame />
+        </RoutedWorkspaceStateContext.Provider>
+    );
+    expect(panel()?.textContent).toContain('The files');
+    await press(tab('Changes')!);
+    expect(panel()?.textContent).toContain('not available for remote chats yet');
+    expect(panel()?.textContent).not.toContain('The changes');
+    act(() => ui().openChat('local'));
+    await draw(<Frame />);
+    expect(panel()?.textContent).toContain('The changes');
 });
 
 describe('the corner at the top of the rail', () => {

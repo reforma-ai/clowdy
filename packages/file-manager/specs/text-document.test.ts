@@ -357,3 +357,28 @@ describe('TextDocument', () => {
         expect(document.deleted).toBe(false);
     });
 });
+
+it('restores a detached dirty draft against its original version and detects newer disk contents', async () => {
+    const { fs, manager } = await setup({ 'draft.txt': 'original\n' });
+    const document = await open(manager, 'draft.txt');
+    document.replaceText('unsaved\n');
+    const draft = document.draft()!;
+    manager.dispose();
+    const next = new FileManager({ provider: fs });
+    await next.start();
+    const restored = await open(next, 'draft.txt');
+    restored.restoreDraft(draft);
+    expect(restored.state?.doc.toString()).toBe('unsaved\n');
+    expect(restored.dirty).toBe(true);
+    expect(restored.conflict).toBe(false);
+    next.dispose();
+    await fs.write('draft.txt', 'other editor\n');
+    const changed = new FileManager({ provider: fs });
+    await changed.start();
+    const conflict = await open(changed, 'draft.txt');
+    conflict.restoreDraft(draft);
+    expect(conflict.conflict).toBe(true);
+    expect(await conflict.save()).toBe(false);
+    expect(await fs.read('draft.txt')).toMatchObject({ text: 'other editor\n' });
+    changed.dispose();
+});

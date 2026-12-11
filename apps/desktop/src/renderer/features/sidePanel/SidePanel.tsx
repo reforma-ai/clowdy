@@ -1,13 +1,15 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
-import { PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, Suspense } from 'react';
 
 import { useProjectUi } from '../../stores';
+import { useRoutedWorkspaceState } from '../backends/useRoutedWorkspace';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { ClosePanelButton } from './ClosePanelButton';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import styles from './SidePanel.module.css';
 import { useSidePanel } from './useSidePanel';
@@ -32,6 +34,9 @@ const BrowserTab = lazy(() => import('../browser/BrowserTab'));
 export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
     const ui = useProjectUi();
     const { tab: chosen, noHalf, setSize } = useSidePanel();
+    const workspace = useRoutedWorkspaceState();
+    const routed = Boolean(ui.routedChat);
+    const enabled = !routed || (workspace?.status === 'connected' && ['files', 'docs', 'terminal'].includes(chosen));
 
     return (
         <aside
@@ -67,46 +72,96 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             )}
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
-                    {chosen === 'info' && <InfoTab />}
-                    {(chosen === 'files' || chosen === 'docs') && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <FilesTab variant={chosen} />
-                        </Suspense>
-                    )}
-                    {chosen === 'terminal' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <TerminalTab />
-                        </Suspense>
-                    )}
-                    {chosen === 'tasks' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <TasksTab />
-                        </Suspense>
-                    )}
-                    {chosen === 'changes' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <ChangesTab />
-                        </Suspense>
-                    )}
-                    {chosen === 'browser' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <BrowserTab key={ui.projectId} />
-                        </Suspense>
-                    )}
-                    {chosen === 'sideChats' && (
-                        <SideChatsView
-                            docked
-                            onDock={() => {
-                                const store = sideChatsOf(ui.projectId);
-                                ui.closeSidePanel();
-                                ui.showSidePanelTab(store.previousPanelTab);
-                                store.setDocked(false);
-                            }}
-                            onClose={() => ui.closeSidePanel()}
-                        />
+                    {!enabled ? (
+                        <RoutedPanelStatus workspace={workspace} />
+                    ) : (
+                        <>
+                            {chosen === 'info' && <InfoTab />}
+                            {(chosen === 'files' || chosen === 'docs') && (
+                                <Suspense fallback={<PanelLoadingState />}>
+                                    <FilesTab variant={chosen} />
+                                </Suspense>
+                            )}
+                            {chosen === 'terminal' && (
+                                <Suspense fallback={<PanelLoadingState />}>
+                                    <TerminalTab />
+                                </Suspense>
+                            )}
+                            {chosen === 'tasks' && (
+                                <Suspense fallback={<PanelLoadingState />}>
+                                    <TasksTab />
+                                </Suspense>
+                            )}
+                            {chosen === 'changes' && (
+                                <Suspense fallback={<PanelLoadingState />}>
+                                    <ChangesTab />
+                                </Suspense>
+                            )}
+                            {chosen === 'browser' && (
+                                <Suspense fallback={<PanelLoadingState />}>
+                                    <BrowserTab key={ui.projectId} />
+                                </Suspense>
+                            )}
+                            {chosen === 'sideChats' && (
+                                <SideChatsView
+                                    docked
+                                    onDock={() => {
+                                        const store = sideChatsOf(ui.projectId);
+                                        ui.closeSidePanel();
+                                        ui.showSidePanelTab(store.previousPanelTab);
+                                        store.setDocked(false);
+                                    }}
+                                    onClose={() => ui.closeSidePanel()}
+                                />
+                            )}
+                        </>
                     )}
                 </div>
             </section>
         </aside>
+    );
+}
+
+function RoutedPanelStatus({ workspace }: { workspace: ReturnType<typeof useRoutedWorkspaceState> }) {
+    const status = workspace?.status;
+    const title =
+        status === 'connected'
+            ? 'This panel is not available for remote chats yet'
+            : status === 'offline'
+              ? 'The chat’s machine is offline'
+              : status === 'revoked'
+                ? 'Workspace access is unavailable'
+                : status === 'pending' || status === 'not_ready'
+                  ? 'The worktree is not ready yet'
+                  : status === 'connecting'
+                    ? 'Connecting to the chat’s machine'
+                    : 'Workspace unavailable for this chat';
+    return (
+        <>
+            <PanelHeader>
+                <span />
+                <PanelHeader.Actions>
+                    <ClosePanelButton />
+                </PanelHeader.Actions>
+            </PanelHeader>
+            {status === 'connecting' ? (
+                <PanelLoadingState label={title} />
+            ) : (
+                <PanelEmptyState
+                    title={title}
+                    action={
+                        workspace &&
+                        status !== 'connected' &&
+                        status !== 'pending' &&
+                        status !== 'not_ready' &&
+                        status !== 'unsupported' ? (
+                            <Button variant="bordered" onPress={workspace.retry}>
+                                Retry
+                            </Button>
+                        ) : undefined
+                    }
+                />
+            )}
+        </>
     );
 }

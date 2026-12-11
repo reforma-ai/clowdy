@@ -34,7 +34,7 @@ export function Screen() {
     const sidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree);
     // The expanded side panel is drawn over the chat, which stays where it is: hidden, so it takes no click, no key and no reader.
     const panel = useSidePanel();
-    const expanded = !routed && panel.expanded;
+    const expanded = panel.expanded;
     // A remembered chat or run may be gone: the chat that was open, or the first one listed, stands in.
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
     const selection = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);

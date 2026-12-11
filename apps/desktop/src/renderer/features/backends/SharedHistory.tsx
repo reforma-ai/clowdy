@@ -48,6 +48,7 @@ interface HistoryProps {
     start?: { machineId?: string; at: number };
     /** A linked local project: goes back to its local chats. */
     onLocalChats?: () => void;
+    onCreated?: (chat: BackendChat) => void;
 }
 
 export const SharedHistory = observer(function SharedHistory(props: HistoryProps) {
@@ -56,7 +57,14 @@ export const SharedHistory = observer(function SharedHistory(props: HistoryProps
     ) : null;
 });
 
-const History = observer(function History({ choice, start, onLocalChats, selectedChatId, embedded }: HistoryProps) {
+const History = observer(function History({
+    choice,
+    start,
+    onLocalChats,
+    onCreated,
+    selectedChatId,
+    embedded,
+}: HistoryProps) {
     const project = useProjectState();
     const ui = useProjectUi();
     const [chats, setChats] = useState<BackendChat[]>([]);
@@ -187,6 +195,10 @@ const History = observer(function History({ choice, start, onLocalChats, selecte
         ? (project.source?.machineNames.get(chat.machineId) ?? machine?.name ?? 'Machine')
         : undefined;
     const started = (created: BackendChat) => {
+        if (onCreated) {
+            onCreated(created);
+            return;
+        }
         setChats(list => (list.some(item => item.id === created.id) ? list : [created, ...list]));
         setChatId(created.id);
         setStarting(false);

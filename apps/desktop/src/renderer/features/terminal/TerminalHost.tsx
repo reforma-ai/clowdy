@@ -2,6 +2,7 @@ import { cn } from '@clowdy/lib';
 import { useEffect, useRef } from 'react';
 
 import { useRootStore } from '../../stores';
+import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './TerminalHost.module.css';
 import { TerminalView } from './TerminalView';
 
@@ -23,7 +24,9 @@ export function TerminalHost({
     onGone: () => void;
     className?: string;
 }) {
-    const { transport } = useRootStore();
+    const root = useRootStore();
+    const scope = useChatWorkspace();
+    const transport = scope?.target.transport ?? root.transport;
     const hostRef = useRef<HTMLDivElement>(null);
     // The latest one, so a caller that makes a new function each time does not make the view start over.
     const gone = useRef(onGone);
@@ -38,7 +41,7 @@ export function TerminalHost({
         const view =
             session.view instanceof TerminalView
                 ? session.view
-                : new TerminalView(session, { transport, onGone: () => gone.current() });
+                : new TerminalView(session, { transport, allowLinks: !scope, onGone: () => gone.current() });
 
         session.view = view;
         view.mount(host);

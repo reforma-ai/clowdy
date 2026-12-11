@@ -41,7 +41,7 @@ export const SharedChatStart = observer(function SharedChatStart({
     const [folders, setFolders] = useState<BackendFolder[]>();
     const [folderError, setFolderError] = useState('');
     const [folderId, setFolderId] = useState<string>();
-    const [worktree, setWorktree] = useState(false);
+    const [worktree, setWorktree] = useState(Boolean(initialMachineId));
     // A new chat is its creator's alone until they choose the team, here or later with Share.
     const [visibility, setVisibility] = useState<'private' | 'team'>('private');
     const [machineId, setMachineId] = useState<string | undefined>(initialMachineId);

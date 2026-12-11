@@ -101,7 +101,11 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Browser',
             keys: '$mod+Shift+t',
             inInputs: true,
-            when: () => root.browserSettings.enabled && root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            when: () =>
+                root.browserSettings.enabled &&
+                root.showsProjectScreen &&
+                !root.selectedProject?.backendOnly &&
+                !root.selectedProjectUi?.routedChat,
             // In the browser panel the key belongs to its chrome; elsewhere it only reaches a tab the person just closed (the panel may have shut with the last one).
             focus: () => {
                 const ui = root.selectedProjectUi;
@@ -130,7 +134,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.sharedChatsShown,
+            when: () => root.showsProjectScreen && !root.sharedChatsShown && !root.selectedProjectUi?.routedChat,
             handler: () => {
                 if (!root.selectedProjectId) return;
                 const store = sideChatsOf(root.selectedProjectId);
