@@ -1104,3 +1104,61 @@ test('invalidation reloads windows off the stale enrolled address', async () => 
     f.service.enrolledInvalidated(enrolledSelection.connectionId);
     expect(f.reloadWindows).toHaveBeenCalledTimes(1);
 });
+
+test('returns trusted enrolled mode and selection only with the local adapter address', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    expect(f.service.windowAddress()).toEqual({
+        ...enrolled.connection.address,
+        mode: 'enrolled-http-sse',
+        selection: enrolledSelection,
+    });
+    await f.service.disconnect();
+    expect(f.service.windowAddress()).toBeUndefined();
+});
+
+test('drops a delayed explicit selection after a newer local switch', async () => {
+    const enrolled = enrolledFixture();
+    let release!: () => void;
+    enrolled.deps.select = async () => {
+        await new Promise<void>(resolve => {
+            release = resolve;
+        });
+        return enrolledSelection;
+    };
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    const pending = f.service.selectEnrolled('local', 'machine');
+    await f.service.disconnect();
+    release();
+    await pending;
+    expect([f.service.source(), f.service.state().enrolled]).toEqual(['local', undefined]);
+});
+
+test('a refused explicit selection leaves the working enrolled status live', async () => {
+    const enrolled = enrolledFixture();
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    await f.service.connectEnrolled(enrolledSelection);
+    enrolled.deps.select = async () => undefined;
+    await expect(f.service.selectEnrolled('local', 'other')).rejects.toThrow('Workspace access is unavailable');
+    enrolled.status('offline');
+    expect(f.service.state().status.state).toBe('reconnecting');
+});
+
+test('an SSH switch drops a delayed explicit enrolled selection', async () => {
+    const enrolled = enrolledFixture();
+    let release!: () => void;
+    enrolled.deps.select = async () => {
+        await new Promise<void>(resolve => {
+            release = resolve;
+        });
+        return enrolledSelection;
+    };
+    const f = await setup({}, runner, undefined, enrolled.deps);
+    const env = await f.service.save({ name: 'box', host: 'box.example', user: 'dev', port: 22 } as never);
+    const pending = f.service.selectEnrolled('local', 'machine');
+    await f.service.connect(env.id).catch(() => undefined);
+    release();
+    await pending;
+    expect(f.service.state().enrolled).toBeUndefined();
+});

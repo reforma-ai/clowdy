@@ -14,6 +14,7 @@ import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { CardRow } from '../../shared/CardRow';
+import { openEnrolledWorkspace } from '../remote/enrolledActions';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { shareMachine, unpairMachine } from './backendActions';
@@ -39,6 +40,7 @@ export interface MachineRowProps {
 
 /** One machine: its name, platform and presence, and for its owner the team it is shared with and Unpair. */
 export function MachineRow({ store, connection, machine, teams, isThisComputer, now }: MachineRowProps) {
+    const [connecting, setConnecting] = useState(false);
     const isOwner = connection.user !== null && machine.ownerUserId === connection.user.id;
     const enrolled = remoteEnvironments.enrolled;
     const isSelected =
@@ -74,33 +76,53 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
                 </>
             }
             actions={
-                isOwner && (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        iconOnly
-                        aria-label={`Settings for ${machine.name}`}
-                        tooltip="Settings"
-                        onPress={() =>
-                            openFormDialog({
-                                width: 480,
-                                component: (
-                                    <MachineSettings
-                                        store={store}
-                                        connection={connection}
-                                        machine={machine}
-                                        teams={teams}
-                                        isThisComputer={isThisComputer}
-                                        now={now}
-                                    />
-                                ),
-                            })
-                        }
-                    >
-                        <Sliders />
-                    </Button>
-                )
+                <>
+                    {!isSelected &&
+                        !(isThisComputer && !remoteEnvironments.remote) &&
+                        remoteEnvironments.bridge?.connectEnrolled &&
+                        (machine.workspace?.access === 'owner' || machine.workspace?.access === 'granted') && (
+                            <Button
+                                size="sm"
+                                variant="filled"
+                                isDisabled={connecting || !machine.online}
+                                onPress={() => {
+                                    setConnecting(true);
+                                    void openEnrolledWorkspace(store, connection, machine.id)
+                                        .catch(error => toast.error({ message: reasonOf(error) }))
+                                        .finally(() => setConnecting(false));
+                                }}
+                            >
+                                Open workspace
+                            </Button>
+                        )}
+                    {isOwner && (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label={`Settings for ${machine.name}`}
+                            tooltip="Settings"
+                            onPress={() =>
+                                openFormDialog({
+                                    width: 480,
+                                    component: (
+                                        <MachineSettings
+                                            store={store}
+                                            connection={connection}
+                                            machine={machine}
+                                            teams={teams}
+                                            isThisComputer={isThisComputer}
+                                            now={now}
+                                        />
+                                    ),
+                                })
+                            }
+                        >
+                            <Sliders />
+                        </Button>
+                    )}
+                </>
             }
         >
             <Text variant="sm" color="secondary">

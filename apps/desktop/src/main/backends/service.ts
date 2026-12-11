@@ -163,6 +163,7 @@ const WORKSPACE_STOP_WAIT_MS = 3000;
 export class BackendService implements BackendsBridge {
     readonly #tunnels?: BackendTunnels;
     readonly #blocked = new Set<string>();
+    readonly #workspaceInvalidations = new Set<(id: string) => void>();
     readonly #workspaces = new Map<string, WorkspaceConnection>();
     readonly #workspaceEpochs = new Map<string, number>();
     readonly #workspaceStops = new Map<string, Set<Promise<void>>>();
@@ -232,6 +233,12 @@ export class BackendService implements BackendsBridge {
         this.#log = log;
     }
 
+    /** Local readiness only: selected local-backed workspaces must not wait for unrelated hosted/SSH checks. */
+    prepareLocalWorkspace(): Promise<void> {
+        this.#assertOpen();
+        return this.#runLocal();
+    }
+
     /** Starts the local backend and checks every saved connection, in the background. Never rejects. */
     start(): Promise<void> {
         return this.#concurrent(() => this.#start());
@@ -253,10 +260,70 @@ export class BackendService implements BackendsBridge {
         this.#pool.dispose();
     }
 
+    onWorkspaceInvalidated(listener: (connectionId: string) => void): () => void {
+        this.#workspaceInvalidations.add(listener);
+        return () => {
+            this.#workspaceInvalidations.delete(listener);
+        };
+    }
+
+    #invalidateWorkspace(id: string): void {
+        for (const listener of this.#workspaceInvalidations) {
+            try {
+                listener(id);
+            } catch {
+                this.#log('A workspace invalidation listener failed');
+            }
+        }
+    }
+
+    async selectWorkspace(connectionId: string, machineId: string): Promise<WorkspaceSelection> {
+        if (!/^[A-Za-z0-9_-]{1,200}$/.test(connectionId) || !/^[A-Za-z0-9_-]{1,200}$/.test(machineId))
+            throw new BackendInputError('Invalid machine selection');
+        return this.#concurrent(async () => {
+            const resolved = await this.#target(connectionId);
+            if ('failure' in resolved) throw new BackendInputError('Workspace access is unavailable');
+            const identity = await this.#identity(resolved.target, 'control');
+            const entry = connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local : this.#remote(connectionId);
+            const userId =
+                connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local.user?.id : this.#remote(connectionId).userId;
+            if (
+                identity.backendId !== entry.backendId ||
+                identity.principal.kind !== 'client' ||
+                identity.principal.userId !== userId
+            )
+                throw new BackendInputError('Backend or account identity changed');
+            const response = await this.#call(resolved.target, { method: 'GET', path: `/v1/machines/${machineId}` });
+            const machine = response.ok
+                ? (response.body as {
+                      id?: unknown;
+                      backendId?: unknown;
+                      ownerUserId?: unknown;
+                      workspace?: { access?: unknown };
+                  })
+                : undefined;
+            if (
+                !machine ||
+                machine.id !== machineId ||
+                (machine.workspace?.access !== 'owner' && machine.workspace?.access !== 'granted')
+            )
+                throw new BackendInputError('Workspace access is unavailable');
+            const selected = {
+                connectionId,
+                machineId,
+                backendId: identity.backendId,
+                userId: identity.principal.userId,
+            };
+            this.#assertWorkspace(selected, this.#workspaceEpochs.get(connectionId));
+            return selected;
+        });
+    }
+
     /** Main-only composition seam; no bridge/IPC exposes this incomplete workspace transport. */
     async openWorkspace(
         selection: WorkspaceSelection,
-        status?: WorkspaceConnectionOptions['status']
+        status?: WorkspaceConnectionOptions['status'],
+        requiredOperations?: readonly string[]
     ): Promise<WorkspaceConnection> {
         if (
             typeof selection !== 'object' ||
@@ -274,6 +341,7 @@ export class BackendService implements BackendsBridge {
             this.#assertWorkspace(selected, epoch);
             const connection = new WorkspaceConnection({
                 selection: selected,
+                requiredOperations,
                 status: next => {
                     if (
                         this.#closed ||
@@ -415,6 +483,7 @@ export class BackendService implements BackendsBridge {
 
     #workspaceMutation<T>(id: string | undefined, operation: () => Promise<T>): Promise<T> {
         if (!id) return operation();
+        this.#invalidateWorkspace(id);
         this.#workspaceMutations.set(id, (this.#workspaceMutations.get(id) ?? 0) + 1);
         return this.#stopWorkspaceBounded(id)
             .then(operation)
@@ -886,6 +955,7 @@ export class BackendService implements BackendsBridge {
 
     /** Ends a saved connection's transport: its SSH tunnel and its kept-alive sockets. */
     #disconnect(id: string): void {
+        this.#invalidateWorkspace(id);
         void this.stopWorkspace(id);
         this.#tunnels?.close(id);
         this.#pool.close(id);
@@ -1017,6 +1087,7 @@ export class BackendService implements BackendsBridge {
         await this.#secrets.finishUpdate(stored.id);
         this.#tokens.set(stored.id, signed.token);
         // Sockets opened for the replaced credential end with it.
+        this.#invalidateWorkspace(stored.id);
         await this.#stopWorkspaceBounded(stored.id);
         this.#pool.close(stored.id);
         this.#entries.set(stored.id, {
@@ -1394,7 +1465,10 @@ export class BackendService implements BackendsBridge {
     // ---- checks
 
     #runLocal(): Promise<void> {
-        if (!this.#localRun) void this.stopWorkspace(LOCAL_BACKEND_CONNECTION_ID);
+        if (!this.#localRun) {
+            this.#invalidateWorkspace(LOCAL_BACKEND_CONNECTION_ID);
+            void this.stopWorkspace(LOCAL_BACKEND_CONNECTION_ID);
+        }
         this.#localRun ??= this.#startLocal()
             .then(result => {
                 if (result.kind === 'running') {

@@ -11,7 +11,13 @@ afterEach(async () => {
 });
 
 async function fixture(
-    options: { wrongMachine?: boolean; leaseMs?: number; operations?: readonly string[]; delayMs?: number } = {}
+    options: {
+        wrongMachine?: boolean;
+        leaseMs?: number;
+        operations?: readonly string[];
+        requiredOperations?: readonly string[];
+        delayMs?: number;
+    } = {}
 ) {
     let file = 'original';
     let closed = false;
@@ -113,6 +119,7 @@ async function fixture(
     });
     const address = server.address() as { port: number };
     const connection = new WorkspaceConnection({
+        requiredOperations: options.requiredOperations,
         selection: { connectionId: 'connection', backendId: 'backend', userId: 'user', machineId: 'machine' },
         resolve: async () => ({ url: `http://127.0.0.1:${address.port}`, token: 'backend-only' }),
     });
@@ -352,4 +359,12 @@ it('forwards native terminal management through the main-only authenticated sess
     expect(response.status).toBe(201);
     expect((await response.json()).body).toEqual(body);
     expect((await f.request('/v1/terminals/terminal', { method: 'DELETE' })).status).toBe(200);
+});
+
+it('refuses a mixed peer missing the required core capabilities', async () => {
+    const f = await fixture({
+        operations: ['health', 'snapshot'],
+        requiredOperations: ['health', 'events', 'workspace-command'],
+    });
+    expect([f.connection.status, (await f.request('/v1/health')).status]).toEqual(['revoked', 503]);
 });

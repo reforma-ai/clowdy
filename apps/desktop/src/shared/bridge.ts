@@ -357,9 +357,21 @@ export interface DesktopBridge {
     /** Reports when the operating system refuses a notification. */
     onNotificationFailure?: (listener: (notification?: DesktopNotification) => void) => () => void;
     /** Where the daemon listens and the token it wants. Set when the page loads and a daemon answers; unset otherwise (reload to look again). */
-    daemon?: { url: string; token: string };
+    daemon?: {
+        url: string;
+        token: string;
+        mode?: 'enrolled-http-sse';
+        selection?: import('./remote').EnrolledEnvironment;
+    };
     /** Called with the new address when the daemon is replaced while the window is open (a development run restarts it after its sources change). Returns a function that stops listening. */
-    onDaemonChange: (listener: (daemon: { url: string; token: string }) => void) => () => void;
+    onDaemonChange: (
+        listener: (daemon: {
+            url: string;
+            token: string;
+            mode?: 'enrolled-http-sse';
+            selection?: import('./remote').EnrolledEnvironment;
+        }) => void
+    ) => () => void;
     /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
     remote?: RemoteBridge;
     /** The collaboration backends this app is connected to, the one on this computer included. Main keeps every credential. */

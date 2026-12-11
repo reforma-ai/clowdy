@@ -17,7 +17,7 @@ import {
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
 import { parseNativeActivityTarget } from '../shared/nativeActivity';
-import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
+import { isEnrolledEnvironment, REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
 
@@ -34,6 +34,8 @@ const remote: RemoteBridge = {
     },
     save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
     remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
+    connectEnrolled: (connectionId, machineId) =>
+        ipcRenderer.invoke(REMOTE_CHANNELS.connectEnrolled, connectionId, machineId),
     connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
     disconnect: () => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
@@ -304,7 +306,27 @@ const desktop: DesktopBridge = {
                 typeof (address as { url?: unknown }).url === 'string' &&
                 typeof (address as { token?: unknown }).token === 'string'
             ) {
-                listener({ url: (address as { url: string }).url, token: (address as { token: string }).token });
+                const value = address as { url: string; token: string; mode?: unknown; selection?: unknown };
+                if (
+                    value.mode !== undefined &&
+                    (value.mode !== 'enrolled-http-sse' || !isEnrolledEnvironment(value.selection))
+                )
+                    return;
+                const selected = isEnrolledEnvironment(value.selection) ? value.selection : undefined;
+                listener({
+                    url: value.url,
+                    token: value.token,
+                    ...(value.mode === 'enrolled-http-sse' &&
+                        selected && {
+                            mode: value.mode,
+                            selection: {
+                                connectionId: selected.connectionId,
+                                backendId: selected.backendId,
+                                userId: selected.userId,
+                                machineId: selected.machineId,
+                            },
+                        }),
+                });
             }
         };
 

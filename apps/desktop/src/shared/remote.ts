@@ -93,6 +93,7 @@ export interface RemoteBridge {
     remove: (id: string) => Promise<void>;
     /** Makes it the active environment and connects. Resolves when the status is settled: connected, `needs-trust` or `failed`. */
     connect: (id: string) => Promise<void>;
+    connectEnrolled?: (connectionId: string, machineId: string) => Promise<void>;
     /** Back to this machine's daemon. */
     disconnect: () => Promise<void>;
     /** Trusts the host key of the environment whose status is `needs-trust`, when `fingerprint` is the one shown; then connects. */
@@ -111,6 +112,7 @@ export const REMOTE_CHANNELS = {
     save: 'desktop:remote-save',
     remove: 'desktop:remote-remove',
     connect: 'desktop:remote-connect',
+    connectEnrolled: 'desktop:remote-connect-enrolled',
     disconnect: 'desktop:remote-disconnect',
     trust: 'desktop:remote-trust',
     install: 'desktop:remote-install',

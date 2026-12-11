@@ -25,6 +25,7 @@ import type { PackageSource } from './packages';
 /** What the IPC handlers call. Every payload is `unknown`: it comes from a page, and is checked here. */
 export interface RemoteActions {
     state: () => RemoteState;
+    selectEnrolled?: (connectionId: unknown, machineId: unknown) => Promise<void>;
     save: (input: unknown) => Promise<RemoteEnvironment>;
     remove: (id: unknown) => Promise<void>;
     connect: (id: unknown) => Promise<void>;
@@ -39,6 +40,7 @@ export interface RemoteActions {
 export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     store: EnvironmentStore;
     enrolled?: {
+        select?: (connectionId: string, machineId: string) => Promise<EnrolledEnvironment | undefined>;
         /** Canonical backend directory lookup, validates the saved account and machine access. */
         resolve: (selection: EnrolledEnvironment) => Promise<EnrolledEnvironment | undefined>;
         open: (
@@ -89,6 +91,33 @@ export class RemoteService implements RemoteActions {
     #installingId?: string;
     #updatingId?: string;
     #updateResult?: NonNullable<RemoteState['updateResult']>;
+
+    setEnrolledBackend(deps: NonNullable<RemoteServiceDeps['enrolled']>): void {
+        this.#deps.enrolled = deps;
+    }
+
+    async selectEnrolled(connectionId: unknown, machineId: unknown): Promise<void> {
+        if (
+            typeof connectionId !== 'string' ||
+            typeof machineId !== 'string' ||
+            !/^[A-Za-z0-9_-]{1,200}$/.test(connectionId) ||
+            !/^[A-Za-z0-9_-]{1,200}$/.test(machineId)
+        )
+            throw new RemoteInputError('Invalid machine selection');
+        // Own token, not the disconnect generation: a refused lookup must leave the working environment untouched.
+        const request = ++this.#enrolledRequest;
+        const generation = this.#disconnectGeneration;
+        const selected = await this.#deps.enrolled?.select?.(connectionId, machineId);
+        if (this.#disposed || request !== this.#enrolledRequest || generation !== this.#disconnectGeneration) return;
+        if (!selected) throw new RemoteInputError('Workspace access is unavailable');
+        await this.connectEnrolled(selected);
+    }
+
+    windowAddress(): (DaemonAddress & { mode?: 'enrolled-http-sse'; selection?: EnrolledEnvironment }) | undefined {
+        const address = this.address();
+        const selected = this.#deps.store.enrolled;
+        return address && (selected ? { ...address, mode: 'enrolled-http-sse', selection: selected } : address);
+    }
 
     setPackageSource(source: PackageSource): void {
         this.#packageSource = source;
@@ -229,6 +258,8 @@ export class RemoteService implements RemoteActions {
         if (!this.#deps.store.get(environmentId)) throw new RemoteInputError('That environment does not exist');
         const before = this.#windows();
         this.#resolving?.abort();
+        // A pending enrolled selection must not activate over this switch.
+        this.#enrolledRequest++;
         if (this.#deps.store.enrolled) {
             this.#disconnectGeneration++;
             this.#stopEnrolled();

@@ -44,10 +44,10 @@
 **Depends on:** Stage 1.
 **Tasks:** `CLO-759`
 
-- [ ] Complete
-  - [ ] Authenticated workspace connection for authorized enrolled machines using current daemon services
-  - [ ] Worker-side policy, actor identity, lifecycle, streaming and resource bounds
-  - [ ] Revocation, offline, reconnect and cross-account/machine separation; no arbitrary destination access
+- [x] Complete
+  - [x] Authenticated workspace connection for authorized enrolled machines using current daemon services
+  - [x] Worker-side policy, actor identity, lifecycle, streaming and resource bounds
+  - [x] Revocation, offline, reconnect and cross-account/machine separation; no arbitrary destination access
 
 **Read:** `research/transport-and-data-ownership.md`, `research/trust-model-and-contract.md`, `packages/protocol/src/api.ts`, `apps/daemon/src/http/server.ts`, `apps/daemon/src/backend/server.ts`, `apps/daemon/src/backend/worker/worker.ts`, `apps/desktop/src/main/backends/service.ts`, `apps/desktop/src/main/remote/connection.ts`.
 
@@ -64,6 +64,8 @@
 - `59decc72d` — local-backend workspace resolution and trusted status callback, with refresh/identity lifecycle; 94 focused desktop tests, desktop typecheck and lint passed. Live enrollment acceptance and remote selection still outstanding.
 - `5de08170b` — backend/worker native terminal management and stream; independent review found no in-scope defect. 27 focused daemon and 140 protocol tests passed, protocol typecheck and lint passed. Desktop terminal adapter and sustained terminal/congestion acceptance remain.
 - `2892ab5a5` — desktop main native terminal attachment, independently reviewed; parent reran 41 desktop terminal/adapter/service tests, desktop typecheck and lint passed. Actual combined adapter/worker acceptance: `7220f3226`, 2 tests / 67 assertions passed using real adapter under Bun against disposable backend/worker, owner and granted member; no Electron or packaged platform check.
+
+- `dcc99c52d` — typed native project/worktree/chat/task actions and ordinary scripted turn/queue/edit/fork; independent review, 106 focused daemon tests and 151 protocol tests passed; parent reran 7 actions tests after routed-context scope correction. Daemon typecheck retains 18 baseline errors. Core authenticated transport verified; full surface parity proceeds in Stage 4.
 
 ## Stage 3 — Workspace UI and sharing
 
@@ -88,7 +90,7 @@
 
 ## Stage 4 — Workspace surface parity
 
-**Depends on:** Stage 3.
+**Depends on:** Stage 2 for independent backend capability expansion; Stage 3 for final UI and integrated acceptance. See `stage4-gap-map.md` for the updated surface inventory.
 **Tasks:** `CLO-761`
 
 - [ ] Complete

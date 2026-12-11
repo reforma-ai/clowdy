@@ -17,7 +17,7 @@ afterEach(async () => {
     cleanups.length = 0;
 });
 
-async function fixture(options: { local?: boolean } = {}) {
+async function fixture(options: { local?: boolean; deferLocalStart?: boolean } = {}) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     let userId = 'user';
@@ -27,6 +27,7 @@ async function fixture(options: { local?: boolean } = {}) {
     let token = 'fixture_credential_1234567890';
     let backendId = 'backend';
     let revoked = false;
+    let access = 'owner';
     let localPause: Promise<void> | undefined;
     let localEntered: (() => void) | undefined;
     const server = createServer(async (req, res) => {
@@ -49,7 +50,9 @@ async function fixture(options: { local?: boolean } = {}) {
                     principal: { kind: 'client', userId, backendId: 'backend' },
                 })
             );
-        } else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
+        } else if (req.url === '/v1/machines/machine')
+            res.end(JSON.stringify({ id: 'machine', workspace: { access } }));
+        else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
         else if (req.method === 'DELETE') {
             releases++;
             res.end('{"ok":true}');
@@ -100,7 +103,7 @@ async function fixture(options: { local?: boolean } = {}) {
         },
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
     });
-    if (options.local) await service.start();
+    if (options.local && !options.deferLocalStart) await service.start();
     const connection = options.local
         ? { id: LOCAL_BACKEND_CONNECTION_ID }
         : await service.addRemote({
@@ -116,6 +119,9 @@ async function fixture(options: { local?: boolean } = {}) {
     return {
         service,
         selection,
+        denyWorkspace: () => {
+            access = 'none';
+        },
         secrets,
         releases: () => releases,
         pauseLocal: () => {
@@ -299,4 +305,33 @@ it('refuses a new local workspace while replacement credentials are being resolv
     paused.resume();
     await refresh;
     expect((await f.service.openWorkspace(f.selection)).status).toBe('connected');
+});
+
+it.each([false, true])('selects canonical machine authority for backend local=%s', async local => {
+    const f = await fixture({ local });
+    expect(await f.service.selectWorkspace(f.selection.connectionId, 'machine')).toEqual(f.selection);
+    f.denyWorkspace();
+    await expect(f.service.selectWorkspace(f.selection.connectionId, 'machine')).rejects.toThrow();
+    await expect(f.service.selectWorkspace(f.selection.connectionId, '../other')).rejects.toThrow();
+});
+
+it('notifies backend mutation invalidation without recursing for ordinary stops', async () => {
+    const f = await fixture();
+    const invalidated: string[] = [];
+    f.service.onWorkspaceInvalidated(id => {
+        invalidated.push(id);
+        void f.service.stopWorkspace(id);
+    });
+    await f.service.openWorkspace(f.selection);
+    await f.service.stopWorkspace(f.selection.connectionId);
+    expect(invalidated).toEqual([]);
+    await f.service.signOut(f.selection.connectionId);
+    expect(invalidated).toContain(f.selection.connectionId);
+});
+
+it('prepares local workspace identity before restoring a selected machine', async () => {
+    const f = await fixture({ local: true, deferLocalStart: true });
+    await f.service.prepareLocalWorkspace();
+    const selected = await f.service.selectWorkspace('local', 'machine');
+    expect([selected, (await f.service.openWorkspace(selected)).status]).toEqual([f.selection, 'connected']);
 });

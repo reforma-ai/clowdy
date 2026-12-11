@@ -510,6 +510,12 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         return remote.connect(id);
     });
 
+    ipcMain.handle(REMOTE_CHANNELS.connectEnrolled, (event, connectionId: unknown, machineId: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!remote.selectEnrolled) throw new Error('Enrolled workspaces are unavailable');
+        return remote.selectEnrolled(connectionId, machineId);
+    });
+
     ipcMain.handle(REMOTE_CHANNELS.disconnect, event => {
         assertTrustedSender(event, trustedOrigin);
 

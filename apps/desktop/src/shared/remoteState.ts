@@ -1,3 +1,5 @@
+import { isEnrolledEnvironment } from './remote';
+
 import type { RemoteEnvironment, RemoteFailure, RemoteState, RemoteStatus } from './remote';
 
 const FAILURES: readonly string[] = [
@@ -106,7 +108,18 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
     )
         return undefined;
 
+    if (value.enrolled !== undefined && (!isEnrolledEnvironment(value.enrolled) || value.activeId !== null))
+        return undefined;
+    const enrolled = isEnrolledEnvironment(value.enrolled)
+        ? {
+              connectionId: value.enrolled.connectionId,
+              backendId: value.enrolled.backendId,
+              userId: value.enrolled.userId,
+              machineId: value.enrolled.machineId,
+          }
+        : undefined;
     return {
+        ...(enrolled && { enrolled }),
         environments: environments as RemoteEnvironment[],
         activeId: value.activeId,
         status,

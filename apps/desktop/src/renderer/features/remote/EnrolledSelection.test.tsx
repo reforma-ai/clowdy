@@ -61,3 +61,44 @@ it('resolves only the selected account directory, guards local actions and disco
         remoteEnvironments.start(undefined);
     }
 });
+
+it('does not start another retry while opening the selected enrolled workspace', async () => {
+    const bridge = mockBackends([TEAM_BACKEND], {
+        'GET /v1/machines': ok([machine({ id: 'm', name: 'Dedicated VPS', workspace: { access: 'owner' } })]),
+        'GET /v1/teams': ok([]),
+    });
+    const run = backends.start(bridge);
+    await run.loaded;
+    await backends.refreshDirectory(TEAM_BACKEND);
+    const pending = Promise.withResolvers<void>();
+    const connectEnrolled = vi.fn(() => pending.promise);
+    remoteEnvironments.bridge = { connectEnrolled, disconnect: async () => undefined } as unknown as RemoteBridge;
+    remoteEnvironments.apply({
+        environments: [],
+        activeId: null,
+        enrolled: {
+            connectionId: TEAM_BACKEND.id,
+            backendId: TEAM_BACKEND.backendId!,
+            userId: TEAM_BACKEND.user!.id,
+            machineId: 'm',
+        },
+        status: { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        act(() => root.render(<EnrolledSelection />));
+        await press(buttonNamed(container, 'Retry workspace'));
+        expect(connectEnrolled).toHaveBeenCalledOnce();
+        expect(buttonNamed(container, 'Retry workspace')?.hasAttribute('disabled')).toBe(true);
+        await act(async () => pending.resolve());
+        expect(buttonNamed(container, 'Retry workspace')?.hasAttribute('disabled')).toBe(false);
+    } finally {
+        pending.resolve();
+        act(() => root.unmount());
+        container.remove();
+        run.stop();
+        remoteEnvironments.start(undefined);
+    }
+});

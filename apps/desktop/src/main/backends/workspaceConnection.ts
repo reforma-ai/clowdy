@@ -35,6 +35,7 @@ export type WorkspaceConnectionStatus = 'idle' | 'connecting' | 'connected' | 'o
 /** Main-only dependency: resolves the selected saved account and its current credential, never renderer input. */
 export interface WorkspaceConnectionOptions {
     selection: WorkspaceSelection;
+    requiredOperations?: readonly string[];
     resolve: (selection: Readonly<WorkspaceSelection>) => Promise<BackendTarget | undefined>;
     status?: (status: WorkspaceConnectionStatus) => void;
 }
@@ -146,6 +147,7 @@ export class WorkspaceConnection {
             s.expiresAt > Date.now() &&
             s.expiresAt <= Date.now() + 31_000 &&
             Array.isArray(s.operations) &&
+            (this.options.requiredOperations ?? []).every(op => (s.operations as readonly string[]).includes(op)) &&
             s.operations.some(op => (BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly unknown[]).includes(op))
         );
     }
