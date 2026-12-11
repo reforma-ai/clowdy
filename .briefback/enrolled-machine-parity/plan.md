@@ -2,9 +2,9 @@
 
 > Update each stage after verification, independent review and commit. Record actual checks and remaining gaps.
 
-**Goal:** Use an enrolled execution machine with the same workspace tools as this computer, without requiring SSH.
+**Goal:** Choose an execution machine when creating a chat. The chat and its worktree live on that machine; selecting the chat automatically routes the existing side panels to its workspace, without requiring SSH or switching the whole window.
 
-**Approach:** Reuse the existing daemon workspace services, desktop transport and environment lifecycle. Keep backend-scoped shared chats distinct from full machine access; connect explicitly to an authenticated enrolled environment without changing the selected machine silently.
+**Approach:** Reuse the existing daemon workspace services and authenticated enrolled transport. The chat/worktree determines the machine and the relevant workspace context. Local and remote chats can be selected in the same window. Keep backend-scoped shared chats distinct from full machine access. The previous whole-window activation is a transport proof, not the primary user flow.
 
 **Tasks:** `CLO-757`
 
@@ -13,7 +13,7 @@
 - Machines are private to their enrolling account by default. An active owner can use their own machine. Sharing full workspace access is explicit for each authorized member; existing scoped team sharing never upgrades automatically. A member grant is separate from Space access and requires owner confirmation. Removing the encompassing share, membership, account or enrollment invalidates the full grant; restoring scoped access does not restore the full grant.
 - The confirmation explains that interactive work runs as the machine's OS account and may expose its files and credentials. Use a dedicated trusted environment for shared machines. There is no isolated OS account per member; application-specific owner-only controls are not OS isolation.
 - Preserve the existing scoped backend chat and permission model; full-workspace sessions have a recorded backend actor and cannot borrow the enrolling account's backend authentication. Keep backend membership and administrative APIs separate from workspace access. Do not imply private machine-local data is protected from an explicitly trusted collaborator.
-- Reuse the desktop's existing workspace views and transport rather than recreating file, terminal and Git screens. The workspace connection is bound to the selected enrolled machine and account. Retain managed SSH as an independent option and the existing local behavior. Never silently fall back to another machine.
+- Reuse the desktop's existing workspace views and transport rather than recreating file, terminal and Git screens. The workspace connection is bound to the chat's machine and authenticated account; side panels bind to the chat's actual worktree. Switching chats changes panel context without changing the window or another chat. Retain managed SSH and local behavior. Never silently fall back to another machine.
 - Include remote development commands and managed previews in the completed feature; implement and review those separately from the workspace connection. Browser/device-local operations still run on their actual device; no claim of cross-platform OS-native parity where unavailable.
 - Do not create a general network forwarding service, expose a daemon listener publicly, share credentials with the renderer, or relax existing backend authorization. Bound resource use and close revoked workspace sessions promptly. No production deployment or restart of the running app.
 
@@ -69,19 +69,22 @@
 
 ## Stage 3 — Workspace UI and sharing
 
+**Product correction (2026-12-11):** The user clarified that machine selection happens when creating a chat, and all side panels follow the selected chat and its remote worktree. No manual whole-machine selection is required. The earlier whole-window proof remains evidence for the transport; the stage is incomplete until the chat-scoped routing contract and implementation are verified. Research: `chat-scoped-routing-research.md` (in progress).
+
 **Depends on:** Stage 1 for the machine sharing controls (the grant contract is complete); Stage 2 for connection selection and activation. The grant UI is independently implementable while the transport is being finished.
 **Tasks:** `CLO-760`
 
 - [ ] Complete
   - [x] Explicit grant and revoke controls in Settings > Machines; plain sharing warning
-  - [ ] Connect selected enrolled environment, preserve machine/identity in shared chat workspace navigation, show offline and removed access
+  - [ ] Select machine when creating a chat, provision its worktree on that machine, select any local or remote chat in the same window, and bind all side panels to the correct workspace
+  - [ ] Preserve chat/machine/account identity in navigation, show remote workspace offline and removed access without fallback
   - [ ] Existing local and SSH paths unchanged
 
 **Read:** `apps/desktop/src/renderer/features/backends/MachinesPage.tsx`, `apps/desktop/src/renderer/features/backends/MachineRow.tsx`, `apps/desktop/src/renderer/features/remote/`, `apps/desktop/src/renderer/root.ts`, `apps/desktop/src/main/remote/service.ts`.
 
 **Files:** existing backends and remote features, their bridge contracts and main IPC as needed; use shared design components and existing views; tests and fixtures.
 
-**Done when:** a signed-in owner or explicitly trusted member can connect to the correct enrolled environment without SSH and it is clearly identified; a scoped member cannot connect. Local switching remains intact.
+**Done when:** a signed-in owner or explicitly trusted member selects a machine for a chat and the resulting workspace tools follow that chat and worktree when selected, including local/remote and remote/remote switches. Scoped members retain only their authorized chat functionality. Offline and revoked access never fall back to another workspace.
 **Verify:** focused desktop backends/remote/transport and UI suites, disposable visual check, typecheck and scoped lint.
 **Commits:** `88b0fbaf6` — explicit per-member grant/revoke UI and confirmation; independent review, 55 focused tests, desktop typecheck and scoped lint passed. Visual check and workspace activation remain outstanding.
 - `ccf0eedbd` — renderer enrolled HTTP/SSE transport, independent review fixed stale feed/watch deliveries; 179 focused tests, desktop typecheck and lint passed. Requires trusted mode and same-machine-only address wiring.

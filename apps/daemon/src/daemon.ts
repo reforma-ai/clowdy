@@ -529,6 +529,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         headers: {
                             ...headers,
                             authorization: `Bearer ${config.token}`,
+                            // Tells the native route the request came through a machine session (never a client header).
+                            'x-clowdy-machine-workspace': '1',
                             ...(route.operation === 'workspace-command' && { 'x-clowdy-local-workspace-command': '1' }),
                         },
                         ...(body && { body, duplex: 'half' }),

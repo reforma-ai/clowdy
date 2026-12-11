@@ -162,7 +162,12 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2F.ssh'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=C%3A%5CWindows'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%2Fx'],
-        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=%2Ftmp%2Ftree'],
+        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=tmp%2Ftree'],
+        ['GET', '/v1/projects/prj_1/worktrees?path=%2Ftmp%2Ftree'],
+        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1'],
+        ['GET', '/v1/projects/prj_1/worktrees?workspaceId=wsp_1'],
+        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=%2Ftmp%2F..%2Fetc'],
+        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=%2Ftmp%0Atree'],
         ['GET', '/v1/projects/prj_1/worktrees?fresh=0'],
         ['GET', '/v1/projects/prj_1/files?limit=1e3'],
         ['GET', '/v1/projects/prj_1/files?query=a%0Ab'],
@@ -176,9 +181,24 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main'],
         ['GET', '/v1/projects/prj_1/git/github-access'],
-        ['POST', '/v1/projects/prj_1/git/commit'],
-        ['POST', '/v1/projects/prj_1/git/viewed'],
-        ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1&path=a'],
+        ['GET', '/v1/projects/prj_1/git/commit'],
+        ['POST', '/v1/projects/prj_1/git/commit?folderId=fld_1'],
+        ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1'],
+        ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1&path=..%2Fa'],
+        ['POST', '/v1/projects/prj_1/git/message'],
+        ['POST', '/v1/projects/prj_1/git/merge'],
+        ['POST', '/v1/projects/prj_1/git/fetch'],
+        ['POST', '/v1/projects/prj_1/git/pull'],
+        ['POST', '/v1/projects/prj_1/git/push'],
+        ['POST', '/v1/projects/prj_1/git/update'],
+        ['POST', '/v1/projects/prj_1/git/abort'],
+        ['POST', '/v1/projects/prj_1/git/sync'],
+        ['POST', '/v1/projects/prj_1/git/publish'],
+        ['POST', '/v1/projects/prj_1/git/pull-request/create'],
+        ['POST', '/v1/projects/prj_1/git/pull-requests/archive'],
+        ['POST', '/v1/git/clone'],
+        ['GET', '/v1/git/clone-target?url=x'],
+        ['GET', '/v1/git/github/account'],
         ['GET', '/v1/projects/prj_1/attachments/att_1'],
         ['GET', '/v1/servers'],
         ['GET', '/v1/terminals'],
@@ -308,5 +328,112 @@ describe('ordinary workspace command admission', () => {
     test('does not allow model probing or extra query keys on commands', () => {
         expect(classifyBackendWorkspaceRoute('GET', '/v1/agents/codex/models?probe=1', 'http')).toBeNull();
         expect(classifyBackendWorkspaceRoute('POST', '/v1/commands?target=elsewhere', 'http')).toBeNull();
+    });
+});
+
+describe('local repository writes', () => {
+    const place = { folderId: 'fld_1', workspaceId: 'wsp_1' };
+    const sha = 'a'.repeat(40);
+    test.each([
+        ['POST', '/v1/projects/prj_1/git/viewed', 'git-viewed-set'],
+        [
+            'DELETE',
+            '/v1/projects/prj_1/git/viewed?folderId=fld_1&scope=uncommitted&path=src%2Fa.ts',
+            'git-viewed-clear',
+        ],
+        ['POST', '/v1/projects/prj_1/git/commit', 'git-commit'],
+        ['POST', '/v1/projects/prj_1/git/discard', 'git-discard'],
+        ['POST', '/v1/projects/prj_1/git/init', 'git-init'],
+        ['POST', '/v1/projects/prj_1/git/switch', 'git-switch'],
+        ['POST', '/v1/projects/prj_1/git/branch-create', 'git-branch-create'],
+        ['POST', '/v1/projects/prj_1/git/branch-delete', 'git-branch-delete'],
+        ['POST', '/v1/projects/prj_1/git/stash', 'git-stash'],
+        [
+            'GET',
+            '/v1/projects/prj_1/worktrees?fresh=1&folderId=fld_1&path=%2Ftmp%2Ftree&workspaceId=wsp_1',
+            'project-worktrees',
+        ],
+        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=C%3A%2Fwork%2Ftree', 'project-worktrees'],
+    ])('classifies %s %s', (method, target, operation) => {
+        expect(classifyBackendWorkspaceRoute(method, target, 'http')?.operation).toBe(operation);
+        expect(BACKEND_WORKSPACE_LIVE_OPERATIONS).toContain(operation);
+    });
+
+    test.each([
+        ['git-viewed-set', { ...place, scope: 'uncommitted', path: 'a.ts', revision: 'blob:1' }],
+        ['git-commit', { ...place, paths: ['a.ts', 'src/b.ts'], message: 'feat: add a\n\nbody' }],
+        ['git-commit', { folderId: 'fld_1', paths: [], message: '', conclude: true }],
+        ['git-discard', { ...place, paths: ['a.ts'] }],
+        ['git-init', { folderId: 'fld_1' }],
+        ['git-switch', { ...place, branch: 'feature/x', dirtyPolicy: 'carry' }],
+        ['git-switch', { ...place, branch: 'feature/y', create: { start: 'default' } }],
+        ['git-branch-create', { ...place, branch: 'feature/z', create: { start: 'current' } }],
+        ['git-branch-delete', { ...place, action: 'preview', branch: 'old' }],
+        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', localCommit: sha, localUnmerged: true }],
+        ['git-stash', { ...place, action: 'list' }],
+        ['git-stash', { ...place, action: 'restore', branch: 'main', oid: sha }],
+        ['git-stash', { ...place, action: 'file', branch: 'main', oid: sha, path: 'a.ts' }],
+    ] as const)('admits the native %s body', (operation, body) => {
+        expect(JSON.parse(parseBackendWorkspaceBody(operation, JSON.stringify(body))!)).toEqual(body);
+        expect(backendWorkspaceBody(operation)).toBe('json');
+    });
+
+    test.each([
+        ['git-viewed-set', { ...place, scope: 'everything', path: 'a.ts', revision: 'r' }],
+        ['git-commit', { ...place, paths: ['../a.ts'], message: 'x' }],
+        ['git-commit', { ...place, paths: ['/etc/passwd'], message: 'x' }],
+        ['git-commit', { ...place, paths: ['a.ts'], message: 'x', amend: true }],
+        ['git-commit', { ...place, paths: ['a.ts'], message: 'x'.repeat(10_001) }],
+        ['git-discard', { ...place, paths: Array.from({ length: 51 }, (_, i) => `f${i}`) }],
+        ['git-init', { folderId: 'fld_1', path: '/tmp' }],
+        ['git-switch', { ...place, branch: '' }],
+        ['git-switch', { ...place, branch: 'a\nb' }],
+        ['git-switch', { ...place, branch: 'x', dirtyPolicy: 'discard' }],
+        ['git-branch-create', { ...place, branch: 'x' }],
+        ['git-branch-create', { ...place, branch: 'x', create: { start: 'origin/main' } }],
+        // Deleting on origin pushes with the person's credentials, and a preview of an origin-only branch leads there.
+        ['git-branch-delete', { ...place, action: 'preview', branch: 'old', remote: true }],
+        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', originCommit: sha }],
+        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', localCommit: sha, originCommit: sha }],
+        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', localCommit: sha, originUnmerged: true }],
+        ['git-branch-delete', { ...place, action: 'delete', branch: 'old' }],
+        ['git-stash', { ...place, action: 'push' }],
+        ['git-stash', { ...place, action: 'restore', branch: 'main', oid: 'HEAD' }],
+        ['git-stash', { ...place, action: 'list', command: 'gc' }],
+        ['git-commit', { folderId: '../x', paths: ['a'], message: 'x' }],
+    ] as const)('refuses the %s body %j', (operation, body) => {
+        expect(parseBackendWorkspaceBody(operation, JSON.stringify(body))).toBeNull();
+    });
+
+    test('waits for local writes past the native timeout of a commit or a switch', () => {
+        for (const op of ['git-commit', 'git-switch', 'git-stash', 'git-discard'] as const)
+            expect(backendWorkspaceDeadlineMs(op)).toBeGreaterThan(120_000);
+        expect(backendWorkspaceDeadlineMs('git-viewed-set')).toBe(75_000);
+    });
+
+    test('waits for a command longer than the 5 minute native worktree removal', () => {
+        expect(backendWorkspaceDeadlineMs('workspace-command')).toBeGreaterThan(5 * 60_000);
+    });
+
+    test('admits worktree removal only with the exact confirmed chats when it disposes of chats', () => {
+        const remove = {
+            type: 'workspace.remove',
+            requestId: 'remove-1',
+            projectId: 'prj_1',
+            folderId: 'fld_1',
+            path: '/tmp/tree',
+            deleteBranch: true,
+            expectedBranch: { name: 'clowdy/x', commit: sha },
+        };
+        expect(parseBackendWorkspaceBody('workspace-command', JSON.stringify(remove))).not.toBeNull();
+        expect(
+            parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...remove, chatDisposition: 'archive' }))
+        ).toBeNull();
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({ ...remove, chatDisposition: 'delete', expectedChatIds: ['cht_1'] })
+            )
+        ).not.toBeNull();
     });
 });

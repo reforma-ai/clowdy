@@ -74,6 +74,7 @@ const MAX_REQUESTS = 64;
 const MAX_SESSION_REQUESTS = 8;
 /** A little over the worker's own deadline for a native answer to start (`backendWorkspaceDeadlineMs`). */
 const DEADLINE_MARGIN_MS = 5_000;
+const MAX_IDLE_SECONDS = 255;
 const NO_BODY = new Set([101, 204, 205, 304]);
 
 /**
@@ -306,14 +307,12 @@ export class WorkspaceSessions {
         if (request.signal.aborted) this.cancel(requestId);
         else void begin();
         // An event stream never idles out; a slow read keeps its connection past the worker's own deadline.
-        keepOpen(
-            route.transport === 'sse'
-                ? 0
-                : Math.max(
-                      60,
-                      Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
-                  )
+        const idleSeconds = Math.max(
+            60,
+            Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
         );
+        // Bun's connection limit tops out at 255 s; a longer wait (a command) has no idle limit and ends on its own deadline.
+        keepOpen(route.transport === 'sse' || idleSeconds > MAX_IDLE_SECONDS ? 0 : idleSeconds);
         return response;
     }
 

@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
-import { localWorkspaceCommand } from '../backend/workspace/commands';
+import { localWorkspaceCommand, localWorkspaceProject } from '../backend/workspace/commands';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
@@ -324,6 +324,15 @@ export function createRoutes(context: RouteContext): Route[] {
 
         return base === undefined ? {} : { base };
     };
+    /**
+     * A repository write that came through a machine session (`x-clowdy-machine-workspace`, set only by the worker's own
+     * loopback call) is refused for a project a backend links: its Git work belongs to the backend's identity.
+     */
+    const machineRefusal = (request: Request, projectId: string): Response | undefined =>
+        request.headers.get('x-clowdy-machine-workspace') === '1' &&
+        !localWorkspaceProject(workerStoreFor(services.config.dataDir), projectId)
+            ? failure('unauthorized', 'This action is not available from a machine session', undefined, undefined, 403)
+            : undefined;
     /** The place the marks of viewed files are kept under: the project's folder, and the worktree of it when the place is one (empty for the folder's own checkout). */
     const viewedPlaceOf = (projectId: string, place: Place): ViewedPlace => ({
         projectId,
@@ -811,6 +820,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, viewedBody);
                 const scope = parseGitScope(body.scope);
 
@@ -835,7 +846,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const path = url.searchParams.get('path') ?? '';
 
                 checkViewedPath(path);
@@ -915,6 +928,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/commit$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitCommitBody);
                 const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
 
@@ -928,6 +943,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/discard$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitDiscardBody);
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId);
@@ -942,6 +959,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/init$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitInitBody);
                 const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
 
@@ -1268,6 +1287,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/stash$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitStashBody);
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId);
@@ -1279,6 +1300,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/switch$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitSwitchBody);
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId);
@@ -1293,6 +1316,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/branch-create$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitSwitchBody);
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId);
@@ -1308,6 +1333,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/branch-delete$/,
             handle: async (request, _url, [id]) => {
+                const refused = machineRefusal(request, id);
+                if (refused) return refused;
                 const body = await readJson(request, gitBranchDeleteBody);
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId);

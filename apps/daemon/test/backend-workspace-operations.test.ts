@@ -116,7 +116,9 @@ test('find, search, folder creation, move, copy, delete and path resolution matc
         `projects/${p}/path/resolve?${q({ path: folder.dir.slice(1) })}`.replace('path=', 'path=%2F'),
         `projects/${p}/path/resolve?${q({ path: '~' })}`,
         `projects/${p}/fs/search?${q({ query: 'needle' })}`,
-        `projects/${p}/worktrees?folderId=${folder.folderId}&path=${encodeURIComponent(folder.dir)}`,
+        // A targeted worktree read names an absolute path; a relative one or a path without its folder is refused.
+        `projects/${p}/worktrees?folderId=${folder.folderId}&path=${encodeURIComponent(folder.dir.slice(1))}`,
+        `projects/${p}/worktrees?path=${encodeURIComponent(folder.dir)}`,
     ])
         expect((await f.remote(f.client.token, f.session.id, target)).status).toBe(400);
 });

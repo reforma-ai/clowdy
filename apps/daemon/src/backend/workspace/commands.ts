@@ -25,7 +25,18 @@ export function localWorkspaceCommand(store: Store, worker: WorkerStore, raw: st
             key === 'chatId' ? id : key === 'runId' && entity && 'chatId' in entity ? entity.chatId : undefined;
         if (chatId && routedContext(store, worker, chatId)) return false;
     }
+    // A removal that archives or deletes chats acts on each confirmed chat and its threads.
+    for (const chatId of (command.expectedChatIds as string[] | undefined) ?? []) {
+        const chat = getChat(store.db, chatId);
+        if (chat) projects.add(chat.projectId);
+        if (routedContext(store, worker, chatId)) return false;
+    }
     return !worker.links().some(link => projects.has(link.projectId));
+}
+
+/** A repository write through a machine session stays on projects no backend links: those use the backend's own Git identity. */
+export function localWorkspaceProject(worker: WorkerStore, projectId: string): boolean {
+    return !worker.links().some(link => link.projectId === projectId);
 }
 
 /** A routed parent or thread belongs to the actor-aware chat API, not the machine workspace command API. */

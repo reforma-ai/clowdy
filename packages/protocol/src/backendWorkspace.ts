@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
-import { parseGitScope } from './git';
+import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { isTerminalSize } from './terminals';
 
 /** Explicit workspace surface. Adding a route requires policy review on both peers. */
@@ -43,6 +43,15 @@ export type BackendWorkspaceOperation =
     | 'git-branches'
     | 'git-file'
     | 'git-viewed'
+    | 'git-viewed-set'
+    | 'git-viewed-clear'
+    | 'git-commit'
+    | 'git-discard'
+    | 'git-init'
+    | 'git-switch'
+    | 'git-branch-create'
+    | 'git-branch-delete'
+    | 'git-stash'
     | 'terminal-list'
     | 'terminal-create'
     | 'terminal-close'
@@ -111,6 +120,16 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'terminal-create',
     'terminal-close',
     'terminal-stream',
+    // Local repository writes: nothing here reaches a remote, a provider or a backend-held credential.
+    'git-viewed-set',
+    'git-viewed-clear',
+    'git-commit',
+    'git-discard',
+    'git-init',
+    'git-switch',
+    'git-branch-create',
+    'git-branch-delete',
+    'git-stash',
 ] as const satisfies readonly BackendWorkspaceOperation[];
 export type BackendWorkspaceLiveOperation = (typeof BACKEND_WORKSPACE_LIVE_OPERATIONS)[number];
 
@@ -145,6 +164,14 @@ const JSON_BODIES = [
     'fs-delete',
     'fs-search',
     'terminal-create',
+    'git-viewed-set',
+    'git-commit',
+    'git-discard',
+    'git-init',
+    'git-switch',
+    'git-branch-create',
+    'git-branch-delete',
+    'git-stash',
 ] as const;
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
     if (operation === 'fs-write' || operation === 'terminal-stream') return 'bytes';
@@ -153,7 +180,6 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
-    'workspace-command',
     'agent-models',
     'fs-search',
     'fs-find',
@@ -167,10 +193,45 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'git-branches',
     'git-file',
     'git-viewed',
+    'git-viewed-set',
+    'git-viewed-clear',
 ]);
+/**
+ * Local repository writes answer only once git is done, and the native daemon gives a commit (a signing key that asks
+ * for a fingerprint) or a switch (a `post-checkout` hook) 120 s. The worker waits a little longer than that: a write is
+ * never cancelled on the machine once it started, so giving up first would report a failure for a change that is made.
+ */
+const GIT_WRITES = new Set<BackendWorkspaceOperation>([
+    'git-commit',
+    'git-discard',
+    'git-init',
+    'git-switch',
+    'git-branch-create',
+    'git-branch-delete',
+    'git-stash',
+]);
+/**
+ * A command answers once it is done: a worktree removal may take the native daemon 5 minutes (`REMOVE_TIMEOUT_MS`), and a
+ * fork or an edit waits for an agent. The route cannot tell them apart before its body is read, so every command waits
+ * for the longest, a little over it. Giving up first would report a failure for a removal that then succeeds.
+ */
+const COMMAND_DEADLINE_MS = 330_000;
 /** How long the worker waits for the native answer of an operation to start. */
 export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation): number =>
-    SLOW.has(operation) ? 75_000 : 10_000;
+    operation === 'workspace-command'
+        ? COMMAND_DEADLINE_MS
+        : GIT_WRITES.has(operation)
+          ? 130_000
+          : SLOW.has(operation)
+            ? 75_000
+            : 10_000;
+
+/** Operations that change a repository or its marks: the machine refuses them for a project a backend links. */
+export const BACKEND_WORKSPACE_GIT_WRITES: readonly BackendWorkspaceOperation[] = [
+    ...GIT_WRITES,
+    'git-viewed-set',
+    'git-viewed-clear',
+];
 
 /**
  * A workspace session on one enrolled machine, bound to the credential that opened it. Requests go to
@@ -203,6 +264,15 @@ const namedPath = (value: string) => value !== '' && relativePath(value);
 const placePath = (value: string) => relativePath(value) && !/^~(?:\/|$)/.test(value) && !value.includes(':');
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
 const text = (max: number) => (value: string) => value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+/**
+ * An absolute path on the machine as `git worktree list` writes one (`/work/x`, `C:/work/x`): a worktree the native
+ * daemon still has to find in the folder's own list before it acts on it.
+ */
+function absolutePath(value: string): boolean {
+    if (value.length > 4096 || !text(4096)(value)) return false;
+    const rest = /^[A-Za-z]:[\\/]/.test(value) ? value.slice(3) : value.startsWith('/') ? value.slice(1) : null;
+    return rest !== null && rest.split(/[\\/]/).every(segment => segment !== '.' && segment !== '..');
+}
 const digits = (max: number) => (value: string) =>
     new RegExp(`^\\d{1,${max}}$`).test(value) && Number.isSafeInteger(Number(value));
 const cursor = digits(16);
@@ -265,8 +335,13 @@ const SHAPES: Shape[] = [
     shape('fs-delete', 'POST', `${P}/fs/delete`),
     shape('path-resolve', 'GET', `${P}/path/resolve`, { ...at, path: placePath }, ['folderId', 'path']),
     shape('project-snapshot', 'GET', `${P}/snapshot`),
-    // Only the whole listing: the targeted form names a tree by its absolute path on the machine.
-    shape('project-worktrees', 'GET', `${P}/worktrees`, { fresh: value => value === '1' }),
+    // The whole listing, or the fresh read of one tree a removal confirms (`folderId` and `path` together, checked below).
+    shape('project-worktrees', 'GET', `${P}/worktrees`, {
+        fresh: value => value === '1',
+        folderId: id,
+        path: absolutePath,
+        workspaceId: id,
+    }),
     shape('project-docs', 'GET', `${P}/docs`, { workspaceId: id }),
     shape('project-files', 'GET', `${P}/files`, {
         workspaceId: id,
@@ -295,6 +370,15 @@ const SHAPES: Shape[] = [
         'path',
     ]),
     shape('git-viewed', 'GET', `${P}/git/viewed`, { ...at, scope }, place.required),
+    shape('git-viewed-set', 'POST', `${P}/git/viewed`),
+    shape('git-viewed-clear', 'DELETE', `${P}/git/viewed`, { ...at, scope, path: namedPath }, ['folderId', 'path']),
+    shape('git-commit', 'POST', `${P}/git/commit`),
+    shape('git-discard', 'POST', `${P}/git/discard`),
+    shape('git-init', 'POST', `${P}/git/init`),
+    shape('git-switch', 'POST', `${P}/git/switch`),
+    shape('git-branch-create', 'POST', `${P}/git/branch-create`),
+    shape('git-branch-delete', 'POST', `${P}/git/branch-delete`),
+    shape('git-stash', 'POST', `${P}/git/stash`),
     shape('terminal-list', 'GET', '/v1/terminals', { projectId: id }, ['projectId']),
     shape('terminal-create', 'POST', '/v1/terminals'),
     shape('terminal-close', 'DELETE', `/v1/terminals/${ID_TEXT}`),
@@ -321,11 +405,19 @@ export function classifyBackendWorkspaceRoute(
     if (!row || row.transport !== transport) return null;
     const params = queryOf(query, row.query ?? {});
     if (!params || row.required?.some(key => !params.has(key))) return null;
+    // A targeted worktree read names its folder and its tree together, as the native route requires.
+    if (row.operation === 'project-worktrees' && params.has('folderId') !== params.has('path')) return null;
+    if (row.operation === 'project-worktrees' && params.has('workspaceId') && !params.has('path')) return null;
     return { operation: row.operation, transport: row.transport, method: row.method, target };
 }
 
 const at$ = { folderId: z.string().refine(id), workspaceId: z.string().refine(id).optional() };
 const named$ = z.string().refine(namedPath);
+const branch$ = z.string().min(1).max(250).refine(text(250));
+const commit$ = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const oid$ = z.string().regex(/^[0-9a-f]{40}$/);
+/** A new branch starts from the place's current branch or the repository's default one, as the native switch takes it. */
+const start$ = z.strictObject({ start: z.enum(['current', 'default']) });
 const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BACKEND_WORKSPACE_BATCH);
 /** Reviewed ordinary local workspace actions; privileged consent and configuration are excluded. */
 export const BACKEND_WORKSPACE_COMMAND_TYPES = [
@@ -334,6 +426,7 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'project.reorder',
     'workspace.open',
     'workspace.create',
+    'workspace.remove',
     'workspace.setComparisonBase',
     'chat.create',
     'chat.rename',
@@ -379,7 +472,10 @@ const workspaceCommand = commandSchema.refine(command => {
             'assigneeUserId',
             'attachmentIds',
             'reply',
-        ].every(key => value[key] === undefined) && !(command.type === 'chat.delete' && command.removeWorkspace)
+        ].every(key => value[key] === undefined) &&
+        !(command.type === 'chat.delete' && command.removeWorkspace) &&
+        // A removal that archives or deletes chats names exactly the chats the person confirmed, so each is judged.
+        !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
     );
 });
 
@@ -395,6 +491,49 @@ const BODIES = {
         })
         .refine(value => isTerminalSize(value.cols, value.rows)),
     'fs-folder': z.strictObject({ ...at$, path: named$ }),
+    'git-viewed-set': z.strictObject({
+        ...at$,
+        scope: z.string().refine(scope),
+        path: named$,
+        revision: z.string().min(1).max(200).refine(text(200)),
+    }),
+    'git-commit': z.strictObject({
+        ...at$,
+        paths: z.array(named$).max(MAX_GIT_COMMIT_PATHS),
+        message: z.string().max(MAX_GIT_MESSAGE_CHARS),
+        conclude: z.literal(true).optional(),
+    }),
+    'git-discard': z.strictObject({ ...at$, paths: z.array(named$).max(MAX_GIT_DISCARD_PATHS) }),
+    'git-init': z.strictObject(at$),
+    'git-switch': z.strictObject({
+        ...at$,
+        branch: branch$,
+        dirtyPolicy: z.enum(['leave', 'carry']).optional(),
+        create: start$.optional(),
+    }),
+    'git-branch-create': z.strictObject({ ...at$, branch: branch$, create: start$ }),
+    // Local branches only: a preview of a branch only `origin` has, and a deletion that pushes to `origin`, stay native.
+    'git-branch-delete': z.discriminatedUnion('action', [
+        z.strictObject({ ...at$, action: z.literal('preview'), branch: branch$ }),
+        z.strictObject({
+            ...at$,
+            action: z.literal('delete'),
+            branch: branch$,
+            localCommit: commit$,
+            localUnmerged: z.literal(true).optional(),
+            switchTo: branch$.optional(),
+        }),
+    ]),
+    'git-stash': z.discriminatedUnion('action', [
+        z.strictObject({ ...at$, action: z.literal('list') }),
+        z.strictObject({ ...at$, action: z.literal('file'), branch: branch$, oid: oid$, path: named$ }),
+        z.strictObject({
+            ...at$,
+            action: z.enum(['diff', 'files', 'restore', 'delete']),
+            branch: branch$,
+            oid: oid$,
+        }),
+    ]),
     'fs-move': z.strictObject({ ...at$, moves: pairs$, overwrite: z.boolean().optional() }),
     'fs-copy': z.strictObject({ ...at$, copies: pairs$, overwrite: z.boolean().optional() }),
     'fs-delete': z.strictObject({ ...at$, paths: z.array(named$).max(MAX_BACKEND_WORKSPACE_BATCH) }),
