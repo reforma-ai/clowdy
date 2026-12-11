@@ -11,7 +11,7 @@ import {
     SIGNUP_SCHEMA,
     SOCIAL_SCHEMA,
 } from './authSchema';
-import { CHAT_SCHEMA } from './chatSchema';
+import { CHAT_SCHEMA, WORKTREE_REMOVAL_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
 import { MACHINE_SCHEMA, MACHINE_WORKSPACE_EPOCH_SCHEMA, MACHINE_WORKSPACE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
@@ -32,7 +32,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode =
@@ -216,6 +216,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 22 &&
             version !== 21 &&
             version !== 20 &&
             version !== 19 &&
@@ -455,6 +456,26 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 22) {
+            const backup = join(directory, `backend.v22-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 22)
+                        return;
+                    this.db.exec(WORKTREE_REMOVAL_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 22, to: 23, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=23');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -481,6 +502,7 @@ export class BackendStore {
         if (!taskColumns.some(column => column.name === 'estimate'))
             this.db.exec("ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))");
         this.db.exec(CHAT_SCHEMA);
+        this.db.exec(WORKTREE_REMOVAL_SCHEMA);
         this.db.exec(
             'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
         );

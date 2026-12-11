@@ -288,6 +288,8 @@ export type BackendChatWorkspace = { mode: 'root' } | { mode: 'worktree'; base?:
  * team reads it, and those allowed on its machine continue it. Reading never grants anything on the machine.
  */
 export interface BackendChat {
+    /** Archived by an explicitly finalized worktree disposition; history remains readable. */
+    archivedAt?: number;
     id: string;
     spaceId: BackendSpaceId;
     machineId: BackendMachineId;

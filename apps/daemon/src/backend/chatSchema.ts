@@ -26,3 +26,17 @@ export const CHAT_SCHEMA = `
         chatId TEXT NOT NULL REFERENCES chats(id), itemSeq INTEGER NOT NULL, text TEXT NOT NULL,
         actorUserId TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(chatId, itemSeq, text));
 `;
+
+/** Durable intent/disposition foundation; no removal route is exposed until worker journaling exists. */
+export const WORKTREE_REMOVAL_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+        id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+        actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+        state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+        fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS worktree_removal_reservations (
+        chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id));
+    CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+        chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+        archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+`;

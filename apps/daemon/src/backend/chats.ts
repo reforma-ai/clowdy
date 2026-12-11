@@ -3,6 +3,7 @@ import { BACKEND_CHAT_ATTACHMENT_BYTES, BACKEND_LOCAL_CHAT_PREFIX } from '@clowd
 import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { REVOKED, UNDELIVERED_EARLIER } from './machines';
 import { BackendError, nameOf } from './store';
+import { assertChatLifecycleMutable } from './worktreeRemovals';
 
 import type {
     BackendChat,
@@ -180,6 +181,15 @@ export class BackendChats {
     // Chats
 
     private chat(row: ChatRow): BackendChat {
+        if (
+            this.db
+                .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
+                .get(row.id)
+        )
+            throw new BackendError('not_found', 'Chat not found');
+        const disposition = this.db
+            .query('SELECT archivedAt FROM backend_chat_dispositions WHERE chatId=?')
+            .get(row.id) as { archivedAt: number | null } | null;
         const taskIds = (
             this.db.query('SELECT taskId FROM chat_tasks WHERE chatId=? ORDER BY taskId').all(row.id) as {
                 taskId: string;
@@ -187,6 +197,7 @@ export class BackendChats {
         ).map(link => link.taskId);
         return {
             id: row.id,
+            ...(disposition?.archivedAt != null && { archivedAt: disposition.archivedAt }),
             spaceId: row.spaceId,
             machineId: row.machineId,
             visibility: row.visibility,
@@ -215,7 +226,14 @@ export class BackendChats {
         const row = this.db
             .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
             .get(chatId, spaceId) as ChatRow | null;
-        if (!row || !this.readable(row, userId)) throw new BackendError('not_found', 'Chat not found');
+        if (
+            !row ||
+            this.db
+                .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
+                .get(chatId) ||
+            !this.readable(row, userId)
+        )
+            throw new BackendError('not_found', 'Chat not found');
         return { row, userId };
     }
 
@@ -223,7 +241,13 @@ export class BackendChats {
         const { userId } = this.member(actor, spaceId);
         this.reconcile();
         return (this.db.query('SELECT * FROM chats WHERE spaceId=? ORDER BY createdAt, id').all(spaceId) as ChatRow[])
-            .filter(row => this.readable(row, userId))
+            .filter(
+                row =>
+                    this.readable(row, userId) &&
+                    !this.db
+                        .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
+                        .get(row.id)
+            )
             .map(row => this.chat(row));
     }
 
@@ -306,6 +330,7 @@ export class BackendChats {
         /** A retry must carry the same payload; a create or fork retry is compared by its own fields instead. */
         comparePayload = true
     ): BackendChatCommand {
+        assertChatLifecycleMutable(this.store, row.id);
         const requestId = `chat:${row.id}:${commandId}`;
         const existing = this.db
             .query('SELECT * FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
@@ -571,6 +596,7 @@ export class BackendChats {
 
     send(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const attachments = attachmentsOf(body.attachments);
@@ -597,6 +623,7 @@ export class BackendChats {
     /** Rewrites the chat from one of the caller's own messages, as the daemon's `chat.edit` does. */
     edit(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
@@ -652,6 +679,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): { chat: BackendChat; command: BackendChatCommand } {
         const { row: source, userId } = this.readRow(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
@@ -736,6 +764,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
@@ -806,6 +835,7 @@ export class BackendChats {
     /** Its sender takes back a command that has not reached the machine. */
     withdraw(actor: BackendPrincipal, spaceId: string, chatId: string, commandId: string): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         const command = this.db
             .query('SELECT * FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
             .get(chatId, userId, commandId) as CommandRow | null;
@@ -821,6 +851,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         const commandId = printable(body.commandId, 'commandId');
         return this.db.transaction(() => this.route(row, actor, userId, commandId, 'cancel', {}, null)).immediate();
     }
@@ -828,6 +859,7 @@ export class BackendChats {
     /** A reader of the chat, or the worker of the machine the chat is pinned to, lists a task in the chat. */
     linkTask(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChat {
         this.chatOf(actor, spaceId, chatId);
+        assertChatLifecycleMutable(this.store, chatId);
         this.tasks.link(spaceId, chatId, printable(body.taskId, 'taskId'));
         return this.chat(this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow);
     }
@@ -846,6 +878,7 @@ export class BackendChats {
         return this.db
             .transaction(() => {
                 const { row, userId } = this.readRow(actor, spaceId, chatId);
+                assertChatLifecycleMutable(this.store, chatId);
                 if (row.visibility === 'team') return this.chat(row);
                 if (row.creatorUserId !== userId)
                     throw new BackendError('forbidden', 'Only its creator shares a private chat');
@@ -890,7 +923,13 @@ export class BackendChats {
                 const row = this.db
                     .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
                     .get(chatId, spaceId) as ChatRow | null;
-                if (!row) return [];
+                if (
+                    !row ||
+                    this.db
+                        .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
+                        .get(row.id)
+                )
+                    return [];
                 const claim = row.id === claimChatId;
                 if (!this.readable(row, userId))
                     return [
@@ -924,6 +963,12 @@ export class BackendChats {
     private chatOf(actor: BackendPrincipal, spaceId: string, chatId: string): void {
         if (actor.kind === 'worker') this.tasks.requireOwnChat(actor, spaceId, chatId);
         else this.readRow(actor, spaceId, chatId);
+        if (
+            this.db
+                .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
+                .get(chatId)
+        )
+            throw new BackendError('not_found', 'Chat not found');
         this.tasks.prepare(actor, spaceId);
     }
 
@@ -1005,7 +1050,14 @@ export class BackendChats {
                 'SELECT chats.machineId, chats.spaceId, machines.ownerUserId FROM chats JOIN machines ON machines.id=chats.machineId WHERE chats.id=?'
             )
             .get(chatId) as { machineId: string; spaceId: string; ownerUserId: string } | null;
-        if (!chat || chat.machineId !== machineId) return;
+        if (
+            !chat ||
+            chat.machineId !== machineId ||
+            this.db
+                .query('SELECT 1 FROM backend_chat_dispositions WHERE chatId=? AND deletedAt IS NOT NULL')
+                .get(chatId)
+        )
+            return;
         // The machine writes for its owner: once the owner no longer reaches the Space, nothing more enters its chats.
         try {
             this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, chat.spaceId);

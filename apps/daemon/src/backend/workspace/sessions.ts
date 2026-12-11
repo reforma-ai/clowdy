@@ -13,6 +13,7 @@ import {
 } from '@clowdy/protocol';
 
 import { BackendError } from '../store';
+import { assertChatLifecycleMutable } from '../worktreeRemovals';
 import {
     Credit,
     type CreditedStream,
@@ -241,6 +242,21 @@ export class WorkspaceSessions {
             throw new BackendError('invalid', 'This workspace request is not supported');
         if (!s.peer.data.operations?.includes(route.operation))
             throw new BackendError('invalid', 'This machine does not support this workspace request');
+        const mutation =
+            route.operation === 'chat-git-viewed-set' ||
+            route.operation === 'chat-git-viewed-clear' ||
+            route.operation === 'chat-git-commit' ||
+            route.operation === 'chat-git-discard' ||
+            route.operation === 'chat-git-switch-dirty' ||
+            route.operation === 'chat-worktree-comparison-base' ||
+            route.operation === 'chat-git-switch-local' ||
+            route.operation === 'chat-git-stash-recover' ||
+            route.operation === 'chat-git-stash-restore' ||
+            route.operation === 'chat-git-stash-delete' ||
+            route.operation === 'chat-git-branch-create' ||
+            route.operation === 'chat-git-branch-delete' ||
+            route.operation === 'chat-server-start' ||
+            route.operation === 'chat-server-stop';
         let authorize: (() => void) | undefined;
         let binding: { folderId: string; mode: 'root' | 'worktree' } | undefined;
         if (
@@ -254,12 +270,14 @@ export class WorkspaceSessions {
             const [, , , spaceId, , chatId] = route.target.split('/');
             const { chat } = this.chats.get(this.store.authenticate(token), spaceId!, chatId!);
             if (chat.machineId !== s.machineId) throw new BackendError('not_found');
+            if (mutation) assertChatLifecycleMutable(this.store, chat.id);
             if (chat.state !== 'ready')
                 return Response.json({ state: chat.state === 'pending' ? 'pending' : 'not_ready' });
             if (!chat.folderId) return Response.json({ state: 'missing' });
             binding = { folderId: chat.folderId, mode: chat.workspace.mode };
             authorize = () => {
                 const current = this.chats.get(this.store.authenticate(token), spaceId!, chatId!).chat;
+                if (mutation) assertChatLifecycleMutable(this.store, current.id);
                 if (
                     current.machineId !== s.machineId ||
                     current.state !== 'ready' ||
@@ -305,21 +323,7 @@ export class WorkspaceSessions {
                 ),
                 events: route.transport !== 'http',
                 started: false,
-                mutation:
-                    route.operation === 'chat-git-viewed-set' ||
-                    route.operation === 'chat-git-viewed-clear' ||
-                    route.operation === 'chat-git-commit' ||
-                    route.operation === 'chat-git-discard' ||
-                    route.operation === 'chat-git-switch-dirty' ||
-                    route.operation === 'chat-worktree-comparison-base' ||
-                    route.operation === 'chat-git-switch-local' ||
-                    route.operation === 'chat-git-stash-recover' ||
-                    route.operation === 'chat-git-stash-restore' ||
-                    route.operation === 'chat-git-stash-delete' ||
-                    route.operation === 'chat-git-branch-create' ||
-                    route.operation === 'chat-git-branch-delete' ||
-                    route.operation === 'chat-server-start' ||
-                    route.operation === 'chat-server-stop',
+                mutation: mutation,
                 removeAbort: () => {
                     bodyAbort.abort();
                     request.signal.removeEventListener('abort', onAbort);
