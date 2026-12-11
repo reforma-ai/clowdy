@@ -291,7 +291,6 @@ export class WorkspaceSessions {
             route.operation === 'chat-worktree-removal-options-preview' ||
             route.operation === 'chat-worktree-removal-origin-preview' ||
             route.operation === 'chat-worktree-removal-personal-origin-preview' ||
-            route.operation === 'chat-preview-http' ||
             route.operation.startsWith('chat-git-') ||
             route.operation.startsWith('chat-server-')
         ) {

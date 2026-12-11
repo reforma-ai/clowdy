@@ -9,7 +9,6 @@ import { WorkerChats } from './backend/worker/chats';
 import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
-import { chatPreview } from './backend/worker/preview';
 import { WorkerRemovalOrigins } from './backend/worker/removalOrigins';
 import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
@@ -569,20 +568,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         if (!membership || !binding || typeof body !== 'string')
                             throw new Error('Worktree removal preview context unavailable');
                         return previewWorkerWorktreeRemoval(
-                            services.store,
-                            workerStore,
-                            membership,
-                            binding,
-                            WorkerChats.managedRootOf(config.workspacesDir),
-                            route,
-                            body,
-                            signal
-                        );
-                    }
-                    if (route.operation === 'chat-preview-http') {
-                        if (!membership || !binding || typeof body !== 'string')
-                            throw new Error('Preview context unavailable');
-                        return chatPreview(
                             services.store,
                             workerStore,
                             membership,

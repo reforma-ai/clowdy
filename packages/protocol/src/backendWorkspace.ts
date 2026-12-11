@@ -118,7 +118,7 @@ export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
  */
 export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     ...BACKEND_WORKSPACE_BASE_OPERATIONS,
-    'chat-preview-http',
+    // The legacy preview request remains recognizable but is no longer negotiated.
     'workspace-command',
     'projects-info',
     'chat-workspace',
@@ -264,7 +264,6 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
-    'chat-preview-http',
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-dirty',

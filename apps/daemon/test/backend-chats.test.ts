@@ -1525,132 +1525,16 @@ test('routed clean local switch pins refs, preserves push identity and refuses q
     expect((await f.api(f.alice.token, 'GET', prefix + '/git/head')).body.branch).toBe('local-target');
 });
 
-test('configured routed preview allows external loopback and refuses other destinations and revoked access', async () => {
+test('enrolled workspace sessions do not offer the retired HTTP preview relay', async () => {
     const f = await fixture();
-    const { BACKEND_WORKSPACE_CONFIRMATION } = await import('@clowdy/protocol');
-    const slow = latch();
-    const configSlow = latch();
-    const configEntered = latch();
-    const fingerprint = (url: string) => createHash('sha256').update(new URL(url).href, 'utf8').digest('hex');
-    let redirected = 0;
-    const other = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        fetch: () => {
-            redirected++;
-            return new Response('other place');
-        },
-    });
-    const upstream = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        async fetch(request) {
-            const path = new URL(request.url).pathname;
-            if (path === '/redirect') return Response.redirect(`http://127.0.0.1:${other.port}/`, 302);
-            if (path === '/slow') await slow.wait();
-            if (path === '/slow-config') {
-                configEntered.release();
-                await configSlow.wait();
-            }
-            return new Response(new Uint8Array([65, 0, 66]), {
-                headers: { 'content-type': 'application/octet-stream', 'set-cookie': 'secret=x' },
-            });
-        },
-    });
-    cleanup.push(() => {
-        slow.release();
-        configSlow.release();
-        upstream.stop(true);
-        other.stop(true);
-    });
     const session = await until(async () => {
         const r = await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`);
         return r.status === 200 && r.body;
     }, 'session');
-    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
-        commandId: 'preview',
-        machineId: f.machineA.id,
-        workspace: { mode: 'worktree' },
-        text: 'preview gate',
-    });
-    await until(async () => f.gate.isStarted('preview gate'), 'worktree');
-    const prefix = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/${created.body.chat.id}`;
-    const binding = (await f.api(f.alice.token, 'GET', prefix + '/binding')).body;
-    const expectedPlace = {
-        projectId: binding.projectId,
-        chatId: binding.chatId,
-        folderId: binding.folder.id,
-        workspaceId: binding.workspace.id,
-    };
-    mkdirSync(join(binding.workspace.path, '.clowdy'), { recursive: true });
-    const config = join(binding.workspace.path, '.clowdy/launch.json');
-    const configure = (url: string) =>
-        writeFileSync(config, JSON.stringify({ configurations: [{ name: 'web', url }] }));
-    configure(`http://127.0.0.1:${upstream.port}`);
-    const call = (token = f.alice.token, sid = session.id, extra: Record<string, unknown> = {}) =>
-        fetch(`${f.url}/v1/${prefix.replace(session.id, sid)}/preview`, {
-            method: 'POST',
-            headers: {
-                authorization: `Bearer ${token}`,
-                'x-clowdy-backend-protocol': '1',
-                'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-                expectedPlace,
-                expectedEndpoint: fingerprint(`http://127.0.0.1:${upstream.port}`),
-                name: 'web',
-                path: '/',
-                ...extra,
-            }),
-        });
-    expect(session.operations).toContain('chat-preview-http');
-    expect((await call(f.alice.token, session.id, { expectedEndpoint: undefined })).status).toBe(400);
-    expect((await call(f.alice.token, session.id, { expectedEndpoint: 'not-a-hash' })).status).toBe(400);
-    const response = await call();
-    expect(response.status).toBe(200);
-    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([65, 0, 66]));
-    expect(response.headers.get('set-cookie')).toBeNull();
-    expect((await call(f.alice.token, session.id, { path: '/redirect' })).status).toBe(503);
-    expect(redirected).toBe(0);
-    expect((await call(f.alice.token, session.id, { path: '//elsewhere/' })).status).toBe(400);
-    expect((await call(f.alice.token, session.id, { host: 'elsewhere' })).status).toBe(400);
-    expect(
-        (await call(f.alice.token, session.id, { expectedPlace: { ...expectedPlace, workspaceId: 'wrong' } })).status
-    ).toBe(409);
-    configure('https://127.0.0.1:443');
-    expect((await call()).status).toBe(400);
-    configure('http://example.com');
-    expect((await call()).status).toBe(400);
-    configure(`http://127.0.0.1:${other.port}`);
-    expect((await call()).status).toBe(409);
-    expect(redirected).toBe(0);
-    expect(
-        await (
-            await call(f.alice.token, session.id, { expectedEndpoint: fingerprint(`http://127.0.0.1:${other.port}`) })
-        ).text()
-    ).toBe('other place');
-    configure(`http://127.0.0.1:${upstream.port}`);
-    const changedDuringResponse = call(f.alice.token, session.id, { path: '/slow-config' });
-    await configEntered.wait();
-    configure(`http://127.0.0.1:${other.port}`);
-    configSlow.release();
-    expect((await changedDuringResponse).status).toBe(409);
-    configure(`http://127.0.0.1:${upstream.port}`);
-    expect((await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).status).toBe(
-        403
-    );
-    await f.api(f.alice.token, 'PUT', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`, {
-        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-    });
-    const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
-    expect((await call(f.bob.credential.token, granted.id)).status).toBe(404);
-    const pending = call(f.alice.token, session.id, { path: '/slow' });
-    await Bun.sleep(100);
-    await f.api(f.alice.token, 'DELETE', `workspace-sessions/${session.id}`);
-    slow.release();
-    expect((await pending).status).not.toBe(200);
-    expect((await call(f.alice.token, session.id)).status).toBe(404);
-    f.gate.release('preview gate');
+    expect(session.operations).not.toContain('chat-preview-http');
+    expect(session.operations).toContain('chat-server-list');
+    const target = `workspace-sessions/${session.id}/spaces/${f.space.id}/chats/chat/preview`;
+    expect((await f.api(f.alice.token, 'POST', target, {})).status).toBe(400);
 });
 
 test('routed managed stash inspection is stable and recovery restore delete require exact queued admission', async () => {
