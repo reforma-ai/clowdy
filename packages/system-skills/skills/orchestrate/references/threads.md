@@ -14,7 +14,7 @@ A thread is a chat below yours with its own agent, started with a brief. It work
 | **Engine sub-agent** (Claude's `Agent` tool; Codex's own sub-agent facility if it has one) | Research, review and file-disjoint edits whose result only you need. | In-process; ends with your session. Choose the number by work and capacity. |
 | **Thread** (`clowdy thread spawn`) | A coarse piece worth its own agent: a task of 30 minutes or more, long-running work that should not hold your turn, an independent check of your build, or a piece for another agent or model. | A full agent session, plus a turn of yours per report. Keeps its chat after a restart. |
 
-Pick the option whose gain in speed, quality or context justifies its coordination. Review every completed stage. Use a separate reviewer when risk or blind spots justify the cost, or the applicable workflow requires one; the stage owner can arrange one, a nested thread within the depth limit included. Reviewing yourself: say so. Do not hand off work whose result you cannot check.<!-- skill:workflows --> Three or more independent pieces listed before the work starts, or a fixed gate whose steps each have a checkable output: one workflow can replace a crowd of threads ([workflows](workflows.md)).<!-- /skill -->
+Pick the option whose gain in speed, quality or context justifies its coordination. Inspect each stage diff. Use a separate reviewer when risk or blind spots justify the cost, or the applicable workflow requires one; group compatible review scopes and assign the review once. Reviewing yourself: say so. Do not hand off work whose result you cannot check.<!-- skill:workflows --> Three or more independent pieces listed before the work starts, or a fixed gate whose steps each have a checkable output: one workflow can replace a crowd of threads ([workflows](workflows.md)).<!-- /skill -->
 
 **How much challenge.** Use judgment, not a fixed number of agents. An independent check helps when failure is costly, behavior is hard to verify, or the author may miss a blind spot. Competing approaches suit a consequential, uncertain design whose outcomes can be compared. Set question, scope, criteria and a reasonable cost first; give competing edits isolated workspaces. Clear or low-risk work: review and verify directly. A missing, failed or blocked check is a gap, not a pass. Stricter workflow rules requiring independent review win.
 
@@ -29,7 +29,7 @@ Read first: the project guide (AGENTS.md or similar), <relevant project document
 Decisions already made: <paths of the settled records, with the reason in a few words>.
 Owns: <paths>. Do not edit anything else; put changes needed elsewhere in your report.
 Contract with other agents: <endpoint, types, format>.
-Done when: <checkable result>. Run: <focused checks and any required stage gate>; the parent runs the final integrated gate unless delegated.
+Done when: <checkable result>. Run: <focused checks and any required stage gate>. Review: <self | assigned reviewer | grouped later>. Reuse: <valid existing evidence>. The parent owns the final integrated gate unless delegated.
 Where: work in <cwd>. Documents: <relevant paths>; coordinate shared files. Commit: <no | yes, your own paths>.
 Report: <the form this work calls for>, then what you ran and what it showed, then what is left.
 ```
@@ -66,7 +66,7 @@ Name the role for the work; leave agent and model unset unless the user asked fo
 
 Give workers focused tests and checks for their changes. The full integrated gate is yours or one designated checking thread's: run it once the pieces are integrated, not repeatedly on incomplete integration, and repeat checks that later changes affect. Meanwhile check finished pieces and dependencies as needed. Keep user-requested checks, project-required stage gates and checks a dependent needs before it starts.
 
-A thread's "done" is a claim. Check its focused evidence and review the stage. For a user flow or risky change, a fresh checking thread may also run [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and write a check report. Return a failure with its repro to the owner, then check again.
+A thread's "done" is a claim. Check its evidence and diff; do not rerun checks or commission another review if valid evidence and the assigned review cover the requirement. For a risky change, a fresh checking thread may own [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and report evidence. Return failures with their repro to the owner, then recheck affected behavior.
 
 ## 6. File ownership
 

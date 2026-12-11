@@ -1,6 +1,6 @@
 # Probes: ways to break a change
 
-Pick at least three that fit the change. A probe is a real run with a real observation. Write input and result in the task (rows in "What was run"), passed probes too.
+Pick distinct probes that fit the risk and are not already covered by valid tests. A probe is a real run with a real observation. Record input and result concisely.
 
 ## By kind of change
 
@@ -19,14 +19,14 @@ Pick at least three that fit the change. A probe is a real run with a real obser
 ## Beyond the change
 
 - **Callers.** `grep` each changed function, type, route, setting. Does every caller still fit the new behavior?
-- **Neighbors.** Run the tests of modules next to the change, not only the new tests.
-- **Weak tests.** Would the new tests fail if the feature were deleted? Break or delete it in a scratch copy and see. Tests that mock the thing they test prove nothing.
+- **Neighbors.** Check neighboring modules where a changed contract or shared behavior could regress.
+- **Weak tests.** Would the new tests fail if the feature were deleted? When confidence is low and the risk warrants it, break or delete the feature in a scratch copy and see. Tests that mock the thing they test prove nothing.
 - **Leftovers.** Debug output, commented code, `console.log`, stray files in `git status`, a dev server still running.
 - **Docs.** Does the behavior in relevant project documents still match what you saw?
 
 ## Failing before the change
 
-A gate fails: the change, or did it fail already? Do not stash or reset in the shared checkout. Check the base state in a scratch copy:
+A gate fails: the change, or did it fail already? Reuse valid baseline evidence. If needed, check the smallest relevant failing command at the base state in a scratch copy. Do not stash or reset in the shared checkout:
 
 ```bash
 git worktree add "$TMPDIR/base-check" <base commit or HEAD>
@@ -44,5 +44,5 @@ Run the failing test or step three times. Fails every time: defect. Fails someti
 
 - "It compiles" for a behavior change.
 - A unit test that passes while the real flow never ran.
-- A sub-agent's summary, a green badge, a result you did not see yourself.
-- Output from an earlier state: rerun after any change.
+- A bare claim of success, a green badge without scope, or a report without recorded evidence.
+- Output from a state whose relevant inputs have since changed. Rerun affected checks; reuse unaffected evidence.

@@ -2,28 +2,36 @@
 
 Load this to verify: a cycle's integrated result, a foundation task others wait on, or a small change (compact steps at the end). A thread you start to check the work follows the same steps; its report opens `Passed:`, `Failed:` or `Blocked:` as in step 6.
 
-Your claim that your own work passes is a hypothesis. Pass only with commands you ran this turn. Attack your result: find what is wrong.
+A pass requires evidence, not a new test run in every turn. Select checks that could expose a real defect.
 
 Always:
 
-- Never report pass on something you did not run. "Not run" is a valid, written outcome.
+- Never report a pass without recorded evidence. Results from prior turns, stages or workers count if they still apply to the candidate. "Not run" is a valid outcome, not a pass.
 - Verify the integrated result: all pieces together, in the state the user would get. Not one part.
 - Evidence is a command, its exit code, the relevant output and what you observed. A statement without evidence does not count, nor does a sub-agent's "done".
 - Capture the check's own exit code, not a later command's: run it separately or save its status first. A pipeline masks failures unless its status is handled. Status not captured: rerun only when safe, else record it unknown; never infer success.
 - A failure goes back into the task with a concrete reason. An external blocker is `blocked`, never pass.
 - Never put secrets or raw logs in a document.
-- A read-only sub-agent may review the diff cold or probe a flow. Its findings are leads; the verdict rests on what you ran.
+- A review finding is a lead until supported by a concrete reproduction, check or code evidence. Reviewers use existing test evidence and run additional checks only for uncovered risks or fixes they make.
 - User flow or risky change: a fresh thread may run these steps ([threads](threads.md), "Check what a thread built"). Give it the claim, acceptance criteria and result location, never the author's reasoning. Its check report with commands and output is evidence; a bare "passed" is not.
+
+## Choose the check scope
+
+- Before implementation, identify the required final checks and who will run them. Specify focused checks and early review only where a boundary needs them. A stage, task or commit is not automatically a full verification boundary.
+- During implementation, check the affected behavior, changed contracts and prerequisites for later work. Prefer a single focused test or suitable direct check over several overlapping suites. Critical changes may need earlier independent review or broader checks to prevent costly downstream rework.
+- At final integration, run the required broad checks on the complete candidate with one designated owner. Combine related reviews when permitted; a review may also supply verification evidence. Do not repeat the same suite or review at worker, stage and parent levels.
+- Reuse results only when their scope covers the current criterion and the checked inputs (including relevant code, tests, dependencies, generated files, configuration and environment) are unchanged or demonstrably unaffected. If uncertain, rerun the affected check. A passing broader suite can cover a previous focused check; an isolated component pass cannot replace an integration check. Save concise evidence once and refer to it rather than copying logs into each task.
+- Explicit user requests, project-required checks and workflow review boundaries still apply. Never defer a check needed for a dependent or safe delivery, and never mark required deferred work Done.
 
 ## Steps
 
 1. **Pin the state.** Record the date (`date +%F`) and, with git, `git rev-parse --short HEAD` and `git status --short` (what is uncommitted). Confirm completeness: every file and behavior the tasks promise exists. A missing piece is a failure.
-2. **Derive acceptance criteria before you re-read your diff.** Sources: task descriptions (Outcome, Check), documents (`product.md` for behavior), the request. Write numbered, checkable statements: "Export of 3 invoices gives a file with a header and 3 rows". Add standing criteria: builds; typecheck and lint pass; relevant existing tests pass; no debug output, secrets or stub TODOs in changed files; documented behavior still true.
-3. **Run the gates.** On the integrated result, use the project's real commands (AGENTS.md, `package.json` scripts): build, typecheck, lint, tests. Record command, exit code, last 20 lines. Dependencies or generated files changed: start clean. Stale or cached-looking result: rerun without cache. While parallel pieces are unfinished, run focused checks and the gates a dependent or stage boundary needs, not the full integrated gate on each partial result. A failing gate: check whether it fails at the base state too ([probes](probes.md), "Failing before the change").
-4. **Run the real flow.** Do what a user does: start the app, CLI or service as a user would, perform the steps of the criteria, read the actual output. UI: drive a real browser (the project's end-to-end tooling or installed automation), screenshot, look. API: real requests. Data: real before and after. Flow cannot run (no display, no browser automation, missing credentials, a device you lack): say exactly why. That criterion is unverified, `blocked` when essential. Reading code is no substitute. Stop everything you started.
-5. **Try to break it.** At least three probes aimed at this change: empty and odd input, repeat, wrong order, cancel midway, restart, concurrent use, old data. Catalog by kind of change: [probes](probes.md). Then read the diff for what you skipped: unhandled branches, `.skip` or `todo` tests, tests that assert nothing or mock the thing under test, added `ts-ignore` or `eslint-disable`, swallowed errors, callers of a changed signature not updated (`grep` them).
+2. **Derive acceptance criteria before you re-read your diff.** Sources: task descriptions (Outcome, Check), documents (`product.md` for behavior), the request. Write numbered, checkable statements: "Export of 3 invoices gives a file with a header and 3 rows". Include applicable build, typecheck, lint and test criteria, absence of debug output, secrets or stub TODOs in changed files, and unchanged documented behavior.
+3. **Run the gates.** On the integrated result, use the project's real commands (AGENTS.md, `package.json` scripts). Select required and risk-relevant gates rather than automatically running build, typecheck, lint and every suite. Record command, exit code and concise result. Dependencies or generated files changed: ensure outputs are current. Suspected invalid cache: rerun without it. A failing gate that may predate your work: check the smallest relevant failure at the base state ([probes](probes.md), "Failing before the change").
+4. **Run the real flow.** For changed user-facing behavior not already covered by valid end-to-end evidence, do what a user does: start the app, CLI or service as a user would, perform the steps of the criteria, read the actual output. UI: drive a real browser (the project's end-to-end tooling or installed automation), screenshot, look. API: real requests. Data: real before and after. Flow cannot run (no display, no browser automation, missing credentials, a device you lack): say exactly why. That criterion is unverified, `blocked` when essential. Reading code is no substitute. Stop everything you started.
+5. **Try to break it.** For behavior changes, choose distinct probes proportional to risk, covering important failure modes: empty and odd input, repeat, wrong order, cancel midway, restart, concurrent use, old data. Catalog by kind of change: [probes](probes.md). Then read the diff for what you skipped: unhandled branches, `.skip` or `todo` tests, tests that assert nothing or mock the thing under test, added `ts-ignore` or `eslint-disable`, swallowed errors, callers of a changed signature not updated (`grep` them).
 6. **Decide.**
-   - **Passed**: every criterion verified by something you ran; no probe found a defect.
+   - **Passed**: every criterion covered by valid evidence; no probe found a defect.
    - **Failed**: any criterion or probe failed, or the result is incomplete. Defects only: a style preference is a note, not a failure.
    - **Blocked**: an essential criterion cannot run for an external reason (credentials, service down, missing tool). Say what is needed.
 7. **Record.** Leave commands, results, probes and limits on each verified task as a comment.
@@ -39,7 +47,7 @@ After a fix, pin the new state. Repeat the failed check and every other check th
 
 Work done on the spot: check the change proportionately. Inspect the diff, run the nearest meaningful check or flow. Report what you checked and any limit; create no task or report just to record it. Chat bound to an existing task: record relevant evidence there, follow its status flow.
 
-Foundation task others wait on: put 2-4 criteria in the task, run the nearest gates (build, typecheck, affected tests), exercise the user-visible flow, try one probe, read the diff. Leave command and result as a task comment. Anything fails: fix it, repeat the relevant checks. A larger cycle's final result gets the full steps.
+Foundation task others wait on: verify the contract or behavior dependents actually need, using the nearest meaningful checks. Exercise a relevant flow or failure case where needed and inspect the diff. Leave command and result as a task comment. Anything fails: fix it, repeat the affected checks. Use the full steps for the larger cycle's final result, scaled to risk.
 
 ## Example
 
