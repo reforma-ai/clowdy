@@ -52,7 +52,7 @@ export class WorktreeCleanup {
             void this.sweep()
                 .catch(error => console.warn('[clowdy] Worktree cleanup failed:', error))
                 .finally(() => {
-                    this.#schedule(this.options.intervalMs ?? 15 * 60_000);
+                    this.#schedule(this.options.intervalMs ?? 60 * 60_000);
                 });
         }, ms);
         this.#timer.unref?.();
