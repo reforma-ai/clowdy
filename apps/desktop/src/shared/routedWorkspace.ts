@@ -22,12 +22,14 @@ export type RoutedWorkspaceResult =
 
 export interface RoutedWorkspaceBridge {
     open(requestId: string, selection: RoutedWorkspaceSelection): Promise<RoutedWorkspaceResult>;
+    openPreview?(requestId: string, name: string): Promise<{ url: string }>;
     close(requestId: string): Promise<void>;
     onStatus(listener: (result: RoutedWorkspaceResult) => void): () => void;
 }
 
 export const ROUTED_WORKSPACE_CHANNELS = {
     open: 'desktop:routed-workspace-open',
+    preview: 'desktop:routed-workspace-preview',
     close: 'desktop:routed-workspace-close',
     status: 'desktop:routed-workspace-status',
 } as const;

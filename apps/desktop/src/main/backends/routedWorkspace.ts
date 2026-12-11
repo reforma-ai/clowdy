@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+
 import { ROUTED_WORKSPACE_CHANNELS } from '../../shared/routedWorkspace';
+import { PreviewConnection } from './previewConnection';
 import { BackendInputError, type BackendService, type WorkspaceContext } from './service';
 
 import type { BackendChat, BackendChatBinding } from '@clowdy/protocol';
@@ -64,6 +67,9 @@ interface Active {
     selection: RoutedWorkspaceSelection;
     context: WorkspaceContext;
     abort: AbortController;
+    ready?: Extract<RoutedWorkspaceResult, { status: 'connected' }>;
+    preview?: PreviewConnection;
+    previewAttempt?: object;
     ended?: Exclude<RoutedWorkspaceResult['status'], 'connected'>;
 }
 
@@ -85,6 +91,7 @@ export class RoutedWorkspaces {
         active.ended = status;
         this.#active.delete(sender);
         active.abort.abort();
+        active.preview?.stop();
         void active.context.stop().catch(() => undefined);
         if (!sender.isDestroyed())
             sender.send(ROUTED_WORKSPACE_CHANNELS.status, { requestId: active.requestId, status });
@@ -92,6 +99,83 @@ export class RoutedWorkspaces {
 
     close(sender: WebContents, requestId: string): void {
         if (this.#active.get(sender)?.requestId === requestId) this.#stop(sender, 'cancelled');
+    }
+
+    async openPreview(sender: WebContents, requestId: string, name: string): Promise<{ url: string }> {
+        const active = this.#active.get(sender);
+        const ready = active?.ready;
+        if (
+            !active ||
+            active.requestId !== requestId ||
+            !ready ||
+            !ready.operations?.includes('chat-preview-http') ||
+            !ready.operations?.includes('chat-server-list')
+        )
+            throw new BackendInputError('Preview is unavailable');
+        active.preview?.stop();
+        const attempt = {};
+        active.previewAttempt = attempt;
+        const response = await fetch(
+            `${ready.address.url}/v1/spaces/${active.selection.spaceId}/chats/${active.selection.chatId}/servers`,
+            {
+                headers: { authorization: `Bearer ${ready.address.token}` },
+                signal: AbortSignal.any([active.abort.signal, AbortSignal.timeout(10000)]),
+                redirect: 'error',
+            }
+        );
+        const list: unknown = response.ok ? await response.json() : undefined;
+        if (
+            this.#active.get(sender) !== active ||
+            active.previewAttempt !== attempt ||
+            !list ||
+            typeof list !== 'object' ||
+            !('servers' in list) ||
+            !Array.isArray(list.servers)
+        )
+            throw new BackendInputError('Preview is unavailable');
+        const entry = list.servers.find(
+            (entry: unknown) => entry && typeof entry === 'object' && 'name' in entry && entry.name === name
+        );
+        if (!entry || typeof entry.url !== 'string' || entry.status === 'invalid')
+            throw new BackendInputError('Preview is unavailable');
+        const endpoint = new URL(entry.url);
+        if (
+            endpoint.protocol !== 'http:' ||
+            !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
+            endpoint.username ||
+            endpoint.password
+        )
+            throw new BackendInputError('Preview is unavailable');
+        const expectedEndpoint = createHash('sha256').update(endpoint.href).digest('hex');
+        const binding = ready.binding;
+        const expectedPlace = {
+            projectId: binding.projectId,
+            chatId: binding.chatId,
+            folderId: binding.folder.id,
+            workspaceId: binding.workspace?.id ?? null,
+        };
+        const preview = new PreviewConnection((path, signal) =>
+            fetch(
+                `${ready.address.url}/v1/spaces/${active.selection.spaceId}/chats/${active.selection.chatId}/preview`,
+                {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${ready.address.token}`, 'content-type': 'application/json' },
+                    body: JSON.stringify({ expectedPlace, expectedEndpoint, name, path }),
+                    signal: AbortSignal.any([signal, active.abort.signal]),
+                    redirect: 'error',
+                }
+            )
+        );
+        active.preview = preview;
+        try {
+            const url = await preview.start();
+            if (this.#active.get(sender) !== active || active.preview !== preview || active.previewAttempt !== attempt)
+                throw new Error('Preview cancelled');
+            return { url: `${url}${endpoint.pathname}${endpoint.search}` };
+        } catch {
+            preview.stop();
+            throw new BackendInputError('Preview is unavailable');
+        }
     }
 
     async open(
@@ -172,13 +256,14 @@ export class RoutedWorkspaces {
             if (!response.ok) return unavailable(response.status >= 500 ? 'offline' : 'revoked');
             if (!binding) return unavailable('not_ready');
             if (binding.state !== 'ready') return unavailable(binding.state);
-            return {
+            active.ready = {
                 requestId,
                 status: 'connected',
                 address: { url: address.url, token: address.token },
                 operations: workspace.operations,
                 binding,
             };
+            return active.ready;
         } catch (error) {
             if (!current()) return { requestId, status: active.ended ?? 'cancelled' };
             return unavailable(
@@ -201,6 +286,12 @@ export function registerRoutedWorkspaceIpc(
         trusted(event);
         if (!id(requestId)) throw new BackendInputError('Invalid workspace request');
         return workspaces.open(event.sender, requestId, parseRoutedSelection(input));
+    });
+    ipc.handle(ROUTED_WORKSPACE_CHANNELS.preview, (event, requestId: unknown, name: unknown) => {
+        trusted(event);
+        if (!id(requestId) || typeof name !== 'string' || !name.trim() || name.length > 100)
+            throw new BackendInputError('Invalid preview selection');
+        return workspaces.openPreview(event.sender, requestId, name);
     });
     ipc.handle(ROUTED_WORKSPACE_CHANNELS.close, (event, requestId: unknown) => {
         trusted(event);

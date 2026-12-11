@@ -245,6 +245,7 @@ export class WorkspaceSessions {
         let binding: { folderId: string; mode: 'root' | 'worktree' } | undefined;
         if (
             route.operation === 'chat-binding' ||
+            route.operation === 'chat-preview-http' ||
             route.operation.startsWith('chat-git-') ||
             route.operation.startsWith('chat-server-')
         ) {

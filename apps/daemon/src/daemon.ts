@@ -9,6 +9,7 @@ import { WorkerChats } from './backend/worker/chats';
 import { dispatchChatGit } from './backend/worker/gitDispatch';
 import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
+import { chatPreview } from './backend/worker/preview';
 import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { nativeTerminal } from './backend/workspace/terminal';
@@ -533,6 +534,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation === 'chat-preview-http') {
+                        if (!membership || !binding || typeof body !== 'string')
+                            throw new Error('Preview context unavailable');
+                        return chatPreview(
+                            services.store,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            body,
+                            signal
+                        );
+                    }
                     if (route.operation.startsWith('chat-server-')) {
                         if (!membership || !binding) throw new Error('Server context required');
                         return chatServers(

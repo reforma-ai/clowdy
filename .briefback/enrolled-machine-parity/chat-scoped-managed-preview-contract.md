@@ -1,6 +1,12 @@
 # Managed preview for an exact routed chat
 
+> Superseded ownership decision: the user chose local parity, allowing configured external loopback processes without OS listener proof. See `chat-scoped-preview-evidence.md` for the implemented HTTP-only contract. The ownership prerequisite below is historical, not a current blocker.
+
 Source-only design after server slice `1a6439cb7`, 2026-12-11. No source implementation, tests, live host, Electron session, restart, commit or PR was performed for this research.
+
+## Product decision — match local behavior
+
+The user explicitly selected matching the local Browser behavior. An authorized full-workspace session may open the selected chat's configured loopback development endpoint even if another process owns its port. Process/listener ownership proof is therefore no longer a prerequisite. The authority is the current readable chat, canonical place and configured entry, with a pinned endpoint and current session authorization. The worker resolves the endpoint from configuration; the caller cannot choose a host, port or arbitrary network destination. Configuration changes, selection changes and revocation invalidate the access. The managed-only proposal below is retained as historical research; its listener-ownership constraints are superseded by this decision. Other browser isolation, redirect, lifecycle and destination constraints still apply.
 
 ## Recommendation and prerequisite
 

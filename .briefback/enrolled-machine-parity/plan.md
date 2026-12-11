@@ -73,6 +73,8 @@
 
 **Architecture correction (2026-12-11):** The user confirmed that Git, Files, Docs and Terminal should use the same workspace services regardless of machine. Stop expanding separate routed panels and per-feature adapters. Resolve an authorized canonical chat workspace once, give existing panels the selected native-shaped transport, and centralize machine/session and place authorization at the connection and daemon boundaries. Preserve the existing backend actor checks for shared chats, credentials and administration, and the finite destination policy for managed previews. The existing tested routes remain compatibility infrastructure while the shared transport replaces duplicated caller wiring. Final Electron verification is deferred at the user's request. Reuse existing checks and group subsequent reviews; run only affected checks after fixes.
 
+**Preview decision (2026-12-11):** Match local behavior: a configured loopback development endpoint on the authorized selected machine may be opened when an external process already owns the port. No process-ownership proof is required. Resolve the endpoint from the chat's canonical worktree configuration, pin it for the preview connection and retain the full-trust/session authorization and destination limits. See `chat-scoped-managed-preview-contract.md` for the updated decision and lifecycle constraints.
+
 **Depends on:** Stage 1 for the machine sharing controls (the grant contract is complete); Stage 2 for connection selection and activation. The grant UI is independently implementable while the transport is being finished.
 **Tasks:** `CLO-760`
 

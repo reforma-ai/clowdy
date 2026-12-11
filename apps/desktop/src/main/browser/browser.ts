@@ -26,6 +26,7 @@ import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
+import { blocksPreviewRequest, previewOrigin } from './previewOrigin';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
@@ -54,6 +55,7 @@ interface Tab {
     lazy?: boolean;
     /** A tab opened for an agent of a remote environment may not reach loopback addresses. Nothing opens one while remote control is refused. */
     remoteRestricted?: boolean;
+    previewOrigin?: string;
     /** The space (project) the tab belongs to. Null for a tab of a saved session that did not keep one, which the first space shown takes. */
     space: string | null;
     /** The search of the page while its find bar is open; `requestId` is the one of the last `findInPage`, whose results are the only ones that count. */
@@ -851,7 +853,9 @@ export class BrowserViews {
                 }
                 return { action: 'deny' };
             }
-            if (this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted) return { action: 'deny' };
+            const sourceTab = this.#tabs.find(tab => tab.view.webContents === contents);
+            if (sourceTab?.remoteRestricted || sourceTab?.previewOrigin || previewOrigin(sourceTab?.savedUrl ?? ''))
+                return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
             // A page that is a file may open another file in a tab (a link with `target="_blank"` in a folder of pages), though not in a window; a web page may open no file.
@@ -887,13 +891,20 @@ export class BrowserViews {
     }
 
     #remoteBlocked(contents: WebContents, url: string): boolean {
-        return !!this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted && isRemoteLoopback(url);
+        const tab = this.#tabs.find(tab => tab.view.webContents === contents);
+        return (
+            blocksPreviewRequest(tab?.previewOrigin ?? previewOrigin(tab?.savedUrl ?? ''), url) ||
+            (!!tab?.remoteRestricted && isRemoteLoopback(url))
+        );
     }
 
     /** The session request guard uses the actual web contents id, never an agent-supplied id. */
     blocksRemoteRequest(contentsId: number, url: string): boolean {
         const tab = this.#tabs.find(item => item.view.webContents.id === contentsId);
-        return !!tab?.remoteRestricted && isRemoteLoopback(url);
+        return (
+            blocksPreviewRequest(tab?.previewOrigin ?? previewOrigin(tab?.savedUrl ?? ''), url) ||
+            (!!tab?.remoteRestricted && isRemoteLoopback(url))
+        );
     }
 
     get controlVisible(): boolean {
@@ -962,6 +973,7 @@ export class BrowserViews {
         if (this.#space === null) throw new Error('No space is open');
         const tab = this.#create(undefined, true, this.#space);
         tab.savedUrl = safe;
+        tab.previewOrigin = previewOrigin(safe);
         void tab.view.webContents.loadURL(safe).catch(() => undefined);
     }
 
@@ -1094,6 +1106,7 @@ export class BrowserViews {
                 const url = browserUserUrl(command.url);
                 if (!url) throw new Error('Invalid browser address');
                 if (tab) {
+                    tab.previewOrigin ??= previewOrigin(url);
                     void tab.view.webContents.loadURL(url).catch(() => undefined);
                 } else this.#new(url);
                 break;

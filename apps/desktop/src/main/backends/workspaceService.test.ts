@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, request as previewHttpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BACKEND_WORKSPACE_LIVE_OPERATIONS } from '@clowdy/protocol';
@@ -35,8 +35,11 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
     let backendId = 'backend';
     let revoked = false;
     let offline = false;
+    let serversPause: Promise<void> | undefined;
+    let serversEntered: (() => void) | undefined;
     let directoryOffline = false;
     let access = 'owner';
+    const previewRequests: unknown[] = [];
     let sessionCounter = 0;
     const sessions = new Map<string, string>();
     let localPause: Promise<void> | undefined;
@@ -100,6 +103,20 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
                     operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
                 })
             );
+        } else if (req.url?.endsWith('/servers')) {
+            serversEntered?.();
+            await serversPause;
+            res.end(
+                JSON.stringify({
+                    servers: [{ name: 'web', url: 'http://localhost:3000/app/start?mode=dev', status: 'external' }],
+                })
+            );
+        } else if (req.url?.endsWith('/preview')) {
+            let body = '';
+            for await (const chunk of req) body += chunk;
+            previewRequests.push(JSON.parse(body));
+            res.setHeader('content-type', 'text/html');
+            res.end('preview-page');
         } else if (req.url?.endsWith('/events')) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             res.write('id: 1\ndata: live\n\n');
@@ -154,6 +171,17 @@ async function fixture(options: { local?: boolean; deferLocalStart?: boolean; mu
     const selection = { connectionId: connection.id, backendId: 'backend', userId: 'user', machineId: 'machine' };
     return {
         service,
+        previewRequests,
+        pauseServers: () => {
+            let resume!: () => void;
+            serversPause = new Promise<void>(resolve => {
+                resume = resolve;
+            });
+            const waiting = new Promise<void>(resolve => {
+                serversEntered = resolve;
+            });
+            return { waiting, resume };
+        },
         selection,
         denyWorkspace: () => {
             access = 'none';
@@ -628,4 +656,60 @@ it('reports refused canonical account authority as revoked', async () => {
         requestId: 'refused',
         status: 'revoked',
     });
+});
+
+async function readRoutedPreview(origin: string) {
+    const url = new URL(origin);
+    return new Promise<string>((resolve, reject) => {
+        const req = previewHttpRequest(
+            { hostname: '127.0.0.1', port: url.port, path: '/asset?x=1', headers: { host: url.host } },
+            res => {
+                let body = '';
+                res.on('data', chunk => {
+                    body += chunk;
+                });
+                res.on('end', () => resolve(body));
+            }
+        );
+        req.on('error', reject);
+        req.end();
+    });
+}
+
+it('pins preview requests to the selected place and configured name and closes on selection replacement', async () => {
+    const f = await fixture();
+    const controller = new RoutedWorkspaces(f.service);
+    const sender = windowFixture();
+    expect((await controller.open(sender, 'preview', routedSelection(f))).status).toBe('connected');
+    const { url } = await controller.openPreview(sender, 'preview', 'web');
+    expect(new URL(url).pathname + new URL(url).search).toBe('/app/start?mode=dev');
+    expect(await readRoutedPreview(url)).toBe('preview-page');
+    expect(f.previewRequests).toEqual([
+        {
+            expectedPlace: { projectId: 'project', chatId: 'local-chat', folderId: 'folder', workspaceId: null },
+            expectedEndpoint: '661235261d1154f97623997c3af002bd8d837ffe91209e7c8fc369ed331e2489',
+            name: 'web',
+            path: '/asset?x=1',
+        },
+    ]);
+    await controller.open(sender, 'replacement', routedSelection(f));
+    await expect(readRoutedPreview(url)).rejects.toThrow();
+    await expect(controller.openPreview(sender, 'preview', 'web')).rejects.toThrow();
+    const next = await controller.openPreview(sender, 'replacement', 'web');
+    await f.service.signOut(f.selection.connectionId);
+    await expect(readRoutedPreview(next.url)).rejects.toThrow();
+});
+
+it('refuses a preview whose selection closes during configured endpoint lookup', async () => {
+    const f = await fixture();
+    const controller = new RoutedWorkspaces(f.service);
+    const sender = windowFixture();
+    await controller.open(sender, 'preview', routedSelection(f));
+    const paused = f.pauseServers();
+    const opening = controller.openPreview(sender, 'preview', 'web');
+    const rejected = expect(opening).rejects.toThrow();
+    await paused.waiting;
+    controller.close(sender, 'preview');
+    paused.resume();
+    await rejected;
 });

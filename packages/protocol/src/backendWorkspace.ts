@@ -11,6 +11,7 @@ import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
 export type BackendWorkspaceOperation =
     | 'workspace-command'
     | 'projects-info'
+    | 'chat-preview-http'
     | 'chat-server-list'
     | 'chat-server-start'
     | 'chat-server-stop'
@@ -105,6 +106,7 @@ export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
  * (`BackendWorkspaceSession.operations`), so a client checks it before using an operation added after the base set.
  */
 export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
+    'chat-preview-http',
     ...BACKEND_WORKSPACE_BASE_OPERATIONS,
     'workspace-command',
     'projects-info',
@@ -196,6 +198,7 @@ export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 /** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
 export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
 const JSON_BODIES = [
+    'chat-preview-http',
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-local',
@@ -229,6 +232,7 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'chat-preview-http',
     'chat-server-start',
     'chat-server-stop',
     'chat-git-switch-local',
@@ -386,6 +390,7 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-preview-http', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/preview`),
     shape('chat-git-switch-local', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/switch-local`),
     shape('chat-git-branch-create', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-create`),
     shape('chat-git-branch-delete', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/branch-delete`),
@@ -584,6 +589,17 @@ const expectedPlace$ = z.strictObject({
 });
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-preview-http': z.strictObject({
+        expectedPlace: expectedPlace$,
+        expectedEndpoint: z.string().regex(/^[0-9a-f]{64}$/),
+        name: z.string().min(1).max(100),
+        path: z
+            .string()
+            .max(4096)
+            .refine(
+                value => text(4096)(value) && value.startsWith('/') && !value.startsWith('//') && !/[\\#\s]/.test(value)
+            ),
+    }),
     'chat-git-switch-local': z.strictObject({
         expectedPlace: expectedPlace$,
         branch: branch$,
@@ -776,4 +792,12 @@ export interface BackendChatSwitchLocal {
     branch: string;
     expectedHead: string;
     targetCommit: string;
+}
+
+export interface BackendChatPreviewRequest {
+    expectedPlace: BackendChatExpectedPlace;
+    /** Lowercase SHA-256 of the configured canonical URL.href, UTF-8; a precondition, never a destination. */
+    expectedEndpoint: string;
+    name: string;
+    path: string;
 }
