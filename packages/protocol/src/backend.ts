@@ -292,8 +292,7 @@ export interface BackendFolder {
 /** `root`: the folder's checkout on the machine. `worktree`: a new worktree of a Git folder, made by the chat's first turn. */
 export type BackendChatWorkspace = { mode: 'root' } | { mode: 'worktree'; base?: string };
 /**
- * A chat of a Space, pinned to the machine that executes it. `private`: its creator only; `team`: every member of the Space's
- * team reads it, and those allowed on its machine continue it. Reading never grants anything on the machine.
+ * A chat of a Space, pinned to the machine that executes it. Only its creator can open it through the backend.
  */
 export interface BackendChat {
     /** Archived by an explicitly finalized worktree disposition; history remains readable. */
@@ -465,7 +464,6 @@ export interface BackendChatRoutes {
      * Its creator makes a private chat a team chat: every member of the Space's team then reads it, its earlier history included.
      * One way only; a team chat answers as it is. Anyone else's private chat reads as missing (`404`).
      */
-    'POST /v1/spaces/:space/chats/:chat/share': { response: BackendChat };
     /**
      * The chats working on or linked to a task, as the caller may see them (`BackendTaskChatActivity`), local chats that recorded
      * their activity included.

@@ -677,6 +677,18 @@ export class BackendMachines {
             .immediate();
     }
 
+    private canAccessChatRequest(row: RequestRow): boolean {
+        if (BACKEND_MACHINE_OPS[row.op].access !== 'chat') return true;
+        const owns = (id: unknown) =>
+            typeof id === 'string' &&
+            Boolean(
+                this.db
+                    .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=? AND creatorUserId=?')
+                    .get(id, row.spaceId, row.machineId, row.requesterUserId)
+            );
+        return owns(row.chatId) && (row.op !== 'chat.fork' || owns(JSON.parse(row.payload)?.sourceChatId));
+    }
+
     getRequest(actor: BackendPrincipal, machineId: string, requestId: string): BackendMachineRequest {
         const userId = this.client(actor);
         this.expire(machineId);
@@ -684,7 +696,7 @@ export class BackendMachines {
             .query('SELECT * FROM machine_requests WHERE machineId=? AND requesterUserId=? AND id=?')
             .get(machineId, userId, requestId) as RequestRow | null;
         const machine = this.row(machineId);
-        if (!row || !machine || this.allowed(machine, userId, row.op, row.spaceId))
+        if (!row || !machine || !this.canAccessChatRequest(row) || this.allowed(machine, userId, row.op, row.spaceId))
             throw new BackendError('not_found', 'Request not found');
         return this.request(row);
     }
@@ -705,6 +717,15 @@ export class BackendMachines {
         // A chat whose earlier command could not go out: its later commands must not overtake it.
         const held = new Set<string>();
         for (const row of rows) {
+            if (!this.canAccessChatRequest(row)) {
+                this.db.run("UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE seq=?", [
+                    'Chat access ended',
+                    Date.now(),
+                    row.seq,
+                ]);
+                failed = true;
+                continue;
+            }
             const chatOp = row.chatId && BACKEND_MACHINE_OPS[row.op].access === 'chat';
             // Only a command still waiting is held back (one already delivered may be running); a cancel or a response always goes out.
             const error =

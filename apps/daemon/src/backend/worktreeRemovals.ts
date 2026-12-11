@@ -633,10 +633,9 @@ export class BackendWorktreeRemovals {
         for (const participant of op.participants) {
             this.store.space(actor, participant.spaceId);
             const chat = this.store.db
-                .query('SELECT creatorUserId,visibility FROM chats WHERE id=? AND spaceId=?')
-                .get(participant.chatId, participant.spaceId) as { creatorUserId: string; visibility: string } | null;
-            if (!chat || (chat.visibility !== 'team' && chat.creatorUserId !== op.actorUserId))
-                throw new BackendError('not_found');
+                .query('SELECT creatorUserId FROM chats WHERE id=? AND spaceId=?')
+                .get(participant.chatId, participant.spaceId) as { creatorUserId: string } | null;
+            if (!chat || chat.creatorUserId !== op.actorUserId) throw new BackendError('not_found');
         }
         return op;
     }

@@ -62,13 +62,12 @@ async function fixture() {
             body: body === undefined ? undefined : JSON.stringify(body),
         });
     const folder = (await (await api(`spaces/${space.id}/folders`, { name: 'Files' })).json()) as { id: string };
-    const create = async (visibility = 'team') => {
-        const response = await api(`spaces/${space.id}/chats`, {
-            commandId: crypto.randomUUID(),
-            machineId,
-            folderId: folder.id,
-            visibility,
-        });
+    const create = async (visibility = 'private', token = alice.token) => {
+        const response = await api(
+            `spaces/${space.id}/chats`,
+            { commandId: crypto.randomUUID(), machineId, folderId: folder.id, visibility },
+            token
+        );
         expect(response.status).toBe(200);
         const { chat } = (await response.json()) as { chat: { id: string } };
         store.db.run("UPDATE chats SET state='ready' WHERE id=?", [chat.id]);
@@ -168,8 +167,23 @@ test('scoped chat sender may upload, but private/author isolation, old workers, 
             )
         ).status
     ).toBe(404);
-    const own = await f.upload(Buffer.from('bob'), f.bob.credential.token);
-    expect(own.status).toBe(200); // No full filesystem grant is needed for ordinary readable chat send.
+    expect((await f.upload(Buffer.from('bob'), f.bob.credential.token)).status).toBe(404);
+    const bobChat = await f.create('private', f.bob.credential.token);
+    const own = await fetch(`${f.url}/v1/spaces/${f.space.id}/chats/${bobChat}/uploads?name=own.txt`, {
+        method: 'POST',
+        headers: { ...f.headers(f.bob.credential.token), 'content-length': '3' },
+        body: 'bob',
+    });
+    expect(own.status).toBe(200); // A chat creator can upload without a full workspace grant.
+    expect(
+        (
+            await f.api(
+                `spaces/${f.space.id}/chats/${bobChat}/messages`,
+                { commandId: 'steal', text: 'x', uploadIds: [ref.id] },
+                f.bob.credential.token
+            )
+        ).status
+    ).toBe(404);
     const privateId = await f.create('private');
     const denied = await fetch(`${f.url}/v1/spaces/${f.space.id}/chats/${privateId}/uploads?name=x`, {
         method: 'POST',

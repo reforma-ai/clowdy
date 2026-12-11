@@ -239,7 +239,7 @@ async function fixture(engineA: AgentEngine = new GateEngine(), interactive = fa
     };
 }
 
-test('two members continue one team chat on its machine, in order, without duplicate turns, with durable history', async () => {
+test('a user continues a chat on its machine, in order, without duplicate turns, with durable history', async () => {
     const f = await fixture(new GateEngine(), true);
     const created = await f.api<{ chat: BackendChat; command: BackendChatCommand }>(
         f.alice.token,
@@ -249,7 +249,7 @@ test('two members continue one team chat on its machine, in order, without dupli
     );
     expect(created.status).toBe(200);
     const chatId = created.body.chat.id;
-    expect(created.body.chat).toMatchObject({ state: 'pending', machineId: f.machineA.id, visibility: 'team' });
+    expect(created.body.chat).toMatchObject({ state: 'pending', machineId: f.machineA.id, visibility: 'private' });
     // A retried creation returns the same chat and command.
     const retried = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
         commandId: 'c1',
@@ -278,18 +278,18 @@ test('two members continue one team chat on its machine, in order, without dupli
         f.a.store.db.query('SELECT workspace_id FROM chats WHERE id=? AND workspace_id IS NOT NULL').get(local)
     ).toBeTruthy();
 
-    // Bob, a teammate allowed on the shared machine, sends while the first turn runs; the same command twice is one message.
+    // The same command sent twice while a turn runs is one message.
     const send = (token: string, commandId: string, text: string) =>
         f.api<BackendChatCommand>(token, 'POST', `spaces/${f.space.id}/chats/${chatId}/messages`, { commandId, text });
-    const first = await send(f.bob.credential.token, 'b1', 'second from bob');
-    const again = await send(f.bob.credential.token, 'b1', 'second from bob');
+    const first = await send(f.alice.token, 'b1', 'second from alice');
+    const again = await send(f.alice.token, 'b1', 'second from alice');
     expect(first.status).toBe(200);
-    expect(again.body).toMatchObject({ id: 'b1', actorUserId: f.bob.user.id });
-    expect((await send(f.bob.credential.token, 'b1', 'something else')).status).toBe(409);
+    expect(again.body).toMatchObject({ id: 'b1', actorUserId: f.aliceUser.id });
+    expect((await send(f.alice.token, 'b1', 'something else')).status).toBe(409);
     await send(f.alice.token, 'a2', 'third from alice');
     f.gate.release('first from alice');
-    await until(async () => f.gate.isStarted('second from bob'), 'second turn');
-    f.gate.release('second from bob');
+    await until(async () => f.gate.isStarted('second from alice'), 'second turn');
+    f.gate.release('second from alice');
     await until(async () => f.gate.isStarted('third from alice'), 'third turn');
     f.gate.release('third from alice');
 
@@ -297,20 +297,20 @@ test('two members continue one team chat on its machine, in order, without dupli
         async () => (await f.chatOf(f.alice.token, chatId)).commands.every(command => command.state === 'completed'),
         'commands completed'
     );
-    expect(localUserTexts(f.a, local)).toEqual(['first from alice', 'second from bob', 'third from alice']);
+    expect(localUserTexts(f.a, local)).toEqual(['first from alice', 'second from alice', 'third from alice']);
     const history = await until(async () => {
-        const read = await f.itemsOf(f.bob.credential.token, chatId);
+        const read = await f.itemsOf(f.alice.token, chatId);
         const users = read.items.filter(row => row.item?.body.kind === 'user');
         return users.length === 3 && read.items.some(row => row.item?.body.kind === 'assistant') && read;
     }, 'transcript on the backend');
     const users = history.items.filter(row => row.item?.body.kind === 'user');
     expect(users.map(row => [(row.item?.body as { text: string }).text, row.actorUserId])).toEqual([
         ['first from alice', f.aliceUser.id],
-        ['second from bob', f.bob.user.id],
+        ['second from alice', f.aliceUser.id],
         ['third from alice', f.aliceUser.id],
     ]);
     // A cursor read returns only later changes.
-    expect((await f.itemsOf(f.bob.credential.token, chatId, history.seq)).items).toEqual([]);
+    expect((await f.itemsOf(f.alice.token, chatId, history.seq)).items).toEqual([]);
 
     // The machine goes offline: history stays readable, a new send waits as pending.
     const fresh = await f.restartA(async () => {
@@ -321,8 +321,8 @@ test('two members continue one team chat on its machine, in order, without dupli
         );
         const view = (await f.api<BackendMachineView>(f.alice.token, 'GET', `machines/${f.machineA.id}`)).body;
         expect(view.online).toBe(false);
-        expect((await f.itemsOf(f.bob.credential.token, chatId)).items.length).toBe(history.items.length);
-        const pending = await send(f.bob.credential.token, 'b2', 'while offline');
+        expect((await f.itemsOf(f.alice.token, chatId)).items.length).toBe(history.items.length);
+        const pending = await send(f.alice.token, 'b2', 'while offline');
         expect(pending.body.state).toBe('pending');
     });
     await until(async () => fresh.isStarted('while offline'), 'offline message delivered after restart');
@@ -361,10 +361,10 @@ test('two members continue one team chat on its machine, in order, without dupli
     expect(localUserTexts(f.a, local).filter(text => text === 'during backend outage')).toHaveLength(1);
 
     // Cancel stops the running turn on the machine.
-    await send(f.bob.credential.token, 'b3', 'to be stopped');
+    await send(f.alice.token, 'b3', 'to be stopped');
     await until(async () => fresh.isStarted('to be stopped'), 'turn to stop');
     const cancel = await f.api<BackendChatCommand>(
-        f.bob.credential.token,
+        f.alice.token,
         'POST',
         `spaces/${f.space.id}/chats/${chatId}/cancel`,
         {
@@ -435,7 +435,7 @@ test('private chats stay private, history does not grant execution, and chat ope
         ).status
     ).toBe(403);
 
-    // A team chat Bob can read stays readable once the machine is restricted to Alice, but he can no longer act on it.
+    // A chat created without a visibility setting also stays private.
     const team = (
         await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
             commandId: 't1',
@@ -447,7 +447,7 @@ test('private chats stay private, history does not grant execution, and chat ope
     f.gate.release('team work');
     f.gate.release('secret plan');
     await f.api(f.alice.token, 'PATCH', `machines/${f.machineA.id}`, { allowedUserIds: [f.aliceUser.id] });
-    expect((await f.api(f.bob.credential.token, 'GET', `spaces/${f.space.id}/chats/${team}/items`)).status).toBe(200);
+    expect((await f.api(f.bob.credential.token, 'GET', `spaces/${f.space.id}/chats/${team}/items`)).status).toBe(404);
     expect(
         (
             await f.api(f.bob.credential.token, 'POST', `spaces/${f.space.id}/chats/${team}/messages`, {
@@ -623,7 +623,7 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
         itemId: first.itemId,
         text: 'hijack',
     });
-    expect(forbidden.status).toBe(403);
+    expect(forbidden.status).toBe(404);
     await until(
         async () => (await f.chatOf(f.alice.token, chatId)).chat.runStatus === 'succeeded',
         'chat at rest before the edit'
@@ -646,24 +646,24 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
     expect((await retryEdit('rewritten start')).status).toBe(200);
     expect((await retryEdit('another rewrite')).status).toBe(409);
 
-    // Bob forks at the newest answer: a chat of his on the same machine.
+    // The creator forks at the newest answer on the same machine.
     const answer = await until(async () => {
-        const rows = (await f.itemsOf(f.bob.credential.token, chatId)).items;
+        const rows = (await f.itemsOf(f.alice.token, chatId)).items;
         return rows.find(row => row.item?.body.kind === 'assistant' && row.item.canFork);
     }, 'answer to fork at');
-    const forked = await f.api(f.bob.credential.token, 'POST', path('forks'), {
+    const forked = await f.api(f.alice.token, 'POST', path('forks'), {
         commandId: 'k1',
         itemId: answer.itemId,
         visibility: 'private',
     });
     expect(forked.status).toBe(200);
     const forkId = forked.body.chat.id as string;
-    expect(forked.body.chat).toMatchObject({ creatorUserId: f.bob.user.id, machineId: f.machineA.id });
-    await until(async () => (await f.chatOf(f.bob.credential.token, forkId)).chat.state === 'ready', 'fork ready');
-    await until(async () => (await f.itemsOf(f.bob.credential.token, forkId)).items.length > 0, 'fork history');
-    expect((await f.api(f.alice.token, 'GET', `spaces/${f.space.id}/chats/${forkId}`)).status).toBe(404);
+    expect(forked.body.chat).toMatchObject({ creatorUserId: f.aliceUser.id, machineId: f.machineA.id });
+    await until(async () => (await f.chatOf(f.alice.token, forkId)).chat.state === 'ready', 'fork ready');
+    await until(async () => (await f.itemsOf(f.alice.token, forkId)).items.length > 0, 'fork history');
+    expect((await f.api(f.bob.credential.token, 'GET', `spaces/${f.space.id}/chats/${forkId}`)).status).toBe(404);
 
-    // While the machine is away: a withdrawn command holds nothing back, but one that cannot be delivered fails the later ones.
+    // While the machine is away: a withdrawn command holds nothing back.
     const send = (token: string, commandId: string, text: string) =>
         f.api(token, 'POST', path('messages'), { commandId, text });
     const local = f.localChat(f.a, chatId) as string;
@@ -679,7 +679,7 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
         expect(withdrawn.body).toMatchObject({ state: 'failed', error: 'Withdrawn by its sender' });
         expect((await f.api(f.bob.credential.token, 'POST', path('commands/w1/withdraw'))).status).toBe(404);
         await send(f.alice.token, 'w2', 'kept one');
-        await send(f.bob.credential.token, 'b1', 'from bob');
+        expect((await send(f.bob.credential.token, 'b1', 'from bob')).status).toBe(404);
         await send(f.alice.token, 'a1', 'after bob');
         // Bob loses the machine before his message could go.
         await f.api(f.alice.token, 'PATCH', `machines/${f.machineA.id}`, { allowedUserIds: [f.aliceUser.id] });
@@ -687,14 +687,13 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
     const states = await until(async () => {
         const { commands } = await f.chatOf(f.alice.token, chatId);
         const byId = Object.fromEntries(commands.map(command => [command.id, command]));
-        return byId.w2?.state === 'completed' && byId.a1?.state === 'failed' && byId;
+        return byId.w2?.state === 'completed' && byId.a1?.state === 'completed' && byId;
     }, 'commands settled after the restart');
-    expect(states.b1).toMatchObject({ state: 'failed', error: 'Access to the machine was revoked' });
-    expect(states.a1).toMatchObject({ state: 'failed', error: 'An earlier message of this chat was not delivered' });
+    expect(states.b1).toBeUndefined();
     expect(states.w1).toMatchObject({ state: 'failed', error: 'Withdrawn by its sender' });
     const texts = localUserTexts(f.a, local);
     expect(texts.filter(text => text === 'kept one')).toHaveLength(1);
-    expect(texts.some(text => ['withdrawn one', 'from bob', 'after bob'].includes(text))).toBe(false);
+    expect(texts.some(text => ['withdrawn one', 'from bob'].includes(text))).toBe(false);
     // A message written after the failure goes out normally.
     await send(f.alice.token, 'a2', 'written later');
     await until(async () => localUserTexts(f.a, local).includes('written later'), 'later message delivered');
@@ -771,7 +770,7 @@ function askingEngine() {
     return { engine: new ScriptEngine(script), decisions, answers };
 }
 
-test('collaborators answer questions and decide approvals of a routed run; nothing is approved by default', async () => {
+test('the chat creator can answer questions and decide approvals of a routed run; nothing is approved by default', async () => {
     const asking = askingEngine();
     const f = await fixture(asking.engine);
     const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
@@ -783,19 +782,17 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     const path = (rest: string) => `spaces/${f.space.id}/chats/${chatId}/${rest}`;
     const find = (kind: 'question' | 'approval', open: (row: BackendChatItem) => boolean = () => true) =>
         until(async () => {
-            const rows = (await f.itemsOf(f.bob.credential.token, chatId)).items;
+            const rows = (await f.itemsOf(f.alice.token, chatId)).items;
             return rows.find(row => row.item?.body.kind === kind && open(row));
         }, `${kind} in the transcript`);
     const respond = (token: string, commandId: string, fields: Record<string, unknown>) =>
         f.api<BackendChatCommand>(token, 'POST', path('responses'), { commandId, ...fields });
 
-    // Bob, a teammate on the shared machine, answers the agent's question.
+    // The chat creator can answer the agent's question.
     const question = await find('question');
-    expect(
-        (await respond(f.bob.credential.token, 'q0', { itemId: question.itemId, decision: 'allow_once' })).status
-    ).toBe(400);
-    const answered = await respond(f.bob.credential.token, 'q1', { itemId: question.itemId, answer: 'Blue' });
-    expect(answered.body).toMatchObject({ kind: 'respond', actorUserId: f.bob.user.id });
+    expect((await respond(f.alice.token, 'q0', { itemId: question.itemId, decision: 'allow_once' })).status).toBe(400);
+    const answered = await respond(f.alice.token, 'q1', { itemId: question.itemId, answer: 'Blue' });
+    expect(answered.body).toMatchObject({ kind: 'respond', actorUserId: f.aliceUser.id });
     await until(async () => asking.answers.length === 1, 'agent got the answer');
     expect(JSON.stringify(asking.answers[0])).toContain('Blue');
     await until(
@@ -810,13 +807,11 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     expect(asking.decisions).toEqual([]);
     // Allowing for the rest of the run is the machine owner's; an outsider of the Space sees nothing.
     const always = await respond(f.bob.credential.token, 'a0', { itemId: approval.itemId, decision: 'allow_always' });
-    expect(always.status).toBe(403);
+    expect(always.status).toBe(404);
     expect((await respond(f.eve.credential.token, 'a0', { itemId: approval.itemId, decision: 'reject' })).status).toBe(
         403
     );
-    expect((await respond(f.bob.credential.token, 'a1', { itemId: approval.itemId, decision: 'reject' })).status).toBe(
-        200
-    );
+    expect((await respond(f.alice.token, 'a1', { itemId: approval.itemId, decision: 'reject' })).status).toBe(200);
     await until(async () => asking.decisions.length === 1, 'decision reached the agent');
     expect(asking.decisions).toEqual(['reject']);
     await until(
@@ -829,7 +824,7 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     }, 'approval decided on the backend');
     expect((decided.item?.body as { decision?: string }).decision).toBe('reject');
     // Deciding again is refused by the machine: the command fails with the reason.
-    await respond(f.bob.credential.token, 'a2', { itemId: approval.itemId, decision: 'allow_once' });
+    await respond(f.alice.token, 'a2', { itemId: approval.itemId, decision: 'allow_once' });
     await until(
         async () => (await f.chatOf(f.alice.token, chatId)).commands.find(c => c.id === 'a2')?.state === 'failed',
         'second decision refused'
@@ -839,9 +834,7 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     await f.api(f.alice.token, 'POST', path('messages'), { commandId: 'm2', text: 'run pwd' });
     const second = await find('approval', row => (row.item?.body as { state?: string }).state === 'open');
     // A command ID answers one item: reusing it for another item is a conflict, not a silent echo of the first.
-    expect((await respond(f.bob.credential.token, 'a1', { itemId: second.itemId, decision: 'reject' })).status).toBe(
-        409
-    );
+    expect((await respond(f.alice.token, 'a1', { itemId: second.itemId, decision: 'reject' })).status).toBe(409);
     await f.api(f.alice.token, 'PATCH', `machines/${f.machineA.id}`, { allowedUserIds: [f.aliceUser.id] });
     expect(
         (await respond(f.bob.credential.token, 'b9', { itemId: second.itemId, decision: 'allow_once' })).status
@@ -851,7 +844,7 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     expect(asking.decisions[1]).toBe('allow_always');
 }, 90_000);
 
-test('shared history is safe: retries must match, an edit never drops a teammate, forks keep senders and privacy', async () => {
+test('chat retries match and forks keep senders and privacy', async () => {
     const engine = forkingEngine(latch());
     const f = await fixture(engine);
     const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
@@ -871,21 +864,21 @@ test('shared history is safe: retries must match, an edit never drops a teammate
 
     // A retry under the same command ID must be the same message: mode and files included.
     const file = (data: string) => [{ name: 'a.txt', data: Buffer.from(data).toString('base64') }];
-    const sent = await f.api(f.bob.credential.token, 'POST', path('messages'), {
+    const sent = await f.api(f.alice.token, 'POST', path('messages'), {
         commandId: 'r1',
-        text: 'from bob',
+        text: 'from alice again',
         attachments: file('one'),
     });
     expect(sent.status).toBe(200);
     const retry = (fields: Record<string, unknown>) =>
-        f.api(f.bob.credential.token, 'POST', path('messages'), { commandId: 'r1', text: 'from bob', ...fields });
+        f.api(f.alice.token, 'POST', path('messages'), { commandId: 'r1', text: 'from alice again', ...fields });
     expect((await retry({ attachments: file('one') })).status).toBe(200);
     const otherFile = await retry({ attachments: file('two') });
     expect(otherFile.status).toBe(409);
     expect(JSON.stringify(otherFile.body)).not.toContain(Buffer.from('two').toString('base64'));
     expect((await retry({ attachments: file('one'), mode: 'steer' })).status).toBe(409);
     expect((await retry({})).status).toBe(409);
-    await userRow('from bob');
+    await userRow('from alice again');
     await until(
         async () =>
             (await f.chatOf(f.alice.token, chatId)).chat.runStatus === 'succeeded' &&
@@ -893,6 +886,12 @@ test('shared history is safe: retries must match, an edit never drops a teammate
         'bob turn done'
     );
 
+    // Legacy chats can have messages from another sender. The creator still may not rewrite them.
+    f.store.db.run('UPDATE chat_items SET actorUserId=? WHERE chatId=? AND itemId=?', [
+        f.bob.user.id,
+        chatId,
+        (await userRow('from alice again')).itemId,
+    ]);
     // Alice may not rewrite from her first message: it would remove Bob's later one.
     const edit = await f.api(f.alice.token, 'POST', path('edits'), {
         commandId: 'e1',
@@ -914,9 +913,9 @@ test('shared history is safe: retries must match, an edit never drops a teammate
     const forkId = forked.body.chat.id as string;
     await until(async () => (await f.chatOf(f.alice.token, forkId)).chat.state === 'ready', 'fork ready');
     expect((await userRow('hello from alice', forkId)).actorUserId).toBe(f.aliceUser.id);
-    expect((await userRow('from bob', forkId)).actorUserId).toBe(f.bob.user.id);
+    expect((await userRow('from alice again', forkId)).actorUserId).toBe(f.bob.user.id);
 
-    // A fork retry that asks for another visibility is another chat, not the first one.
+    // Legacy visibility does not affect the private fork or its retry.
     expect(
         (
             await f.api(f.alice.token, 'POST', path('forks'), {
@@ -925,7 +924,7 @@ test('shared history is safe: retries must match, an edit never drops a teammate
                 visibility: 'private',
             })
         ).status
-    ).toBe(409);
+    ).toBe(200);
     expect(
         (await f.api(f.alice.token, 'POST', path('forks'), { commandId: 'k1', itemId: answer?.itemId })).status
     ).toBe(200);
@@ -986,7 +985,7 @@ test('shared history is safe: retries must match, an edit never drops a teammate
         itemId: secretAnswer.itemId,
         visibility: 'team',
     });
-    expect(leak.status).toBe(403);
+    expect(leak.body.chat.visibility).toBe('private');
     const kept = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats/${secretId}/forks`, {
         commandId: 'k3',
         itemId: secretAnswer.itemId,
@@ -1340,93 +1339,25 @@ test('full machine sessions resolve readable chats through exact worker links', 
         ).status
     ).toBe(200);
     const granted = (await open(f.bob.credential.token)).body;
+    expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
+    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(404);
     expect(
         (
             await f.api(f.bob.credential.token, 'POST', actionTarget('branch-create').replace(owner.id, granted.id), {
+                ...branchCreate,
+                branch: 'must-not-create',
+            })
+        ).status
+    ).toBe(404);
+    const queuedSession = (await open(f.alice.token)).body;
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', actionTarget('branch-create'), {
                 ...branchCreate,
                 branch: 'keep-after-revoke',
             })
         ).status
     ).toBe(200);
-    expect((await read(f.bob.credential.token, granted.id)).body).toEqual(resolved.body);
-    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(200);
-    expect(
-        (await f.api(f.bob.credential.token, 'POST', markTarget.replace(owner.id, granted.id), markBody)).status
-    ).toBe(200);
-    expect(
-        (
-            await f.api(f.bob.credential.token, 'POST', actionTarget('discard').replace(owner.id, granted.id), {
-                expectedPlace,
-                paths: ['leave-alone.txt'],
-            })
-        ).status
-    ).toBe(200);
-    expect(existsSync(join(resolved.body.workspace.path, 'leave-alone.txt'))).toBe(false);
-    expect(
-        (
-            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/start', {
-                expectedPlace,
-                name: 'fixture-command',
-            })
-        ).status
-    ).toBe(200);
-    expect(
-        (
-            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/stop', {
-                expectedPlace,
-                name: 'fixture-command',
-            })
-        ).status
-    ).toBe(200);
-    const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
-        commandId: 'private-binding',
-        machineId: f.machineA.id,
-        visibility: 'private',
-        text: 'private binding',
-    });
-    expect(privateChat.status).toBe(200);
-    expect(
-        (
-            await read(
-                f.bob.credential.token,
-                granted.id,
-                `spaces/${f.space.id}/chats/${privateChat.body.chat.id}/binding`
-            )
-        ).status
-    ).toBe(404);
-    expect(
-        (
-            await read(
-                f.bob.credential.token,
-                granted.id,
-                `spaces/${f.space.id}/chats/${privateChat.body.chat.id}/git/status`
-            )
-        ).status
-    ).toBe(404);
-    expect((await read(f.alice.token, owner.id, `spaces/wrong/chats/${id}/git/status`)).status).toBe(404);
-    expect(
-        (
-            await f.api(
-                f.bob.credential.token,
-                'POST',
-                `workspace-sessions/${granted.id}/spaces/${f.space.id}/chats/${privateChat.body.chat.id}/git/commit`,
-                { expectedPlace, paths: ['only-first.txt'], message: 'Denied private' }
-            )
-        ).status
-    ).toBe(404);
-    expect(
-        (
-            await f.api(
-                f.bob.credential.token,
-                'POST',
-                `workspace-sessions/${granted.id}/spaces/${f.space.id}/chats/${privateChat.body.chat.id}/servers/start`,
-                { expectedPlace, name: 'fixture-command' }
-            )
-        ).status
-    ).toBe(404);
-    const other = (await open(f.bob.credential.token, f.machineB.id)).body;
-    expect((await read(f.bob.credential.token, other.id)).status).toBe(404);
-    expect((await read(f.bob.credential.token, other.id, gitTarget)).status).toBe(404);
     const held = latch();
     const entered = latch();
     const localPlace = resolvePlace(
@@ -1442,31 +1373,31 @@ test('full machine sessions resolve readable chats through exact worker links', 
     await entered.wait();
     writeFileSync(join(resolved.body.workspace.path, 'queued.txt'), 'must survive');
     const queuedDelete = f.api(
-        f.bob.credential.token,
+        f.alice.token,
         'POST',
-        actionTarget('branch-delete').replace(owner.id, granted.id),
+        actionTarget('branch-delete').replace(owner.id, queuedSession.id),
         { expectedPlace, branch: 'keep-after-revoke', localCommit: committed.body.sha, localUnmerged: true }
     );
     const queuedBranch = f.api(
-        f.bob.credential.token,
+        f.alice.token,
         'POST',
-        actionTarget('branch-create').replace(owner.id, granted.id),
+        actionTarget('branch-create').replace(owner.id, queuedSession.id),
         { ...branchCreate, branch: 'must-not-create' }
     );
-    const queuedCommit = f.api(f.bob.credential.token, 'POST', actionTarget('commit').replace(owner.id, granted.id), {
+    const queuedCommit = f.api(f.alice.token, 'POST', actionTarget('commit').replace(owner.id, queuedSession.id), {
         expectedPlace,
         paths: ['queued.txt'],
         message: 'Must not commit',
     });
-    const queuedDiscard = f.api(f.bob.credential.token, 'POST', actionTarget('discard').replace(owner.id, granted.id), {
+    const queuedDiscard = f.api(f.alice.token, 'POST', actionTarget('discard').replace(owner.id, queuedSession.id), {
         expectedPlace,
         paths: ['queued.txt'],
     });
     await Bun.sleep(100);
-    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    await f.api(f.alice.token, 'DELETE', `workspace-sessions/${queuedSession.id}`);
     expect(
         (
-            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/start', {
+            await f.api(f.alice.token, 'POST', serverTarget.replace(owner.id, queuedSession.id) + '/start', {
                 expectedPlace,
                 name: 'fixture-command',
             })
@@ -1485,11 +1416,11 @@ test('full machine sessions resolve readable chats through exact worker links', 
     ).not.toContain('must-not-create');
     expect((await queuedDiscard).status).not.toBe(200);
     expect(await Bun.file(join(resolved.body.workspace.path, 'queued.txt')).text()).toBe('must survive');
-    expect((await read(f.bob.credential.token, granted.id)).status).toBe(404);
-    expect((await read(f.bob.credential.token, granted.id, gitTarget)).status).toBe(404);
+    expect((await read(f.alice.token, queuedSession.id)).status).toBe(404);
+    expect((await read(f.alice.token, queuedSession.id, gitTarget)).status).toBe(404);
     expect(
         (
-            await f.api(f.bob.credential.token, 'DELETE', markTarget.replace(owner.id, granted.id), {
+            await f.api(f.alice.token, 'DELETE', markTarget.replace(owner.id, queuedSession.id), {
                 expectedPlace,
                 scope: 'uncommitted',
                 path: 'only-first.txt',
@@ -1712,13 +1643,13 @@ test('configured routed preview allows external loopback and refuses other desti
         confirmation: BACKEND_WORKSPACE_CONFIRMATION,
     });
     const granted = (await f.api(f.bob.credential.token, 'POST', `machines/${f.machineA.id}/workspace-sessions`)).body;
-    expect((await call(f.bob.credential.token, granted.id)).status).toBe(200);
-    const pending = call(f.bob.credential.token, granted.id, { path: '/slow' });
+    expect((await call(f.bob.credential.token, granted.id)).status).toBe(404);
+    const pending = call(f.alice.token, session.id, { path: '/slow' });
     await Bun.sleep(100);
-    await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    await f.api(f.alice.token, 'DELETE', `workspace-sessions/${session.id}`);
     slow.release();
     expect((await pending).status).not.toBe(200);
-    expect((await call(f.bob.credential.token, granted.id)).status).toBe(404);
+    expect((await call(f.alice.token, session.id)).status).toBe(404);
     f.gate.release('preview gate');
 });
 

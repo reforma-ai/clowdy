@@ -113,7 +113,7 @@ test('worker HTTP admission uses the recorded user and exact set, with durable r
             },
             ...(body !== undefined && { body: JSON.stringify(body) }),
         });
-    const a = f.participant('http_a');
+    const a = f.participant('http_a', 'private', f.bob.user.id);
     f.grant();
     const op = f.reserve([a], 'archive', f.bob.credential.principal);
     expect((await call(f.client.token)).status).toBe(403);
@@ -145,26 +145,26 @@ test('worker HTTP admission uses the recorded user and exact set, with durable r
     expect((await call(f.workerToken, `/${next.id}/finalize`, outcome)).status).toBe(200);
     expect((await call(f.workerToken, `/${next.id}/finalize`, outcome)).status).toBe(200);
     expect(await (await call(f.workerToken)).json()).toEqual({ operations: [] });
-    expect(f.chats.get(f.client.principal, f.space.id, a.chatId).chat.archivedAt).toBeNumber();
+    expect(f.chats.get(f.bob.credential.principal, f.space.id, a.chatId).chat.archivedAt).toBeNumber();
 });
 
 test('exact reservations independently authorize all participants and persist until refused or finalized', () => {
     const f = fixture();
-    const a = f.participant('a');
-    const b = f.participant('b');
+    const a = f.participant('a', 'private', f.bob.user.id);
+    const b = f.participant('b', 'private', f.bob.user.id);
     const secret = f.participant('secret', 'private');
     expect(() => f.reserve([])).toThrow();
     expect(() => f.reserve([a, a])).toThrow();
     expect(() => f.reserve([a], 'archive', f.bob.credential.principal)).toThrow();
     f.grant();
     expect(() => f.reserve([a, secret], 'archive', f.bob.credential.principal)).toThrow();
-    expect(() => f.reserve([{ ...a, folderId: 'wrong' }])).toThrow();
-    expect(() => f.reserve([{ ...a, spaceId: 'wrong' }])).toThrow();
+    expect(() => f.reserve([{ ...a, folderId: 'wrong' }], 'archive', f.bob.credential.principal)).toThrow();
+    expect(() => f.reserve([{ ...a, spaceId: 'wrong' }], 'archive', f.bob.credential.principal)).toThrow();
     const op = f.reserve([b, a], 'archive', f.bob.credential.principal);
     expect(op.participants.map(p => p.chatId)).toEqual(['a', 'b']);
-    expect(() => f.reserve([a])).toThrow();
+    expect(() => f.reserve([a], 'archive', f.bob.credential.principal)).toThrow();
     expect(() => assertChatLifecycleMutable(f.store, a.chatId)).toThrow();
-    expect(f.chats.get(f.client.principal, f.space.id, a.chatId).chat.id).toBe(a.chatId);
+    expect(f.chats.get(f.bob.credential.principal, f.space.id, a.chatId).chat.id).toBe(a.chatId);
     expect(() => f.service.admit(f.bob.credential.principal, op.id, [a])).toThrow();
     f.reopen();
     expect(() => assertChatLifecycleMutable(f.store, a.chatId)).toThrow();
@@ -174,16 +174,16 @@ test('exact reservations independently authorize all participants and persist un
     expect(() => f.service.admit(f.bob.credential.principal, op.id, [a, b])).toThrow();
     expect(f.service.refuse(f.bob.credential.principal, op.id).state).toBe('refused');
     expect(() => assertChatLifecycleMutable(f.store, a.chatId)).not.toThrow();
-    const changed = f.reserve([a]);
-    f.store.db.run("UPDATE chats SET visibility='private' WHERE id='a'");
-    expect(() => f.service.admit(f.client.principal, changed.id, [a])).toThrow();
-    f.service.refuse(f.client.principal, changed.id);
+    const changed = f.reserve([a], 'archive', f.bob.credential.principal);
+    f.store.db.run("UPDATE chats SET creatorUserId=? WHERE id='a'", [f.user.id]);
+    expect(() => f.service.admit(f.bob.credential.principal, changed.id, [a])).toThrow();
+    f.service.refuse(f.bob.credential.principal, changed.id);
 });
 
 test('started removals retain partial outcomes and finalize archive/delete atomically without replay', () => {
     const f = fixture();
-    const a = f.participant('archive_a');
-    const b = f.participant('archive_b');
+    const a = f.participant('archive_a', 'private', f.bob.user.id);
+    const b = f.participant('archive_b', 'private', f.bob.user.id);
     f.grant();
     const op = f.reserve([a, b], 'archive', f.bob.credential.principal);
     expect(() =>
@@ -236,9 +236,9 @@ test('started removals retain partial outcomes and finalize archive/delete atomi
         error: 'Branch remains',
     };
     expect(f.service.finalize(f.worker, op.id, outcome).state).toBe('finalized');
-    const archived = f.chats.get(f.client.principal, f.space.id, a.chatId).chat;
+    const archived = f.chats.get(f.bob.credential.principal, f.space.id, a.chatId).chat;
     expect(archived.archivedAt).toBeNumber();
-    expect(f.chats.list(f.client.principal, f.space.id).find(c => c.id === b.chatId)?.archivedAt).toBeNumber();
+    expect(f.chats.list(f.bob.credential.principal, f.space.id).find(c => c.id === b.chatId)?.archivedAt).toBeNumber();
     expect(() => assertChatLifecycleMutable(f.store, a.chatId)).toThrow();
     expect(f.service.finalize(f.worker, op.id, outcome).outcome).toEqual(outcome);
     expect(f.service.finalize(f.worker, op.id, { ...outcome, journalId: 'journal' }).state).toBe('finalized');

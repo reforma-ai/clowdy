@@ -202,7 +202,7 @@ export class BackendChats {
             ...(disposition?.archivedAt != null && { archivedAt: disposition.archivedAt }),
             spaceId: row.spaceId,
             machineId: row.machineId,
-            visibility: row.visibility,
+            visibility: 'private',
             creatorUserId: row.creatorUserId,
             title: row.title,
             folderId: row.folderId,
@@ -219,7 +219,7 @@ export class BackendChats {
     }
 
     private readable(row: ChatRow, userId: string): boolean {
-        return row.visibility === 'team' || row.creatorUserId === userId;
+        return row.creatorUserId === userId;
     }
 
     /** A chat the client reads; a private chat of someone else reads as missing. */
@@ -454,8 +454,7 @@ export class BackendChats {
         const commandId = printable(body.commandId, 'commandId');
         const machineId = printable(body.machineId, 'machineId');
         const gitIdentities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
-        const visibility = body.visibility ?? 'team';
-        if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
+        const visibility = 'private';
         const workspace = workspaceOf(body.workspace);
         const mode = body.mode ?? 'default';
         if (mode !== 'default' && mode !== 'autopilot') throw invalid("mode is 'default' or 'autopilot'");
@@ -490,7 +489,6 @@ export class BackendChats {
                         throw new BackendError('conflict', 'The command ID was used for another identity');
                     if (
                         prior.machineId !== machineId ||
-                        prior.visibility !== visibility ||
                         prior.mode !== mode ||
                         prior.folderId !== folder.id ||
                         prior.workspace !== JSON.stringify(workspace) ||
@@ -699,11 +697,7 @@ export class BackendChats {
         this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
-        const visibility = body.visibility ?? source.visibility;
-        if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
-        // A private conversation does not become the team's through a fork.
-        if (source.visibility === 'private' && visibility === 'team')
-            throw new BackendError('forbidden', 'A fork of a private chat stays private');
+        const visibility = 'private';
         const title = body.title === undefined ? `${source.title} (fork)`.slice(0, 200) : nameOf(body.title as string);
         return this.db
             .transaction(() => {
@@ -715,8 +709,6 @@ export class BackendChats {
                     .get(userId, commandId, spaceId) as ChatRow | null;
                 const text = `${chatId}:${itemId}`;
                 if (prior) {
-                    if (body.visibility !== undefined && prior.visibility !== visibility)
-                        throw new BackendError('conflict', 'The command ID was used for another chat');
                     return {
                         chat: this.chat(prior),
                         command: this.route(prior, actor, userId, commandId, 'fork', {}, text, false),
@@ -887,28 +879,6 @@ export class BackendChats {
     }
 
     /**
-     * Its creator shares a private chat with the Space's team, earlier history included. Only that way round: a team chat may hold
-     * other members' messages, so it never becomes one person's again. Repeating the share returns the team chat.
-     */
-    share(actor: BackendPrincipal, spaceId: string, chatId: string): BackendChat {
-        return this.db
-            .transaction(() => {
-                const { row, userId } = this.readRow(actor, spaceId, chatId);
-                assertChatLifecycleMutable(this.store, chatId);
-                if (row.visibility === 'team') return this.chat(row);
-                if (row.creatorUserId !== userId)
-                    throw new BackendError('forbidden', 'Only its creator shares a private chat');
-                this.store.assertSpaceWritable(spaceId);
-                this.db.run(
-                    "UPDATE chats SET visibility='team', updatedAt=? WHERE id=? AND visibility='private' AND creatorUserId=?",
-                    [Date.now(), chatId, userId]
-                );
-                return this.chat(this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow);
-            })
-            .immediate();
-    }
-
-    /**
      * The chats working on a task as a member sees them. A chat the member reads comes whole (ID, title, machine, state); another
      * member's private chat comes as who works in it, its state and run status only, so the task shows that work goes on without
      * its title, messages or history.
@@ -964,7 +934,7 @@ export class BackendChats {
                         chatId: row.id,
                         title: row.title,
                         machineId: row.machineId,
-                        visibility: row.visibility,
+                        visibility: 'private',
                         creatorUserId: row.creatorUserId,
                         state: row.state,
                         runStatus: row.runStatus,

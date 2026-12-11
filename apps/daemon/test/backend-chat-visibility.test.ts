@@ -10,7 +10,7 @@ import { BackendStore } from '../src/backend/store';
 import { BackendTasks } from '../src/backend/tasks';
 import { cleanTempDirs } from './helpers';
 
-import type { BackendChat, BackendTaskChatActivity } from '@clowdy/protocol';
+import type { BackendTaskChatActivity } from '@clowdy/protocol';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -93,52 +93,57 @@ async function fixture() {
     return { store, admin, call, alice, aliceUser, bob, eve, team, space, other, machine, machines, chat, item };
 }
 
-test('only its creator shares a private chat, its history then reads for the team, and it never goes back', async () => {
+test('a formerly shared chat is available only to its creator and cannot be shared again', async () => {
     const f = await fixture();
-    f.chat('cht_1', 'private', f.aliceUser.id, 'Secret plan');
+    f.chat('cht_1', 'team', f.aliceUser.id, 'Secret plan');
     f.item('cht_1', 'private words');
-    const share = (token: string, chatId = 'cht_1') =>
-        f.call<BackendChat>(token, 'POST', `spaces/${f.space.id}/chats/${chatId}/share`);
+    const path = `spaces/${f.space.id}/chats`;
+    const bob = f.bob.credential.token;
 
-    // Before sharing, the private chat is missing for Bob and for an outsider.
-    expect((await f.call(f.bob.credential.token, 'GET', `spaces/${f.space.id}/chats/cht_1/items`)).status).toBe(404);
-    expect((await share(f.bob.credential.token)).status).toBe(404);
-    expect((await share(f.eve.credential.token)).status).toBe(403);
-    expect((await f.call(f.alice.token, 'GET', `spaces/${f.space.id}/chats/cht_1`)).body.chat.visibility).toBe(
-        'private'
+    expect((await f.call(bob, 'GET', path)).body).toEqual([]);
+    expect((await f.call(bob, 'GET', `${path}/cht_1/items`)).status).toBe(404);
+    expect((await f.call(bob, 'POST', `${path}/cht_1/messages`, { commandId: 'reply', text: 'hello' })).status).toBe(
+        404
     );
-
-    // The creator shares it: Bob now reads it, earlier history included.
-    const shared = await share(f.alice.token);
-    expect(shared.status).toBe(200);
-    expect(shared.body).toMatchObject({ id: 'cht_1', visibility: 'team', creatorUserId: f.aliceUser.id });
-    const items = await f.call(f.bob.credential.token, 'GET', `spaces/${f.space.id}/chats/cht_1/items`);
-    expect(items.status).toBe(200);
-    expect(items.body.items[0].item.body.text).toBe('private words');
-
-    // Repeating is harmless, for anyone who reads the team chat; the outsider still gets nothing.
-    expect((await share(f.alice.token)).body.visibility).toBe('team');
-    expect((await share(f.bob.credential.token)).body.visibility).toBe('team');
-    expect((await share(f.eve.credential.token)).status).toBe(403);
-
-    // A chat of the Space is not reachable through another Space, and a missing chat stays missing.
-    expect((await f.call(f.alice.token, 'POST', `spaces/${f.other.id}/chats/cht_1/share`)).status).toBe(404);
-    expect((await share(f.alice.token, 'cht_missing')).status).toBe(404);
+    expect((await f.call(f.alice.token, 'POST', `${path}/cht_1/share`)).status).toBe(404);
+    expect((await f.call(f.alice.token, 'GET', `${path}/cht_1`)).body.chat.visibility).toBe('private');
+    expect((await f.call(f.alice.token, 'GET', `${path}/cht_1/items`)).body.items[0].item.body.text).toBe(
+        'private words'
+    );
 });
 
-test("a member who is not the creator cannot share someone else's private chat, even one linked to a shared task", async () => {
+test('a legacy queued reply or fork cannot run after chat sharing ends', async () => {
     const f = await fixture();
-    f.chat('cht_2', 'private', f.bob.user.id, "Bob's notes");
-    const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
-    f.store.db.run('INSERT INTO chat_tasks VALUES (?,?)', ['cht_2', task.id]);
-    expect((await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/chats/cht_2/share`)).status).toBe(404);
-    expect(
-        (f.store.db.query('SELECT visibility FROM chats WHERE id=?').get('cht_2') as { visibility: string }).visibility
-    ).toBe('private');
-    // A worker credential is not a member's: it has no share.
-    expect(
-        (await f.call(f.machine.credential.token, 'POST', `spaces/${f.space.id}/chats/cht_2/share`)).status
-    ).toBeGreaterThanOrEqual(400);
+    const machineId = f.machine.machine.id;
+    f.chat('cht_1', 'team', f.aliceUser.id, 'Source');
+    f.chat('cht_2', 'private', f.bob.user.id, 'Fork');
+    const queue = (id: string, op: string, chatId: string, payload: object, state: string) =>
+        f.store.db.run(
+            `INSERT INTO machine_requests
+                (id, machineId, requesterUserId, op, payload, spaceId, chatId, state, createdAt, updatedAt, expiresAt)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+            [
+                id,
+                machineId,
+                f.bob.user.id,
+                op,
+                JSON.stringify(payload),
+                f.space.id,
+                chatId,
+                state,
+                1,
+                1,
+                Date.now() + 60_000,
+            ]
+        );
+    queue('reply', 'chat.send', 'cht_1', { text: 'hello' }, 'pending');
+    queue('fork', 'chat.fork', 'cht_2', { sourceChatId: 'cht_1', itemId: 'item' }, 'delivered');
+
+    expect(f.machines.outgoing(machineId)).toEqual([]);
+    expect(f.store.db.query('SELECT state, error FROM machine_requests ORDER BY seq').all()).toEqual([
+        { state: 'failed', error: 'Chat access ended' },
+        { state: 'failed', error: 'Chat access ended' },
+    ]);
 });
 
 test('a shared task shows collaborators who works in a private chat and how far, without its title or history', async () => {
@@ -178,7 +183,7 @@ test('a shared task shows collaborators who works in a private chat and how far,
             runStatus: 'running',
             claim: true,
         },
-        expect.objectContaining({ readable: true, chatId: 'cht_2', title: 'Team chat', visibility: 'team' }),
+        expect.objectContaining({ readable: true, chatId: 'cht_2', title: 'Team chat', visibility: 'private' }),
         expect.objectContaining({ readable: true, chatId: 'cht_3', title: 'Bob private title', claim: false }),
     ]);
     // Nothing of Alice's private chat beyond who and how far: no ID, title, machine or text.
@@ -207,17 +212,11 @@ test('a shared task shows collaborators who works in a private chat and how far,
     expect((await activity(f.alice.token, f.other.id)).status).toBe(404);
     expect((await activity(f.alice.token, f.space.id, 'CLO-99')).status).toBe(404);
 
-    // Once Alice shares her chat, Bob sees it whole.
-    await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/chats/cht_1/share`);
-    expect((await activity(f.bob.credential.token)).body[0]).toMatchObject({
-        readable: true,
-        chatId: 'cht_1',
-        title: 'Alice private title',
-        visibility: 'team',
-    });
+    expect(forAlice[1]).toMatchObject({ readable: false, creatorUserId: f.bob.user.id });
+    expect(JSON.stringify(forAlice)).not.toContain('Team chat');
 });
 
-test('a member removed from the team loses the task activity and the share', async () => {
+test('a member removed from the team loses task activity', async () => {
     const f = await fixture();
     const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
     f.chat('cht_1', 'private', f.bob.user.id, 'Bob private');
@@ -226,7 +225,6 @@ test('a member removed from the team loses the task activity and the share', asy
     expect((await f.call(f.bob.credential.token, 'GET', `spaces/${f.space.id}/tasks/${task.key}/chats`)).status).toBe(
         403
     );
-    expect((await f.call(f.bob.credential.token, 'POST', `spaces/${f.space.id}/chats/cht_1/share`)).status).toBe(403);
     expect(
         (f.store.db.query('SELECT visibility FROM chats WHERE id=?').get('cht_1') as { visibility: string }).visibility
     ).toBe('private');
