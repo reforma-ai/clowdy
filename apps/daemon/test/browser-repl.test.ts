@@ -1134,10 +1134,56 @@ test('the user selected page can be attached without granting file navigation', 
     expect(actions.some(a => a.type === 'navigate')).toBe(false);
 });
 
-test('the requested screenshot is the only image returned to the model', async () => {
+test('the requested screenshots are returned to the model without a single-screenshot limit', async () => {
     const { repl } = setup();
-    const result = await repl.execute('await tab.goto("https://example.test/"); await tab.screenshot();', signal());
+    const result = await repl.execute(
+        'await tab.goto("https://example.test/"); const a = await tab.screenshot(); await tab.scroll([5, 5], "down"); const b = await tab.screenshot(); return [a, b];',
+        signal()
+    );
     expect(result.image).toEqual({ mimeType: 'image/png', data: png });
+    expect(result.images).toEqual([
+        { mimeType: 'image/png', data: png },
+        { mimeType: 'image/png', data: png },
+    ]);
+});
+
+test('attachSelected releases any existing lease and surfaces noSelectedPage when nothing is selected', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('await tab.goto("https://example.test/");', signal());
+    await repl.execute('await tab.attachSelected();', signal());
+    const opens = messages.filter(m => m.type === 'action' && m.action.type === 'open').map(m => m.action);
+    expect(opens).toEqual([
+        { type: 'open', url: 'https://example.test/' },
+        { type: 'open', url: 'https://example.com/', attachSelected: true },
+    ]);
+    expect(messages.some(m => m.type === 'end')).toBe(true);
+    const errBroker = new BrowserBroker();
+    brokers.push(errBroker);
+    const errConnection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'action') return;
+            queueMicrotask(() =>
+                errBroker.reply(
+                    errConnection,
+                    message.leaseId,
+                    message.actionId,
+                    undefined,
+                    BROWSER_ERROR.noSelectedPage
+                )
+            );
+        },
+        close() {},
+    };
+    errBroker.connect(errConnection);
+    errBroker.hello(errConnection, {
+        type: 'hello',
+        version: BROWSER_CONTRACT_VERSION,
+        actions: [...BROWSER_ACTION_TYPES],
+    });
+    const noPageRepl = new BrowserRepl(errBroker, owner, async () => true);
+    await expect(noPageRepl.execute('await tab.attachSelected();', signal())).rejects.toThrow(
+        BROWSER_ERROR.noSelectedPage
+    );
 });
 
 test('the sandbox rejects dynamic code and stops runaway scripts without losing the lease', async () => {

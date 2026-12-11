@@ -31,6 +31,7 @@ import { openEffects } from '../openWith';
 import { serversOf } from '../servers/serversStore';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { currentPlace } from '../sidePanel/currentPlace';
+import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { useChangesSummary } from '../sidePanel/useChangesSummary';
@@ -246,6 +247,7 @@ const withContext = (used: number, size: number) => (data: FixtureData) => {
 
 beforeEach(async () => {
     alwaysShowInfo.setEnabled(false);
+    panelMemory.setMode('space');
     opened = [];
     vi.spyOn(openEffects, 'openUrl').mockImplementation(url => {
         opened.push(url);
@@ -260,6 +262,8 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
+    alwaysShowInfo.setEnabled(true);
+    panelMemory.setMode('place');
     vi.restoreAllMocks();
 });
 

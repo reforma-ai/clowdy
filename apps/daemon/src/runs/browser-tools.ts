@@ -2,7 +2,7 @@ import { BROWSER_DISABLED_MESSAGE, BROWSER_ERROR } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BrowserRepl } from '../browser/repl';
-import { withResultImage } from '../engine/tool-result';
+import { withResultImages } from '../engine/tool-result';
 import { beginBrowserCall, finishBrowserCall } from './browser-history';
 import { defineTool } from './tool-kit';
 
@@ -49,13 +49,16 @@ export function browserTools(
             try {
                 const result = await repl.execute(code, signal, title, cli, computerSkillAvailable);
                 if (signal.aborted) throw new Error('Browser call was cancelled');
-                const outgoing = result.image ? withResultImage(new String(result.text), result.image) : result.text;
+                const outgoing = result.images?.length
+                    ? withResultImages(new String(result.text), result.images)
+                    : result.text;
                 if (store && started) {
                     const navigationUrl = openedSiteUrl(result.navigation?.url);
+                    const screenshot = result.uiImage ?? result.images?.at(-1);
                     finishBrowserCall(store, started, {
                         state: 'done',
                         ...(cli && { output: result.display }),
-                        ...((result.uiImage ?? result.image) && { screenshot: result.uiImage ?? result.image }),
+                        ...(screenshot && { screenshot }),
                         ...(navigationUrl && {
                             navigationUrl,
                             pageTitle: result.navigation?.title,
@@ -88,7 +91,7 @@ export function browserTools(
                       'browser',
                       computerSkillAvailable
                           ? 'Control the embedded browser with JavaScript. Read clowdy:computer-use for the browser guide. tab.setViewport({width, height, mobile?, deviceScaleFactor?}) draws the page at a device size, tab.resetViewport() ends it. Use a short title in the user’s language.'
-                          : 'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. tab.setViewport({width, height, mobile?, deviceScaleFactor?}) draws the page at a device size, tab.resetViewport() ends it. Use a short title in the user’s language.',
+                          : 'Control the embedded browser with JavaScript. Start with await tab.attachSelected() for the selected browser tab or await tab.goto("https://example.com/") to open a URL. The first script run includes a guide. tab.setViewport({width, height, mobile?, deviceScaleFactor?}) draws the page at a device size, tab.resetViewport() ends it. Use a short title in the user’s language.',
                       schema,
                       execute(false)
                   ),

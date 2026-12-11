@@ -592,6 +592,7 @@ export class BrowserBroker {
             // Desktop errors may contain page-controlled URLs or text.
             const safeErrors: readonly string[] = [
                 BROWSER_ERROR.tabHidden,
+                BROWSER_ERROR.noSelectedPage,
                 BROWSER_ERROR.paused,
                 BROWSER_ERROR.updateRequired,
                 BROWSER_ERROR.remoteUnavailable,

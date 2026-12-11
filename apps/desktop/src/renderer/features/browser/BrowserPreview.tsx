@@ -8,7 +8,7 @@ import { useRootStore } from '../../stores';
 import { useSidePanel } from '../sidePanel/useSidePanel';
 import styles from './BrowserPreview.module.css';
 import { watchBrowserBounds } from './browserBounds';
-import { PREVIEW_HEIGHT, PREVIEW_WIDTH, previewFrame } from './browserPreviewRoute';
+import { dockedStageAspectRatio, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewFrame } from './browserPreviewRoute';
 
 import type { DesktopBridge } from '../../../shared/bridge';
 import type { BrowserState, BrowserTabState } from '../../../shared/browser';
@@ -89,7 +89,8 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
     const selected = state?.tabs.find(tab => tab.id === state.selectedId);
     const control = selected?.control;
     const expand = () => root.ui.forProject(projectId).openSidePanelTab('browser');
-    if (!selected || !control || selected.error) return null;
+    if (!selected || !control || selected.error || (control.phase === 'isolated' && control.isolation === 'cleanup'))
+        return null;
     if (hidden === selected.id) return null;
 
     const card = (
@@ -130,7 +131,11 @@ function PreviewCard({
             element,
             bounds =>
                 void bridge
-                    .command(bounds ? { type: 'bounds', bounds, preview: true } : { type: 'bounds', bounds: null })
+                    .command(
+                        bounds
+                            ? { type: 'bounds', bounds, preview: true, ...(docked && { previewFillWidth: true }) }
+                            : { type: 'bounds', bounds: null }
+                    )
                     .catch(console.error),
             { overlays: PREVIEW_OVERLAYS, requireFullyVisible: true }
         );
@@ -138,12 +143,25 @@ function PreviewCard({
             stop();
             void bridge.command({ type: 'bounds', bounds: null }).catch(console.error);
         };
-    }, [bridge]);
+    }, [bridge, docked]);
 
     const phase = control.phase;
     const status = STATUS[phase];
-    // The page keeps its own shape: a tall panel gives a tall frame, never a page laid out again for the preview.
+    // Floating keeps the page's shape inside 144x90; docked stretches across the Info panel width without card borders.
     const frame = previewFrame(tab.viewport);
+    const stageStyle = docked
+        ? { aspectRatio: String(dockedStageAspectRatio(tab.viewport)) }
+        : { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT };
+    const pageStyle = docked
+        ? tab.viewport
+            ? {
+                  height: '100%',
+                  maxWidth: '100%',
+                  maxHeight: tab.viewport.height,
+                  aspectRatio: `${tab.viewport.width} / ${tab.viewport.height}`,
+              }
+            : { width: '100%', height: '100%' }
+        : { width: frame.width, height: frame.height };
     return (
         <section
             className={styles.card}
@@ -151,10 +169,10 @@ function PreviewCard({
             data-browser-preview=""
             data-docked={docked || undefined}
         >
-            <div className={styles.stage} style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}>
-                <div ref={host} className={styles.page} style={{ width: frame.width, height: frame.height }} />
+            <div className={styles.stage} style={stageStyle}>
+                <div ref={host} className={styles.page} style={pageStyle} />
             </div>
-            <div className={styles.bar} style={{ width: PREVIEW_WIDTH }}>
+            <div className={styles.bar} style={docked ? undefined : { width: PREVIEW_WIDTH }}>
                 <Button
                     variant="transparent"
                     color="secondary"

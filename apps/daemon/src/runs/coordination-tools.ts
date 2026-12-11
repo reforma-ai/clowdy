@@ -68,7 +68,7 @@ export function coordinationTools(store: Store, run: Run) {
     return [
         defineTool(
             'board_post',
-            'Post a note of up to 280 Unicode code points to the space board for 30 minutes; longer notes are truncated, up to an input limit of 32768 UTF-16 units. The note carries your chat, so another agent can read it',
+            'Post a note of up to 280 Unicode code points to the space board for 30 minutes; longer notes are truncated, up to an input limit of 32768 UTF-16 units. The note carries your chat. Successful posts are silent unless you request --json',
             z.object({ text: z.string().trim().min(1).max(32768), cwd: cwd.optional() }),
             input => {
                 if (!input.cwd) throw new Error('Calling cwd is required');

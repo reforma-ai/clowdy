@@ -24,11 +24,20 @@ import { TaskKeyChip } from '../TaskKeyChip';
 import type { ComponentProps } from 'react';
 import type { ExtraProps } from 'streamdown';
 
-type StreamdownInlineCodeProps = ComponentProps<'code'> & ExtraProps;
+type StreamdownInlineCodeProps = ComponentProps<'code'> &
+    ExtraProps & {
+        'data-file-link'?: string;
+        'data-lines'?: string;
+    };
 
 /** Inline backtick code: a chat, task, project path or skill becomes a chip if it can be resolved. */
 export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
-    const { children, ...rest } = sanitizeStreamdownProps(props);
+    const {
+        children,
+        'data-file-link': dataFileLink,
+        'data-lines': dataLines,
+        ...rest
+    } = sanitizeStreamdownProps(props);
     const { taskOfKey, skillOfName, chatOfId, machineContentUnavailable } = use(StreamLinksContext);
     const attachments = use(AttachmentReferences);
     const annotations = use(AnnotationReferences);
@@ -101,8 +110,9 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
         );
 
     const path = normalizeFileReferencePath(text);
+    const lines = typeof dataLines === 'string' && dataLines ? dataLines : undefined;
 
-    if (isFilePathLike(path)) {
+    if (dataFileLink === 'true' || isFilePathLike(path) || isExplicitSpacedPath(text, path)) {
         return (
             <ClipboardChip
                 mention={{
@@ -112,24 +122,9 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
                     trigger: '@',
                     data: { path },
                 }}
+                suffix={lines ? ` (${lines})` : undefined}
             >
-                <FileChip path={path} />
-            </ClipboardChip>
-        );
-    }
-
-    if (isExplicitSpacedPath(text, path)) {
-        return (
-            <ClipboardChip
-                mention={{
-                    id: `file:${path}`,
-                    label: chipLabelFromPath(path),
-                    kind: 'file',
-                    trigger: '@',
-                    data: { path },
-                }}
-            >
-                <FileChip path={path} />
+                <FileChip path={path} lines={lines} />
             </ClipboardChip>
         );
     }

@@ -5,6 +5,7 @@ import {
     browserActionSchema,
     browserContextSchema,
     browserTabInventorySchema,
+    MAX_ATTACHMENTS_PER_MESSAGE,
 } from '@clowdy/protocol';
 
 import { cut } from '../runs/tool-kit';
@@ -18,7 +19,7 @@ import type { BrowserBroker, BrowserOwner } from './broker';
 const MANUAL = `Browser JavaScript:
 Each call runs in a fresh sandbox: variables do not persist. The controlled tab and its page state carry across calls in the run. Chain awaited actions within one call; return a value or use log(value) to see it. Action methods return text, including notices. A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.
 
-Start with await tab.goto('https://example.com/'). Alternatively, before controlling a tab, await tab.attachSelected() attaches the selected local file page in this space; it does not allow arbitrary file navigation. Site access may require the user's approval.
+Start with await tab.attachSelected() to attach the currently selected browser tab in this space (web page or local file; local files do not allow arbitrary file navigation), or await tab.goto('https://example.com/') to open a URL. Site access may require the user's approval.
 
 Read, act, then read again to verify. await tab.getAXState({mode: 'interactive', full: true}) reads numbered accessibility refs. Both options are optional: mode is 'viewport' (default), 'full' or 'interactive'; subsequent reads are diffs unless full is true. Use current refs and read again after page changes or a stale-ref error. Batch predictable actions, but observe between steps when the next action depends on the page. For example:
   await tab.goto('https://example.com/'); return await tab.getAXState();
@@ -32,7 +33,7 @@ Methods (all async; optional arguments marked ?):
   tab.screenshot({clip?: {x,y,width,height}, fullPage?: boolean}?), tab.wait(ms), tab.logs({levels?, limit?}?)
   tab.setViewport({width, height, mobile?, deviceScaleFactor?}), tab.resetViewport(), tab.getViewport() // draw the page at a device size (${BROWSER_VIEWPORT_LIMITS.minSize}-${BROWSER_VIEWPORT_LIMITS.maxSize} px, ratio ${BROWSER_VIEWPORT_LIMITS.minRatio}-${BROWSER_VIEWPORT_LIMITS.maxRatio}; mobile adds touch and a mobile user agent), back to the panel's size, or read {width, height, deviceScaleFactor, mobile, emulated}
   tab.dialog.accept(text?), tab.dialog.dismiss(), tab.requestUserTakeover(reason, message?)
-Targets are ref numbers, {x,y}, or [x,y]; coordinates are viewport CSS pixels. Null for typeText or pressKey targets the focused element. Click buttons: left, middle, right; modifiers: alt, control, meta, shift. Scroll direction: up, down, left, right. Takeover reasons: authentication, captcha, user_requested, other. Wait accepts 0–10000 ms. Scripts are limited to 32 KiB, 200 actions and 45 seconds per call; text output is capped at 24000 characters. At most one requested screenshot per call is returned as an image; use it when visual detail helps. Do not combine screenshot clip and fullPage.
+Targets are ref numbers, {x,y}, or [x,y]; coordinates are viewport CSS pixels. Null for typeText or pressKey targets the focused element. Click buttons: left, middle, right; modifiers: alt, control, meta, shift. Scroll direction: up, down, left, right. Takeover reasons: authentication, captcha, user_requested, other. Wait accepts 0–10000 ms. Scripts are limited to 32 KiB, 200 actions and 45 seconds per call; text output is capped at 24000 characters. Up to ${MAX_ATTACHMENTS_PER_MESSAGE} requested screenshots per call are returned as images; use them when visual detail helps. Do not combine screenshot clip and fullPage.
 
 If an action fails, inspect the error and read the page again when available; reopening may be required. Respect a pause or denial. Ask the user before entering passwords, paying, or taking irreversible actions. For authentication or CAPTCHA, request user takeover and end the turn.`;
 
@@ -408,6 +409,7 @@ export interface BrowserReplResult {
     /** What the script returned and logged, without the guide that the first call of a run carries: what the chat shows as the call's output. */
     display: string;
     image?: BrowserImage;
+    images?: BrowserImage[];
     uiImage?: BrowserImage;
     /** The distinct things the call did, in the order it first did them. */
     operations: BrowserOperation[];
@@ -544,7 +546,26 @@ ${MANUAL.replace(
                   : MANUAL;
         if (persistent) this.computerManual = true;
         else this.manual = true;
-        let image: BrowserImage | undefined;
+        const images: BrowserImage[] = [];
+        let imageBytes = 0;
+        const pushImage = (next: BrowserImage, deduplicate = false) => {
+            if (deduplicate && images.some(item => item.mimeType === next.mimeType && item.data === next.data)) return;
+            const size = Buffer.byteLength(next.data, 'base64');
+            if (images.length >= MAX_ATTACHMENTS_PER_MESSAGE || imageBytes + size > 8 * 1024 * 1024)
+                throw new Error('Too many or oversized screenshots in one browser call');
+            images.push(next);
+            imageBytes += size;
+        };
+        const releaseCurrentLease = () => {
+            if (this.leaseId && this.broker.valid(this.owner, this.leaseId))
+                this.broker.release(this.owner, this.leaseId);
+            this.leaseId = undefined;
+            this.currentTabId = undefined;
+            this.currentUrl = undefined;
+            this.currentGeneration = undefined;
+            this.localAttachment = undefined;
+            this.locationUnknown = false;
+        };
         let uiImage: BrowserImage | undefined;
         let logs = '';
         let refused = false;
@@ -637,10 +658,8 @@ ${MANUAL.replace(
                     : data[0] === 255 && data[1] === 216
                       ? 'image/jpeg'
                       : undefined;
-                if (image && image.mimeType === mimeType && image.data === raw.data) return '';
-                if (!mimeType || image)
-                    throw new Error(image ? 'Only one screenshot is allowed per call' : 'Unsupported image data');
-                image = { mimeType, data: raw.data };
+                if (!mimeType) throw new Error('Unsupported image data');
+                pushImage({ mimeType, data: raw.data }, true);
                 return '';
             }
             if (raw.type === 'cuaBrowserAvailable' || raw.type === 'cuaListBrowsers') {
@@ -764,15 +783,7 @@ ${MANUAL.replace(
             }
             if (raw.type === 'cuaCloseTab') {
                 if (typeof raw.tabId !== 'string' || !raw.tabId) throw new Error('Invalid tab ID');
-                if (this.leaseId && this.broker.valid(this.owner, this.leaseId) && this.currentTabId === raw.tabId) {
-                    this.broker.release(this.owner, this.leaseId);
-                    this.leaseId = undefined;
-                    this.currentTabId = undefined;
-                    this.currentUrl = undefined;
-                    this.currentGeneration = undefined;
-                    this.localAttachment = undefined;
-                    this.locationUnknown = false;
-                }
+                if (this.currentTabId === raw.tabId) releaseCurrentLease();
                 await this.broker.closeTab(this.owner, raw.tabId, actionSignal);
                 session?.entry.localAttachments.delete(raw.tabId);
                 session?.entry.blankTabs.delete(raw.tabId);
@@ -791,14 +802,7 @@ ${MANUAL.replace(
                 const blank = !url && match.ownedBlank === true;
                 if (!url && !blank) throw new Error('This tab requires an explicit selected-file attachment');
                 if (match.url) await approve(match.url, actionSignal);
-                if (this.leaseId && this.broker.valid(this.owner, this.leaseId))
-                    this.broker.release(this.owner, this.leaseId);
-                this.leaseId = undefined;
-                this.currentTabId = undefined;
-                this.currentUrl = undefined;
-                this.currentGeneration = undefined;
-                this.localAttachment = undefined;
-                this.locationUnknown = false;
+                releaseCurrentLease();
                 if (blank) {
                     this.currentTabId = raw.tabId;
                     return '';
@@ -807,14 +811,7 @@ ${MANUAL.replace(
                 return '';
             }
             if (raw.type === 'cuaCreateTab') {
-                if (this.leaseId && this.broker.valid(this.owner, this.leaseId))
-                    this.broker.release(this.owner, this.leaseId);
-                this.leaseId = undefined;
-                this.currentTabId = undefined;
-                this.currentUrl = undefined;
-                this.currentGeneration = undefined;
-                this.localAttachment = undefined;
-                this.locationUnknown = false;
+                releaseCurrentLease();
                 const blank = raw.url === undefined;
                 await action(
                     { type: 'cuaCreateOpen', url: blank ? 'https://example.com/' : raw.url, blank },
@@ -925,10 +922,7 @@ ${MANUAL.replace(
                     (capture.mimeType === 'image/png' || capture.mimeType === 'image/jpeg') &&
                     capture.data
                 ) {
-                    if (raw.emit !== false) {
-                        if (image) throw new Error('Only one screenshot is allowed per call');
-                        image = { mimeType: capture.mimeType, data: capture.data };
-                    }
+                    if (raw.emit !== false) pushImage({ mimeType: capture.mimeType, data: capture.data });
                     if (raw.returnImage === true) return capture.data;
                 }
                 if (raw.returnImage === true) throw new Error('Native screenshot was unavailable');
@@ -1029,10 +1023,10 @@ ${MANUAL.replace(
                     throw new Error('Browser navigation accepts only http and https URLs');
                 await approve(url.href, actionSignal);
             }
-            if (!goto && !this.locationUnknown && this.currentUrl)
+            if (!goto && !this.locationUnknown && this.currentUrl && !attach)
                 await approve(this.currentUrl, actionSignal, this.currentGeneration);
-            if (request.type === 'screenshot' && image && !historyOnly)
-                throw new Error('Only one screenshot is allowed per browser call');
+            if (attach && this.leaseId) releaseCurrentLease();
+            const hadLease = !!this.leaseId;
             let response;
             try {
                 if (request.type === 'open') {
@@ -1067,6 +1061,7 @@ ${MANUAL.replace(
                 const safe: string[] = [
                     BROWSER_ERROR.paused,
                     BROWSER_ERROR.tabHidden,
+                    BROWSER_ERROR.noSelectedPage,
                     BROWSER_ERROR.updateRequired,
                     BROWSER_ERROR.remoteUnavailable,
                     BROWSER_ERROR.unsupported,
@@ -1127,6 +1122,13 @@ ${MANUAL.replace(
             } catch (error) {
                 this.locationUnknown = true;
                 this.broker.discardResult(this.owner, this.leaseId!, response.actionId);
+                if (attach && !hadLease) {
+                    try {
+                        releaseCurrentLease();
+                    } catch {
+                        /* Best-effort cleanup when attaching to an unapproved selected tab is denied. */
+                    }
+                }
                 throw error;
             }
             if (blank) {
@@ -1147,7 +1149,7 @@ ${MANUAL.replace(
             this.locationUnknown = false;
             if (request.type === 'screenshot') {
                 if (!result.image) throw new Error('Browser screenshot was unavailable');
-                if (!historyOnly && (!cuaScreenshot || raw.emit !== false)) image = result.image;
+                if (!historyOnly && (!cuaScreenshot || raw.emit !== false)) pushImage(result.image);
             }
             if (request.type === 'observe') observed = true;
             else if (
@@ -1257,7 +1259,7 @@ ${MANUAL.replace(
             return {
                 text,
                 display: output([value, logs.trimEnd(), diff], true),
-                ...(image && { image }),
+                ...(images.length > 0 && { image: images[0], images }),
                 ...(uiImage && { uiImage }),
                 operations,
                 ...(navigation && { navigation }),

@@ -63,9 +63,10 @@ export type BrowserCommand =
     | { type: 'agentRetry' | 'agentClose'; id: string }
     /**
      * Where the selected page is on screen, or nothing while it must be hidden. `preview` marks the compact preview: the page keeps the size it had in the panel and is drawn
-     * scaled down into these bounds, so neither the person's nor the agent's layout changes under it.
+     * scaled down into these bounds, so neither the person's nor the agent's layout changes under it. `previewFillWidth` stretches an un-emulated preview across the full width
+     * of its dock and crops excess vertical height at the bottom instead of shrinking it into a narrow column.
      */
-    | { type: 'bounds'; bounds: BrowserBounds | null; preview?: true }
+    | { type: 'bounds'; bounds: BrowserBounds | null; preview?: true; previewFillWidth?: true }
     /** The selected page's zoom: a step in or out along Chrome's zoom levels, or back to 100%. */
     | { type: 'zoom'; step: 'in' | 'out' | 'reset' }
     /** Opens the selected tab's find bar, or puts the focus back in it. */

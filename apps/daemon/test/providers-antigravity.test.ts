@@ -61,41 +61,144 @@ describe('Antigravity provider', () => {
         expect(permissions.apply('full')).toEqual({ answer: 'allow' });
     });
 
-    test('reads the quota rows of agy usage as windows, the first group as the plan', () => {
+    test('reads the quota rows of agy usage as unified windows, shortest first', () => {
         expect(readAntigravityUsage(USAGE)).toEqual([
             {
                 id: 'weekly',
                 label: 'Week',
                 kind: 'quota',
+                durationMinutes: 10080,
                 usedPercent: 9,
                 resetsAt: Date.parse('2026-12-10T00:45:50Z'),
             },
         ]);
         expect(
             readAntigravityUsage(
-                `${USAGE}Claude Models\t5 Hour Limit Remaining\t40.5%\t2026-12-03T03:00:00Z\nFetching usage...\nnot\ta\trow\n`
+                [
+                    'Gemini Models\tWeekly Limit Remaining\t91%\t2026-12-10T00:45:50Z',
+                    'Gemini Models\tFive Hour Limit Remaining\t98%\t2026-12-03T03:00:00Z',
+                    'Claude and GPT models\tWeekly Limit Remaining\t100%\t',
+                    'Claude and GPT models\tFive Hour Limit Remaining\t40.5%\t2026-12-03T03:00:00Z',
+                    'Fetching usage...',
+                    'not\ta\trow',
+                ].join('\n')
             )
         ).toEqual([
+            {
+                id: 'session',
+                label: 'Session',
+                kind: 'quota',
+                durationMinutes: 300,
+                usedPercent: 2,
+                resetsAt: Date.parse('2026-12-03T03:00:00Z'),
+            },
             {
                 id: 'weekly',
                 label: 'Week',
                 kind: 'quota',
+                durationMinutes: 10080,
                 usedPercent: 9,
                 resetsAt: Date.parse('2026-12-10T00:45:50Z'),
             },
             {
-                id: '5-hour:claude-models',
-                label: 'Claude',
+                id: 'session:claude-and-gpt-models',
+                label: 'Session (Claude and GPT)',
                 kind: 'scoped',
+                durationMinutes: 300,
                 usedPercent: 60,
                 resetsAt: Date.parse('2026-12-03T03:00:00Z'),
+            },
+            {
+                id: 'weekly:claude-and-gpt-models',
+                label: 'Claude and GPT',
+                kind: 'scoped',
+                durationMinutes: 10080,
+                usedPercent: 0,
             },
         ]);
         expect(readAntigravityUsage('Fetching usage...\n')).toEqual([]);
         // A reset that does not parse is left out, and a remainder past 100% does not make a negative use.
         expect(readAntigravityUsage('Gemini Models\tWeekly Limit Remaining\t120%\tsoon\n')).toEqual([
-            { id: 'weekly', label: 'Week', kind: 'quota', usedPercent: 0 },
+            { id: 'weekly', label: 'Week', kind: 'quota', durationMinutes: 10080, usedPercent: 0 },
         ]);
+    });
+
+    test('prefers agy usage --json for exact remaining fractions and structured windows, falling back if --json is rejected', async () => {
+        const jsonOutput = JSON.stringify({
+            command: {
+                name: 'usage',
+                data: {
+                    groups: [
+                        {
+                            name: 'Gemini Models',
+                            buckets: [
+                                {
+                                    name: 'Weekly Limit Remaining',
+                                    window: 'weekly',
+                                    remaining_fraction: 0.9929,
+                                    reset_time: '2026-12-18T20:05:48Z',
+                                },
+                                {
+                                    name: 'Five Hour Limit Remaining',
+                                    window: '5h',
+                                    remaining_fraction: 0.9842,
+                                    reset_time: '2026-12-12T01:05:48Z',
+                                },
+                            ],
+                        },
+                        {
+                            name: 'Claude and GPT models',
+                            buckets: [
+                                { name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 1 },
+                                { name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.8 },
+                            ],
+                        },
+                    ],
+                },
+            },
+        });
+
+        expect(readAntigravityUsage(jsonOutput)).toEqual([
+            {
+                id: 'session',
+                label: 'Session',
+                kind: 'quota',
+                durationMinutes: 300,
+                usedPercent: 2,
+                resetsAt: Date.parse('2026-12-12T01:05:48Z'),
+            },
+            {
+                id: 'weekly',
+                label: 'Week',
+                kind: 'quota',
+                durationMinutes: 10080,
+                usedPercent: 1,
+                resetsAt: Date.parse('2026-12-18T20:05:48Z'),
+            },
+            {
+                id: 'session:claude-and-gpt-models',
+                label: 'Session (Claude and GPT)',
+                kind: 'scoped',
+                durationMinutes: 300,
+                usedPercent: 20,
+            },
+            {
+                id: 'weekly:claude-and-gpt-models',
+                label: 'Claude and GPT',
+                kind: 'scoped',
+                durationMinutes: 10080,
+                usedPercent: 0,
+            },
+        ]);
+
+        const legacyCli = agy(
+            `if [ "$2" = "--json" ]; then echo "Error: unknown flag: --json" >&2; exit 1; fi\nprintf '%s' '${USAGE.replace(/\n$/, '')}'`
+        );
+
+        expect(await antigravity.read!(legacyCli)).toMatchObject({
+            signIn: { status: 'signed-in' },
+            usage: { state: 'ok', windows: [{ id: 'weekly', usedPercent: 9 }] },
+        });
     });
 
     test('says signed in with the quota when agy usage lists it, and signed out for the message it printed', async () => {

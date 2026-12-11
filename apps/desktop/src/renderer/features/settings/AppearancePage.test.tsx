@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import { AppearancePage } from './AppearancePage';
 
@@ -30,6 +31,8 @@ const card = (label: string) => container.querySelector<HTMLElement>(`[role="but
 
 beforeEach(() => {
     localStorage.removeItem('clowdy:mascot-appearance');
+    localStorage.removeItem('clowdy:side-panel-memory');
+    panelMemory.setMode('place');
     theme.current = 'system';
     theme.set.mockClear();
     railLabels.setShown(true);
@@ -45,6 +48,8 @@ afterEach(() => {
     container.remove();
     railLabels.setShown(true);
     spaceSwitcher.setMode('selector');
+    panelMemory.setMode('place');
+    localStorage.removeItem('clowdy:side-panel-memory');
 });
 
 describe('AppearancePage', () => {
@@ -58,6 +63,31 @@ describe('AppearancePage', () => {
         expect(alwaysShowInfo.enabled).toBe(false);
         expect(localStorage.getItem('clowdy:always-show-chat-info')).toBe('false');
         alwaysShowInfo.setEnabled(true);
+    });
+
+    it('lets you choose where the right panel tab is remembered and persists the choice', async () => {
+        const button = () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="Remember right panel tab"]')!;
+        expect(button().textContent).toBe('By folder/worktree');
+
+        await act(async () => button().click());
+        const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+        expect(options.map(option => option.textContent)).toEqual([
+            'Stable across spaces',
+            'By space',
+            'By folder/worktree',
+            'By chat',
+        ]);
+
+        const stable = options.find(option => option.textContent === 'Stable across spaces')!;
+        await act(async () => stable.click());
+        expect(panelMemory.mode).toBe('global');
+        expect(localStorage.getItem('clowdy:side-panel-memory')).toBe('"global"');
+
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => root.render(<Settings />));
+        expect(button().textContent).toBe('Stable across spaces');
     });
 
     it('switches and remembers the space switcher layout', () => {

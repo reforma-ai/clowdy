@@ -158,7 +158,7 @@ describe('the system skills and the tools the daemon gives agents', () => {
         }
 
         // An option named in a code span of its own (`--cwd`, `--mode queue`) is one of the commands' too, or a program's usual --help or --version.
-        const anyCommand = new Set(['help', 'version', ...[...commands.values()].flatMap(flagsOf)]);
+        const anyCommand = new Set(['help', 'version', 'json', ...[...commands.values()].flatMap(flagsOf)]);
         const alone = (text: string) =>
             [...text.matchAll(/`--([a-z][a-z-]*)[^`]*`/g)].map(match => match[1]).filter(flag => !anyCommand.has(flag));
 

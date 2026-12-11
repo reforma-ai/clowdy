@@ -1,4 +1,4 @@
-import { detailedResult, formatMessage, requestFlags } from './shared';
+import { detailedResult, formatMessage } from './shared';
 
 import type { FormatContext } from './shared';
 import type { ClowdyActivity } from './types';
@@ -10,13 +10,12 @@ const SPAWN_NOTE =
 export function formatThread(context: FormatContext): ClowdyActivity | undefined {
     const { operation, args, value } = context;
     if (operation === 'tell') return formatMessage('thread', context);
-    const request = operation === 'spawn' ? requestFlags(args) : '';
-    if (request === undefined) return undefined;
-    const result = detailedResult(value, request);
+    const result = detailedResult(value);
     if (operation === 'spawn' && typeof value.threadId === 'string' && typeof value.title === 'string') {
-        const standardFields = Object.keys(value).every(key => ['threadId', 'title', 'state', 'note'].includes(key));
+        const standardFields = Object.keys(value).every(key =>
+            ['threadId', 'runId', 'title', 'state', 'note'].includes(key)
+        );
         if (
-            context.externalInput &&
             standardFields &&
             (value.state === undefined || value.state === 'working') &&
             (value.note === undefined || value.note === SPAWN_NOTE)

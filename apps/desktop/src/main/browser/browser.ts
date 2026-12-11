@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BROWSER_ERROR } from '@clowdy/protocol';
 import {
     clipboard,
     dialog,
@@ -72,6 +73,19 @@ function withoutFragment(url: string): string {
     return hash === -1 ? url : url.slice(0, hash);
 }
 
+/** A selected tab URL that an agent can attach to (either a local file or a web page). */
+function attachableUrl(address: string): string | null {
+    if (localFileUrl(address) !== null) return address;
+    const url = URL.parse(address);
+    return url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : null;
+}
+
 /**
  * How long a held key waits for its first auto-repeat, with room for the event to arrive. macOS keeps the
  * delay in 15 ms ticks; an unset value counts as the slower end of its range, and other systems allow up to 1 s.
@@ -84,6 +98,27 @@ function firstKeyRepeatDelay(): number {
 const BROWSER_RADIUS = 12;
 /** What a preview draws a page at when the panel has not been on show in this window yet. */
 const PREVIEW_FALLBACK_AREA = { width: 1280, height: 800 };
+
+/**
+ * Fits an un-emulated panel preview across the full dock width, keeping its aspect ratio vertically and cropping excess height below the mask instead of narrowing the page.
+ */
+function fitPreviewWidth(
+    viewport: Pick<BrowserViewport, 'width' | 'height'>,
+    area: { width: number; height: number }
+): { x: number; y: number; width: number; height: number; viewHeight: number; scale: number } {
+    const scale = viewport.width > 0 ? area.width / viewport.width : 1;
+    const width = Math.min(area.width, Math.max(1, Math.round(viewport.width * scale)));
+    const viewHeight = Math.max(1, Math.floor(viewport.height * scale));
+    const height = Math.min(area.height, viewHeight);
+    return {
+        x: Math.floor((area.width - width) / 2),
+        y: Math.floor((area.height - height) / 2),
+        width,
+        height,
+        viewHeight,
+        scale,
+    };
+}
 
 /** Native browser views belong to one app window and never receive its preload. */
 export class BrowserViews {
@@ -108,6 +143,8 @@ export class BrowserViews {
     #bounds: BrowserBounds | null = null;
     /** The page is on show as the compact preview: drawn into `#bounds` at the size of the panel's page area, scaled down. */
     #preview = false;
+    /** Whether an un-emulated preview stretches across the dock width and crops excess height at the bottom. */
+    #previewFillWidth = false;
     /** The size of the panel's page area when it was last on show, which a preview keeps the page at. */
     #panelArea: { width: number; height: number } | null = null;
     readonly #annotations: BrowserAnnotationController;
@@ -132,12 +169,14 @@ export class BrowserViews {
                   item =>
                       item.id === this.#selected &&
                       item.space === space &&
-                      localFileUrl(item.view.webContents.getURL()) !== null
+                      !item.view.webContents.isDestroyed() &&
+                      item.error === null &&
+                      attachableUrl(item.view.webContents.getURL()) !== null
               )
             : existing
               ? this.#tabs.find(item => item.id === existing && item.space === space)
               : undefined;
-        if (attachSelected && !tab) throw new Error('No local page is selected');
+        if (attachSelected && !tab) throw new Error(BROWSER_ERROR.noSelectedPage);
         if (mustExist && !tab) throw new Error('The previous browser page is unavailable');
         if (!tab) tab = this.#create(undefined, this.#space !== space || activate, space);
         else if (activate && this.#space === space) this.#selected = tab.id;
@@ -272,7 +311,18 @@ export class BrowserViews {
     agentInputScale(id: string): number {
         const tab = this.#tabs.find(item => item.id === id);
         const viewport = tab && this.#drawnAt(tab);
-        return viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1;
+        return (tab && this.#bounds && this.#fitDrawn(viewport, this.#bounds, !!tab.emulation.viewport)?.scale) ?? 1;
+    }
+
+    #fitDrawn(
+        viewport: BrowserViewport | undefined,
+        area: { width: number; height: number },
+        emulated: boolean
+    ): { x: number; y: number; width: number; height: number; viewHeight: number; scale: number } | undefined {
+        if (!viewport) return undefined;
+        if (this.#preview && this.#previewFillWidth && !emulated) return fitPreviewWidth(viewport, area);
+        const fit = fitViewport(viewport, area);
+        return { ...fit, viewHeight: fit.height };
     }
 
     /** The preview is on show: the selected page is drawn small, at the panel's size. */
@@ -470,15 +520,15 @@ export class BrowserViews {
                 const { x, y, width, height } = this.#bounds;
                 // A page at a chosen size is drawn at that size in the middle of the area, scaled down when it is larger; one with none fills the area.
                 const viewport = this.#drawnAt(tab);
-                const fit = viewport ? fitViewport(viewport, { width, height }) : undefined;
-                const rect = fit ?? { x: 0, y: 0, width, height, scale: 1 };
+                const fit = this.#fitDrawn(viewport, { width, height }, !!tab.emulation.viewport);
+                const rect = fit ?? { x: 0, y: 0, width, height, viewHeight: height, scale: 1 };
                 // Emulated pages have square corners; the compact preview stays rounded, and the normal page meets the toolbar with square top corners.
                 const radius = tab.emulation.viewport && !this.#preview ? 0 : BROWSER_RADIUS;
                 const above = rect.y === 0 && !this.#preview ? radius : 0;
                 tab.mask.setBorderRadius(radius);
                 tab.container.setBounds({ x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height });
                 tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
-                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.height });
+                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, viewport);
             } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
                 // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
@@ -983,7 +1033,11 @@ export class BrowserViews {
     #setViewport(tab: Tab, viewport: BrowserViewport | undefined): void {
         // A size given back while the page is a preview leaves it at the panel's size: the page is not laid out for the preview's few pixels even for a moment.
         const drawn = this.#drawnFor(viewport);
-        tab.emulation.set(viewport, drawn && this.#bounds ? fitViewport(drawn, this.#bounds).scale : 1, drawn);
+        tab.emulation.set(
+            viewport,
+            (this.#bounds && this.#fitDrawn(drawn, this.#bounds, !!viewport)?.scale) ?? 1,
+            drawn
+        );
     }
 
     #new(url = 'about:blank'): void {
@@ -1105,7 +1159,9 @@ export class BrowserViews {
                     const contents = closing.view.webContents;
                     const url = browserUserUrl(contents.getURL() || closing.savedUrl || 'about:blank');
                     if (closing.space && url) this.#userClosing.set(contents.id, { space: closing.space, url });
-                    contents.close({ waitForBeforeUnload: true });
+                    closing.emulation.release();
+                    if (this.agentState?.(closing.id)?.phase === 'isolated') contents.close();
+                    else contents.close({ waitForBeforeUnload: true });
                 }
                 break;
             }
@@ -1179,6 +1235,7 @@ export class BrowserViews {
             case 'bounds':
                 this.#bounds = command.bounds;
                 this.#preview = command.bounds !== null && command.preview === true;
+                this.#previewFillWidth = this.#preview && command.previewFillWidth === true;
                 if (command.bounds && !this.#preview)
                     this.#panelArea = { width: command.bounds.width, height: command.bounds.height };
                 break;
@@ -1297,6 +1354,7 @@ export class BrowserViews {
         this.#annotations.stop();
         this.#bounds = null;
         this.#preview = false;
+        this.#previewFillWidth = false;
         this.#show();
     }
 

@@ -26,6 +26,15 @@ class BrowserPreviewRoute {
 
 export const browserPreviewRoute = new BrowserPreviewRoute();
 
+const COMPACT_ASPECT = PREVIEW_WIDTH / PREVIEW_HEIGHT;
+
+/** Aspect ratio for the docked preview stage: at least 16:10 so tall panels don't push the Info footer too high, or wider when the page itself is wider. */
+export function dockedStageAspectRatio(viewport: { width: number; height: number } | undefined): number {
+    const page = viewport ?? browserPreviewRoute.panelArea ?? FALLBACK_AREA;
+    if (page.width <= 0 || page.height <= 0) return COMPACT_ASPECT;
+    return Math.max(page.width / page.height, COMPACT_ASPECT);
+}
+
 /**
  * The size of the page's frame in the preview: the page keeps the shape it has in the panel (or the size chosen for it), fitted into 144 by 90, so a tall panel gives a
  * tall, narrow frame rather than a strip in a wide box. Main fits the page into these bounds the same way.

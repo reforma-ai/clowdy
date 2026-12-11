@@ -435,6 +435,7 @@ export const BROWSER_ERROR = {
     disabledRef: (ref: number) => `Ref ${ref} is disabled.`,
     hiddenRef: (ref: number) => `Ref ${ref} is not visible.`,
     tabHidden: 'The browser tab is not visible. Ask the user to bring it back.',
+    noSelectedPage: 'No browser page is selected',
     paused: 'The user paused the browser. Ask in chat before continuing.',
     revoked: 'Browser control was revoked',
     /** The daemon or the desktop speaks another version of this contract, or the desktop does not list the action. */

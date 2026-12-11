@@ -19,6 +19,7 @@ import { RoutedWorkspaceStateContext } from '../backends/useRoutedWorkspace';
 import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { alwaysShowInfo } from './alwaysShowInfo';
+import { panelMemory } from './panelMemoryPreference';
 import { railLabels } from './railLabelsPreference';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
@@ -1169,5 +1170,97 @@ describe('the labels of the rail', () => {
         act(() => railLabels.setShown(true));
 
         expect(tab('Files')!.textContent).toBe('Files');
+    });
+});
+
+describe('remember right panel tab modes', () => {
+    afterEach(() => panelMemory.setMode('place'));
+
+    async function withWorktree(chatId: string) {
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }), {
+            storage: memory(),
+        });
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID);
+        ui().openChat(chatId);
+        await draw(<Frame />);
+        await settle();
+    }
+
+    it('defaults to by folder/worktree and keeps separate tabs per checkout and worktree', async () => {
+        expect(panelMemory.mode).toBe('place');
+        await withWorktree('c-1');
+
+        await press(tab('Terminal')!);
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+
+        await act(async () => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
+        await settle();
+        expect(panel()).toBeNull();
+
+        await press(tab('Changes')!);
+        await settle();
+        expect(panel()?.textContent).toContain('The changes');
+
+        // Another chat in the main checkout shares the main checkout's Terminal tab.
+        await act(async () => ui().openChat('c-2'));
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+
+        await act(async () => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
+        await settle();
+        expect(panel()?.textContent).toContain('The changes');
+    });
+
+    it('keeps the same right panel tab across spaces in stable-across-spaces mode', async () => {
+        panelMemory.setMode('global');
+        await draw(<Frame />);
+
+        await press(tab('Terminal')!);
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+
+        const other = store.projects.find(project => project.id !== store.selectedProjectId && !project.personal)!.id;
+        await act(async () => store.selectProject(other));
+        await settle();
+
+        expect(panel()?.textContent).toContain('The terminal');
+    });
+
+    it('keeps the same right panel tab across worktrees of one space in by-space mode', async () => {
+        panelMemory.setMode('space');
+        await withWorktree('c-1');
+
+        await press(tab('Terminal')!);
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+
+        await act(async () => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+    });
+
+    it('keeps separate right panel tabs per chat in by-chat mode', async () => {
+        panelMemory.setMode('chat');
+        await draw(<Frame />);
+
+        await act(async () => ui().openChat('c-1'));
+        await press(tab('Terminal')!);
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+
+        await act(async () => ui().openChat('c-2'));
+        await settle();
+        expect(panel()).toBeNull();
+
+        await press(tab('Docs')!);
+        await settle();
+        expect(panel()?.textContent).toContain('The docs');
+
+        await act(async () => ui().openChat('c-1'));
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
     });
 });
