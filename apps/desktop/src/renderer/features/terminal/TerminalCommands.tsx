@@ -3,13 +3,16 @@ import { GridList, GridListItem } from '@clowdy/components/List';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Server, Settings } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { useProjectState } from '../../stores';
+import { RoutedServerCommands } from '../servers/RoutedServerCommands';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { type Place, placePath } from '../sidePanel/currentPlace';
+import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './TerminalCommands.module.css';
 
 /**
@@ -18,6 +21,19 @@ import styles from './TerminalCommands.module.css';
  * tab: that is where the person is looking. A server that runs can still be opened in the browser, as Info does.
  */
 export function TerminalCommandsContent({ place, close }: { place: Place; close: () => void }) {
+    const scope = useChatWorkspace();
+    if (scope !== undefined)
+        return scope ? <RoutedServerCommands workspace={scope} /> : <Text>Workspace unavailable</Text>;
+    return <LocalTerminalCommandsContent place={place} close={close} />;
+}
+
+const LocalTerminalCommandsContent = observer(function LocalTerminalCommandsContent({
+    place,
+    close,
+}: {
+    place: Place;
+    close: () => void;
+}) {
     const project = useProjectState();
     const { explanation, servers, actions } = useServers(project.id, place);
 
@@ -77,7 +93,7 @@ export function TerminalCommandsContent({ place, close }: { place: Place; close:
             </GridListItem>
         </GridList>
     );
-}
+});
 
 /** The button at the end of the Terminal tab's strip, before the one that closes the panel, that opens the place's commands. */
 export function TerminalCommandsButton({ place }: { place: Place }) {

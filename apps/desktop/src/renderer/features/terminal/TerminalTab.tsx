@@ -116,7 +116,6 @@ function TerminalBar({
     place: Place;
     onEmptied: () => void;
 }) {
-    const scope = useChatWorkspace();
     const store = useTerminalsStore();
     const sessions = store.sessionsOf(projectId, folderId, workspaceId);
     const active = store.activeOf(projectId, folderId, workspaceId);
@@ -127,7 +126,7 @@ function TerminalBar({
             aria-label="Terminals"
             end={
                 <div className={styles.close}>
-                    {!scope && <TerminalCommandsButton place={place} />}
+                    <TerminalCommandsButton place={place} />
                     <ClosePanelButton />
                 </div>
             }

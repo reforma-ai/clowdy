@@ -624,6 +624,35 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
+    chatServers(
+        spaceId: string,
+        chatId: string,
+        place: import('@clowdy/protocol').BackendChatExpectedPlace
+    ): ReturnType<NonNullable<Transport['chatServers']>> {
+        const expectedPlace = {
+            projectId: place.projectId,
+            chatId: place.chatId,
+            folderId: place.folderId,
+            workspaceId: place.workspaceId,
+        };
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/servers`;
+        const mutate = async (action: 'start' | 'stop', name: string): Promise<ServerInfo> => {
+            const route = `${base}/${action}`;
+            const response = await this.#fetch(this.#base + route, {
+                method: 'POST',
+                headers: { ...this.#headers, 'content-type': 'application/json' },
+                body: JSON.stringify({ expectedPlace, name }),
+            });
+            if (!response.ok) throw await refusal(this.#body(response), route);
+            return (await this.#body(response).json()) as ServerInfo;
+        };
+        return {
+            listServers: () => this.#read(base),
+            startServer: (_project, _place, name) => mutate('start', name),
+            stopServer: (_project, _place, name) => mutate('stop', name),
+        };
+    }
+
     chatGitSelectedWrites(
         spaceId: string,
         chatId: string,

@@ -182,6 +182,11 @@ export interface Transport {
      */
     getFolderGit: (projectId: ProjectId, folderId: FolderId) => Promise<FolderGit>;
     /** Finite read-only Git adapter addressed by backend chat, never by a local project route */
+    chatServers?: (
+        spaceId: string,
+        chatId: string,
+        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
+    ) => Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>;
     chatGitSelectedWrites?: (
         spaceId: string,
         chatId: string,

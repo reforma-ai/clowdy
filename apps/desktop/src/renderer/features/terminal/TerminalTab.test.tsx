@@ -480,7 +480,7 @@ it('mounts the existing terminal on an injected worker and disposes its view on 
     );
     expect(remote).toHaveBeenCalledOnce();
     expect(local).not.toHaveBeenCalled();
-    expect(button('Commands')).toBeNull();
+    expect(button('Commands')).not.toBeNull();
     await draw(
         <ChatWorkspaceProvider target={null}>
             <Tab />

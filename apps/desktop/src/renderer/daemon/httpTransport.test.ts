@@ -69,6 +69,40 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('addresses chat server list/start/stop with canonical preconditions only', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ servers: [] }),
+            json({ name: 'web' }),
+            json({ name: 'web' }),
+        ]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const expectedPlace = { projectId: 'project', chatId: 'native', folderId: 'folder', workspaceId: null };
+            const servers = transport.chatServers('space', 'backend', expectedPlace);
+            await servers.listServers('wrong', { folderId: 'wrong' });
+            await servers.startServer('wrong', { folderId: 'wrong' }, 'web');
+            await servers.stopServer('wrong', { folderId: 'wrong' }, 'web');
+            expect(calls.map(call => call.url)).toEqual([
+                'http://daemon/v1/spaces/space/chats/backend/servers',
+                'http://daemon/v1/spaces/space/chats/backend/servers/start',
+                'http://daemon/v1/spaces/space/chats/backend/servers/stop',
+            ]);
+            expect(
+                calls.slice(1).map(call => ({ method: call.init.method, body: JSON.parse(String(call.init.body)) }))
+            ).toEqual([
+                { method: 'POST', body: { expectedPlace, name: 'web' } },
+                { method: 'POST', body: { expectedPlace, name: 'web' } },
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('sends only selected commit/discard bodies and refuses conclude without dispatch', async () => {
         const { fetchImpl, calls } = scriptedFetch([json({ sha: 'abc' }), json({ ok: true })]);
         const transport = new HttpTransport({
