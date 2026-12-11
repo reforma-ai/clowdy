@@ -12,20 +12,103 @@ const SIGN_IN_PROMPT = /sign in/i;
 /** `agy acp` answers a session with `-32000 Authentication required` until somebody has signed in (1.5.22). */
 const AUTHENTICATION_REQUIRED = -32000;
 
+const SESSION_MINUTES = 5 * 60;
+const WEEK_MINUTES = 7 * 24 * 60;
+const UNKNOWN_FLAG = /unknown flag|flag provided but not defined/i;
+
+type AntigravityWindowKind = '5h' | 'weekly' | 'other';
+
+interface RawAntigravityRow {
+    group: string;
+    name: string;
+    windowKind: AntigravityWindowKind;
+    usedPercent: number;
+    resetsAt: number;
+}
+
 const slug = (name: string): string =>
     name
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
 
-/**
- * What `agy usage` printed on a signed-in account (1.5.22, 2026-12-02): one tab-separated row per limit, `Gemini Models<TAB>Weekly Limit Remaining<TAB>91%<TAB>2026-12-10T00:45:50Z`, which
- * is the model group, the limit, how much of it is left and when it comes back. Only that one row, for the Starter Quota, was seen, so the first group's rows are the plan's windows (`weekly`
- * is `Week`, as the other agents' are) and a row of another group is scoped to that group; a line that is not four such cells (the header, a notice) is skipped.
- */
-export function readAntigravityUsage(output: string): AgentUsageWindow[] {
-    const windows: AgentUsageWindow[] = [];
+const clampPercent = (value: number): number => Math.min(100, Math.max(0, Math.round(value)));
+
+function classifyWindow(window: unknown, name: string): AntigravityWindowKind {
+    if (window === '5h' || /^(?:five|5)\s*hour$/i.test(name)) return '5h';
+    if (window === 'weekly' || /^weekly$/i.test(name)) return 'weekly';
+
+    return 'other';
+}
+
+function buildAntigravityWindows(rows: RawAntigravityRow[]): AgentUsageWindow[] {
     let primary: string | undefined;
+    const groupOrder = new Map<string, number>();
+    const ranked: { groupIndex: number; windowRank: number; window: AgentUsageWindow }[] = [];
+
+    for (const row of rows) {
+        primary ??= row.group;
+
+        let groupIndex = groupOrder.get(row.group);
+
+        if (groupIndex === undefined) {
+            groupIndex = groupOrder.size;
+            groupOrder.set(row.group, groupIndex);
+        }
+
+        const scoped = row.group !== primary;
+        const scope = row.group.replace(/\s*models$/i, '').trim() || row.group;
+        const resets = Number.isFinite(row.resetsAt) ? { resetsAt: row.resetsAt } : {};
+
+        if (row.windowKind === '5h') {
+            ranked.push({
+                groupIndex,
+                windowRank: 0,
+                window: {
+                    id: scoped ? `session:${slug(row.group)}` : 'session',
+                    label: scoped ? `Session (${scope})` : 'Session',
+                    kind: scoped ? 'scoped' : 'quota',
+                    usedPercent: row.usedPercent,
+                    durationMinutes: SESSION_MINUTES,
+                    ...resets,
+                },
+            });
+        } else if (row.windowKind === 'weekly') {
+            ranked.push({
+                groupIndex,
+                windowRank: 1,
+                window: {
+                    id: scoped ? `weekly:${slug(row.group)}` : 'weekly',
+                    label: scoped ? scope : 'Week',
+                    kind: scoped ? 'scoped' : 'quota',
+                    usedPercent: row.usedPercent,
+                    durationMinutes: WEEK_MINUTES,
+                    ...resets,
+                },
+            });
+        } else {
+            ranked.push({
+                groupIndex,
+                windowRank: 2,
+                window: {
+                    id: `${slug(row.name)}${scoped ? `:${slug(row.group)}` : ''}`,
+                    label: scoped ? `${row.name} (${scope})` : row.name,
+                    kind: scoped ? 'scoped' : 'quota',
+                    usedPercent: row.usedPercent,
+                    ...resets,
+                },
+            });
+        }
+    }
+
+    // Primary group first, then scoped groups; within each group, shortest limit (5h / Session) before Week.
+    ranked.sort((a, b) => a.groupIndex - b.groupIndex || a.windowRank - b.windowRank);
+
+    return ranked.map(entry => entry.window);
+}
+
+function parseAntigravityTsv(output: string): RawAntigravityRow[] {
+    const rows: RawAntigravityRow[] = [];
 
     for (const line of output.split('\n')) {
         const [group, limit, left, resets] = line.split('\t').map(cell => cell.trim());
@@ -36,35 +119,112 @@ export function readAntigravityUsage(output: string): AgentUsageWindow[] {
             continue;
         }
 
-        primary ??= group;
-
-        const scoped = group !== primary;
-        const resetsAt = Date.parse(resets ?? '');
-
-        windows.push({
-            id: `${slug(name)}${scoped ? `:${slug(group)}` : ''}`,
-            label: scoped ? group.replace(/\s*models$/i, '') : /^weekly$/i.test(name) ? 'Week' : name,
-            kind: scoped ? 'scoped' : 'quota',
-            usedPercent: Math.min(100, Math.max(0, Math.round(100 - Number(remaining)))),
-            ...(Number.isFinite(resetsAt) && { resetsAt }),
+        rows.push({
+            group,
+            name,
+            windowKind: classifyWindow(undefined, name),
+            usedPercent: clampPercent(100 - Number(remaining)),
+            resetsAt: Date.parse(resets ?? ''),
         });
     }
 
-    return windows;
+    return rows;
+}
+
+function parseAntigravityJson(output: string): RawAntigravityRow[] | undefined {
+    let parsed: unknown;
+
+    try {
+        parsed = JSON.parse(output);
+    } catch {
+        return undefined;
+    }
+
+    if (!parsed || typeof parsed !== 'object') return undefined;
+
+    const command = (parsed as { command?: { data?: { groups?: unknown } }; response?: unknown }).command;
+    const groups = command?.data?.groups;
+
+    if (!Array.isArray(groups)) {
+        const response = (parsed as { response?: unknown }).response;
+
+        return typeof response === 'string' ? parseAntigravityTsv(response) : undefined;
+    }
+
+    const rows: RawAntigravityRow[] = [];
+
+    for (const entry of groups) {
+        if (!entry || typeof entry !== 'object') continue;
+
+        const group =
+            typeof (entry as { name?: unknown }).name === 'string' ? (entry as { name: string }).name.trim() : '';
+        const buckets = (entry as { buckets?: unknown }).buckets;
+
+        if (!group || !Array.isArray(buckets)) continue;
+
+        for (const bucket of buckets) {
+            if (!bucket || typeof bucket !== 'object') continue;
+
+            const {
+                name: rawName,
+                window,
+                remaining_fraction: fraction,
+                reset_time: resetTime,
+            } = bucket as {
+                name?: unknown;
+                window?: unknown;
+                remaining_fraction?: unknown;
+                reset_time?: unknown;
+            };
+            const name = typeof rawName === 'string' ? rawName.trim().replace(/\s*limit remaining$/i, '') : '';
+
+            if (!name || typeof fraction !== 'number' || !Number.isFinite(fraction)) continue;
+
+            rows.push({
+                group,
+                name,
+                windowKind: classifyWindow(window, name),
+                usedPercent: clampPercent((1 - fraction) * 100),
+                resetsAt: typeof resetTime === 'string' ? Date.parse(resetTime) : Number.NaN,
+            });
+        }
+    }
+
+    return rows;
 }
 
 /**
- * Whether somebody is signed in to Antigravity, and what is left of the quota, from `agy usage`: it asks Google and makes no conversation and no model call. Signed out it printed
- * `Error: Please sign in to view ...` and exited 1; signed in it printed the rows `readAntigravityUsage` reads and exited 0 (1.5.22, 2026-12-02).
+ * Quota windows from `agy usage --json` (or the tab-separated fallback): `agy` prints `Weekly` before `Five Hour`, so this puts the shortest window first (`Session`,
+ * then `Week`, matching Claude and Codex) and distinguishes scoped groups by window (`Session (Claude and GPT)` and `Claude and GPT`).
+ */
+export function readAntigravityUsage(output: string): AgentUsageWindow[] {
+    const trimmed = output.trimStart();
+    const jsonRows = trimmed.startsWith('{') ? parseAntigravityJson(trimmed) : undefined;
+
+    return buildAntigravityWindows(jsonRows ?? parseAntigravityTsv(output));
+}
+
+/**
+ * Whether somebody is signed in to Antigravity, and what is left of the quota, from `agy usage --json` (falling back to `agy usage` if an older CLI rejects `--json`).
+ * Signed out it printed `Error: Please sign in to view ...` and exited 1; signed in it returned the quota groups and exited 0.
  */
 async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
     const unavailable = (detail: string): AgentUsage => ({ state: 'unavailable', windows: [], detail });
-    const run = await runProgram(context.program, ['usage'], {
+    let run = await runProgram(context.program, ['usage', '--json'], {
         env: context.env,
         cwd: context.cwd,
         timeoutMs: 30_000,
         signal: context.signal,
     });
+
+    if (!run.error && !run.timedOut && run.code !== 0 && UNKNOWN_FLAG.test(`${run.stdout}\n${run.stderr}`)) {
+        run = await runProgram(context.program, ['usage'], {
+            env: context.env,
+            cwd: context.cwd,
+            timeoutMs: 30_000,
+            signal: context.signal,
+        });
+    }
 
     if (run.error || run.timedOut) {
         const detail = run.timedOut ? 'Antigravity did not answer in time' : 'Could not start Antigravity';
