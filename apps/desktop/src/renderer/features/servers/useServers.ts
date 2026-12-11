@@ -16,6 +16,7 @@ import {
     startServer,
     stopServer,
     whyNotOpen,
+    whyNotOpenRemoteServer,
 } from './serverActions';
 import {
     type PlaceServers,
@@ -89,9 +90,7 @@ export function useServers(
         scope
             ? action =>
                   scope.isAvailable() &&
-                  (action === 'open'
-                      ? !!scope.target.openPreview && !!scope.target.operations?.includes('chat-preview-http')
-                      : !!scope.target.operations?.includes(`chat-server-${action}`))
+                  (action === 'open' || !!scope.target.operations?.includes(`chat-server-${action}`))
             : undefined
     );
     const key: ServerPlaceKey | undefined =
@@ -118,7 +117,6 @@ export function useServers(
             Promise.resolve({ ok: false, message });
 
         if (scope) {
-            const preview = 'Remote preview requires an authenticated managed preview connection';
             const output = async (server: ServerInfo) => {
                 if (!scope.isAvailable() || !key || !server.terminalId) throw new Error('Server output unavailable');
                 await scope.terminals.reload(key.projectId);
@@ -156,24 +154,12 @@ export function useServers(
                         await store.stop(key, server.name);
                     }),
                 showOutput: server => run(() => output(server)),
-                whyNotOpen: () =>
-                    scope.target.openPreview && scope.target.operations?.includes('chat-preview-http')
-                        ? undefined
-                        : preview,
-                open: (server, mode) =>
+                whyNotOpen: whyNotOpenRemoteServer,
+                open: server =>
                     run(async () => {
-                        if (!scope.target.openPreview || !scope.target.operations?.includes('chat-preview-http'))
-                            throw new Error(preview);
-                        const { url } = await scope.target.openPreview(server.name);
-                        if (!scope.isAvailable()) throw new Error('Workspace changed');
-                        if (!/^http:\/\/clowdy-preview-[a-f0-9]{64}\.localhost:\d{1,5}(?:\/|$)/.test(url))
-                            throw new Error('Preview connection unavailable');
-                        scope.setPreviewOrigin(new URL(url).origin);
-                        const browser = window.desktop?.browser;
-                        if (!browser) throw new Error('The browser is available in the desktop app');
-                        if (mode !== 'navigate' && root?.selectedProjectUi?.routedChat?.chatId === scope.target.chatId)
-                            root.selectedProjectUi.openSidePanelTab('browser');
-                        await browser.command(mode === 'navigate' ? { type: 'navigate', url } : { type: 'new', url });
+                        const reason = whyNotOpenRemoteServer(server);
+                        if (reason || !server.url) throw new Error(reason ?? 'This server has no address');
+                        window.open(server.url, '_blank', 'noopener');
                     }),
                 addServer: () => without('Edit launch files in Files'),
             };

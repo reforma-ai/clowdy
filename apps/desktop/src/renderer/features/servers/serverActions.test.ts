@@ -24,6 +24,7 @@ import {
     startServer,
     stopServer,
     whyNotOpen,
+    whyNotOpenRemoteServer,
 } from './serverActions';
 import { SERVERS_POLL_MS, serversOf } from './serversStore';
 
@@ -42,6 +43,15 @@ let transport: FixtureTransport;
 let root: RootStore;
 let folder: Place;
 let worktree: Place;
+
+it('opens reachable web links from an enrolled machine and rejects its loopback addresses', () => {
+    const check = (url: string) => whyNotOpenRemoteServer({ kind: 'link', status: 'running', url } as ServerInfo);
+    expect(check('https://dev.example.test/app')).toBeUndefined();
+    expect(check('http://192.168.0.10:3000')).toBeUndefined();
+    expect(check('http://localhost:3000')).toBe('Use an address reachable from this computer');
+    expect(check('http://[::ffff:127.0.0.1]:3000')).toBe('Use an address reachable from this computer');
+    expect(check('file:///private/app')).toBe('This link can’t be used');
+});
 
 const memoryStorage = () => {
     const data: Record<string, string> = {};

@@ -2,6 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import { errorMessage } from '@clowdy/lib';
 import { when } from 'mobx';
 
+import { isLocalAddress } from '../../../shared/linkDestinations';
 import { TransportError } from '../../daemon/transport';
 import { browserPreference } from '../browser/browserPreference';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
@@ -209,6 +210,16 @@ export function whyNotOpen(
     if (server.status !== 'running' && server.status !== 'external') return 'This server is not answering yet';
 
     return undefined;
+}
+
+export function whyNotOpenRemoteServer(server: ServerInfo): string | undefined {
+    if (!server.url) return 'This server has no address';
+    const url = URL.parse(server.url);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+        return 'This link can’t be used';
+    if (isLocalAddress(url.href)) return 'Use an address reachable from this computer';
+    if (server.kind === 'link') return server.status === 'invalid' ? 'This link can’t be used' : undefined;
+    return server.status === 'running' || server.status === 'external' ? undefined : 'This server is not answering yet';
 }
 
 /**

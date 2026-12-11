@@ -59,7 +59,6 @@ const remote: RemoteBridge = {
 
 const routedWorkspace: RoutedWorkspaceBridge = {
     check: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.check, requestId),
-    openPreview: (requestId, name) => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.preview, requestId, name),
     open: (requestId, selection) => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.open, requestId, selection),
     close: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.close, requestId),
     onStatus: listener => {

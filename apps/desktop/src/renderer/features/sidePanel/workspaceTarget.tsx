@@ -23,12 +23,11 @@ export interface ChatWorkspaceTarget {
     readonly bindingChatId?: string;
     readonly operations?: readonly string[];
     readonly checkWorkspace?: () => void;
-    readonly openPreview?: (name: string) => Promise<{ url: string }>;
 }
 
 type DraftIdentity = Pick<ChatWorkspaceTarget, 'connectionId' | 'backendId' | 'accountId'> &
     Partial<Pick<ChatWorkspaceTarget, 'machineId' | 'spaceId' | 'projectId' | 'place'>>;
-type DraftCacheIdentity = Omit<ChatWorkspaceTarget, 'transport' | 'openPreview' | 'checkWorkspace'>;
+type DraftCacheIdentity = Omit<ChatWorkspaceTarget, 'transport' | 'checkWorkspace'>;
 type DraftCache = { identity: DraftCacheIdentity; drafts: Map<string, TextDocumentDraft[]> };
 const draftCaches = new Map<string, DraftCache>();
 // A renderer can show only one selected place. Serialize replacement scopes of the same place so dirty snapshots cannot compete.
@@ -129,7 +128,7 @@ export class ChatWorkspaceScope {
         activeScopes.get(key)?.deref()?.dispose();
         let cache = draftCaches.get(key);
         if (!cache) {
-            const { transport: _transport, openPreview: _preview, checkWorkspace: _check, ...identity } = this.target;
+            const { transport: _transport, checkWorkspace: _check, ...identity } = this.target;
             cache = { identity, drafts: new Map() };
         }
         this.#draftCache = cache;

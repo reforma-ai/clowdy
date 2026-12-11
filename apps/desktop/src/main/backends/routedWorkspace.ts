@@ -355,12 +355,6 @@ export function registerRoutedWorkspaceIpc(
         if (!id(requestId)) throw new BackendInputError('Invalid workspace request');
         return workspaces.open(event.sender, requestId, parseRoutedSelection(input));
     });
-    ipc.handle(ROUTED_WORKSPACE_CHANNELS.preview, (event, requestId: unknown, name: unknown) => {
-        trusted(event);
-        if (!id(requestId) || typeof name !== 'string' || !name.trim() || name.length > 100)
-            throw new BackendInputError('Invalid preview selection');
-        return workspaces.openPreview(event.sender, requestId, name);
-    });
     ipc.handle(ROUTED_WORKSPACE_CHANNELS.check, (event, requestId: unknown) => {
         trusted(event);
         if (!id(requestId)) throw new BackendInputError('Invalid workspace request');
