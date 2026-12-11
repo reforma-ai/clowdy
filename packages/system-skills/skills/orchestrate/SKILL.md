@@ -84,16 +84,18 @@ A thread is a chat below yours with its own agent, driven with `clowdy thread` i
 - A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Finished includes shipped: pushed, with its pull request open where project rules call for one.
 - A task you can neither finish nor cancel because it waits on the user (a decision, a secret, an account) gets the Blocked label and a comment saying exactly what is needed, before you ask the user or end the turn: `clowdy task update <key> --add-labels Blocked`. Remove it with `--remove-labels Blocked` when unblocked. A task waiting only for an agent or a check is not blocked on the user. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads working (the daemon wakes you when each stops), a question waiting for the user, or the cycle finished and reported.
-- In long work with several stages, end each progress update, including when threads start or report, with a compact Markdown checklist of the whole scope. In the header give the actual completed count and group completed stages after `✓`. Below it, use `●` for stages in progress (including review) and `○` for remaining or waiting stages; name any blocker or dependency inline. Include known task keys as inline code. Use one line per remaining stage, with Markdown hard line breaks, no bullets or code fence. Keep the same stages across updates unless the scope changes. Example:
+- In long work with several stages, end each progress update, including when threads start or report, with a compact Markdown checklist of the whole scope. Use a simple bold Progress heading, without a completion count. Mark each stage according to the work remaining for the agents: `✓` when finished or ready for external review (say when it is awaiting review); `●` when actively being worked on (name the current activity, such as developing, polishing, reviewing or testing); `○` when not started or waiting (name any blocker or dependency inline). Active review uses `●`, not `✓`. Include known task keys as inline code. Use one line per stage, with Markdown hard line breaks, no bullets or code fence. Keep the same stages across updates unless the scope changes. Example:
 
-  **Implementation progress** · 3 of 7 complete · ✓ Stages 1–3
+  **Progress**
 
-  ● Controller profile `CLO-140`\
-  ● Model picker `CLO-142`\
+  ✓ Research and planning\
+  ✓ Foundation — ready for review\
+  ● Controller profile — developing `CLO-140`\
+  ● Model picker — polishing `CLO-142`\
   ○ Agent tools — waiting for controller\
   ○ End-to-end verification
 
-  Describe meaningful findings or decisions separately in short prose. Use the user's language for labels. When work has no defined stages, give a short progress summary rather than inventing counts.
+  Describe meaningful findings or decisions separately in short prose. Use the user's language for labels. When work has no defined stages, give a short progress summary instead.
 - Resumed after a restart or a new user message? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status`, recent log. Then continue.
 - The third failed attempt at the same thing means change approach or stop and report, not retry.
 - User writes while you or your threads work: answer. Request changed: update tasks (cancel dropped ones with a reason), `clowdy thread stop` threads on dropped work, `clowdy thread tell` the others what changed, then replan.
