@@ -68,7 +68,7 @@
 **Tasks:** `CLO-760`
 
 - [ ] Complete
-  - [ ] Explicit grant and revoke controls in Settings > Machines; plain sharing warning
+  - [x] Explicit grant and revoke controls in Settings > Machines; plain sharing warning
   - [ ] Connect selected enrolled environment, preserve machine/identity in shared chat workspace navigation, show offline and removed access
   - [ ] Existing local and SSH paths unchanged
 
@@ -78,7 +78,7 @@
 
 **Done when:** a signed-in owner or explicitly trusted member can connect to the correct enrolled environment without SSH and it is clearly identified; a scoped member cannot connect. Local switching remains intact.
 **Verify:** focused desktop backends/remote/transport and UI suites, disposable visual check, typecheck and scoped lint.
-**Commits:** None yet.
+**Commits:** `88b0fbaf6` — explicit per-member grant/revoke UI and confirmation; independent review, 55 focused tests, desktop typecheck and scoped lint passed. Visual check and workspace activation remain outstanding.
 
 ## Stage 4 — Workspace surface parity
 

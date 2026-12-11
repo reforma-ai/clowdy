@@ -3,8 +3,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BACKEND_WORKSPACE_LIVE_OPERATIONS } from '@clowdy/protocol';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
+import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
@@ -16,15 +17,23 @@ afterEach(async () => {
     cleanups.length = 0;
 });
 
-async function fixture() {
+async function fixture(options: { local?: boolean } = {}) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     let userId = 'user';
     let releases = 0;
     let pause: Promise<void> | undefined;
     let entered: (() => void) | undefined;
-    const token = 'fixture_credential_1234567890';
+    let token = 'fixture_credential_1234567890';
+    let backendId = 'backend';
+    let revoked = false;
+    let localPause: Promise<void> | undefined;
+    let localEntered: (() => void) | undefined;
     const server = createServer(async (req, res) => {
+        if (revoked) {
+            res.writeHead(403).end();
+            return;
+        }
         if (req.headers.authorization !== `Bearer ${token}`) {
             res.writeHead(401).end();
             return;
@@ -35,7 +44,7 @@ async function fixture() {
             await pause;
             res.end(
                 JSON.stringify({
-                    backendId: 'backend',
+                    backendId,
                     protocol: 1,
                     principal: { kind: 'client', userId, backendId: 'backend' },
                 })
@@ -72,18 +81,33 @@ async function fixture() {
         encryptStringAsync: async value => Buffer.from(value),
         decryptStringAsync: async value => ({ result: value.toString() }),
     });
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const service = new BackendService({
         store,
         secrets,
         pool: new BackendPool(),
-        startLocal: async () => ({ kind: 'unavailable', detail: 'Fixture' }),
+        startLocal: async () => {
+            localEntered?.();
+            await localPause;
+            return options.local
+                ? {
+                      kind: 'running',
+                      launched: false,
+                      endpoint: { backendId, url, port: Number(new URL(url).port), pid: 1 },
+                      credentials: { token, userId: 'user', userName: 'Member' },
+                  }
+                : { kind: 'unavailable', detail: 'Fixture' };
+        },
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
     });
-    const connection = await service.addRemote({
-        name: 'Fixture',
-        url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-        token,
-    });
+    if (options.local) await service.start();
+    const connection = options.local
+        ? { id: LOCAL_BACKEND_CONNECTION_ID }
+        : await service.addRemote({
+              name: 'Fixture',
+              url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+              token,
+          });
     cleanups.push(async () => {
         await service.stopWorkspace(connection.id);
         service.dispose();
@@ -94,6 +118,25 @@ async function fixture() {
         selection,
         secrets,
         releases: () => releases,
+        pauseLocal: () => {
+            let resume!: () => void;
+            localPause = new Promise<void>(resolve => {
+                resume = resolve;
+            });
+            const waiting = new Promise<void>(resolve => {
+                localEntered = resolve;
+            });
+            return { waiting, resume };
+        },
+        rotateLocal: () => {
+            token = 'replacement_credential_1234567890';
+        },
+        replaceLocal: () => {
+            backendId = 'replacement-backend';
+        },
+        revoke: () => {
+            revoked = true;
+        },
         changeUser: () => {
             userId = 'other';
         },
@@ -196,3 +239,64 @@ it('removes a connection even while its workspace waits on a hung identity answe
     hung.resume();
     expect(await refused).toBe('rejected');
 }, 15_000);
+
+it('connects a remote machine through this computer backend with trusted status updates', async () => {
+    const f = await fixture({ local: true });
+    const states: string[] = [];
+    const workspace = await f.service.openWorkspace(f.selection, state => states.push(state));
+    const address = workspace.address!;
+    const response = await fetch(`${address.url}/v1/health`, { headers: { authorization: `Bearer ${address.token}` } });
+    expect([states, await response.json()]).toEqual([['connecting', 'connected'], { machine: 'machine' }]);
+    f.revoke();
+    await fetch(`${address.url}/v1/health`, { headers: { authorization: `Bearer ${address.token}` } });
+    await vi.waitFor(() => expect(states.at(-1)).toBe('revoked'));
+});
+
+it.each(['rotateLocal', 'replaceLocal'] as const)('stops local workspaces before refreshing %s', async change => {
+    const f = await fixture({ local: true });
+    const states: string[] = [];
+    const workspace = await f.service.openWorkspace(f.selection, state => states.push(state));
+    f[change]();
+    const refresh = f.service.retry(LOCAL_BACKEND_CONNECTION_ID);
+    await refresh;
+    expect(workspace.address).toBeUndefined();
+    expect(states).toEqual(['connecting', 'connected']);
+    if (change === 'replaceLocal') await expect(f.service.openWorkspace(f.selection)).rejects.toThrow();
+    else expect((await f.service.openWorkspace(f.selection)).status).toBe('connected');
+});
+
+it('refuses changed local account identity without switching to a different machine', async () => {
+    const f = await fixture({ local: true });
+    f.changeUser();
+    await expect(f.service.openWorkspace(f.selection)).rejects.toThrow();
+});
+
+it('contains trusted status listener errors and suppresses old generation events', async () => {
+    const f = await fixture({ local: true });
+    const old: string[] = [];
+    await f.service.openWorkspace(f.selection, state => old.push(state));
+    const current = await f.service.openWorkspace(f.selection, () => {
+        throw new Error('listener');
+    });
+    expect([current.status, old]).toEqual(['connected', ['connecting', 'connected']]);
+});
+
+it('keeps the selected machine immutable on the local backend', async () => {
+    const f = await fixture({ local: true });
+    const workspace = await f.service.openWorkspace({ ...f.selection, machineId: 'other-machine' });
+    expect(workspace.status).toBe('revoked');
+});
+
+it('refuses a new local workspace while replacement credentials are being resolved', async () => {
+    const f = await fixture({ local: true });
+    const previous = await f.service.openWorkspace(f.selection);
+    const paused = f.pauseLocal();
+    f.rotateLocal();
+    const refresh = f.service.retry(LOCAL_BACKEND_CONNECTION_ID);
+    await paused.waiting;
+    expect(previous.address).toBeUndefined();
+    await expect(f.service.openWorkspace(f.selection)).rejects.toThrow();
+    paused.resume();
+    await refresh;
+    expect((await f.service.openWorkspace(f.selection)).status).toBe('connected');
+});

@@ -9,7 +9,7 @@ import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
 import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
 import { BackendTunnels, checkBackendSsh } from './ssh';
 import { type ConnectionStore, type StoredConnection } from './store';
-import { WorkspaceConnection, type WorkspaceSelection } from './workspaceConnection';
+import { WorkspaceConnection, type WorkspaceConnectionOptions, type WorkspaceSelection } from './workspaceConnection';
 
 import type {
     BackendConnection,
@@ -254,7 +254,10 @@ export class BackendService implements BackendsBridge {
     }
 
     /** Main-only composition seam; no bridge/IPC exposes this incomplete workspace transport. */
-    async openWorkspace(selection: WorkspaceSelection): Promise<WorkspaceConnection> {
+    async openWorkspace(
+        selection: WorkspaceSelection,
+        status?: WorkspaceConnectionOptions['status']
+    ): Promise<WorkspaceConnection> {
         if (
             typeof selection !== 'object' ||
             selection === null ||
@@ -271,9 +274,24 @@ export class BackendService implements BackendsBridge {
             this.#assertWorkspace(selected, epoch);
             const connection = new WorkspaceConnection({
                 selection: selected,
+                status: next => {
+                    if (
+                        this.#closed ||
+                        this.#workspaceEpochs.get(selected.connectionId) !== epoch ||
+                        this.#workspaces.get(selected.connectionId) !== connection
+                    )
+                        return;
+                    try {
+                        status?.(next);
+                    } catch {
+                        this.#log('A workspace status listener failed');
+                    }
+                },
                 resolve: async () => {
                     this.#assertWorkspace(selected, epoch);
-                    const stored = this.#remote(selected.connectionId);
+                    const local = selected.connectionId === LOCAL_BACKEND_CONNECTION_ID;
+                    const stored = local ? undefined : this.#remote(selected.connectionId);
+                    const localBinding = local ? { url: this.#local.url, token: this.#local.token } : undefined;
                     const resolved = await this.#target(selected.connectionId);
                     this.#assertWorkspace(selected, epoch);
                     if ('failure' in resolved) {
@@ -295,12 +313,24 @@ export class BackendService implements BackendsBridge {
                         this.#disconnect(selected.connectionId);
                         throw new BackendInputError('Backend or account identity changed');
                     }
-                    const current = this.#remote(selected.connectionId);
-                    if (
-                        !this.#sameTarget(current, stored.url, stored.ca, stored.ssh) ||
-                        (await this.#secrets.get(selected.connectionId)) !== resolved.target.token
-                    ) {
-                        throw new BackendInputError('The workspace connection changed');
+                    if (localBinding) {
+                        if (
+                            this.#local.url !== localBinding.url ||
+                            this.#local.token !== localBinding.token ||
+                            resolved.target.url !== localBinding.url ||
+                            resolved.target.token !== localBinding.token
+                        ) {
+                            throw new BackendInputError('The local workspace backend changed');
+                        }
+                    } else {
+                        const current = this.#remote(selected.connectionId);
+                        if (
+                            !stored ||
+                            !this.#sameTarget(current, stored.url, stored.ca, stored.ssh) ||
+                            (await this.#secrets.get(selected.connectionId)) !== resolved.target.token
+                        ) {
+                            throw new BackendInputError('The workspace connection changed');
+                        }
                     }
                     this.#assertWorkspace(selected, epoch);
                     return resolved.target;
@@ -322,13 +352,28 @@ export class BackendService implements BackendsBridge {
 
     #assertWorkspace(selection: Readonly<WorkspaceSelection>, epoch: number | undefined): void {
         this.#assertOpen();
-        const stored = this.#store.get(selection.connectionId);
         if (
             this.#workspaceEpochs.get(selection.connectionId) !== epoch ||
             this.#workspaceMutations.has(selection.connectionId) ||
+            this.#blocked.has(selection.connectionId)
+        ) {
+            throw new BackendInputError('The workspace selection changed');
+        }
+        if (selection.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
+            if (
+                this.#localRun ||
+                this.#local.backendId !== selection.backendId ||
+                this.#local.user?.id !== selection.userId ||
+                !this.#local.token ||
+                !this.#local.url
+            )
+                throw new BackendInputError('The local workspace backend changed');
+            return;
+        }
+        const stored = this.#store.get(selection.connectionId);
+        if (
             !stored ||
             stored.identityRejected ||
-            this.#blocked.has(selection.connectionId) ||
             stored.backendId !== selection.backendId ||
             stored.userId !== selection.userId
         )
@@ -1349,10 +1394,12 @@ export class BackendService implements BackendsBridge {
     // ---- checks
 
     #runLocal(): Promise<void> {
+        if (!this.#localRun) void this.stopWorkspace(LOCAL_BACKEND_CONNECTION_ID);
         this.#localRun ??= this.#startLocal()
             .then(result => {
                 if (result.kind === 'running') {
                     const { endpoint, credentials } = result;
+                    this.#blocked.delete(LOCAL_BACKEND_CONNECTION_ID);
 
                     this.#local = {
                         status: 'connected',
