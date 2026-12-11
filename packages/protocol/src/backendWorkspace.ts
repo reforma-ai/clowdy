@@ -1,3 +1,8 @@
+import { z } from 'zod';
+
+import { MAX_FS_QUERY_LENGTH } from './fs';
+import { parseGitScope } from './git';
+
 /** Explicit workspace surface. Adding a route requires policy review on both peers. */
 export type BackendWorkspaceOperation =
     | 'health'
@@ -7,9 +12,33 @@ export type BackendWorkspaceOperation =
     | 'fs-read'
     | 'fs-write'
     | 'fs-watch'
+    | 'fs-find'
+    | 'fs-search'
+    | 'fs-folder'
+    | 'fs-move'
+    | 'fs-copy'
+    | 'fs-delete'
+    | 'path-resolve'
+    | 'project-snapshot'
+    | 'project-worktrees'
+    | 'project-docs'
+    | 'project-files'
+    | 'chat-items'
+    | 'run-items'
+    | 'run-item-image'
+    | 'task-detail'
+    | 'task-comments'
+    | 'archived-tasks'
+    | 'git-folder'
+    | 'git-head'
+    | 'git-status'
+    | 'git-changes'
+    | 'git-branches'
+    | 'git-file'
+    | 'git-viewed'
     | 'terminal-stream';
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
-export type BackendWorkspaceMethod = 'GET' | 'PUT';
+export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST';
 export interface BackendWorkspaceRoute {
     operation: BackendWorkspaceOperation;
     transport: BackendWorkspaceTransport;
@@ -19,10 +48,10 @@ export interface BackendWorkspaceRoute {
 }
 
 /**
- * The operations an enrolled worker serves today, in its `ready` order. The route policy below recognizes more
- * (`terminal-stream`): recognition alone never advertises or admits an operation.
+ * The first set of operations an enrolled worker served, in its `ready` order. A peer that does not negotiate
+ * (a backend whose `bound` frame names no operations, a worker that answers with exactly these) speaks this set.
  */
-export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
+export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
     'health',
     'snapshot',
     'events',
@@ -31,12 +60,88 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'fs-write',
     'fs-watch',
 ] as const satisfies readonly BackendWorkspaceOperation[];
+
+/**
+ * The operations this version serves, in canonical order. The route policy recognizes one more (`terminal-stream`):
+ * recognition alone never advertises or admits an operation. A session offers the subset both peers speak
+ * (`BackendWorkspaceSession.operations`), so a client checks it before using an operation added after the base set.
+ */
+export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
+    ...BACKEND_WORKSPACE_BASE_OPERATIONS,
+    'fs-find',
+    'fs-search',
+    'fs-folder',
+    'fs-move',
+    'fs-copy',
+    'fs-delete',
+    'path-resolve',
+    'project-snapshot',
+    'project-worktrees',
+    'project-docs',
+    'project-files',
+    'chat-items',
+    'run-items',
+    'run-item-image',
+    'task-detail',
+    'task-comments',
+    'archived-tasks',
+    'git-folder',
+    'git-head',
+    'git-status',
+    'git-changes',
+    'git-branches',
+    'git-file',
+    'git-viewed',
+] as const satisfies readonly BackendWorkspaceOperation[];
 export type BackendWorkspaceLiveOperation = (typeof BACKEND_WORKSPACE_LIVE_OPERATIONS)[number];
+
+export const isBackendWorkspaceLiveOperation = (value: unknown): value is BackendWorkspaceLiveOperation =>
+    (BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly unknown[]).includes(value);
+
+/**
+ * The operations two peers share, in canonical order: the live ones the other side named, or the base set when it
+ * named none (a peer from before negotiation). Anything unknown is ignored, never admitted.
+ */
+export function negotiateBackendWorkspaceOperations(offered: unknown): BackendWorkspaceLiveOperation[] {
+    if (!Array.isArray(offered) || offered.length > 256) return [...BACKEND_WORKSPACE_BASE_OPERATIONS];
+    return BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
+}
 
 /** A session lasts this long unless renewed; expiry closes its open streams. */
 export const BACKEND_WORKSPACE_SESSION_TTL_MS = 30_000;
 /** The largest file body a remote `fs-write` carries; the native daemon's own limit is higher. */
 export const MAX_BACKEND_WORKSPACE_WRITE_BYTES = 8 * 1024 * 1024;
+/** The largest JSON body of a remote file operation (`fs-folder`, `fs-move`, `fs-copy`, `fs-delete`, `fs-search`). */
+export const MAX_BACKEND_WORKSPACE_JSON_BYTES = 1024 * 1024;
+/** The most entries a remote move, copy or delete names, the native daemon's own batch limit. */
+export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
+
+/** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
+export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
+const JSON_BODIES = ['fs-folder', 'fs-move', 'fs-copy', 'fs-delete', 'fs-search'] as const;
+export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
+    if (operation === 'fs-write') return 'bytes';
+    return (JSON_BODIES as readonly string[]).includes(operation) ? 'json' : 'none';
+}
+
+/** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
+const SLOW = new Set<BackendWorkspaceOperation>([
+    'fs-search',
+    'fs-find',
+    'project-worktrees',
+    'project-files',
+    'project-docs',
+    'git-folder',
+    'git-head',
+    'git-status',
+    'git-changes',
+    'git-branches',
+    'git-file',
+    'git-viewed',
+]);
+/** How long the worker waits for the native answer of an operation to start. */
+export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation): number =>
+    SLOW.has(operation) ? 75_000 : 10_000;
 
 /**
  * A workspace session on one enrolled machine, bound to the credential that opened it. Requests go to
@@ -48,10 +153,13 @@ export interface BackendWorkspaceSession {
     machineId: string;
     userId: string;
     expiresAt: number;
+    /** What this machine serves through the session; an older worker offers fewer. */
     operations: BackendWorkspaceLiveOperation[];
 }
 
-const ID = /^[A-Za-z0-9_-]{1,200}$/;
+const ID_TEXT = '[A-Za-z0-9_-]{1,200}';
+const ID = new RegExp(`^${ID_TEXT}$`);
+const id = (value: string) => ID.test(value);
 
 /** A folder-relative path as the native file routes take it; the daemon still judges links and the folder boundary. */
 function relativePath(value: string): boolean {
@@ -61,9 +169,21 @@ function relativePath(value: string): boolean {
     if (/[\u0000-\u001f\u007f]/.test(value)) return false;
     return value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
 }
+const namedPath = (value: string) => value !== '' && relativePath(value);
+/** A written path for `path/resolve`: relative to the place only, so neither the home folder nor an absolute or drive path. */
+const placePath = (value: string) => relativePath(value) && !/^~(?:\/|$)/.test(value) && !value.includes(':');
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+const text = (max: number) => (value: string) => value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+const digits = (max: number) => (value: string) =>
+    new RegExp(`^\\d{1,${max}}$`).test(value) && Number.isSafeInteger(Number(value));
+const cursor = digits(16);
+const token = (value: string) => /^[A-Za-z0-9:._-]{1,256}$/.test(value);
+const hash = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
+const scope = (value: string) => value.length <= 200 && parseGitScope(value) !== undefined;
 
+type Checks = Record<string, (value: string) => boolean>;
 /** Unique keys from an allowed set, each value checked; anything else fails closed. */
-function queryOf(query: string, allowed: Record<string, (value: string) => boolean>): Map<string, string> | null {
+function queryOf(query: string, allowed: Checks): Map<string, string> | null {
     const params = new Map<string, string>();
     for (const [key, value] of new URLSearchParams(query)) {
         const check = Object.hasOwn(allowed, key) ? allowed[key] : undefined;
@@ -73,52 +193,134 @@ function queryOf(query: string, allowed: Record<string, (value: string) => boole
     return params;
 }
 
-const cursor = (value: string) => /^\d{1,16}$/.test(value) && Number.isSafeInteger(Number(value));
+interface Shape {
+    operation: BackendWorkspaceOperation;
+    method: BackendWorkspaceMethod;
+    transport: BackendWorkspaceTransport;
+    /** Matches the whole path; captures are IDs by construction. */
+    path: RegExp;
+    query?: Checks;
+    required?: string[];
+}
+const P = `/v1/projects/${ID_TEXT}`;
+const at = { folderId: id, workspaceId: id };
+const place = { checks: at, required: ['folderId'] };
+const shape = (
+    operation: BackendWorkspaceOperation,
+    method: BackendWorkspaceMethod,
+    path: string,
+    query: Checks = {},
+    required: string[] = [],
+    transport: BackendWorkspaceTransport = 'http'
+): Shape => ({ operation, method, transport, path: new RegExp(`^${path}$`), query, required });
+
+/** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
+const SHAPES: Shape[] = [
+    shape('health', 'GET', '/v1/health'),
+    shape('snapshot', 'GET', '/v1/snapshot'),
+    shape('events', 'GET', '/v1/events', { cursor, projectId: id }, [], 'sse'),
+    shape('fs-list', 'GET', `${P}/fs/list`, { ...at, path: relativePath, depth: digits(3) }, place.required),
+    shape('fs-read', 'GET', `${P}/fs/file`, { ...at, path: namedPath }, ['folderId', 'path']),
+    shape('fs-write', 'PUT', `${P}/fs/file`, { ...at, path: namedPath }, ['folderId', 'path']),
+    shape('fs-watch', 'GET', `${P}/fs/watch`, place.checks, place.required, 'sse'),
+    shape('fs-find', 'GET', `${P}/fs/find`, { ...at, query: text(MAX_FS_QUERY_LENGTH) }, place.required),
+    shape('fs-search', 'POST', `${P}/fs/search`),
+    shape('fs-folder', 'POST', `${P}/fs/folder`),
+    shape('fs-move', 'POST', `${P}/fs/move`),
+    shape('fs-copy', 'POST', `${P}/fs/copy`),
+    shape('fs-delete', 'POST', `${P}/fs/delete`),
+    shape('path-resolve', 'GET', `${P}/path/resolve`, { ...at, path: placePath }, ['folderId', 'path']),
+    shape('project-snapshot', 'GET', `${P}/snapshot`),
+    // Only the whole listing: the targeted form names a tree by its absolute path on the machine.
+    shape('project-worktrees', 'GET', `${P}/worktrees`, { fresh: value => value === '1' }),
+    shape('project-docs', 'GET', `${P}/docs`, { workspaceId: id }),
+    shape('project-files', 'GET', `${P}/files`, {
+        workspaceId: id,
+        query: text(MAX_FS_QUERY_LENGTH),
+        limit: digits(3),
+    }),
+    shape('chat-items', 'GET', `/v1/chats/${ID_TEXT}/items`, { after: cursor }),
+    shape('run-items', 'GET', `/v1/runs/${ID_TEXT}/items`, {
+        history: value => value === 'page' || value === 'changes',
+        after: cursor,
+        before: cursor,
+        cursor: token,
+    }),
+    shape('run-item-image', 'GET', `/v1/runs/${ID_TEXT}/items/${ID_TEXT}/images/${ID_TEXT}`),
+    shape('task-detail', 'GET', `/v1/tasks/${ID_TEXT}/detail`),
+    shape('task-detail', 'GET', `${P}/tasks/${ID_TEXT}/detail`),
+    shape('task-comments', 'GET', `/v1/tasks/${ID_TEXT}/comments`, { limit: digits(3), cursor: token }),
+    shape('archived-tasks', 'GET', `${P}/archived-tasks`, { limit: digits(3), cursor: token }),
+    shape('git-folder', 'GET', `${P}/git`, { folderId: id }),
+    shape('git-head', 'GET', `${P}/git/head`, place.checks, place.required),
+    shape('git-status', 'GET', `${P}/git/status`, place.checks, place.required),
+    shape('git-changes', 'GET', `${P}/git/changes`, { ...at, scope }, place.required),
+    shape('git-branches', 'GET', `${P}/git/branches`, place.checks, place.required),
+    shape('git-file', 'GET', `${P}/git/file`, { ...at, scope, path: namedPath, oldPath: namedPath, from: hash }, [
+        'folderId',
+        'path',
+    ]),
+    shape('git-viewed', 'GET', `${P}/git/viewed`, { ...at, scope }, place.required),
+    shape('terminal-stream', 'GET', `/v1/terminals/${ID_TEXT}/stream`, {}, [], 'websocket'),
+];
 
 /**
  * Shared backend/worker boundary, not an authorization check or an advertised live capability.
  * Callers must additionally authenticate and authorize the current machine session.
- * Unknown routes, methods, query keys and transport mismatches fail closed.
+ * Unknown routes, methods, query keys and transport mismatches fail closed. A JSON body is checked separately
+ * with `parseBackendWorkspaceBody`.
  */
 export function classifyBackendWorkspaceRoute(
     method: unknown,
     target: unknown,
     transport: unknown
 ): BackendWorkspaceRoute | null {
-    if ((method !== 'GET' && method !== 'PUT') || typeof target !== 'string' || target.length > 4096) return null;
+    if (typeof method !== 'string' || typeof target !== 'string' || target.length > 4096) return null;
     // Validate before URL parsing, which normalizes dot segments and backslashes.
     if (!target.startsWith('/v1/') || /[\\#\s]/.test(target) || target.includes('//')) return null;
     const [path, query = ''] = target.split('?');
     if (!path || target.split('?').length > 2 || /%|(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return null;
-    let operation: BackendWorkspaceOperation;
-    let expected: BackendWorkspaceTransport;
-    let write = false;
-    const fs = /^\/v1\/projects\/([^/]+)\/fs\/(list|file|watch)$/.exec(path);
-    if (path === '/v1/health' || path === '/v1/snapshot') {
-        if (query) return null;
-        operation = path === '/v1/health' ? 'health' : 'snapshot';
-        expected = 'http';
-    } else if (path === '/v1/events') {
-        if (!queryOf(query, { cursor, projectId: v => ID.test(v) })) return null;
-        operation = 'events';
-        expected = 'sse';
-    } else if (fs && ID.test(fs[1]!)) {
-        const kind = fs[2];
-        const params = queryOf(query, {
-            folderId: v => ID.test(v),
-            workspaceId: v => ID.test(v),
-            ...(kind !== 'watch' && { path: relativePath }),
-            ...(kind === 'list' && { depth: v => /^\d{1,3}$/.test(v) }),
-        });
-        if (!params?.has('folderId') || (kind === 'file' && !params.get('path'))) return null;
-        write = kind === 'file' && method === 'PUT';
-        operation = kind === 'list' ? 'fs-list' : kind === 'watch' ? 'fs-watch' : write ? 'fs-write' : 'fs-read';
-        expected = kind === 'watch' ? 'sse' : 'http';
-    } else if (/^\/v1\/terminals\/[A-Za-z0-9_-]{1,200}\/stream$/.test(path)) {
-        if (query) return null;
-        operation = 'terminal-stream';
-        expected = 'websocket';
-    } else return null;
-    if (method === 'PUT' && !write) return null;
-    return transport === expected ? { operation, transport: expected, method, target } : null;
+    const row = SHAPES.find(s => s.method === method && s.path.test(path));
+    if (!row || row.transport !== transport) return null;
+    const params = queryOf(query, row.query ?? {});
+    if (!params || row.required?.some(key => !params.has(key))) return null;
+    return { operation: row.operation, transport: row.transport, method: row.method, target };
+}
+
+const at$ = { folderId: z.string().refine(id), workspaceId: z.string().refine(id).optional() };
+const named$ = z.string().refine(namedPath);
+const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BACKEND_WORKSPACE_BATCH);
+const BODIES = {
+    'fs-folder': z.strictObject({ ...at$, path: named$ }),
+    'fs-move': z.strictObject({ ...at$, moves: pairs$, overwrite: z.boolean().optional() }),
+    'fs-copy': z.strictObject({ ...at$, copies: pairs$, overwrite: z.boolean().optional() }),
+    'fs-delete': z.strictObject({ ...at$, paths: z.array(named$).max(MAX_BACKEND_WORKSPACE_BATCH) }),
+    'fs-search': z.strictObject({
+        ...at$,
+        query: z.string().min(1).max(MAX_FS_QUERY_LENGTH),
+        matchCase: z.boolean().optional(),
+        wholeWord: z.boolean().optional(),
+        exclude: z
+            .array(z.string().refine(text(4096)))
+            .max(1000)
+            .optional(),
+    }),
+} satisfies Record<(typeof JSON_BODIES)[number], z.ZodType>;
+
+/**
+ * The canonical JSON a remote file operation forwards, or null when its body does not fit the operation's schema.
+ * Both peers run it: the backend on the client's bytes, the worker again on what it received. Paths are
+ * folder-relative and named (never the folder itself); the native daemon still judges links and existence.
+ */
+export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, raw: string): string | null {
+    const schema = (BODIES as Partial<Record<BackendWorkspaceOperation, z.ZodType>>)[operation];
+    if (!schema || raw.length > MAX_BACKEND_WORKSPACE_JSON_BYTES) return null;
+    let value: unknown;
+    try {
+        value = JSON.parse(raw);
+    } catch {
+        return null;
+    }
+    const parsed = schema.safeParse(value);
+    return parsed.success ? JSON.stringify(parsed.data) : null;
 }

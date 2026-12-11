@@ -1,8 +1,13 @@
 import {
-    BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    type BackendWorkspaceLiveOperation,
     type BackendWorkspaceRoute,
+    backendWorkspaceBody,
+    backendWorkspaceDeadlineMs,
     classifyBackendWorkspaceRoute,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    negotiateBackendWorkspaceOperations,
+    parseBackendWorkspaceBody,
 } from '@clowdy/protocol';
 
 import {
@@ -17,6 +22,7 @@ import {
     pump,
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
+    readCapped,
 } from '../workspace/wire';
 
 import type { WorkerMembership } from './store';
@@ -27,11 +33,8 @@ import type { WorkerMembership } from './store';
  */
 export type WorkspaceLocalFetch = (
     route: BackendWorkspaceRoute,
-    init: { headers: Record<string, string>; body?: ReadableStream<Uint8Array>; signal: AbortSignal }
+    init: { headers: Record<string, string>; body?: ReadableStream<Uint8Array> | string; signal: AbortSignal }
 ) => Promise<Response>;
-
-/** A native answer must start within this; a stream then runs until it ends, the backend cancels or the socket drops. */
-const HEADERS_DEADLINE_MS = 10_000;
 
 interface Active {
     abort: AbortController;
@@ -60,6 +63,8 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
         socket.binaryType = 'arraybuffer';
         const current = socket;
         let bound = false;
+        /** What this backend and this worker both serve, settled by `bound`; nothing is admitted before it. */
+        let operations: readonly BackendWorkspaceLiveOperation[] = [];
         const send = (frame: string | Uint8Array<ArrayBuffer>) => {
             if (current.readyState !== WebSocket.OPEN) return false;
             current.send(frame);
@@ -71,11 +76,21 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
         };
         const serve = async (id: string, route: BackendWorkspaceRoute, headers: Record<string, string>) => {
             const entry = active.get(id)!;
-            const deadline = setTimeout(() => entry.abort.abort(), HEADERS_DEADLINE_MS);
+            // A native answer must start within this; a stream then runs until it ends, the backend cancels or the socket drops.
+            const deadline = setTimeout(() => entry.abort.abort(), backendWorkspaceDeadlineMs(route.operation));
             try {
+                let body: ReadableStream<Uint8Array> | string | undefined = entry.upload?.stream;
+                if (body && backendWorkspaceBody(route.operation) === 'json') {
+                    // The backend checked this body; it is checked again here, and only its canonical form goes on.
+                    const read = await readCapped(entry.upload!.stream, MAX_BACKEND_WORKSPACE_JSON_BYTES);
+                    body =
+                        typeof read === 'object' ? (parseBackendWorkspaceBody(route.operation, read.text) ?? '') : '';
+                    if (!body || entry.abort.signal.aborted) throw new Error('Workspace body refused');
+                    headers = { 'content-type': 'application/json' };
+                }
                 const response = await local(route, {
                     headers,
-                    ...(entry.upload && { body: entry.upload.stream }),
+                    ...(body !== undefined && { body }),
                     signal: entry.abort.signal,
                 });
                 clearTimeout(deadline);
@@ -101,14 +116,9 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
         const control = (msg: Record<string, unknown>) => {
             if (msg.type === 'bound' && !bound) {
                 bound = true;
-                send(
-                    JSON.stringify({
-                        type: 'ready',
-                        backendId: m.backendId,
-                        machineId: m.machineId,
-                        operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
-                    })
-                );
+                // A backend from before negotiation names no operations and gets exactly the base set it expects.
+                operations = negotiateBackendWorkspaceOperations(msg.operations);
+                send(JSON.stringify({ type: 'ready', backendId: m.backendId, machineId: m.machineId, operations }));
                 return;
             }
             if (!bound || !isRequestId(msg.id)) throw new Error();
@@ -135,13 +145,17 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             if (
                 !route ||
                 route.operation !== msg.operation ||
-                !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(route.operation) ||
-                (msg.body === true) !== (route.operation === 'fs-write')
+                !(operations as readonly string[]).includes(route.operation) ||
+                (msg.body === true) !== (backendWorkspaceBody(route.operation) !== 'none')
             )
                 throw new Error();
             const id = msg.id;
             const next: Active = { abort: new AbortController(), credit: new Credit() };
             if (msg.body === true) {
+                const limit =
+                    backendWorkspaceBody(route.operation) === 'json'
+                        ? MAX_BACKEND_WORKSPACE_JSON_BYTES
+                        : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
                 let received = 0;
                 next.upload = creditedStream(
                     bytes => send(JSON.stringify({ type: 'credit', id, bytes })),
@@ -150,7 +164,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 const push = next.upload.push.bind(next.upload);
                 next.upload.push = chunk => {
                     received += chunk.length;
-                    return received <= MAX_BACKEND_WORKSPACE_WRITE_BYTES && push(chunk);
+                    return received <= limit && push(chunk);
                 };
             }
             active.set(id, next);

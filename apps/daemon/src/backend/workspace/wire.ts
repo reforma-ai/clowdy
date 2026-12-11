@@ -173,3 +173,36 @@ export async function pump(
         reader.cancel().catch(() => {});
     }
 }
+
+/** A whole body as text when it stays within `limit` bytes; past it the source is cancelled. */
+export async function readCapped(
+    source: ReadableStream<Uint8Array> | null,
+    limit: number,
+    signal?: AbortSignal
+): Promise<{ text: string } | 'too_large' | 'failed'> {
+    if (!source) return { text: '' };
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = source.getReader();
+    const abort = () => {
+        void reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (signal?.aborted) return 'failed';
+            if (done) break;
+            total += value.length;
+            if (total > limit) return 'too_large';
+            chunks.push(value);
+        }
+    } catch {
+        return 'failed';
+    } finally {
+        signal?.removeEventListener('abort', abort);
+        reader.cancel().catch(() => {});
+    }
+    return { text: new TextDecoder().decode(Buffer.concat(chunks)) };
+}

@@ -932,10 +932,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             async fetch(request, server) {
                 try {
                     const ratePath = new URL(request.url).pathname;
-                    // Preserve the old listener limit on routes that do not consume a JSON body as well.
+                    // Preserve the old listener limit on routes that do not consume a JSON body as well. Workspace file
+                    // bodies are bounded by the session itself (`MAX_BACKEND_WORKSPACE_WRITE_BYTES`, `..._JSON_BYTES`).
                     const workspaceWrite =
-                        request.method === 'PUT' &&
-                        /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/file$/.test(ratePath);
+                        (request.method === 'PUT' &&
+                            /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/file$/.test(ratePath)) ||
+                        (request.method === 'POST' &&
+                            /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/(?:folder|move|copy|delete|search)$/.test(
+                                ratePath
+                            ));
                     if (!workspaceWrite && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
                         throw new BackendError('too_large');
                     const credentialRoute =
@@ -1006,9 +1011,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         }
                         if (rest === 'renew' && request.method === 'POST')
                             return Response.json(workspace.renew(token, id));
-                        if (rest && (request.method === 'GET' || request.method === 'PUT'))
-                            return await workspace.request(token, id, request, rest, url.search, stream =>
-                                server.timeout(request, stream ? 0 : 60)
+                        if (
+                            rest &&
+                            rest !== 'renew' &&
+                            (request.method === 'GET' || request.method === 'PUT' || request.method === 'POST')
+                        )
+                            return await workspace.request(token, id, request, rest, url.search, idle =>
+                                server.timeout(request, idle)
                             );
                     }
 

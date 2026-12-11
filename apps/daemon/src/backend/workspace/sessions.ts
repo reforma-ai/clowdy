@@ -1,9 +1,15 @@
 import {
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     BACKEND_WORKSPACE_SESSION_TTL_MS,
+    type BackendWorkspaceLiveOperation,
     type BackendWorkspaceSession,
+    backendWorkspaceBody,
+    backendWorkspaceDeadlineMs,
     classifyBackendWorkspaceRoute,
+    isBackendWorkspaceLiveOperation,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    parseBackendWorkspaceBody,
 } from '@clowdy/protocol';
 
 import { BackendError } from '../store';
@@ -19,6 +25,7 @@ import {
     pump,
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
+    readCapped,
 } from './wire';
 
 import type { ServerWebSocket } from 'bun';
@@ -29,6 +36,8 @@ export interface WorkspacePeerData {
     workspaceToken?: string;
     machineId: string;
     ready: boolean;
+    /** What the worker said it serves in `ready`: the base set for a worker from before negotiation. */
+    operations?: readonly BackendWorkspaceLiveOperation[];
 }
 type Peer = ServerWebSocket<WorkspacePeerData>;
 
@@ -63,8 +72,8 @@ interface Pending {
 const MAX_SESSIONS = 64;
 const MAX_REQUESTS = 64;
 const MAX_SESSION_REQUESTS = 8;
-/** A little over the worker's own deadline for a native answer to start. */
-const HEADERS_DEADLINE_MS = 15_000;
+/** A little over the worker's own deadline for a native answer to start (`backendWorkspaceDeadlineMs`). */
+const DEADLINE_MARGIN_MS = 5_000;
 const NO_BODY = new Set([101, 204, 205, 304]);
 
 /**
@@ -89,7 +98,8 @@ export class WorkspaceSessions {
             previous.close(1001);
         }
         this.peers.set(peer.data.machineId, peer);
-        this.send(peer, { type: 'bound' });
+        // A worker from before negotiation ignores the list and answers with the base set; a newer one with the overlap.
+        this.send(peer, { type: 'bound', operations: BACKEND_WORKSPACE_LIVE_OPERATIONS });
     }
 
     message(peer: Peer, raw: string | Buffer): void {
@@ -105,12 +115,17 @@ export class WorkspaceSessions {
             if (raw.length > MAX_CONTROL) throw new Error();
             const m = JSON.parse(raw);
             if (m?.type === 'ready') {
+                const offered: unknown[] = Array.isArray(m.operations) ? m.operations : [];
                 if (
+                    peer.data.ready ||
                     m.backendId !== this.store.backendId ||
                     m.machineId !== peer.data.machineId ||
-                    JSON.stringify(m.operations) !== JSON.stringify(BACKEND_WORKSPACE_LIVE_OPERATIONS)
+                    offered.length === 0 ||
+                    !offered.every(isBackendWorkspaceLiveOperation) ||
+                    new Set(offered).size !== offered.length
                 )
                     throw new Error();
+                peer.data.operations = BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
                 peer.data.ready = true;
                 return;
             }
@@ -182,7 +197,7 @@ export class WorkspaceSessions {
 
     /**
      * One native daemon request through a session. `rest` is the native target after `/v1/`, `search` its query
-     * (with the `?`). `keepOpen` is told whether the answer is a long-lived event stream.
+     * (with the `?`). `keepOpen` is told the connection's idle limit in seconds, 0 for a long-lived event stream.
      */
     async request(
         token: string,
@@ -190,7 +205,7 @@ export class WorkspaceSessions {
         request: Request,
         rest: string,
         search: string,
-        keepOpen: (stream: boolean) => void
+        keepOpen: (idleSeconds: number) => void
     ): Promise<Response> {
         const s = this.owned(token, id);
         let target = `/v1/${rest}${search}`;
@@ -200,15 +215,18 @@ export class WorkspaceSessions {
         const route =
             classifyBackendWorkspaceRoute(request.method, target, 'http') ??
             classifyBackendWorkspaceRoute(request.method, target, 'sse');
-        if (!route || !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(route.operation))
+        if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This workspace request is not supported');
-        const write = route.operation === 'fs-write';
+        if (!s.peer.data.operations?.includes(route.operation))
+            throw new BackendError('invalid', 'This machine does not support this workspace request');
+        const kind = backendWorkspaceBody(route.operation);
+        const write = kind !== 'none';
         for (const name of REQUEST_HEADERS) {
             const value = request.headers.get(name);
             if (value !== null && (value.length > 1024 || /[\r\n]/.test(value))) throw new BackendError('invalid');
         }
-        if (write && Number(request.headers.get('content-length') ?? 0) > MAX_BACKEND_WORKSPACE_WRITE_BYTES)
-            throw new BackendError('too_large');
+        const limit = kind === 'json' ? MAX_BACKEND_WORKSPACE_JSON_BYTES : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
+        if (write && Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
         let onMachine = 0;
         for (const p of this.requests.values()) if (p.peer === s.peer) onMachine++;
         if (
@@ -218,6 +236,7 @@ export class WorkspaceSessions {
         )
             throw new BackendError('conflict', 'Too many workspace requests');
         const requestId = crypto.randomUUID();
+        const bodyAbort = new AbortController();
         const onAbort = () => this.cancel(requestId);
         const response = new Promise<Response>((resolve, reject) => {
             const pending: Pending = {
@@ -230,50 +249,71 @@ export class WorkspaceSessions {
                 ),
                 events: route.transport === 'sse',
                 started: false,
-                removeAbort: () => request.signal.removeEventListener('abort', onAbort),
+                removeAbort: () => {
+                    bodyAbort.abort();
+                    request.signal.removeEventListener('abort', onAbort);
+                },
                 resolve,
                 reject,
                 timer: setTimeout(
                     () => this.cancel(requestId, new BackendError('conflict', 'The machine did not answer')),
-                    HEADERS_DEADLINE_MS
+                    backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS
                 ),
             };
             this.requests.set(requestId, pending);
             s.requests.add(requestId);
         });
         request.signal.addEventListener('abort', onAbort, { once: true });
-        if (request.signal.aborted) {
-            this.cancel(requestId);
-        } else if (
-            !this.send(s.peer, {
-                type: 'request',
-                id: requestId,
-                operation: route.operation,
-                method: route.method,
-                target: route.target,
-                transport: route.transport,
-                headers: pickHeaders(request.headers, REQUEST_HEADERS),
-                body: write,
-            })
-        )
-            this.cancel(requestId, new BackendError('conflict'));
-        else if (write) void this.upload(requestId, request.body);
-        keepOpen(route.transport === 'sse');
+        const begin = async () => {
+            try {
+                let body = request.body;
+                if (kind === 'json') {
+                    const read = await readCapped(body, limit, bodyAbort.signal);
+                    if (!this.requests.has(requestId)) return;
+                    if (read === 'too_large') throw new BackendError('too_large');
+                    const canonical = read === 'failed' ? null : parseBackendWorkspaceBody(route.operation, read.text);
+                    if (canonical === null)
+                        throw new BackendError('invalid', 'This workspace request body is not supported');
+                    body = new Response(canonical).body;
+                    this.owned(token, id);
+                }
+                if (!this.requests.has(requestId)) return;
+                if (
+                    !this.send(s.peer, {
+                        type: 'request',
+                        id: requestId,
+                        operation: route.operation,
+                        method: route.method,
+                        target: route.target,
+                        transport: route.transport,
+                        headers: pickHeaders(request.headers, REQUEST_HEADERS),
+                        body: write,
+                    })
+                )
+                    this.cancel(requestId, new BackendError('conflict'));
+                else if (write) void this.upload(requestId, body, limit);
+            } catch (error) {
+                this.cancel(requestId, error);
+            }
+        };
+        if (request.signal.aborted) this.cancel(requestId);
+        else void begin();
+        // An event stream never idles out; a slow read keeps its connection past the worker's own deadline.
+        keepOpen(
+            route.transport === 'sse'
+                ? 0
+                : Math.max(
+                      60,
+                      Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
+                  )
+        );
         return response;
     }
 
-    private async upload(requestId: string, body: ReadableStream<Uint8Array> | null): Promise<void> {
+    private async upload(requestId: string, body: ReadableStream<Uint8Array> | null, limit: number): Promise<void> {
         const p = this.requests.get(requestId);
         if (!p) return;
-        const sent = body
-            ? await pump(
-                  body,
-                  p.upload,
-                  frame => p.peer.send(frame) !== 0,
-                  requestId,
-                  MAX_BACKEND_WORKSPACE_WRITE_BYTES
-              )
-            : 'done';
+        const sent = body ? await pump(body, p.upload, frame => p.peer.send(frame) !== 0, requestId, limit) : 'done';
         if (!this.requests.has(requestId)) return;
         if (sent === 'done') this.send(p.peer, { type: 'end', id: requestId });
         else
@@ -373,7 +413,7 @@ export class WorkspaceSessions {
             userId: s.userId,
             backendId: this.store.backendId,
             expiresAt: s.until,
-            operations: [...BACKEND_WORKSPACE_LIVE_OPERATIONS],
+            operations: [...(s.peer.data.operations ?? [])],
         };
     }
 

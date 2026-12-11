@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { BACKEND_WORKSPACE_LIVE_OPERATIONS } from '@clowdy/protocol';
+import { BACKEND_WORKSPACE_LIVE_OPERATIONS, MAX_BACKEND_WORKSPACE_JSON_BYTES } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceConnection } from './workspaceConnection';
@@ -10,7 +10,9 @@ afterEach(async () => {
     cleanup.length = 0;
 });
 
-async function fixture(options: { wrongMachine?: boolean; leaseMs?: number; operations?: readonly string[] } = {}) {
+async function fixture(
+    options: { wrongMachine?: boolean; leaseMs?: number; operations?: readonly string[]; delayMs?: number } = {}
+) {
     let file = 'original';
     let closed = false;
     let sessionNumber = 0;
@@ -18,6 +20,8 @@ async function fixture(options: { wrongMachine?: boolean; leaseMs?: number; oper
     let offline = false;
     let renewals = 0;
     let nativeForbidden = false;
+    let searchStarted = false;
+    let searchClosed = false;
     const server: Server = createServer(async (req, res) => {
         if (req.headers.authorization !== 'Bearer backend-only') {
             res.writeHead(401).end();
@@ -57,6 +61,36 @@ async function fixture(options: { wrongMachine?: boolean; leaseMs?: number; oper
         } else if (req.url?.includes('/events')) {
             res.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'private=secret' });
             res.write(`id: 5\ndata: ${req.headers['last-event-id'] ?? 'none'}\n\n`);
+        } else if (req.method === 'POST') {
+            const chunks: Buffer[] = [];
+            try {
+                for await (const chunk of req) chunks.push(Buffer.from(chunk));
+            } catch (error) {
+                if (req.aborted) return;
+                throw error;
+            }
+            const body = Buffer.concat(chunks);
+            if (req.url?.endsWith('/fs/search')) {
+                searchStarted = true;
+                res.once('close', () => {
+                    searchClosed = true;
+                });
+                await new Promise<void>(resolve => {
+                    const timer = setTimeout(resolve, options.delayMs ?? 0);
+                    res.once('close', () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                });
+            }
+            if (!res.destroyed)
+                res.writeHead(201, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({
+                        body: JSON.parse(body.toString()),
+                        bytes: body.length,
+                        contentType: req.headers['content-type'],
+                    })
+                );
         } else if (req.method === 'PUT') {
             if (req.headers['if-match'] !== 'version-1') {
                 res.writeHead(409).end('{"error":"version","currentVersion":"version-1"}');
@@ -93,6 +127,8 @@ async function fixture(options: { wrongMachine?: boolean; leaseMs?: number; oper
     return {
         connection,
         request,
+        searchStarted: () => searchStarted,
+        searchClosed: () => searchClosed,
         closed: () => closed,
         renewals: () => renewals,
         offline: (value: boolean) => {
@@ -230,6 +266,75 @@ describe('enrolled workspace connection', () => {
         expect([denied.status, await denied.json()]).toEqual([403, { error: 'outside folder' }]);
         await vi.waitFor(() => expect(f.renewals()).toBeGreaterThan(0));
         expect([f.connection.status, (await f.request('/v1/health')).status]).toEqual(['connected', 200]);
+    });
+    it('forwards ordinary JSON operations with canonical content type and native status', async () => {
+        const f = await fixture({ operations: ['health', 'fs-folder'] });
+        const result = await f.request('/v1/projects/project/fs/folder', {
+            method: 'POST',
+            body: '{"folderId":"folder","path":"new"}',
+            headers: { 'content-type': 'text/plain' },
+        });
+        expect([result.status, await result.json()]).toEqual([
+            201,
+            {
+                body: { folderId: 'folder', path: 'new' },
+                bytes: 34,
+                contentType: 'application/json',
+            },
+        ]);
+        expect((await f.request('/v1/projects/project/fs/delete', { method: 'POST', body: '{}' })).status).toBe(501);
+    });
+    it.each([MAX_BACKEND_WORKSPACE_JSON_BYTES, MAX_BACKEND_WORKSPACE_JSON_BYTES + 1])(
+        'bounds a JSON body of %i bytes',
+        async size => {
+            const f = await fixture();
+            const prefix = '{"folderId":"folder","path":"new"}';
+            const response = await f.request('/v1/projects/project/fs/folder', {
+                method: 'POST',
+                body: prefix + ' '.repeat(size - prefix.length),
+            });
+            expect(response.status).toBe(size === MAX_BACKEND_WORKSPACE_JSON_BYTES ? 201 : 413);
+            if (response.status === 201) expect((await response.json()).bytes).toBe(MAX_BACKEND_WORKSPACE_JSON_BYTES);
+        }
+    );
+    it('caps a chunked JSON upload without relying on content length', async () => {
+        const f = await fixture();
+        const body = new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"folderId":"folder","path":"new"}'));
+                controller.enqueue(new Uint8Array(MAX_BACKEND_WORKSPACE_JSON_BYTES));
+                controller.close();
+            },
+        });
+        const response = await f.request('/v1/projects/project/fs/folder', {
+            method: 'POST',
+            body,
+            duplex: 'half',
+        } as RequestInit);
+        expect(response.status).toBe(413);
+    });
+    it('waits beyond the former 15-second cutoff for a slow search', async () => {
+        const f = await fixture({ delayMs: 16_000 });
+        const response = await f.request('/v1/projects/project/fs/search', {
+            method: 'POST',
+            body: '{"folderId":"folder","query":"needle"}',
+        });
+        expect([response.status, (await response.json()).body]).toEqual([201, { folderId: 'folder', query: 'needle' }]);
+    }, 25_000);
+    it('cancels a pending slow operation when its local caller disconnects', async () => {
+        const f = await fixture({ delayMs: 60_000 });
+        const abort = new AbortController();
+        const pending = f
+            .request('/v1/projects/project/fs/search', {
+                method: 'POST',
+                body: '{"folderId":"folder","query":"needle"}',
+                signal: abort.signal,
+            })
+            .catch(() => undefined);
+        await vi.waitFor(() => expect(f.searchStarted()).toBe(true));
+        abort.abort();
+        await pending;
+        await vi.waitFor(() => expect(f.searchClosed()).toBe(true));
     });
     it('serves only the operations the session advertises', async () => {
         const f = await fixture({ operations: ['health', 'snapshot'] });

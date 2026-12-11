@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'vitest';
 
-import { classifyBackendWorkspaceRoute } from './backendWorkspace';
+import {
+    BACKEND_WORKSPACE_BASE_OPERATIONS,
+    BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    backendWorkspaceBody,
+    backendWorkspaceDeadlineMs,
+    classifyBackendWorkspaceRoute,
+    MAX_BACKEND_WORKSPACE_BATCH,
+    negotiateBackendWorkspaceOperations,
+    parseBackendWorkspaceBody,
+} from './backendWorkspace';
 
 describe('workspace route boundary', () => {
     test.each([
@@ -91,5 +100,169 @@ describe('workspace route boundary', () => {
 
     test('bounds input before parsing', () => {
         expect(classifyBackendWorkspaceRoute('GET', `/v1/events?projectId=${'a'.repeat(4096)}`, 'sse')).toBeNull();
+    });
+});
+
+describe('standard project operations', () => {
+    test.each([
+        ['GET', '/v1/projects/prj_1/fs/find?folderId=fld_1&query=app*.ts', 'fs-find'],
+        ['GET', '/v1/projects/prj_1/fs/find?folderId=fld_1&workspaceId=wsp_1', 'fs-find'],
+        ['POST', '/v1/projects/prj_1/fs/search', 'fs-search'],
+        ['POST', '/v1/projects/prj_1/fs/folder', 'fs-folder'],
+        ['POST', '/v1/projects/prj_1/fs/move', 'fs-move'],
+        ['POST', '/v1/projects/prj_1/fs/copy', 'fs-copy'],
+        ['POST', '/v1/projects/prj_1/fs/delete', 'fs-delete'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=src/a.ts', 'path-resolve'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=', 'path-resolve'],
+        ['GET', '/v1/projects/prj_1/snapshot', 'project-snapshot'],
+        ['GET', '/v1/projects/prj_1/worktrees', 'project-worktrees'],
+        ['GET', '/v1/projects/prj_1/worktrees?fresh=1', 'project-worktrees'],
+        ['GET', '/v1/projects/prj_1/docs?workspaceId=wsp_1', 'project-docs'],
+        ['GET', '/v1/projects/prj_1/files?query=read&limit=40', 'project-files'],
+        ['GET', '/v1/chats/cht_1/items?after=12', 'chat-items'],
+        ['GET', '/v1/runs/run_1/items?history=page&before=40', 'run-items'],
+        ['GET', '/v1/runs/run_1/items?history=changes&cursor=3:17:x', 'run-items'],
+        ['GET', '/v1/runs/run_1/items/itm_1/images/img_1', 'run-item-image'],
+        ['GET', '/v1/tasks/tsk_1/detail', 'task-detail'],
+        ['GET', '/v1/projects/prj_1/tasks/CLO-759/detail', 'task-detail'],
+        ['GET', '/v1/tasks/tsk_1/comments?limit=20&cursor=1700000000000.cmt_01ABC', 'task-comments'],
+        ['GET', '/v1/projects/prj_1/archived-tasks?limit=20', 'archived-tasks'],
+        ['GET', '/v1/projects/prj_1/git?folderId=fld_1', 'git-folder'],
+        ['GET', '/v1/projects/prj_1/git/head?folderId=fld_1', 'git-head'],
+        ['GET', '/v1/projects/prj_1/git/status?folderId=fld_1&workspaceId=wsp_1', 'git-status'],
+        ['GET', '/v1/projects/prj_1/git/changes?folderId=fld_1&scope=commit%3Aabc1234', 'git-changes'],
+        ['GET', '/v1/projects/prj_1/git/branches?folderId=fld_1', 'git-branches'],
+        [
+            'GET',
+            '/v1/projects/prj_1/git/file?folderId=fld_1&scope=branch&path=new.ts&oldPath=old.ts&from=abc1234',
+            'git-file',
+        ],
+        ['GET', '/v1/projects/prj_1/git/viewed?folderId=fld_1&scope=uncommitted', 'git-viewed'],
+    ])('classifies %s %s', (method, target, operation) => {
+        expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
+            operation,
+            transport: 'http',
+            method,
+            target,
+        });
+    });
+
+    test.each([
+        ['GET', '/v1/projects/prj_1/fs/search'],
+        ['POST', '/v1/projects/prj_1/fs/search?folderId=fld_1'],
+        ['PUT', '/v1/projects/prj_1/fs/move'],
+        ['POST', '/v1/projects/prj_1/fs/find?folderId=fld_1'],
+        ['GET', '/v1/projects/prj_1/fs/find?query=a'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%2Fetc%2Fpasswd'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2F.ssh'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=C%3A%5CWindows'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%2Fx'],
+        ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=%2Ftmp%2Ftree'],
+        ['GET', '/v1/projects/prj_1/worktrees?fresh=0'],
+        ['GET', '/v1/projects/prj_1/files?limit=1e3'],
+        ['GET', '/v1/projects/prj_1/files?query=a%0Ab'],
+        ['GET', '/v1/runs/run_1/items?history=all'],
+        ['GET', '/v1/tasks/tsk_1/comments?cursor=a%20b'],
+        ['GET', '/v1/projects/prj_1/git/status'],
+        ['GET', '/v1/projects/prj_1/git/changes?folderId=fld_1&scope=everything'],
+        ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&scope=all'],
+        ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&path=a.ts&from=HEAD~1'],
+        ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&path=..%2Fa.ts'],
+        ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1'],
+        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main'],
+        ['GET', '/v1/projects/prj_1/git/github-access'],
+        ['POST', '/v1/projects/prj_1/git/commit'],
+        ['POST', '/v1/projects/prj_1/git/viewed'],
+        ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1&path=a'],
+        ['GET', '/v1/projects/info'],
+        ['GET', '/v1/chats/cht_1/workspace'],
+        ['GET', '/v1/projects/prj_1/attachments/att_1'],
+        ['POST', '/v1/commands'],
+        ['GET', '/v1/servers'],
+        ['GET', '/v1/terminals'],
+        ['GET', '/v1/machines'],
+        ['GET', '/v1/spaces'],
+    ])('refuses %s %s', (method, target) => {
+        for (const transport of ['http', 'sse', 'websocket'])
+            expect(classifyBackendWorkspaceRoute(method, target, transport)).toBeNull();
+    });
+
+    test('names how each operation carries its request and how long its answer may take to start', () => {
+        expect(backendWorkspaceBody('fs-write')).toBe('bytes');
+        expect(backendWorkspaceBody('fs-move')).toBe('json');
+        expect(backendWorkspaceBody('fs-search')).toBe('json');
+        expect(backendWorkspaceBody('fs-read')).toBe('none');
+        expect(backendWorkspaceBody('git-status')).toBe('none');
+        expect(backendWorkspaceDeadlineMs('fs-search')).toBeGreaterThan(60_000);
+        expect(backendWorkspaceDeadlineMs('fs-read')).toBe(10_000);
+    });
+});
+
+describe('remote file operation bodies', () => {
+    const at = { folderId: 'fld_1' };
+    test.each([
+        ['fs-folder', { ...at, path: 'src/new' }],
+        ['fs-move', { ...at, workspaceId: 'wsp_1', moves: [{ from: 'a.ts', to: 'b/a.ts' }], overwrite: true }],
+        ['fs-copy', { ...at, copies: [{ from: 'a', to: 'a copy' }] }],
+        ['fs-delete', { ...at, paths: ['old.txt', 'build'] }],
+        ['fs-search', { ...at, query: 'needle', matchCase: true, wholeWord: false, exclude: ['dist/**'] }],
+    ])('admits a legitimate %s body in canonical form', (operation, body) => {
+        const canonical = parseBackendWorkspaceBody(operation as never, `  ${JSON.stringify(body)}\n`);
+        expect(canonical).toBe(JSON.stringify(body));
+    });
+
+    test.each([
+        ['fs-folder', { ...at, path: '' }],
+        ['fs-folder', { ...at, path: '../outside' }],
+        ['fs-folder', { path: 'a' }],
+        ['fs-folder', { ...at, path: 'a', extra: 1 }],
+        ['fs-move', { ...at, moves: [{ from: '/etc/passwd', to: 'a' }] }],
+        ['fs-move', { ...at, moves: [{ from: 'a', to: 'b', mode: 'x' }] }],
+        ['fs-copy', { ...at, copies: [{ from: 'a', to: 'b\\c' }] }],
+        ['fs-delete', { ...at, paths: [''] }],
+        ['fs-delete', { ...at, paths: ['.git/..'] }],
+        ['fs-delete', { ...at, paths: Array.from({ length: MAX_BACKEND_WORKSPACE_BATCH + 1 }, (_, i) => `f${i}`) }],
+        ['fs-search', { ...at, query: '' }],
+        ['fs-search', { ...at, query: 'x'.repeat(1001) }],
+        ['fs-search', { ...at, query: 'a', exclude: ['a\u0000'] }],
+        ['fs-search', { folderId: '..', query: 'a' }],
+        ['fs-read', { ...at, path: 'a' }],
+    ])('refuses %s body %j', (operation, body) => {
+        expect(parseBackendWorkspaceBody(operation as never, JSON.stringify(body))).toBeNull();
+    });
+
+    test('refuses malformed JSON', () => {
+        expect(parseBackendWorkspaceBody('fs-delete', '{"folderId":')).toBeNull();
+        expect(parseBackendWorkspaceBody('fs-delete', '[]')).toBeNull();
+    });
+});
+
+describe('capability negotiation', () => {
+    test('a peer that names no operations speaks the base set', () => {
+        expect(negotiateBackendWorkspaceOperations(undefined)).toEqual([...BACKEND_WORKSPACE_BASE_OPERATIONS]);
+        expect(negotiateBackendWorkspaceOperations('all')).toEqual([...BACKEND_WORKSPACE_BASE_OPERATIONS]);
+    });
+
+    test('the shared set is the overlap in canonical order and ignores unknown names', () => {
+        expect(negotiateBackendWorkspaceOperations([...BACKEND_WORKSPACE_LIVE_OPERATIONS].reverse())).toEqual([
+            ...BACKEND_WORKSPACE_LIVE_OPERATIONS,
+        ]);
+        expect(negotiateBackendWorkspaceOperations(['fs-move', 'health', 'terminal-stream', 'future-op'])).toEqual([
+            'health',
+            'fs-move',
+        ]);
+    });
+
+    test('the base set stays the first operations of the live set, unchanged', () => {
+        expect(BACKEND_WORKSPACE_LIVE_OPERATIONS.slice(0, BACKEND_WORKSPACE_BASE_OPERATIONS.length)).toEqual([
+            'health',
+            'snapshot',
+            'events',
+            'fs-list',
+            'fs-read',
+            'fs-write',
+            'fs-watch',
+        ]);
     });
 });

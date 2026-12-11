@@ -1,12 +1,16 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { Transform } from 'node:stream';
 import {
     BACKEND_PROTOCOL_VERSION,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     type BackendWorkspaceSession,
+    backendWorkspaceBody,
+    backendWorkspaceDeadlineMs,
     classifyBackendWorkspaceRoute,
     FS_VERSION_HEADER,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
 } from '@clowdy/protocol';
 
@@ -341,6 +345,19 @@ export class WorkspaceConnection {
             res.writeHead(429).end();
             return;
         }
+        const bodyKind = backendWorkspaceBody(route.operation);
+        const maxBodyBytes =
+            bodyKind === 'json'
+                ? MAX_BACKEND_WORKSPACE_JSON_BYTES
+                : bodyKind === 'bytes'
+                  ? MAX_BACKEND_WORKSPACE_WRITE_BYTES
+                  : 0;
+        if (Number(req.headers['content-length'] ?? 0) > maxBodyBytes) {
+            res.writeHead(413).end();
+            return;
+        }
+        // Leave room for the backend's own response-start deadline and its error response to arrive.
+        const deadlineMs = backendWorkspaceDeadlineMs(route.operation) + 10_000;
         const controller = new AbortController();
         this.#streams.add(controller);
         const abort = () => controller.abort();
@@ -353,6 +370,8 @@ export class WorkspaceConnection {
             const value = req.headers[name];
             if (typeof value === 'string') headers[name] = value;
         }
+        if (bodyKind !== 'none')
+            headers['content-type'] = bodyKind === 'json' ? 'application/json' : 'application/octet-stream';
         const url = new URL(target.url);
         const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
         const upstream = send(
@@ -375,12 +394,12 @@ export class WorkspaceConnection {
                     // Only the backend's answer to a session renewal decides whether authority is gone.
                     void this.#revalidate();
                 }
-                if (transport === 'http') res.setTimeout(60_000, () => res.destroy());
+                if (transport === 'http') res.setTimeout(Math.max(60_000, deadlineMs + 5000), () => res.destroy());
                 answer.on('error', () => res.destroy());
                 answer.pipe(res);
             }
         );
-        const deadline = setTimeout(abort, 15_000);
+        const deadline = setTimeout(abort, deadlineMs);
         deadline.unref();
         upstream.on('error', () => {
             if (res.headersSent) res.destroy();
@@ -391,15 +410,24 @@ export class WorkspaceConnection {
             this.#streams.delete(controller);
         });
         let bytes = 0;
-        req.on('data', (chunk: Buffer) => {
-            bytes += chunk.length;
-            if (bytes > (route.method === 'PUT' ? MAX_BACKEND_WORKSPACE_WRITE_BYTES : 0)) {
-                controller.abort();
-                if (!res.headersSent) res.writeHead(413).end();
-            }
+        const capped = new Transform({
+            transform(chunk: Buffer, _encoding, callback) {
+                bytes += chunk.length;
+                if (bytes > maxBodyBytes) {
+                    if (!res.headersSent) res.writeHead(413).end();
+                    else res.destroy();
+                    controller.abort();
+                    callback(new Error('Workspace body exceeds its limit'));
+                    return;
+                }
+                callback(null, chunk);
+            },
         });
+        capped.on('error', abort);
+        req.on('error', abort);
         req.on('aborted', abort);
-        req.pipe(upstream);
+        controller.signal.addEventListener('abort', () => capped.destroy(), { once: true });
+        req.pipe(capped).pipe(upstream);
     }
 
     async #closeSession(target: BackendTarget, session: BackendWorkspaceSession): Promise<void> {
