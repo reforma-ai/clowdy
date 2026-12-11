@@ -1,10 +1,11 @@
 /**
  * The main-process side of the backend baseline (`check-transport-baseline.ts`), bundled for Electron's own Node
- * (`ELECTRON_RUN_AS_NODE`). It calls the app's backend client unchanged, in one of two modes:
+ * (`ELECTRON_RUN_AS_NODE`). It calls the app's backend client unchanged, in one of three modes:
  *
  * - `pool`: a fresh `BackendPool` per cell, one scope for the cell, background loops on the `background` lane; the pool is
  *   disposed when the cell ends, so no socket outlives it;
- * - `oneshot`: `callBackend`, one connection per call (the stage 1 baseline).
+ * - `oneshot`: `callBackend`, one connection per call (the stage 1 baseline);
+ * - `socket`: production InteractiveBackendPool and the real backend native socket. HTTP phase/reuse diagnostics do not apply.
  *
  * Each request's queue, socket, connect, TLS and first-byte moments come from Node's diagnostics channels. Every call's path
  * carries a `fixture=<id>` query marker (the backend's routes match on the path name and ignore it), so a request is
@@ -13,13 +14,14 @@
 import { subscribe } from 'node:diagnostics_channel';
 
 import { BACKEND_IDLE_MS, BACKEND_LANES, BackendPool, callBackend } from '../src/main/backends/client';
+import { InteractiveBackendPool } from '../src/main/backends/interactive';
 import { createRandom } from './transport-baseline-lib';
 
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { Socket } from 'node:net';
 import type { BackendCall, BackendTarget } from '../src/main/backends/client';
 
-export type BackendMode = 'pool' | 'oneshot';
+export type BackendMode = 'pool' | 'oneshot' | 'socket';
 
 export interface BackendCell {
     name: string;
@@ -170,7 +172,8 @@ async function runCell(cell: BackendCell) {
     const random = createRandom(cell.seed);
     const foreground: BackendTiming[] = [];
     const background: BackendTiming[] = [];
-    const pool = cell.mode === 'pool' ? new BackendPool() : undefined;
+    const pool =
+        cell.mode === 'socket' ? new InteractiveBackendPool() : cell.mode === 'pool' ? new BackendPool() : undefined;
     const target: BackendTarget = {
         url: cell.url,
         token: cell.token,
@@ -228,6 +231,7 @@ async function runCell(cell: BackendCell) {
     }
 
     const all = [...foreground, ...background];
+    if (cell.mode === 'socket') for (const timing of all) timing.protocol = 'WebSocket clowdy.interactive.v1';
     const stats: BackendCellStats = {
         socketsOpened,
         calls: all.length,
@@ -240,7 +244,11 @@ async function runCell(cell: BackendCell) {
     return {
         name: cell.name,
         mode: cell.mode,
-        ...(pool && { limits: { lanes: BACKEND_LANES, idleMs: BACKEND_IDLE_MS } }),
+        ...(cell.mode === 'pool' && { limits: { lanes: BACKEND_LANES, idleMs: BACKEND_IDLE_MS } }),
+        ...(cell.mode === 'socket' && {
+            diagnostics:
+                'HTTP per-call phases and socket reuse counters unavailable; use link counters for connections and bytes',
+        }),
         foreground,
         background,
         stats,

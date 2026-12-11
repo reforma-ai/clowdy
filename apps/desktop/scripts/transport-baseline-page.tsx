@@ -8,6 +8,7 @@ import { HttpTransport } from '../src/renderer/daemon/httpTransport';
 import { StreamStore } from '../src/renderer/stores/StreamStore';
 import { createRandom } from './transport-baseline-lib';
 
+import type { SocketLike } from '../src/renderer/daemon/interactiveSocket';
 import type { Transport } from '../src/renderer/daemon/transport';
 import type { RendererCell, RendererCellResult, RequestTiming } from './transport-baseline-lib';
 
@@ -22,6 +23,21 @@ async function runCell(cell: RendererCell): Promise<RendererCellResult> {
     const transport = new HttpTransport({
         url: cell.base,
         token: 'fixture-token',
+        openSocket: (url, protocols) => {
+            const socket = new WebSocket(url, protocols);
+            const send = socket.send.bind(socket);
+            socket.send = data => {
+                if (typeof data === 'string') {
+                    const frame = JSON.parse(data);
+                    if (frame.type === 'request') {
+                        const path = cell.base + frame.path;
+                        called.set(path, [...(called.get(path) ?? []), performance.now()]);
+                    }
+                }
+                send(data);
+            };
+            return socket as unknown as SocketLike;
+        },
         fetch: (input, init) => {
             const url = String(input);
             called.set(url, [...(called.get(url) ?? []), performance.now()]);
@@ -87,7 +103,15 @@ async function runCell(cell: RendererCell): Promise<RendererCellResult> {
         let rows: number | undefined;
         try {
             const value = await run();
-            if (typeof value === 'number') rows = value;
+            if (typeof value === 'number') {
+                rows = value;
+                if (
+                    op.startsWith('open-') &&
+                    value !==
+                        (op === 'open-short' ? 20 : cell.open === 'page' ? 200 : op === 'open-medium' ? 300 : 2000)
+                )
+                    throw new Error('Unexpected history row count');
+            }
         } catch (error) {
             // A background read that hits its deadline or a full queue is the scheduler working: counted, not an error.
             if (into === result.background) {
@@ -335,6 +359,7 @@ async function runCell(cell: RendererCell): Promise<RendererCellResult> {
     if (cell.bulk) result.bulk = bulkResult;
     await Promise.all(background);
     stop();
+    transport.close();
 
     return result;
 }

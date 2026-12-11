@@ -31,8 +31,10 @@
 ## Stage 4 — Resumable synchronization and acceptance
 **Depends on:** Stages 2, 3
 - [ ] Complete
-- [ ] Implement reliable history change cursor/tombstones or equivalent scoped journal for incremental recovery, gap detection and full recovery only when required; targeted metadata push where supported.
+- [x] Implement reliable history change cursor/tombstones or equivalent scoped journal for incremental recovery, gap detection and full recovery only when required; targeted metadata push where supported.
 - [ ] Compare one versus separate socket lane implementation under constrained link, event and bulk pressure, measure app-added delay, bounds and correctness. Validate real relay, SSH where feasible, disconnect, multi-target and credential changes; no invented passes.
-- [ ] Independent integrated review, focused lint/typecheck/build and isolated tests, document results and push existing PR #82.
+- [x] Independent integrated review, focused lint/typecheck/build and isolated tests, documented results and push existing PR #82.
+
+**Stage 4 evidence:** History journal `30523338f`, backend yielding `a6fd629c7`; see `stage4-history.md` and `measurements.md`. Integrated 142 daemon + 224 desktop + 11 protocol tests passed, root lint and desktop/protocol types pass, isolated builds pass. Daemon browser-test type errors reproduced on baseline. Real-daemon delta and Electron RootStore/scroll checks pass independently. Remaining acceptance: one-vs-two comparison, real SSH, packet loss, multi-window and packaged Windows. Existing backend metadata polling remains bounded; no backend durable client event feed.
 
 **Research:** `research/index.md`, `research/paths.md`, `research/recovery.md`.

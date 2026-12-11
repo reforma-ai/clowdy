@@ -1,0 +1,34 @@
+{
+  "capturedAt": "2026-12-11T01:47:50.639720+00:00",
+  "note": "Final handoff hashes; matrix bundles were created at their run start, before later comment-only fixture edits. This is not a claim of historical source hashes.",
+  "revision": "b94cc6e8584ff764bc589e07b8fc3a500888f430",
+  "dirtyPaths": [
+    " M apps/daemon/src/db/migrations.ts",
+    " M apps/daemon/src/domain/items.ts",
+    " M apps/daemon/src/http/routes.ts",
+    " M apps/daemon/src/store.ts",
+    " M apps/daemon/test/http.test.ts",
+    " M apps/desktop/scripts/check-transport-baseline.ts",
+    " M apps/desktop/scripts/transport-baseline-backend-client.ts",
+    " M apps/desktop/scripts/transport-baseline-page.tsx",
+    " M apps/desktop/src/renderer/daemon/httpTransport.test.ts",
+    " M apps/desktop/src/renderer/daemon/httpTransport.ts",
+    " M apps/desktop/src/renderer/daemon/transport.ts",
+    " M apps/desktop/src/renderer/stores/RootStore.ts",
+    " M apps/desktop/src/renderer/stores/StreamStore.test.ts",
+    " M apps/desktop/src/renderer/stores/StreamStore.ts",
+    " M packages/protocol/src/api.ts",
+    "?? .briefback/interactive-websocket/measurement-runs/",
+    "?? .briefback/interactive-websocket/measurements.md",
+    "?? .briefback/interactive-websocket/stage4-history.md",
+    "?? .briefback/unified-machine-connections/security-parts/",
+    "?? .briefback/unified-machine-connections/security-review.md",
+    "?? apps/desktop/scripts/check-transport-native.tsx"
+  ],
+  "fixtureSha256": {
+    "apps/desktop/scripts/check-transport-baseline.ts": "17a74ff706615fd49eff99d3f1a402b5b8c36c3dc65e2996287a3e0f0649b07b",
+    "apps/desktop/scripts/transport-baseline-backend-client.ts": "f94c25fbe503ff98d485dee7146cf9bb48cc64fd66de444e7996fac6913032df",
+    "apps/desktop/scripts/transport-baseline-page.tsx": "2e631eadd1f5bd7a842e0107f334fec5a905d709ea968ffaaf810a1ff19b33a5",
+    "apps/desktop/scripts/check-transport-native.tsx": "89b007acd0de77e891fa642035aec3e412ff8b299f0433f227f051e2861e2441"
+  }
+}

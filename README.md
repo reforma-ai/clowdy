@@ -151,7 +151,7 @@ Clowdy brings the developer tools and the conversation together:
 
 Connect Clowdy to a remote Linux machine over managed SSH, or pair execution machines with your self-hosted collaboration backend. Agents, worktrees and terminals can run on the server while you close your laptop; reconnect later to continue. Share Spaces and tasks with your team.
 
-Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. See the [Linux server guide](./apps/daemon/server/README.md).
+Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections and incremental chat recovery are implemented on the development branch, awaiting integration. See the [Linux server guide](./apps/daemon/server/README.md).
 
 ### No tracking. Your agents, your accounts.
 

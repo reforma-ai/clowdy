@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-10
 
+- Persistent desktop connections for interactive requests and events, with bounded background traffic and incremental chat recovery after reconnect (implemented, awaiting integration; remote execution remains in preview).
 - Public backend account registration, verified email and password recovery, configurable Google and GitHub sign-in, self-service Organizations and redesigned authentication pages (implemented, awaiting integration).
 - Awaiting integration (`CLO-743`): recognize self-managed GitLab hosts from existing authenticated `glab` logins before opening Settings or Changes, with discovery refreshed for repository reads.
 - Agents can start existing local tasks in independent root chats, optionally with a new worktree and provider/model overrides (implemented, awaiting integration).

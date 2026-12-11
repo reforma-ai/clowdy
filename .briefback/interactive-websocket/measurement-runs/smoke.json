@@ -1,0 +1,220 @@
+{
+  "revision": "62271e511b6268bc14c6cfef2e545d99a8337197",
+  "dirty": true,
+  "platform": "darwin arm64",
+  "startedAt": "2026-12-11T01:35:54.204Z",
+  "samples": 3,
+  "seed": 745,
+  "backendMode": "pool",
+  "open": "page",
+  "renderer": [
+    {
+      "name": "rtt0-idle",
+      "shape": {
+        "rttMs": 0
+      },
+      "gitMs": 250,
+      "loaded": false,
+      "foreground": {
+        "health": {
+          "total": {
+            "n": 3,
+            "p50": 5.6,
+            "p95": 6,
+            "max": 6
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.1,
+            "max": 0.1
+          },
+          "browserStall": {
+            "n": 3,
+            "p50": 0.4,
+            "p95": 0.5,
+            "max": 0.5
+          },
+          "connect": {
+            "n": 3,
+            "p50": 0,
+            "p95": 0.4,
+            "max": 0.4
+          },
+          "ttfb": {
+            "n": 3,
+            "p50": 3.7,
+            "p95": 3.7,
+            "max": 3.7
+          },
+          "body": {
+            "n": 3,
+            "p50": 0.1,
+            "p95": 0.2,
+            "max": 0.2
+          },
+          "server": {
+            "n": 3,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "bytes": {
+            "n": 3,
+            "p50": 44,
+            "p95": 44,
+            "max": 44
+          }
+        },
+        "open-short": {
+          "total": {
+            "n": 1,
+            "p50": 12.5,
+            "p95": 12.5,
+            "max": 12.5
+          },
+          "schedulerQueue": {
+            "n": 1,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "rows": {
+            "n": 1,
+            "p50": 20,
+            "p95": 20,
+            "max": 20
+          }
+        },
+        "send-ack": {
+          "total": {
+            "n": 3,
+            "p50": 9.2,
+            "p95": 14.2,
+            "max": 14.2
+          },
+          "schedulerQueue": {
+            "n": 3,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          }
+        },
+        "open-medium": {
+          "total": {
+            "n": 1,
+            "p50": 6.9,
+            "p95": 6.9,
+            "max": 6.9
+          },
+          "schedulerQueue": {
+            "n": 1,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "rows": {
+            "n": 1,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        },
+        "open-large": {
+          "total": {
+            "n": 1,
+            "p50": 5.6,
+            "p95": 5.6,
+            "max": 5.6
+          },
+          "schedulerQueue": {
+            "n": 1,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "rows": {
+            "n": 1,
+            "p50": 200,
+            "p95": 200,
+            "max": 200
+          }
+        }
+      },
+      "background": {},
+      "eventDelay": {
+        "n": 3,
+        "p50": 2,
+        "p95": 2,
+        "max": 2
+      },
+      "sendToEvent": {
+        "n": 3,
+        "p50": 31.1,
+        "p95": 38.6,
+        "max": 38.6
+      },
+      "feedConnect": {
+        "n": 1,
+        "p50": 12,
+        "p95": 12,
+        "max": 12
+      },
+      "reconnectFeed": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "reconnectHealth": {
+        "n": 0,
+        "p50": null,
+        "p95": null,
+        "max": null
+      },
+      "protocols": [
+        "http/1.1"
+      ],
+      "errors": 0,
+      "errorSamples": [],
+      "backgroundFailures": {},
+      "reopen": {
+        "total": {
+          "n": 3,
+          "p50": 0,
+          "p95": 0.1,
+          "max": 0.1
+        },
+        "requests": 0
+      },
+      "server": {
+        "requests": {
+          "health": 3,
+          "command": 3,
+          "items": 3
+        },
+        "preflights": 0,
+        "bytesOut": 453465,
+        "inFlight": 0,
+        "peakInFlight": 2,
+        "bytesByKind": {
+          "health": 132,
+          "items": 453222,
+          "command": 111
+        },
+        "heldOpen": 0,
+        "heldReleased": 0,
+        "feedFramesHeld": 0,
+        "commandRetries": 0
+      },
+      "link": {
+        "connections": 3,
+        "peakOpen": 3,
+        "bytesUp": 4101,
+        "bytesDown": 456081
+      }
+    }
+  ],
+  "finishedAt": "2026-12-11T01:35:55.577Z",
+  "failures": []
+}

@@ -3,15 +3,15 @@
  * read, event delivery) under populated synthetic load, through a loopback latency proxy, with nothing of the person's.
  *
  *   bun scripts/check-transport-baseline.ts [--samples 20] [--rtt 0,50,100,200,500] [--only renderer|backend]
- *       [--backend-mode pool|oneshot] [--out file.json]
+ *       [--backend-mode pool|oneshot|socket] [--out file.json]
  *
  * Two paths, both isolated:
- * - renderer: the app's own `HttpTransport` (metadata scheduler included) in a hidden Electron window with a temporary
+ * - renderer: the app's own native-socket `HttpTransport` in a hidden Electron window with a temporary
  *   profile, cross-origin as in the app, against a synthetic daemon (Bun.serve with the daemon's CORS rules) serving
  *   seeded chats of 20, 300 and 2000 items, git metadata for several worktrees, an SSE feed and command acknowledgements;
  * - backend: the app's own backend client, run in Electron's Node (a `BackendPool` per cell, or `callBackend` with one
  *   connection per call in `--backend-mode oneshot`, the stage 1 baseline), against the real backend server (`apps/daemon/src/backend`)
- *   on a disposable store seeded with tasks, over plain HTTP and TLS with a pinned self-signed certificate.
+ *   on a disposable store seeded with tasks, over HTTP or native sockets and TLS with a pinned self-signed certificate.
  * The proxy delays each direction by half the RTT (plus optional jitter and a bandwidth limit); it does not model loss, SSH or
  * the worker WebSocket. Every temporary folder is removed at the end. It exits 1 when a cell failed to run.
  */
@@ -25,6 +25,8 @@ import { startBackend } from '../../daemon/src/backend/server';
 import { BackendStore } from '../../daemon/src/backend/store';
 import { BackendTasks } from '../../daemon/src/backend/tasks';
 import { ALLOWED_HEADERS } from '../../daemon/src/http/guard';
+import { InteractiveSession } from '../../daemon/src/http/interactive-session';
+import { admitInteractive, openInteractiveSocket } from '../../daemon/src/http/interactive-socket';
 import {
     createRandom,
     type RendererCell,
@@ -35,6 +37,7 @@ import {
 } from './transport-baseline-lib';
 import { type LinkShape, startLatencyProxy } from './transport-baseline-proxy';
 
+import type { InteractiveSocketData } from '../../daemon/src/http/interactive-socket';
 import type { BackendCell, BackendCellStats, BackendMode, BackendTiming } from './transport-baseline-backend-client';
 
 function option(name: string, fallback: string): string {
@@ -48,7 +51,8 @@ const ONLY = option('only', '');
 /** Runs only the renderer and backend cells whose name matches this pattern (for a smoke run or a repeat of one cell). */
 const CELLS = new RegExp(option('cells', '.'));
 const BACKEND_MODE = option('backend-mode', 'pool') as BackendMode;
-if (BACKEND_MODE !== 'pool' && BACKEND_MODE !== 'oneshot') throw new Error('--backend-mode is pool or oneshot');
+if (BACKEND_MODE !== 'pool' && BACKEND_MODE !== 'oneshot' && BACKEND_MODE !== 'socket')
+    throw new Error('--backend-mode is pool, oneshot or socket');
 const OPEN = option('open', 'page') as 'page' | 'full';
 if (OPEN !== 'page' && OPEN !== 'full') throw new Error('--open is page or full');
 const SEED = 745;
@@ -87,6 +91,7 @@ const report: Record<string, unknown> = {
     samples: SAMPLES,
     seed: SEED,
     backendMode: BACKEND_MODE,
+    rendererMode: 'native sockets (production two-session HttpTransport), synthetic routes',
     open: OPEN,
 };
 
@@ -134,7 +139,12 @@ const deadline = (ms: number) => {
 /** A held feed keeps its frames back, as a stalled SSE stream does, and sends them in order when released. */
 let feedHeld = false;
 const heldFrames: Uint8Array[] = [];
+const socketEvents: { cursor: number; json: string }[] = [];
+const feedWake = new Set<() => void>();
 function deliver(frame: Uint8Array) {
+    const json = new TextDecoder().decode(frame).split('data: ')[1]?.trim();
+    if (json) socketEvents.push({ cursor: JSON.parse(json).cursor, json });
+    for (const wake of feedWake) wake();
     for (const feed of feeds) {
         try {
             feed.enqueue(frame);
@@ -173,11 +183,59 @@ const classOf = (path: string, method: string) =>
                   ? 'metadata'
                   : `other-${method}`;
 
-const daemon = Bun.serve({
+const daemon = Bun.serve<InteractiveSocketData>({
     hostname: '127.0.0.1',
     port: 0,
     idleTimeout: 255,
-    async fetch(request) {
+    websocket: {
+        open(ws) {
+            const session = new InteractiveSession(
+                {
+                    send: text => ws.send(text),
+                    bufferedAmount: () => ws.getBufferedAmount(),
+                    close: (code, reason) => ws.close(code, reason),
+                },
+                {
+                    protocol: 2,
+                    admit: admitInteractive,
+                    dispatch: async request => (await daemon.fetch(request)) as Response,
+                    feed: {
+                        head: () => cursor,
+                        refusal: () => undefined,
+                        rows: (after, _project, limit) =>
+                            socketEvents.filter(row => row.cursor > after).slice(0, limit),
+                        wait: (ms, signal) =>
+                            new Promise<void>(resolve => {
+                                const finish = () => {
+                                    clearTimeout(timer);
+                                    feedWake.delete(finish);
+                                    signal.removeEventListener('abort', finish);
+                                    resolve();
+                                };
+                                const timer = setTimeout(finish, ms);
+                                feedWake.add(finish);
+                                signal.addEventListener('abort', finish, { once: true });
+                                if (signal.aborted) finish();
+                            }),
+                    },
+                }
+            );
+            ws.data.interactive = session;
+            session.open();
+        },
+        message(ws, message) {
+            ws.data.interactive?.message(message);
+        },
+        drain(ws) {
+            ws.data.interactive?.drain();
+        },
+        close(ws) {
+            ws.data.interactive?.closedBySocket();
+        },
+    },
+    async fetch(request, server) {
+        if (new URL(request.url).pathname === '/v1/interactive')
+            return openInteractiveSocket(request, server, 'fixture-token', 0);
         const url = new URL(request.url);
         const origin = request.headers.get('origin');
         // The daemon's own CORS rules (`apps/daemon/src/http/server.ts`) plus Timing-Allow-Origin, which only this fixture
@@ -444,6 +502,8 @@ const page = Bun.serve({
             gitMs = plan.gitMs;
             proxy.dropAll();
             proxy.reset();
+            socketEvents.length = 0;
+            cursor = 0;
             counters = freshCounters();
             clearInterval(activeEvents);
             // An active run streams about ten 1 KB events a second to every window while the cell is loaded.
@@ -538,12 +598,16 @@ const page = Bun.serve({
             const all = [...(result.foreground ?? []), ...(result.background ?? [])];
             // A cell that drops the link on purpose reports its failed calls as a result, not as a failure of the run.
             if (!plan?.cell.drop && all.some(item => !item.ok)) failures.push(`${result.name}: backend calls failed`);
-            if (result.stats?.unmatched)
+            if (BACKEND_MODE !== 'socket' && result.stats?.unmatched)
                 failures.push(`${result.name}: ${result.stats.unmatched} requests without a marker`);
             backendResults.push({
                 name: result.name,
                 mode: result.mode,
                 limits: result.limits,
+                ...(BACKEND_MODE === 'socket' && {
+                    diagnostics:
+                        'Per-call HTTP phases/reuse counters do not apply; link counters measure sockets and bytes',
+                }),
                 shape: plan?.shape,
                 ...(result.fatal
                     ? { fatal: true }
