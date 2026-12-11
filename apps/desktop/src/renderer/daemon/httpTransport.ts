@@ -624,6 +624,23 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
+    chatGitReads(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatGitReads']>> {
+        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
+        const read = <T>(suffix: string, values: Record<string, string | undefined> = {}): Promise<T> => {
+            const query = new URLSearchParams();
+            for (const [key, value] of Object.entries(values)) if (value !== undefined) query.set(key, value);
+            return this.#read(`${base}/${suffix}${query.size ? `?${query}` : ''}`);
+        };
+        return {
+            getGitHead: () => read('head'),
+            getGitStatus: () => read('status'),
+            getGitChanges: (_project, _place, scope) => read('changes', { scope }),
+            getGitBranches: () => read('branches'),
+            getGitFile: (_project, _place, scope, path, oldPath, from) => read('file', { scope, path, oldPath, from }),
+            getGitViewed: (_project, _place, scope) => read('viewed', { scope }),
+        };
+    }
+
     getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
         return this.#shared(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`, true);
     }

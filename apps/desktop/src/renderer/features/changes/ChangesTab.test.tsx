@@ -252,6 +252,23 @@ afterEach(() => {
     localStorage.clear();
 });
 
+it('does not fall back to local Git when a routed chat has no authorized workspace provider', async () => {
+    await start();
+    const read = vi.spyOn(transport, 'getGitStatus');
+    const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+    ui.openRoutedChat({
+        connectionId: 'connection',
+        backendId: 'backend',
+        accountId: 'account',
+        spaceId: 'space',
+        chatId: 'remote',
+        machineId: 'machine',
+    });
+    await draw();
+    expect(container.textContent).toContain('Workspace unavailable for this chat');
+    expect(read).not.toHaveBeenCalled();
+});
+
 describe('the Changes tab of a chat in a worktree', () => {
     it('starts with folded cards and reveals the diffs on demand', async () => {
         sourceControlPreferences.setCollapseDiffs(true);

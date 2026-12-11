@@ -69,6 +69,44 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('addresses all chat Git reads without local place parameters or write capabilities', async () => {
+        const { fetchImpl, calls } = scriptedFetch(Array.from({ length: 6 }, () => json({ ok: true })));
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'fixture',
+            fetch: fetchImpl,
+            mode: 'enrolled-http-sse',
+        });
+        try {
+            const reads = transport.chatGitReads('space', 'chat');
+            const place = { folderId: 'wrong-local-folder', workspaceId: 'wrong-local-worktree' };
+            await reads.getGitHead('wrong-local-project', place);
+            await reads.getGitStatus('wrong-local-project', place);
+            await reads.getGitChanges('wrong-local-project', place, 'all');
+            await reads.getGitBranches('wrong-local-project', place);
+            await reads.getGitFile('wrong-local-project', place, 'all', 'src/a b.ts', 'old.ts', 'abc');
+            await reads.getGitViewed('wrong-local-project', place, 'all');
+            expect(calls.map(call => call.url)).toEqual([
+                'http://daemon/v1/spaces/space/chats/chat/git/head',
+                'http://daemon/v1/spaces/space/chats/chat/git/status',
+                'http://daemon/v1/spaces/space/chats/chat/git/changes?scope=all',
+                'http://daemon/v1/spaces/space/chats/chat/git/branches',
+                'http://daemon/v1/spaces/space/chats/chat/git/file?scope=all&path=src%2Fa+b.ts&oldPath=old.ts&from=abc',
+                'http://daemon/v1/spaces/space/chats/chat/git/viewed?scope=all',
+            ]);
+            expect(Object.keys(reads).sort()).toEqual([
+                'getGitBranches',
+                'getGitChanges',
+                'getGitFile',
+                'getGitHead',
+                'getGitStatus',
+                'getGitViewed',
+            ]);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('warns until admission, distinguishes a server queue and clears on execution without replay', async () => {
         vi.useFakeTimers();
         const { open, sockets } = scriptedSockets();

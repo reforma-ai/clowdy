@@ -188,11 +188,16 @@ it('keeps the existing rail for a routed chat and never draws a local panel whil
     );
     expect(panel()?.textContent).toContain('The files');
     await press(tab('Changes')!);
-    expect(panel()?.textContent).toContain('not available for remote chats yet');
-    expect(panel()?.textContent).not.toContain('The changes');
-    act(() => ui().openChat('local'));
-    await draw(<Frame />);
     expect(panel()?.textContent).toContain('The changes');
+    await press(tab('Tasks')!);
+    expect(panel()?.textContent).toContain('not available for remote chats yet');
+    expect(panel()?.textContent).not.toContain('The tasks');
+    act(() => {
+        ui().openChat('local');
+        ui().openSidePanelTab('tasks');
+    });
+    await draw(<Frame />);
+    expect(panel()?.textContent).toContain('The tasks');
 });
 
 describe('the corner at the top of the rail', () => {

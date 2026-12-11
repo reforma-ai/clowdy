@@ -181,6 +181,14 @@ export interface Transport {
      * pushed: a folder's branches and worktrees change in a terminal or by an agent. `unavailable` for a folder gone from the disk.
      */
     getFolderGit: (projectId: ProjectId, folderId: FolderId) => Promise<FolderGit>;
+    /** Finite read-only Git adapter addressed by backend chat, never by a local project route */
+    chatGitReads?: (
+        spaceId: string,
+        chatId: string
+    ) => Pick<
+        Transport,
+        'getGitHead' | 'getGitStatus' | 'getGitChanges' | 'getGitBranches' | 'getGitFile' | 'getGitViewed'
+    >;
     getGitHead: (projectId: ProjectId, place: PlaceRef) => Promise<{ branch?: string; detached?: boolean }>;
     /**
      * What git says of a place: its branch (or detached or unborn HEAD), its upstream, the files that are not committed and how far the branch is from its base

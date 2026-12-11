@@ -1,0 +1,43 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+
+import { RoutedChangesView } from './RoutedChangesView';
+
+import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it('renders routed Changes without a local project or personal account transport', async () => {
+    const status = vi.fn(async () => ({ isRepository: false }));
+    const changes = vi.fn(async () => ({ isRepository: false }));
+    const reads = { getGitStatus: status, getGitChanges: changes, getGitViewed: async () => [] };
+    const chatGitReads = vi.fn(() => reads);
+    const workspace = {
+        isAvailable: () => true,
+        target: {
+            projectId: 'remote-project',
+            spaceId: 'space',
+            chatId: 'backend-chat',
+            machineId: 'remote-machine',
+            place: { folder: { id: 'remote-folder', path: '/remote' } },
+            transport: { chatGitReads },
+        },
+    } as unknown as ChatWorkspaceScope;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => {
+            root.render(<RoutedChangesView workspace={workspace} />);
+        });
+        expect(chatGitReads).toHaveBeenCalledWith('space', 'backend-chat');
+        expect(status).toHaveBeenCalledWith('remote-project', { folderId: 'remote-folder' });
+        expect(container.textContent).toContain('remote-machine');
+        expect(container.querySelector('[aria-label="Source control"]')).toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
