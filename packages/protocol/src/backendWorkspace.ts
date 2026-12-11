@@ -11,6 +11,9 @@ import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
 export type BackendWorkspaceOperation =
     | 'workspace-command'
     | 'projects-info'
+    | 'chat-server-list'
+    | 'chat-server-start'
+    | 'chat-server-stop'
     | 'chat-git-commit'
     | 'chat-git-discard'
     | 'chat-git-viewed-set'
@@ -103,6 +106,9 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'projects-info',
     'chat-workspace',
     'chat-binding',
+    'chat-server-list',
+    'chat-server-start',
+    'chat-server-stop',
     'chat-git-commit',
     'chat-git-discard',
     'chat-git-viewed-set',
@@ -182,6 +188,8 @@ export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 /** What a request of an operation carries: nothing, the raw file bytes, or a JSON body checked on both peers. */
 export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
 const JSON_BODIES = [
+    'chat-server-start',
+    'chat-server-stop',
     'chat-git-commit',
     'chat-git-discard',
     'chat-git-viewed-set',
@@ -209,6 +217,8 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 
 /** Reads that may legitimately take long before the native answer starts: a content search (60 s limit) and git. */
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'chat-server-start',
+    'chat-server-stop',
     'chat-git-commit',
     'chat-git-discard',
     'chat-git-viewed-set',
@@ -357,6 +367,9 @@ const shape = (
 
 /** The finite table. A target that matches no row, or a row with a wrong method, query or transport, is refused. */
 const SHAPES: Shape[] = [
+    shape('chat-server-list', 'GET', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/servers`),
+    shape('chat-server-start', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/servers/start`),
+    shape('chat-server-stop', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/servers/stop`),
     shape('chat-git-commit', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/commit`),
     shape('chat-git-discard', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/discard`),
     shape('chat-git-viewed-set', 'POST', `/v1/spaces/${ID_TEXT}/chats/${ID_TEXT}/git/viewed`),
@@ -547,6 +560,8 @@ const expectedPlace$ = z.strictObject({
 });
 const viewedMutation$ = { expectedPlace: expectedPlace$, scope: z.string().refine(scope), path: named$ };
 const BODIES = {
+    'chat-server-start': z.strictObject({ expectedPlace: expectedPlace$, name: z.string().min(1).max(100) }),
+    'chat-server-stop': z.strictObject({ expectedPlace: expectedPlace$, name: z.string().min(1).max(100) }),
     'chat-git-commit': z.strictObject({
         expectedPlace: expectedPlace$,
         paths: z.array(named$).min(1).max(MAX_GIT_COMMIT_PATHS),
@@ -691,4 +706,9 @@ export interface BackendChatGitDiscard {
 }
 export interface BackendChatGitCommit extends BackendChatGitDiscard {
     message: string;
+}
+
+export interface BackendChatServerAction {
+    expectedPlace: BackendChatExpectedPlace;
+    name: string;
 }

@@ -146,6 +146,78 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
             return found?.status === status && found;
         }, `${name} to be ${status}`);
 
+    test('serializes separately admitted starts and refuses queued stop without killing the owned process', async () => {
+        const port = await freePort();
+        writeBuzz(root);
+        write(root, { [CLOWDY]: launch(bunDev('api', 'apps/api', port)) });
+        const where = resolvePlace(h.store, project, folderId());
+        const servers = h.daemon.services.servers;
+        let release!: () => void;
+        let entered!: () => void;
+        const waiting = new Promise<void>(resolve => {
+            entered = resolve;
+        });
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        let first = 0;
+        let second = 0;
+        const starting = servers.start(project, where, 'api', async () => {
+            first++;
+            entered();
+            await gate;
+        });
+        await waiting;
+        const queued = servers.stop(project, where, 'api', async () => {
+            second++;
+            throw new Error('Revoked');
+        });
+        const rejected = queued.catch(error => error);
+        expect(await terminals()).toHaveLength(0);
+        expect(second).toBe(0);
+        release();
+        const started = await starting;
+        expect((await rejected).message).toBe('Revoked');
+        expect(first).toBe(1);
+        expect(second).toBe(1);
+        expect((await row('api'))?.terminalId).toBe(started.terminalId);
+        await untilStatus('api', 'running');
+        await servers.stop(project, where, 'api', async () => {});
+        expect(await terminals()).toHaveLength(0);
+    });
+
+    test('denied start preserves an ended terminal and changed launch config refuses before spawning', async () => {
+        write(root, {
+            [CLOWDY]: launch({
+                name: 'job',
+                runtimeExecutable: process.execPath,
+                runtimeArgs: ['-e', 'process.exit(0)'],
+            }),
+        });
+        const where = resolvePlace(h.store, project, folderId());
+        const servers = h.daemon.services.servers;
+        const started = await servers.start(project, where, 'job');
+        await untilStatus('job', 'finished');
+        await expect(
+            servers.start(project, where, 'job', async () => {
+                throw new Error('Revoked');
+            })
+        ).rejects.toThrow('Revoked');
+        expect((await terminals()).map(t => t.id)).toContain(started.terminalId!);
+        await expect(
+            servers.start(project, where, 'job', async () => {
+                write(root, {
+                    [CLOWDY]: launch({
+                        name: 'job',
+                        runtimeExecutable: process.execPath,
+                        runtimeArgs: ['-e', 'process.exit(1)'],
+                    }),
+                });
+            })
+        ).rejects.toThrow('The launch entry changed');
+        expect((await terminals()).map(t => t.id)).toEqual([started.terminalId!]);
+    });
+
     test('lists the two servers of the buzz example as stopped and starts nothing', async () => {
         const [api, web] = [await freePort(), await freePort()];
         const marker = join(root, 'ran.txt');

@@ -15,6 +15,8 @@ import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
 import type { LaunchPlace, ServerEntry } from './config';
 
+export type ServerAdmission = () => Promise<void | (() => void)>;
+
 /** The timings of the service; a test shortens them. */
 export interface ServerTuning {
     /** How long a look at a port waits for it to answer. */
@@ -72,7 +74,7 @@ export class ServerService {
     readonly #sweeper: ReturnType<typeof setInterval>;
     /** The servers the daemon started, by place and then by name. */
     readonly #runs = new Map<string, Map<string, ServerRun>>();
-    /** The starts under way, so that a second one asked for while the first waits is the first. */
+    /** Serializes start and stop per place/name; each caller retains its own admission check. */
     readonly #starting = new Map<string, Promise<ServerInfo>>();
     /** What the last look at a port found, by port, and when (`performance.now()`: a clock that is set back does not keep a look alive). */
     readonly #probes = new Map<number, { at: number; answers: Promise<boolean> }>();
@@ -113,31 +115,33 @@ export class ServerService {
     }
 
     /** Starts the server named `name` and answers how it is now. One that is already starting or running is answered as it is. */
-    start(project: Project, place: Place, name: string): Promise<ServerInfo> {
+    start(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
+        return this.#serialize(project, place, name, () => this.#start(project, place, name, admit));
+    }
+
+    #serialize(project: Project, place: Place, name: string, work: () => Promise<ServerInfo>): Promise<ServerInfo> {
         const key = startKey(project, place, name);
-        const pending = this.#starting.get(key);
-
-        if (pending) {
-            return pending;
-        }
-
-        const work = this.#start(project, place, name);
-        const done = () => void this.#starting.delete(key);
-
-        this.#starting.set(key, work);
-        work.then(done, done);
-
-        return work;
+        const previous = this.#starting.get(key);
+        const next = previous ? previous.catch(() => undefined).then(work) : work();
+        this.#starting.set(key, next);
+        const done = () => {
+            if (this.#starting.get(key) === next) this.#starting.delete(key);
+        };
+        next.then(done, done);
+        return next;
     }
 
     /** Ends the server named `name`, its process tree and its terminal, and answers how it is now. One that is not running is answered as it is. */
-    async stop(project: Project, place: Place, name: string): Promise<ServerInfo> {
-        // A start that is under way finishes first, so the stop ends what it started.
-        await this.#starting.get(startKey(project, place, name))?.catch(() => undefined);
+    stop(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
+        return this.#serialize(project, place, name, () => this.#stop(project, place, name, admit));
+    }
 
+    async #stop(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
         const run = this.#runsOf(project.id, place)?.get(name);
 
         if (run) {
+            const validate = await admit?.();
+            validate?.();
             await this.#end(run);
 
             // The server is ended whatever the files say now; a folder that has gone since is no reason to fail the stop.
@@ -146,7 +150,9 @@ export class ServerService {
             return after ?? snapshot(run.started, 'stopped');
         }
 
-        const row = await this.#find(project, place, name);
+        const { entries } = await readServerEntries(launchPlace(place));
+        const entry = entries.find(candidate => candidate.name === name);
+        const row = entry && (await this.#row(entry, undefined, project.id, place));
 
         if (!row) {
             throw unlisted(name);
@@ -159,6 +165,8 @@ export class ServerService {
             });
         }
 
+        const validate = await admit?.();
+        validate?.();
         return row;
     }
 
@@ -168,7 +176,7 @@ export class ServerService {
         await Promise.all([...this.#runs.values()].flatMap(runs => [...runs.values()]).map(run => this.#end(run)));
     }
 
-    async #start(project: Project, place: Place, name: string): Promise<ServerInfo> {
+    async #start(project: Project, place: Place, name: string, admit?: ServerAdmission): Promise<ServerInfo> {
         let run = this.#runsOf(project.id, place)?.get(name);
 
         // A server that is being ended is ended before another is started.
@@ -178,6 +186,8 @@ export class ServerService {
         }
 
         if (run && this.#terminals.find(run.terminalId)?.isRunning) {
+            const validate = await admit?.();
+            validate?.();
             const row = await this.#find(project, place, name);
 
             return row ?? snapshot(run.started, 'running');
@@ -185,11 +195,6 @@ export class ServerService {
 
         const { entries } = await readServerEntries(launchPlace(place));
         const entry = entries.find(candidate => candidate.name === name);
-
-        // A server that exited, or whose terminal was closed, starts over: what it left is of no use now.
-        if (run) {
-            this.#release(run);
-        }
 
         if (!entry) {
             throw unlisted(name);
@@ -208,6 +213,18 @@ export class ServerService {
             throw conflict(`Port ${port} is already in use`, { reason: 'external', port });
         }
 
+        const validate = await admit?.();
+        if (admit) {
+            const fresh = (await readServerEntries(launchPlace(place))).entries.find(
+                candidate => candidate.name === name
+            );
+            if (!fresh || fingerprint(fresh) !== fingerprint(entry)) throw conflict('The launch entry changed');
+            if (port !== null && (await this.#answers(port, 0)))
+                throw conflict(`Port ${port} is already in use`, { reason: 'external', port });
+        }
+        validate?.();
+        // Cleanup is itself a side effect: a denied admission leaves even an ended terminal intact.
+        if (run) this.#release(run);
         const terminal = this.#terminals.create(
             project,
             {

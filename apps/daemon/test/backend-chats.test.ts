@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1123,6 +1123,47 @@ test('full machine sessions resolve readable chats through exact worker links', 
     expect(
         (await read(f.alice.token, owner.id, target.replace('/binding', '/git/viewed?scope=uncommitted'))).body
     ).toEqual([]);
+    for (const folder of [resolved.body.workspace.path, secondBinding.workspace.path]) {
+        mkdirSync(join(folder, '.clowdy'), { recursive: true });
+        writeFileSync(
+            join(folder, '.clowdy/launch.json'),
+            JSON.stringify({
+                configurations: [
+                    {
+                        name: 'fixture-command',
+                        runtimeExecutable: process.execPath,
+                        runtimeArgs: ['-e', "console.log('managed output'); setInterval(() => {}, 1000)"],
+                    },
+                ],
+            })
+        );
+    }
+    const serverTarget = `workspace-sessions/${owner.id}/${target.replace('/binding', '/servers')}`;
+    const serverList = await f.api(f.alice.token, 'GET', serverTarget);
+    expect(serverList.status).toBe(200);
+    const nativeServers = await f.a.fetch(
+        `/v1/servers?projectId=${expectedPlace.projectId}&folderId=${expectedPlace.folderId}&workspaceId=${expectedPlace.workspaceId}`
+    );
+    expect(serverList.body).toEqual(await nativeServers.json());
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', serverTarget + '/start', {
+                expectedPlace: { ...expectedPlace, workspaceId: secondBinding.workspace.id },
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(409);
+    const startedServer = await f.api(f.alice.token, 'POST', serverTarget + '/start', {
+        expectedPlace,
+        name: 'fixture-command',
+    });
+    expect(startedServer.status).toBe(200);
+    expect(startedServer.body.terminalId).toBeTruthy();
+    const otherServers = await read(f.alice.token, owner.id, secondTarget.replace('/binding', '/servers'));
+    expect(otherServers.body.servers[0].terminalId).toBeNull();
+    expect(
+        (await f.api(f.alice.token, 'POST', serverTarget + '/stop', { expectedPlace, name: 'fixture-command' })).status
+    ).toBe(200);
     const actionTarget = (action: string) =>
         `workspace-sessions/${owner.id}/${target.replace('/binding', `/git/${action}`)}`;
     writeFileSync(join(resolved.body.workspace.path, 'leave-alone.txt'), 'unselected');
@@ -1254,6 +1295,22 @@ test('full machine sessions resolve readable chats through exact worker links', 
         ).status
     ).toBe(200);
     expect(existsSync(join(resolved.body.workspace.path, 'leave-alone.txt'))).toBe(false);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/start', {
+                expectedPlace,
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/stop', {
+                expectedPlace,
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(200);
     const privateChat = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
         commandId: 'private-binding',
         machineId: f.machineA.id,
@@ -1290,6 +1347,16 @@ test('full machine sessions resolve readable chats through exact worker links', 
             )
         ).status
     ).toBe(404);
+    expect(
+        (
+            await f.api(
+                f.bob.credential.token,
+                'POST',
+                `workspace-sessions/${granted.id}/spaces/${f.space.id}/chats/${privateChat.body.chat.id}/servers/start`,
+                { expectedPlace, name: 'fixture-command' }
+            )
+        ).status
+    ).toBe(404);
     const other = (await open(f.bob.credential.token, f.machineB.id)).body;
     expect((await read(f.bob.credential.token, other.id)).status).toBe(404);
     expect((await read(f.bob.credential.token, other.id, gitTarget)).status).toBe(404);
@@ -1318,6 +1385,14 @@ test('full machine sessions resolve readable chats through exact worker links', 
     });
     await Bun.sleep(100);
     await f.api(f.alice.token, 'DELETE', `machines/${f.machineA.id}/workspace-grants/${f.bob.user.id}`);
+    expect(
+        (
+            await f.api(f.bob.credential.token, 'POST', serverTarget.replace(owner.id, granted.id) + '/start', {
+                expectedPlace,
+                name: 'fixture-command',
+            })
+        ).status
+    ).toBe(404);
     held.release();
     await holding;
     expect((await queuedCommit).status).not.toBe(200);

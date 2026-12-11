@@ -243,7 +243,11 @@ export class WorkspaceSessions {
             throw new BackendError('invalid', 'This machine does not support this workspace request');
         let authorize: (() => void) | undefined;
         let binding: { folderId: string; mode: 'root' | 'worktree' } | undefined;
-        if (route.operation === 'chat-binding' || route.operation.startsWith('chat-git-')) {
+        if (
+            route.operation === 'chat-binding' ||
+            route.operation.startsWith('chat-git-') ||
+            route.operation.startsWith('chat-server-')
+        ) {
             const [, , , spaceId, , chatId] = route.target.split('/');
             const { chat } = this.chats.get(this.store.authenticate(token), spaceId!, chatId!);
             if (chat.machineId !== s.machineId) throw new BackendError('not_found');
@@ -302,7 +306,9 @@ export class WorkspaceSessions {
                     route.operation === 'chat-git-viewed-set' ||
                     route.operation === 'chat-git-viewed-clear' ||
                     route.operation === 'chat-git-commit' ||
-                    route.operation === 'chat-git-discard',
+                    route.operation === 'chat-git-discard' ||
+                    route.operation === 'chat-server-start' ||
+                    route.operation === 'chat-server-stop',
                 removeAbort: () => {
                     bodyAbort.abort();
                     request.signal.removeEventListener('abort', onAbort);

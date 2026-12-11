@@ -107,7 +107,9 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     route.operation === 'chat-git-viewed-set' ||
                     route.operation === 'chat-git-viewed-clear' ||
                     route.operation === 'chat-git-commit' ||
-                    route.operation === 'chat-git-discard';
+                    route.operation === 'chat-git-discard' ||
+                    route.operation === 'chat-server-start' ||
+                    route.operation === 'chat-server-stop';
                 const admit = (): Promise<void> => {
                     if (!mutation || entry.admissionRequested || active.get(id) !== entry)
                         return Promise.reject(new Error('Mutation admission refused'));
@@ -221,7 +223,11 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 };
             }
             active.set(id, next);
-            if (route.operation === 'chat-binding' || route.operation.startsWith('chat-git-')) {
+            if (
+                route.operation === 'chat-binding' ||
+                route.operation.startsWith('chat-git-') ||
+                route.operation.startsWith('chat-server-')
+            ) {
                 const b = msg.binding as { folderId?: unknown; mode?: unknown } | undefined;
                 if (!b || typeof b.folderId !== 'string' || !['root', 'worktree'].includes(String(b.mode)))
                     throw new Error();

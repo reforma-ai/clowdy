@@ -11,6 +11,7 @@ import { workerGitResolver } from './backend/worker/github';
 import { readChatGit } from './backend/worker/gitReads';
 import { mutateChatViewed } from './backend/worker/gitViewed';
 import { defaultWorkerOps } from './backend/worker/ops';
+import { chatServers } from './backend/worker/servers';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { nativeTerminal } from './backend/workspace/terminal';
 import { BrowserBroker } from './browser/broker';
@@ -524,6 +525,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
+                    if (route.operation.startsWith('chat-server-')) {
+                        if (!membership || !binding) throw new Error('Server context required');
+                        return chatServers(
+                            services,
+                            workerStore,
+                            membership,
+                            binding,
+                            WorkerChats.managedRootOf(config.workspacesDir),
+                            route,
+                            typeof body === 'string' ? body : undefined,
+                            signal,
+                            admit
+                        );
+                    }
                     if (route.operation === 'chat-git-commit' || route.operation === 'chat-git-discard') {
                         if (!membership || !binding || !admit || typeof body !== 'string')
                             throw new Error('Mutation context required');

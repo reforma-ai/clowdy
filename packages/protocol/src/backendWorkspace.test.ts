@@ -504,3 +504,23 @@ test('routed selected writes exclude conclude, native targets and remote operati
         expect(backendWorkspaceDeadlineMs(operation)).toBe(130_000);
     }
 });
+
+test('managed chat servers accept configured names only and exclude legacy workers', () => {
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/spaces/s/chats/c/servers', 'http')?.operation).toBe(
+        'chat-server-list'
+    );
+    const body = { expectedPlace: { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: null }, name: 'web' };
+    for (const op of ['chat-server-start', 'chat-server-stop'] as const) {
+        expect(parseBackendWorkspaceBody(op, JSON.stringify(body))).not.toBeNull();
+        for (const extra of [
+            { command: 'sh' },
+            { port: 3000 },
+            { url: 'http://localhost' },
+            { host: 'localhost' },
+            { projectId: 'caller' },
+        ])
+            expect(parseBackendWorkspaceBody(op, JSON.stringify({ ...body, ...extra }))).toBeNull();
+        expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(op);
+    }
+    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-server-list');
+});
