@@ -75,6 +75,7 @@ import type {
     WorkflowRunDetail,
     WorkflowRunsPage,
 } from '@clowdy/protocol';
+import type { ChatWorkspaceContext } from '../backend/worker/workspaceContext';
 import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
 import type { Place } from '../domain/places';
@@ -113,7 +114,12 @@ export interface Route {
     open?: boolean;
     /** The most bytes of request body the route takes; `JSON_BODY_LIMIT` when absent. Only an upload asks for more. */
     maxBody?: number;
-    handle(request: Request, url: URL, params: string[]): Response | Promise<Response>;
+    handle(
+        request: Request,
+        url: URL,
+        params: string[],
+        workspace?: ChatWorkspaceContext
+    ): Response | Promise<Response>;
 }
 
 /**
@@ -752,8 +758,9 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/status$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (_request, url, [id], workspace) => {
+                workspace?.assertCurrent();
+                const place = workspace?.place ?? gitPlaceOf(id, url);
 
                 return json(await placeStatus(place, await gitBaseOf(place)));
             },

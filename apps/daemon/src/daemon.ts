@@ -86,6 +86,7 @@ import type { BackendWorkerOptions } from './backend/worker/worker';
 import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
+import type { NativeWorkspaceDispatch } from './http/workspaceDispatch';
 import type { EventLogPrunerOptions } from './maintenance/eventLog';
 import type { OperationRunner } from './providers/maintenance';
 import type { ServerTuning } from './servers/service';
@@ -410,6 +411,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const pruning = pruneDiscardCopies(config.dataDir).catch(() => undefined);
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
+        let nativeWorkspaceDispatch: NativeWorkspaceDispatch | undefined;
         let backendWorker: BackendWorker | undefined;
         let backendChats: WorkerChats | undefined;
         let removeInfo: (() => void) | undefined;
@@ -488,6 +490,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         completions.recover();
         server = startServer({
             services,
+            workspaceDispatcher: dispatch => {
+                nativeWorkspaceDispatch = dispatch;
+            },
             version: VERSION,
             startedAt,
             heartbeatMs: options.heartbeatMs,
@@ -526,7 +531,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 version: pkg.version,
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
-                // The only door from the workspace channel into this daemon: its own loopback listener, the route checked again.
+                // Workspace ingress rechecks finite policy; canonical contexts enter native dispatch explicitly.
                 workspaceFetch: (route, { headers, body, signal, membership, binding, admit }) => {
                     if (!classifyBackendWorkspaceRoute(route.method, route.target, route.transport))
                         throw new Error('Workspace route refused');
@@ -589,15 +594,21 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             WorkerChats.managedRootOf(config.workspacesDir),
                             route,
                             signal,
-                            nativeRoute =>
-                                fetch(`http://127.0.0.1:${info.port}${nativeRoute}`, {
+                            (nativeRoute, context) => {
+                                if (route.operation === 'chat-git-status') {
+                                    if (!nativeWorkspaceDispatch)
+                                        throw new Error('Native workspace dispatch unavailable');
+                                    return nativeWorkspaceDispatch(nativeRoute, context);
+                                }
+                                return fetch(`http://127.0.0.1:${info.port}${nativeRoute}`, {
                                     headers: {
                                         authorization: `Bearer ${config.token}`,
                                         'x-clowdy-machine-workspace': '1',
                                     },
                                     redirect: 'error',
                                     signal,
-                                })
+                                });
+                            }
                         );
                     }
                     if (route.operation === 'chat-binding') {

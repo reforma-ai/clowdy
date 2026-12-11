@@ -15,7 +15,7 @@ export async function readChatGit(
     managedRoot: string,
     route: BackendWorkspaceRoute,
     signal: AbortSignal,
-    read: (target: string) => Promise<Response>
+    read: (target: string, context: import('./workspaceContext').ChatWorkspaceContext) => Promise<Response>
 ): Promise<Response> {
     const context = chatWorkspaceContext(store, worker, membership, route.target, expected, managedRoot, signal);
     if (context.state !== 'ready') return Response.json(context, { status: 409 });
@@ -28,7 +28,7 @@ export async function readChatGit(
     const target = `/v1/projects/${initial.projectId}/git/${name}?${query}`;
     const native = classifyBackendWorkspaceRoute('GET', target, 'http');
     if (!native || native.operation !== `git-${name}`) throw new Error('Git read refused');
-    const response = await read(target);
+    const response = await read(target, context);
     const bytes = await response.arrayBuffer();
     signal.throwIfAborted();
     if (!context.isCurrent()) return Response.json({ state: 'missing' }, { status: 409 });
