@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -216,11 +217,9 @@ export function App() {
     );
     if (!loaded)
         return (
-            <AuthCard title="Clowdy">
-                <Text role="status" color="secondary">
-                    Contacting the backend…
-                </Text>
-            </AuthCard>
+            <div style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
+                <Spinner size="xl" />
+            </div>
         );
     if (capabilities?.mode === 'token')
         return (
