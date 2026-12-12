@@ -291,6 +291,9 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
         expect(ownBoxes).toHaveLength(2);
 
         await act(async () => {
+            container.querySelector<HTMLElement>('[role="row"]')?.click();
+        });
+        await act(async () => {
             ownBoxes[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         });
         const editors = [...container.querySelectorAll<HTMLElement>('[data-own-answer] [contenteditable="true"]')];

@@ -124,7 +124,8 @@
     opacity: 0.4;
 }
 
-.optionItem:not([data-selected], [data-answered], [data-field]) .optionLabel,
+/* Keep all options readable until a choice in that card is picked, then soften unpicked alternatives. */
+.card:has([data-selected='true']) .optionItem:not([data-selected], [data-answered], [data-field]) .optionLabel,
 .fieldLabel {
     color: var(--color-secondary-muted-text);
 }

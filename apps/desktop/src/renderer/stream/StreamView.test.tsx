@@ -792,6 +792,7 @@ describe('runs of tool calls', () => {
             options: [{ id: 'a', label: 'A' }],
         });
         await act(async () => root.render(<StreamView items={[asked, open]} active onAnswer={onAnswer} />));
+        await act(async () => container.querySelector<HTMLElement>('[role="row"]')?.click());
         await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Next"]')?.click());
         expect(onAnswer).toHaveBeenCalledWith('open', 'A', undefined);
     });

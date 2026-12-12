@@ -20,10 +20,7 @@ const optionSchema = z.object({
     label: z.string().trim().min(1).describe('Option label shown to the user'),
     description: z.string().optional().describe('One short sentence under the label: what this choice means or costs'),
     consequence: z.string().optional().describe('Alias for description'),
-    recommended: z
-        .boolean()
-        .optional()
-        .describe('True on an option you recommend: single-select starts on it, multi-select checks it'),
+    recommended: z.boolean().optional().describe('True on an option you recommend: marks it as your recommendation'),
 });
 
 const questionSchema = z.object({

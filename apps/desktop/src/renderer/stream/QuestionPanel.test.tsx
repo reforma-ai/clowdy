@@ -68,7 +68,7 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
     });
 
 describe('QuestionPanel', () => {
-    it('lists the options as numbered rows with their consequence and the recommended one preselected', async () => {
+    it('lists the options as numbered rows with their consequence, marks the recommended one, and starts unselected', async () => {
         await draw(undefined, vi.fn());
 
         // The words of the question are the card's, in the stream above the form; the form is named by them.
@@ -78,17 +78,24 @@ describe('QuestionPanel', () => {
             '2Everyone who sees orders',
         ]);
         expect(own().querySelector('textarea')).not.toBeNull();
-        expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
         expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
         // The agent's pick is marked with a check, and only that row.
         expect(row('Admins only')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
         expect(row('Everyone')?.querySelector('[aria-label="Recommended option"]')).toBeNull();
     });
 
-    it('sends the label of the preselected option', async () => {
+    it('requires an explicit choice before sending when starting unselected', async () => {
         const onAnswer = vi.fn();
 
         await draw(undefined, onAnswer);
+        await act(async () => send()!.click());
+
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-invalid]')).not.toBeNull();
+        expect(container.textContent).toContain('Answer this to continue');
+
+        await act(async () => row('Admins only')!.click());
         await act(async () => send()!.click());
 
         expect(onAnswer).toHaveBeenCalledWith('Admins only');
@@ -163,14 +170,14 @@ describe('QuestionPanel', () => {
             expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
         });
 
-        it('belongs to its question only, and a form changed back to its start keeps nothing', async () => {
+        it('belongs to its question only, and a form cleared back to its start keeps nothing', async () => {
             await draw(undefined, vi.fn());
             await typeInField('For the first question');
             await leave();
             await draw({ questionId: 'q2' }, vi.fn());
 
             expect(field().value).toBe('');
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
 
             await leave();
             await draw(undefined, vi.fn());
@@ -191,7 +198,7 @@ describe('QuestionPanel', () => {
             await draw(undefined, vi.fn());
 
             expect(field().value).toBe('');
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
         });
     });
 
@@ -283,6 +290,7 @@ describe('QuestionPanel', () => {
         const onCancel = vi.fn(async () => undefined);
 
         await draw(undefined, onAnswer, onCancel);
+        await act(async () => row('Admins only')!.click());
         await act(async () => send()!.click());
         await act(async () => cancel()!.click());
 
@@ -310,7 +318,7 @@ describe('QuestionPanel', () => {
             await draw(undefined, vi.fn());
             await press(words('Everyone who sees orders'));
 
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
 
             await click(words('Everyone who sees orders'));
 
@@ -323,7 +331,7 @@ describe('QuestionPanel', () => {
             await press(words('Everyone who sees orders'));
             await click(words('Everyone who sees orders'));
 
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
             expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
 
             vi.restoreAllMocks();
@@ -331,7 +339,7 @@ describe('QuestionPanel', () => {
     });
 
     describe('multiple questions and multi-select', () => {
-        it('renders multiple questions at once, validates missing multi-select answers, and submits all answers together', async () => {
+        it('renders multiple questions at once, validates missing answers, and submits all answers together', async () => {
             const onAnswerQuestions = vi.fn();
             const multiQuestion: Question = {
                 kind: 'question',
@@ -366,12 +374,13 @@ describe('QuestionPanel', () => {
             expect(container.querySelectorAll('h4').length).toBe(2);
             expect(container.textContent).toContain('Select all that apply');
 
-            // Clicking Send before answering the multi-select refuses and flags that card.
+            // Clicking Send before answering refuses and flags both unanswered cards.
             await act(async () => send()!.click());
             expect(onAnswerQuestions).not.toHaveBeenCalled();
-            expect(container.querySelectorAll('[data-invalid]')).toHaveLength(1);
+            expect(container.querySelectorAll('[data-invalid]')).toHaveLength(2);
             expect(container.textContent).toContain('Answer this to continue');
 
+            await act(async () => row('Browser')!.click());
             await act(async () => row('Auth')!.click());
             await act(async () => row('Billing')!.click());
             await act(async () => send()!.click());
@@ -382,7 +391,7 @@ describe('QuestionPanel', () => {
             });
         });
 
-        it('preselects recommended options in multi-select and combines choices with custom words', async () => {
+        it('keeps recommended options marked (not preselected) in multi-select and combines choices with custom words', async () => {
             const onAnswer = vi.fn();
             const multiSelect: Question = {
                 kind: 'question',
@@ -405,10 +414,13 @@ describe('QuestionPanel', () => {
 
             await act(async () => root.render(<QuestionPanel question={multiSelect} onAnswer={onAnswer} />));
 
-            expect(row('Google')?.getAttribute('aria-selected')).toBe('true');
-            expect(row('GitHub')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Google')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('GitHub')?.getAttribute('aria-selected')).toBe('false');
             expect(row('Email')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('Google')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
 
+            await act(async () => row('Google')!.click());
+            await act(async () => row('GitHub')!.click());
             await typeInField('SAML');
             await act(async () => send()!.click());
 

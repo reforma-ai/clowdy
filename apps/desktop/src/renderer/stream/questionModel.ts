@@ -99,8 +99,8 @@ export function normalizeQuestions(question: QuestionBody): NormalizedQuestion[]
 
 /**
  * Initial selection per question:
- * - single-select starts on the first recommended option, else the first option, else `CUSTOM_ID` when there are no options;
- * - multi-select starts with every recommended option checked until the user touches it (so clearing it stays cleared).
+ * - choices start unselected so every question clearly awaits the user's pick (recommended options keep their check mark);
+ * - questions with no choices (`options.length === 0`) start on `CUSTOM_ID` so the text field is ready.
  */
 export function preferredSelection(
     questions: readonly NormalizedQuestion[],
@@ -111,17 +111,10 @@ export function preferredSelection(
     for (const question of questions) {
         const current = selected[question.id];
 
-        if (question.multiSelect) {
-            if (current !== undefined) {
-                next[question.id] = current;
-            } else {
-                next[question.id] = question.options.filter(o => o.recommended).map(o => o.id);
-            }
-        } else if (current && current.length > 0) {
+        if (current !== undefined) {
             next[question.id] = current;
         } else {
-            const pick = question.options.find(o => o.recommended) ?? question.options[0];
-            next[question.id] = [pick ? pick.id : CUSTOM_ID];
+            next[question.id] = question.options.length === 0 ? [CUSTOM_ID] : [];
         }
     }
 

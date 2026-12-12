@@ -2430,6 +2430,11 @@ describe('a chat whose orchestrator waits for an answer', () => {
         const banner = container.querySelector('[aria-label="Chat tasks"]')!;
         expect(banner.closest('[hidden]')).not.toBeNull();
 
+        await act(async () =>
+            [...container.querySelectorAll<HTMLElement>('[role="row"]')]
+                .find(r => r.textContent?.includes('SQLite'))!
+                .click()
+        );
         await act(async () => send()!.click());
 
         expect(command).toHaveBeenCalledWith({
