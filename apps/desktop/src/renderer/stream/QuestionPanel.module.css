@@ -197,6 +197,11 @@
     user-select: text;
 }
 
+/* Match the row's 18px line box so single-line Markdown answers align with the 24px icon (3px + 18px + 3px). */
+.ownLabel > div {
+    line-height: var(--leading-md);
+}
+
 /* The plain field: no edge of its own inside the block, the whole width of it. */
 .ownBody .plain {
     --clowdy-textarea-border-width: 0px;
