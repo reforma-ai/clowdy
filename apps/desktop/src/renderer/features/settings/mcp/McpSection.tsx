@@ -159,19 +159,21 @@ export const McpSection = observer(function McpSection() {
                         </SettingsLayout.Block>
                     </SettingsLayout.Card>
                 ) : (
-                    <PanelEmptyState
-                        fill={false}
-                        label={
-                            project
-                                ? `No MCP servers configured in ${project.name}`
-                                : 'No global MCP servers configured'
-                        }
-                        action={
-                            <Button variant="bordered" size="sm" onPress={() => openServerDialog()}>
-                                <Plus aria-hidden="true" /> Add MCP server
-                            </Button>
-                        }
-                    />
+                    <SettingsLayout.Card>
+                        <PanelEmptyState
+                            fill={false}
+                            label={
+                                project
+                                    ? `No MCP servers configured in ${project.name}`
+                                    : 'No global MCP servers configured'
+                            }
+                            action={
+                                <Button variant="bordered" size="sm" onPress={() => openServerDialog()}>
+                                    <Plus aria-hidden="true" /> Add MCP server
+                                </Button>
+                            }
+                        />
+                    </SettingsLayout.Card>
                 )}
             </SettingsLayout.Section>
 
@@ -205,14 +207,16 @@ export const McpSection = observer(function McpSection() {
                         })}
                     </SettingsLayout.Card>
                 ) : (
-                    <PanelEmptyState
-                        fill={false}
-                        label={
-                            project
-                                ? `No provider config files available for ${project.name}`
-                                : 'No installed providers with known MCP config files'
-                        }
-                    />
+                    <SettingsLayout.Card>
+                        <PanelEmptyState
+                            fill={false}
+                            label={
+                                project
+                                    ? `No provider config files available for ${project.name}`
+                                    : 'No installed providers with known MCP config files'
+                            }
+                        />
+                    </SettingsLayout.Card>
                 )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>
