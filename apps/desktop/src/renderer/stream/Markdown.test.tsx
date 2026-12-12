@@ -229,6 +229,17 @@ describe('Markdown', () => {
     });
 
     describe("a person's text", () => {
+        it('renders an unfenced JSON property as one block between the surrounding paragraphs', () => {
+            const snippet =
+                '"files": {\n\n        "includes": [\n\n            "**",\n\n            "!**/*.svg",\n\n            "]} @src/a.ts"\n\n        ]\n\n    }';
+            const rendered = personMarkdown(`Before\n\n${snippet}\n\nAfter`);
+            expect(rendered).toBe(`Before\n\n\x60\x60\x60json\n${snippet}\n\x60\x60\x60\n\nAfter`);
+
+            const out = html(rendered, {}, { fromPerson: true });
+            expect(out.match(/data-streamdown="code-block"/g)).toHaveLength(1);
+            expect(out).toMatch(/Before[\s\S]*data-streamdown="code-block"[\s\S]*files[\s\S]*includes[\s\S]*After/);
+        });
+
         it('renders same-line triple backticks as a block and keeps spaced backticks literal', () => {
             const message = '` ` ` and `inline`\n```this is a code block```\nAfter the block';
             const out = html(personMarkdown(message), {}, { fromPerson: true });

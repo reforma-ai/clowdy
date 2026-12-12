@@ -23,6 +23,34 @@ const TOKEN = new RegExp(
 /** A line that opens or closes a fenced block: three or more backticks or tildes. */
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 
+const JSON_OPEN = /^\s*(?:("(?:[^"\\]|\\.)*"\s*:)\s*)?[{[]\s*$/;
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[{}[\]]/g;
+
+/** Find a complete JSON object, array, or single property, without counting brackets inside strings. */
+function jsonBlockAt(lines: readonly string[], start: number): { code: string; end: number } | undefined {
+    const opening = JSON_OPEN.exec(lines[start] ?? '');
+    if (!opening) return;
+
+    let depth = 0;
+    for (let end = start; end < lines.length; end++) {
+        const line = lines[end]!;
+        if (FENCE.test(line)) return;
+        for (const [token] of line.matchAll(JSON_TOKEN)) {
+            if (token === '{' || token === '[') depth++;
+            if (token === '}' || token === ']') depth--;
+        }
+        if (depth > 0) continue;
+
+        const code = lines.slice(start, end + 1).join('\n');
+        try {
+            JSON.parse(opening[1] ? `{${code}}` : code);
+            return { code, end };
+        } catch {
+            return;
+        }
+    }
+}
+
 /** What can follow a path in a sentence without being part of it. */
 const TRAILING_PUNCTUATION = /[.,;:!?)\]]+$/;
 
@@ -68,10 +96,12 @@ function chipText(
 export function personMarkdown(text: string, lookups: Lookups = {}): string {
     // The fence that is open: only the same character, at least as long, closes it.
     let fence: string | undefined;
+    let jsonEnd = -1;
 
     return text
         .split('\n')
-        .map(line => {
+        .flatMap((line, index, lines) => {
+            if (index <= jsonEnd) return [];
             const [, marks = '', rest = ''] = FENCE.exec(line) ?? [];
             // A backtick fence has no backtick in its info, or the line is a code span (```code```).
             const isFence = marks !== '' && !(marks[0] === '`' && rest.includes('`'));
@@ -91,6 +121,21 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
 
             const block = marks === '```' && codeBlockFromText(line.trim());
             if (block) return docToPlainText({ type: 'doc', content: [block] });
+
+            const json = jsonBlockAt(lines, index);
+            if (json) {
+                jsonEnd = json.end;
+                return docToPlainText({
+                    type: 'doc',
+                    content: [
+                        {
+                            type: 'codeBlock',
+                            attrs: { language: 'json' },
+                            content: [{ type: 'text', text: json.code }],
+                        },
+                    ],
+                });
+            }
 
             return line.replace(TOKEN, (match, multiSpan, singleSpan, quoted, bare, key, skill) =>
                 chipText(match, multiSpan, singleSpan, quoted, bare, key, skill, lookups)
