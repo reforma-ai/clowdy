@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -7,9 +7,55 @@ import { conflict, notFound } from '../errors';
 import type { AgentInfo, McpProviderConfig, Project } from '@clowdy/protocol';
 
 type Env = Readonly<Record<string, string | undefined>>;
+type ConfigFormat = 'mcpServers' | 'mcp' | 'toml' | 'yaml';
 
 interface ResolvedProviderTarget extends McpProviderConfig {
+    format: ConfigFormat;
     stub: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function serverObjectKeys(table: unknown): string[] {
+    if (!isRecord(table)) return [];
+    return Object.entries(table)
+        .filter(([, entry]) => isRecord(entry))
+        .map(([name]) => name);
+}
+
+function readTomlServerNames(parsed: Record<string, unknown>): string[] {
+    const names = new Set<string>();
+    for (const key of serverObjectKeys(parsed.mcp_servers)) names.add(key);
+    for (const key of serverObjectKeys(parsed.mcpServers)) names.add(key);
+    for (const [key, value] of Object.entries(parsed)) {
+        if (!key.startsWith('mcp_servers.')) continue;
+        const serverName = key.slice('mcp_servers.'.length).split('.')[0]?.trim();
+        if (serverName && value !== undefined) names.add(serverName);
+    }
+    return [...names];
+}
+
+function readServerNames(path: string, format: ConfigFormat): string[] {
+    try {
+        const text = readFileSync(path, 'utf8');
+        if (!text.trim()) return [];
+        if (format === 'toml') {
+            const parsed = Bun.TOML.parse(text);
+            return isRecord(parsed) ? readTomlServerNames(parsed) : [];
+        }
+        if (format === 'yaml') {
+            const parsed = Bun.YAML.parse(text);
+            if (!isRecord(parsed)) return [];
+            const fromSnake = serverObjectKeys(parsed.mcp_servers);
+            return fromSnake.length > 0 ? fromSnake : serverObjectKeys(parsed.mcpServers);
+        }
+        const parsed: unknown = JSON.parse(text);
+        if (!isRecord(parsed)) return [];
+        return serverObjectKeys(format === 'mcp' ? parsed.mcp : parsed.mcpServers);
+    } catch {
+        return [];
+    }
 }
 
 const JSON_MCP_SERVERS_STUB = '{\n  "mcpServers": {}\n}\n';
@@ -58,6 +104,7 @@ function globalTargets(
         fallbackName: string;
         path: string;
         description: string;
+        format: ConfigFormat;
         stub: string;
     }> = [
         {
@@ -67,6 +114,7 @@ function globalTargets(
                 ? join(claudeEnv.CLAUDE_CONFIG_DIR, '.claude.json')
                 : join(home, '.claude.json'),
             description: 'Global MCP servers (mcpServers)',
+            format: 'mcpServers',
             stub: JSON_MCP_SERVERS_STUB,
         },
         {
@@ -74,6 +122,7 @@ function globalTargets(
             fallbackName: 'Codex',
             path: join(codexEnv.CODEX_HOME || join(home, '.codex'), 'config.toml'),
             description: 'Global config and [mcp_servers]',
+            format: 'toml',
             stub: '',
         },
         {
@@ -81,6 +130,7 @@ function globalTargets(
             fallbackName: 'Cursor',
             path: join(cursorDir, 'mcp.json'),
             description: cursorIsolated ? 'Isolated Clowdy Cursor config' : 'Global MCP servers (mcpServers)',
+            format: 'mcpServers',
             stub: JSON_MCP_SERVERS_STUB,
         },
         {
@@ -88,6 +138,7 @@ function globalTargets(
             fallbackName: 'GitHub Copilot CLI',
             path: join(copilotEnv.COPILOT_HOME || join(home, '.copilot'), 'mcp-config.json'),
             description: 'Global MCP servers (mcpServers)',
+            format: 'mcpServers',
             stub: JSON_MCP_SERVERS_STUB,
         },
         {
@@ -95,6 +146,7 @@ function globalTargets(
             fallbackName: 'OpenCode',
             path: join(opencodeEnv.XDG_CONFIG_HOME || join(home, '.config'), 'opencode', 'opencode.json'),
             description: 'Global config and mcp section',
+            format: 'mcp',
             stub: OPENCODE_STUB,
         },
         {
@@ -102,6 +154,7 @@ function globalTargets(
             fallbackName: 'Antigravity',
             path: join(home, '.gemini', 'config', 'mcp_config.json'),
             description: 'Global MCP servers (mcpServers)',
+            format: 'mcpServers',
             stub: JSON_MCP_SERVERS_STUB,
         },
         {
@@ -109,6 +162,7 @@ function globalTargets(
             fallbackName: 'Grok Build',
             path: join(grokEnv.GROK_HOME || join(home, '.grok'), 'config.toml'),
             description: 'Global config and MCP settings',
+            format: 'toml',
             stub: '',
         },
         {
@@ -116,6 +170,7 @@ function globalTargets(
             fallbackName: 'Hermes',
             path: join(hermesEnv.HERMES_HOME || join(home, '.hermes'), 'config.yaml'),
             description: 'Global config and mcp_servers',
+            format: 'yaml',
             stub: '',
         },
     ];
@@ -132,6 +187,7 @@ function globalTargets(
                 path: item.path,
                 exists,
                 description: item.description,
+                format: item.format,
                 stub: item.stub,
             },
         ];
@@ -145,6 +201,7 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
         fallbackName: string;
         relativePath: string;
         description: string;
+        format: ConfigFormat;
         stub: string;
     }> = [
         {
@@ -152,6 +209,7 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
             fallbackName: 'Claude Code',
             relativePath: '.mcp.json',
             description: 'Project MCP servers',
+            format: 'mcpServers',
             stub: JSON_MCP_SERVERS_STUB,
         },
         {
@@ -159,6 +217,7 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
             fallbackName: 'Codex',
             relativePath: join('.codex', 'config.toml'),
             description: 'Project config and [mcp_servers]',
+            format: 'toml',
             stub: '',
         },
         {
@@ -166,6 +225,7 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
             fallbackName: 'Cursor',
             relativePath: join('.cursor', 'mcp.json'),
             description: 'Project MCP servers',
+            format: 'mcpServers',
             stub: JSON_MCP_SERVERS_STUB,
         },
         {
@@ -173,6 +233,7 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
             fallbackName: 'OpenCode',
             relativePath: 'opencode.json',
             description: 'Project config and mcp section',
+            format: 'mcp',
             stub: OPENCODE_STUB,
         },
     ];
@@ -194,6 +255,7 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
                 folderId: folder.id,
                 folderPath: folder.path,
                 description: item.description,
+                format: item.format,
                 stub: item.stub,
             });
         }
@@ -214,7 +276,13 @@ export function listProviderConfigs(
         ? projectTargets(agents, options.project)
         : globalTargets(agents, options.dataDir, options.platform ?? process.platform, options.env ?? process.env);
 
-    return targets.map(({ stub: _stub, ...config }) => config);
+    return targets.map(({ stub: _stub, format, ...config }) => {
+        const serverNames = config.exists ? readServerNames(config.path, format) : [];
+        return {
+            ...config,
+            ...(serverNames.length > 0 && { serverNames }),
+        };
+    });
 }
 
 /** Creates a minimal empty config file for a provider (or Clowdy itself) if it does not exist yet, and returns its path. */

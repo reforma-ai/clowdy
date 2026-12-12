@@ -55,3 +55,13 @@
 .pathButton:is(:hover, :focus-visible, [data-hovered='true']) .pathText {
     text-decoration-color: var(--color-primary);
 }
+
+.servers {
+    display: flex;
+    flex: 0 1 50%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}

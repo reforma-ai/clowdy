@@ -377,7 +377,18 @@ describe('McpSection', () => {
                             },
                         ],
                         inheritedCount: 0,
-                        providerConfigs: [],
+                        providerConfigs: [
+                            {
+                                providerId: 'claude',
+                                providerName: 'Claude Code',
+                                installed: true,
+                                path: '/Users/dev/car-rental/.mcp.json',
+                                exists: true,
+                                folderId: 'fld_car_rental',
+                                folderPath: '/Users/dev/car-rental',
+                                serverNames: ['playwright', 'supabase'],
+                            },
+                        ],
                         warnings: [],
                         configPath: '/Users/dev/.clowdy/mcp.json',
                     };
@@ -401,6 +412,8 @@ describe('McpSection', () => {
         await flush();
         expect(container.textContent).toContain('repo-mcp');
         expect(container.textContent).toContain('car-rental/.clowdy/.mcp.json');
+        expect(container.textContent).toContain('playwright');
+        expect(container.textContent).toContain('supabase');
         const openRepoBtn = container.querySelector<HTMLButtonElement>(
             'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
         )!;

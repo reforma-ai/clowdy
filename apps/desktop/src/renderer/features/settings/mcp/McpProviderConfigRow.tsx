@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 
@@ -48,6 +49,16 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                     </Button>
                 </Text>
             </div>
+
+            {config.serverNames && config.serverNames.length > 0 && (
+                <div className={styles.servers}>
+                    {config.serverNames.map(name => (
+                        <Chip key={name} size="xs" tone="neutral">
+                            {name}
+                        </Chip>
+                    ))}
+                </div>
+            )}
         </SettingsLayout.Block>
     );
 }

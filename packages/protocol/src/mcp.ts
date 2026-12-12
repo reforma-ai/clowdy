@@ -58,6 +58,8 @@ export interface McpProviderConfig {
     folderId?: string;
     folderPath?: string;
     description?: string;
+    /** Names of MCP servers currently declared in this config file. */
+    serverNames?: string[];
 }
 
 /** What `GET /v1/mcp` returns for global scope or a Space (`projectId`). */
