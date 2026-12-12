@@ -547,6 +547,52 @@ it('hides the password form and Create account link on public social-only login 
     expect(host.textContent).toContain('Cancel desktop request');
 });
 
+it('keeps the desktop consent screen mounted without flashing login while revalidating session on window focus', async () => {
+    window.history.replaceState(null, '', '/desktop-authorize?desktop=request&state=proof');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let resolveFocusSession!: (response: Response) => void;
+    let sessionChecks = 0;
+    vi.stubGlobal('fetch', async (url: string) => {
+        if (url === '/auth/session') {
+            sessionChecks++;
+            if (sessionChecks === 1) {
+                return Response.json({ backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 });
+            }
+            return new Promise<Response>(resolve => {
+                resolveFocusSession = resolve;
+            });
+        }
+        if (url === '/auth/directory') {
+            return Response.json({ account: { id: 'u', name: 'Max' }, organizations: [], spaces: [] });
+        }
+        return Response.json({ ok: true });
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Verification code"]')!;
+    expect(input).not.toBeNull();
+
+    await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+    });
+
+    // While the focus session check is in flight, consent stays mounted and interactive (no sign-in flash).
+    expect(sessionChecks).toBe(2);
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+    expect(host.textContent).not.toContain('Sign in to authorize Clowdy');
+    expect(host.querySelector('input[aria-label="Verification code"]')).toBe(input);
+
+    await act(async () => {
+        resolveFocusSession(Response.json({ backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }));
+    });
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+});
+
 it.each([
     ['/', 'register'],
     ['/signup', 'register'],

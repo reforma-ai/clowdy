@@ -82,13 +82,20 @@ export function AppContent() {
     const [code, setCode] = useState('');
     /** The signed-in account's name, for the pages that ask the person to confirm who they are. */
     const [named, setNamed] = useState<{ userId: string; name: string } | null>(null);
-    async function refresh() {
+    async function checkSession() {
         const generation = ++epoch.current;
-        setSession(null);
         try {
             const current = await auth<Session>('session');
             if (generation !== epoch.current) return;
-            setSession(current);
+            setSession(previous =>
+                previous &&
+                previous.backendId === current.backendId &&
+                previous.userId === current.userId &&
+                previous.csrf === current.csrf &&
+                previous.expiresAt === current.expiresAt
+                    ? previous
+                    : current
+            );
         } catch (cause) {
             if (generation !== epoch.current) return;
             if (cause instanceof AuthError && cause.status === 401) {
@@ -96,9 +103,11 @@ export function AppContent() {
             } else throw cause;
         }
     }
+    const refresh = () => checkSession();
     async function run(action: () => Promise<void>) {
         if (busy.current) return;
         busy.current = true;
+        ++epoch.current;
         setPending(true);
         setError('');
         setNotice('');
@@ -122,6 +131,18 @@ export function AppContent() {
         setSession(null);
         if (busy.current) recheck.current = true;
         else void run(refresh);
+    }, []);
+    const handleStorage = useCallback(
+        (event: StorageEvent) => {
+            if (event.key !== null && event.key !== 'clowdy-session-proof') return;
+            accountChanged();
+        },
+        [accountChanged]
+    );
+    const handleFocus = useCallback(() => {
+        if (busy.current) return;
+        // Revalidate quietly on focus so switching back from Clowdy never flashes the sign-in form.
+        void checkSession().catch(() => undefined);
     }, []);
     useEffect(() => {
         void run(async () => {
@@ -153,14 +174,13 @@ export function AppContent() {
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
             if (entry.socialLinked) setNotice('Provider connected');
         });
-        const revalidate = accountChanged;
-        window.addEventListener('storage', revalidate);
-        window.addEventListener('focus', revalidate);
+        window.addEventListener('storage', handleStorage);
+        window.addEventListener('focus', handleFocus);
         return () => {
-            window.removeEventListener('storage', revalidate);
-            window.removeEventListener('focus', revalidate);
+            window.removeEventListener('storage', handleStorage);
+            window.removeEventListener('focus', handleFocus);
         };
-    }, []);
+    }, [handleFocus, handleStorage]);
     const userId = session?.userId;
     useEffect(() => {
         if (!userId || (!desktop && !invitation && emailFlow?.kind !== 'email')) return;
