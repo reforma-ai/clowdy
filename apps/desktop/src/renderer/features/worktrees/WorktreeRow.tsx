@@ -7,8 +7,8 @@ import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Folder, Merge, MergeCancel, More, NewChat, Plus, Version } from '@clowdy/icons/14';
-import { useCallback, useId, useState } from 'react';
+import { Folder, Merge, MergeCancel, More, Plus, Version } from '@clowdy/icons/14';
+import { useCallback, useId } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
@@ -155,9 +155,7 @@ export function WorktreeRow({
     selection,
 }: WorktreeRowProps) {
     const label = worktreeLabel(worktree);
-    const newChat = worktree.main ? 'New chat in this folder' : 'New chat in this worktree';
     const contextMenu = useContextMenu();
-    const [isMenuOpen, setIsMenuOpen] = useState(false);
 
     return (
         <>
@@ -166,7 +164,6 @@ export function WorktreeRow({
                 data-worktree-path={worktree.path}
                 data-main={worktree.main || undefined}
                 data-missing={worktree.missing || undefined}
-                data-open={isMenuOpen || contextMenu.isOpen || undefined}
                 data-tidy={selection ? true : undefined}
                 {...contextMenu.areaProps}
             >
@@ -187,46 +184,22 @@ export function WorktreeRow({
                 </span>
                 <WorktreeRowSummary worktree={worktree} onOpenChat={onOpenChat} />
                 <span className={styles.trailing}>
-                    <span className={styles.mark}>
-                        <WorktreeStatus worktree={worktree} />
-                    </span>
-                    <span className={styles.actions}>
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            iconOnly
-                            aria-label={`${newChat}: ${label}`}
-                            tooltip={worktree.missing ? undefined : newChat}
-                            isDisabled={worktree.missing}
-                            disabledReason={worktree.missing ? 'Its folder is gone from the disk' : undefined}
-                            onPress={() => onNewChat(folder, worktree)}
-                        >
-                            <NewChat />
+                    <WorktreeStatus worktree={worktree} />
+                    <MenuTrigger>
+                        <Button variant="filling" size="xs" iconOnly aria-label={`More for ${label}`} tooltip="More">
+                            <More />
                         </Button>
-                        <MenuTrigger isOpen={isMenuOpen} onOpenChange={setIsMenuOpen}>
-                            <Button
-                                variant="filling"
-                                color="secondary"
-                                size="sm"
-                                iconOnly
-                                aria-label={`More for ${label}`}
-                                tooltip="More"
-                            >
-                                <More />
-                            </Button>
-                            <Popover placement="bottom end" spacing="xs" width={260}>
-                                <WorktreeMenu
-                                    projectId={projectId}
-                                    group={group}
-                                    folder={folder}
-                                    worktree={worktree}
-                                    onNewChat={onNewChat}
-                                    onRemove={onRemove}
-                                />
-                            </Popover>
-                        </MenuTrigger>
-                    </span>
+                        <Popover placement="bottom end" spacing="xs" width={260}>
+                            <WorktreeMenu
+                                projectId={projectId}
+                                group={group}
+                                folder={folder}
+                                worktree={worktree}
+                                onNewChat={onNewChat}
+                                onRemove={onRemove}
+                            />
+                        </Popover>
+                    </MenuTrigger>
                 </span>
             </li>
             <Show when={contextMenu.isOpen}>
@@ -268,12 +241,25 @@ export function WorktreeGroup({
     return (
         <section className={styles.group} aria-labelledby={headingId} data-folder-id={group.folderId}>
             <div className={styles.groupHeader}>
-                <Text as="h3" ref={scrollToHeading} id={headingId} variant="heading-5" truncate title={group.name}>
-                    {group.name}
-                </Text>
-                {onSetup && (
-                    <Button size="sm" aria-label={`Folder setup for ${group.name}`} onPress={onSetup}>
-                        Folder setup…
+                <div className={styles.groupTitle}>
+                    <Text as="h3" ref={scrollToHeading} id={headingId} variant="heading-5" truncate title={group.name}>
+                        {group.name}
+                    </Text>
+                    {onSetup && (
+                        <Button
+                            variant="inline"
+                            color="secondary"
+                            aria-label={`Folder setup for ${group.name}`}
+                            onPress={onSetup}
+                        >
+                            <Text variant="sm">Folder setup…</Text>
+                        </Button>
+                    )}
+                </div>
+                {group.isRepository && (
+                    <Button color="contrast" size="sm" onPress={onCreate}>
+                        <Plus aria-hidden="true" />
+                        New worktree
                     </Button>
                 )}
             </div>
@@ -296,12 +282,6 @@ export function WorktreeGroup({
                             />
                         )}
                     </For>
-                    <li>
-                        <button type="button" className={styles.add} onClick={onCreate}>
-                            <Plus aria-hidden="true" />
-                            New worktree
-                        </button>
-                    </li>
                 </ul>
             )}
         </section>
