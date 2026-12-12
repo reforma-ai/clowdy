@@ -18,9 +18,10 @@ export function useMcp(projects: readonly Project[]) {
     const [result, setResult] = useState<{ key: string; scopes: Record<string, McpState> }>({ key: '', scopes: {} });
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const [attempt, setAttempt] = useState(0);
-    // Folder changes affect a Space's provider config paths even when its ID stays the same.
+    // Folder changes and provider enable/install changes affect the catalog even when IDs stay the same.
     const projectKey = JSON.stringify(projects.map(project => [project.id, project.folders]));
-    const key = JSON.stringify([projectKey, root.mcpRevision, attempt]);
+    const agentKey = root.agents.map(agent => `${agent.id}:${agent.enabled}:${agent.status}`).join(',');
+    const key = JSON.stringify([projectKey, agentKey, root.mcpRevision, attempt]);
 
     useEffect(() => {
         let current = true;
