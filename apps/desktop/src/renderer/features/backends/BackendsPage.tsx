@@ -17,6 +17,7 @@ import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName, connectionStatus, needsCredential } from './backendsView';
+import { CloudSignInHero } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { RowTitle } from './RowTitle';
 import { SignInWaiting } from './SignInWaiting';
@@ -59,9 +60,15 @@ function useConnectionSignIn(bridge: BackendsBridge, connectionId: string) {
         void bridge.cancelSignIn().catch(error => toast.error({ message: reasonOf(error) }));
     };
 
-    const verificationCode = pending?.connectionId === connectionId ? pending.verificationCode : undefined;
+    const activePending = pending?.connectionId === connectionId ? pending : undefined;
 
-    return { signingIn, verificationCode, signIn, cancelSignIn };
+    return {
+        signingIn,
+        verificationCode: activePending?.verificationCode,
+        loopback: activePending?.loopback === true,
+        signIn,
+        cancelSignIn,
+    };
 }
 
 /** Asks, then forgets the connection and its credential on this computer; the server and its data stay. */
@@ -106,43 +113,21 @@ function signOut(bridge: BackendsBridge, connection: BackendConnection): void {
 
 /** Signed-out Clowdy Cloud card: centered cloud emblem, headline, and pill Sign in action. */
 function CloudSignInCard({ bridge, connection }: { bridge: BackendsBridge; connection: BackendConnection }) {
-    const { signingIn, verificationCode, signIn, cancelSignIn } = useConnectionSignIn(bridge, connection.id);
+    const { signingIn, verificationCode, loopback, signIn, cancelSignIn } = useConnectionSignIn(bridge, connection.id);
     const name = connectionName(connection);
 
     return (
         <SettingsLayout.Card as="section" aria-label={name}>
-            <SettingsLayout.Block className={styles.cloudHero}>
-                <div className={styles.cloudBadge} aria-hidden="true">
-                    <Cloud size={22} />
-                </div>
-                <div className={styles.cloudCopy}>
-                    <Text as="h2" variant="heading-4" align="center">
-                        Connect to Clowdy Cloud
-                    </Text>
-                    <Text variant="sm" color="secondary" align="center">
-                        Connect your devices and keep your Spaces and tasks in sync
-                    </Text>
-                </div>
-                <div className={styles.cloudActions}>
-                    {signingIn && (
-                        <Button variant="bordered" color="secondary" size="md" rounded onPress={cancelSignIn}>
-                            Cancel sign-in
-                        </Button>
-                    )}
-                    <Button
-                        variant="filled"
-                        color="contrast"
-                        size="md"
-                        rounded
-                        className={styles.cloudSignIn}
-                        isPending={signingIn}
-                        onPress={() => void signIn()}
-                    >
-                        Sign in
-                    </Button>
-                </div>
-                {signingIn && <SignInWaiting code={verificationCode} />}
-            </SettingsLayout.Block>
+            <CloudSignInHero
+                title="Connect to Clowdy Cloud"
+                description="Connect your devices and keep your Spaces and tasks in sync"
+                signingIn={signingIn}
+                verificationCode={verificationCode}
+                loopback={loopback}
+                signInLabel="Sign in"
+                onSignIn={() => void signIn()}
+                onCancelSignIn={() => void cancelSignIn()}
+            />
         </SettingsLayout.Card>
     );
 }
@@ -157,7 +142,7 @@ function BackendRow({
     as?: 'div' | 'li';
 }) {
     const [retrying, setRetrying] = useState(false);
-    const { signingIn, verificationCode, signIn, cancelSignIn } = useConnectionSignIn(bridge, connection.id);
+    const { signingIn, verificationCode, loopback, signIn, cancelSignIn } = useConnectionSignIn(bridge, connection.id);
     const status = connectionStatus(connection);
     const local = connection.kind === 'local';
     const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
@@ -216,7 +201,7 @@ function BackendRow({
                     </span>
                 )
             }
-            footer={signingIn ? <SignInWaiting code={verificationCode} /> : undefined}
+            footer={signingIn ? <SignInWaiting code={verificationCode} loopback={loopback} /> : undefined}
         >
             <div className={styles.actions}>
                 {!builtin && (

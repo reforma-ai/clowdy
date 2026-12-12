@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
-import { useModalContext } from '@clowdy/components/Modal';
+import { useModalContext, useModalTitleId } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
@@ -14,8 +14,8 @@ import { reasonOf } from '../remote/remoteActions';
 import { thisComputerInSentence } from '../remote/remoteView';
 import { createControllerPairing, enableRemoteControl } from './backendActions';
 import { expiryLabel, isConnected } from './backendsView';
+import { CloudSignInHero } from './CloudSignInHero';
 import styles from './RemoteControlDialogs.module.css';
-import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
 
 import type { BackendControllerPairing } from '@clowdy/protocol';
@@ -45,6 +45,7 @@ export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
 
 const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPairing }: RemoteControlDialogProps) {
     const { modal } = useModalContext();
+    const titleId = useModalTitleId();
     const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
     const connected = Boolean(cloud && isConnected(cloud));
 
@@ -136,45 +137,21 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
 
     if (step === 'signin') {
         return (
-            <DialogLayout
-                className={styles.form}
+            <CloudSignInHero
+                titleId={titleId}
                 title="Sign in to Clowdy Cloud"
                 description={`Sign in to Clowdy Cloud so other devices can connect to ${computerPhrase}`}
-                actions={
-                    <div className={styles.actions}>
-                        {signingIn ? (
-                            <Button variant="bordered" color="secondary" onPress={() => void cancelSignIn()}>
-                                Cancel sign-in
-                            </Button>
-                        ) : (
-                            <Button variant="bordered" color="secondary" onPress={() => modal.cancel()}>
-                                Cancel
-                            </Button>
-                        )}
-                        <Button
-                            color="contrast"
-                            isPending={signingIn}
-                            isDisabled={!bridge || !cloud}
-                            onPress={() => void startSignIn()}
-                        >
-                            Sign in with browser
-                        </Button>
-                    </div>
+                signingIn={signingIn}
+                disabled={!bridge || !cloud}
+                verificationCode={
+                    pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.verificationCode : undefined
                 }
-            >
-                {signingIn && (
-                    <SignInWaiting
-                        code={
-                            pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.verificationCode : undefined
-                        }
-                    />
-                )}
-                {failure && (
-                    <Text variant="sm" color="danger" role="alert">
-                        {failure}
-                    </Text>
-                )}
-            </DialogLayout>
+                loopback={pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.loopback : undefined}
+                failure={failure}
+                signInLabel="Sign in with browser"
+                onSignIn={() => void startSignIn()}
+                onCancelSignIn={() => void cancelSignIn()}
+            />
         );
     }
 
