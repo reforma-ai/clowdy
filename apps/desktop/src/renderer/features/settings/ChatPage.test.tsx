@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { Markdown } from '../../stream/Markdown';
 import { ChatListPreferences, chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import {
@@ -15,6 +16,7 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
+import { RecapPreference, recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { named } from './accessibleName';
 import { ChatPage } from './ChatPage';
@@ -23,6 +25,7 @@ import { ChatPage } from './ChatPage';
 
 // The babel plugin that makes the app's components observers does not run under Vitest.
 const Page = observer(ChatPage);
+const Message = observer(Markdown);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -77,6 +80,7 @@ function reset() {
     busyEnter.setMode('steer');
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
+    recapPreference.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
@@ -217,6 +221,34 @@ describe('ChatPage', () => {
         expect(swipeToReply.enabled).toBe(true);
         expect(swipeSwitch().checked).toBe(true);
         expect(localStorage.getItem('clowdy:swipe-to-reply')).toBe('true');
+    });
+
+    it('shows recaps by default and saves a switch that hides them from open messages', () => {
+        const message = 'The build passed.';
+        const recap = 'Review is next.';
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Page />
+                    <Message text={`${message}\n\n:::recap\n${recap}\n:::`} allowRecap />
+                </RootStoreProvider>
+            )
+        );
+        const toggle = named<HTMLInputElement>(container, 'input', 'Show recaps')!;
+        const recapShown = () => container.querySelector('[data-message-recap]')?.textContent;
+        expect([new RecapPreference(undefined).enabled, toggle.checked, recapShown()]).toEqual([true, true, recap]);
+
+        act(() => toggle.click());
+        expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([
+            false,
+            undefined,
+            false,
+        ]);
+        expect(container.textContent).toContain(message);
+        expect(container.textContent).not.toContain(':::recap');
+
+        act(() => toggle.click());
+        expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([true, recap, true]);
     });
 
     it('saves new chat choices and clears them with Last used', async () => {

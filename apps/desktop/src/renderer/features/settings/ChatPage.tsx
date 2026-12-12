@@ -17,6 +17,7 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
+import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { modeOf, NewChatChoices } from './NewChatChoices';
@@ -100,6 +101,16 @@ export function ChatPage() {
                             size="sm"
                             isSelected={swipeToReply.enabled}
                             onChange={enabled => swipeToReply.setEnabled(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Show recaps"
+                        description="Show short summaries and progress checklists below agent messages"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={recapPreference.enabled}
+                            onChange={enabled => recapPreference.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>

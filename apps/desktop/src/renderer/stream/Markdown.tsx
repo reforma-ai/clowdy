@@ -3,6 +3,7 @@ import { cn } from '@clowdy/lib';
 import { useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
 
+import { recapPreference } from '../features/chats/recapPreference';
 import styles from './Markdown.module.css';
 import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
@@ -39,7 +40,7 @@ export function Markdown({ text, streaming = false, fromPerson = false, allowRec
             {recap?.body !== '' && (
                 <MarkdownText text={recap?.body ?? text} streaming={streaming && !recap} fromPerson={fromPerson} />
             )}
-            {recap?.recap.trim() && <Recap text={recap.recap} streaming={recap.open} />}
+            {recap?.recap.trim() && recapPreference.enabled && <Recap text={recap.recap} streaming={recap.open} />}
         </div>
     );
 }
