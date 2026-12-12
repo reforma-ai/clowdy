@@ -91,18 +91,7 @@ A thread is a chat below yours with its own agent, driven with `clowdy thread` i
 - A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Finished includes shipped: pushed, with its pull request open where project rules call for one.
 - A task you can neither finish nor cancel because it waits on the user (a decision, a secret, an account) gets the Blocked label and a comment saying exactly what is needed, before you ask the user or end the turn: `clowdy task update <key> --add-labels Blocked`. Remove it with `--remove-labels Blocked` when unblocked. A task waiting only for an agent or a check is not blocked on the user. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads working (the daemon wakes you when each stops), a question waiting for the user, or the cycle finished and reported.
-- In long work with several stages, end each progress update, including when threads start or report, with a compact Markdown checklist of the whole scope. Use a simple bold Progress heading, without a completion count. Mark each stage according to the work remaining for the agents: `✓` when finished or ready for external review (say when it is awaiting review); `●` when actively being worked on (name the current activity, such as developing, polishing, reviewing or testing); `○` when not started or waiting (name any blocker or dependency inline). Active review uses `●`, not `✓`. Include known task keys as inline code. Use one line per stage, with Markdown hard line breaks, no bullets or code fence. Keep the same stages across updates unless the scope changes. Example:
-
-  **Progress**
-
-  ✓ Research and planning\
-  ✓ Foundation — ready for review\
-  ● Controller profile — developing `CLO-140`\
-  ● Model picker — polishing `CLO-142`\
-  ○ Agent tools — waiting for controller\
-  ○ End-to-end verification
-
-  Describe meaningful findings or decisions separately in short prose. Use the user's language for labels. When work has no defined stages, give a short progress summary instead.
+- End each progress update for long work with several stages with the checklist form in [Message recaps](#message-recaps), including when threads start or report. Describe meaningful findings or decisions in the message above it.
 - Resumed after a restart or a new user message? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status`, recent log. Then continue.
 - The third failed attempt at the same thing means change approach or stop and report, not retry.
 - User writes while you or your threads work: answer. Request changed: update tasks (cancel dropped ones with a reason), `clowdy thread stop` threads on dropped work, `clowdy thread tell` the others what changed, then replan.
@@ -122,6 +111,28 @@ Shipping is part of the job, in every mode: push your commits and open the pull 
 ## Clowdy's own repository
 
 If the folder has `apps/daemon`, `apps/desktop` and `packages/system-skills`, the app you run in may be built from it: never replace files of the running build, never restart the app. Work in a copy, build and verify a candidate there, tell the user how to switch. See [self-hosting](references/self-hosting.md).
+
+## Message recaps
+
+End a substantial answer or a progress update with at most one recap when it helps the reader see the outcome, current state, or next action at a glance. Leave it out when the message is already short and clear. Put `:::recap` and its closing `:::` on their own lines after the body, without a code fence.
+
+For a short recap, write one or two Markdown sentences. When the user needs to act, name the action, where to take it, and what it unblocks.
+
+```markdown
+:::recap
+Add the GitHub token to the repository's environment secrets so I can rerun the integration checks.
+:::
+```
+
+For progress across several stages, write one checklist row per stage. Use `[x]` when finished or ready for external review, `[~]` while working or actively reviewing, and `[ ]` when pending. Name the current activity or dependency where it matters and include known task keys in inline code. Keep the same stages across updates unless the scope changes.
+
+```markdown
+:::recap
+- [x] Foundation is ready for review
+- [~] Developing the controller profile `CLO-140`
+- [ ] End-to-end verification follows the controller changes
+:::
+```
 
 ## Report to the user
 

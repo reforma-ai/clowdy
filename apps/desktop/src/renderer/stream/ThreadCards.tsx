@@ -112,7 +112,7 @@ export function AgentCard({ name, outcome, activity, report, open = [], onOpen }
                         </Text>
                     )}
                     <Clamp lines={REPORT_LINES} moreLabel={MORE_LABEL} align="full">
-                        <Markdown text={text} />
+                        <Markdown text={text} allowRecap />
                     </Clamp>
                 </div>
             )}
@@ -147,7 +147,7 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
         >
             {text.trim() !== '' && (
                 <Clamp lines={MESSAGE_LINES} moreLabel={MORE_LABEL} align="full">
-                    <Markdown text={text} />
+                    <Markdown text={text} allowRecap />
                 </Clamp>
             )}
         </StreamCard>

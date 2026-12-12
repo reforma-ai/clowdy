@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
+import { AssistantMessage } from './AssistantMessage';
 import { Markdown } from './Markdown';
 import { AttachmentReferences } from './markdown/AttachmentReferences';
 import { personMarkdown } from './personMarkdown';
@@ -28,6 +29,52 @@ const html = (text: string, links: StreamLinks = {}, props: { streaming?: boolea
     );
 
 describe('Markdown', () => {
+    describe('agent recaps', () => {
+        const reply = (text: string, streaming = false) =>
+            renderToStaticMarkup(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{}}>
+                        <AssistantMessage text={text} at={0} streaming={streaming} />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            );
+
+        it('renders a trailing prose recap with clickable Markdown links', () => {
+            const out = reply('Setup is complete.\n\n:::recap\nSee the [guide](https://example.com).\n:::');
+
+            expect(out).toMatch(/Setup is complete\..*data-message-recap.*href="https:\/\/example\.com\/"/s);
+            expect(out).not.toContain(':::');
+        });
+
+        it('renders a streaming checklist with three named statuses and SVG icons', () => {
+            const out = reply(':::recap\n- [x] Build\n- [~] Review\n- [ ] Deploy\n::', true);
+            const steps = [...out.matchAll(/<li[^>]*>.*?<svg[^>]*>.*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs)];
+
+            expect(steps.map(step => step[1])).toEqual(['Done', 'In progress', 'Pending']);
+            expect(out).not.toContain('::');
+        });
+
+        it('keeps literal recap syntax in a fenced code example', () => {
+            const out = reply('```markdown\n:::recap\nExample\n:::');
+
+            expect(out).toContain(':::recap');
+            expect(out).not.toContain('data-message-recap');
+        });
+
+        it('renders a recap after a fenced code example in a list', () => {
+            const out = reply('- ```txt\n  example\n  ```\n\n:::recap\nThe example is ready.\n:::');
+
+            expect(out).toMatch(/data-message-recap.*The example is ready\./s);
+        });
+
+        it('keeps recap syntax in a message written by the user', () => {
+            const out = html(':::recap\nExample\n:::', {}, { fromPerson: true });
+
+            expect(out).toContain(':::recap');
+            expect(out).not.toContain('data-message-recap');
+        });
+    });
+
     it('renders emphasis, lists and links as elements', () => {
         const out = html('**Plan** with a [link](https://example.com).\n\n1. first\n2. second\n\n- a\n- b');
 

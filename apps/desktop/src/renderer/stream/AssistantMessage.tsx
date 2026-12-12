@@ -58,7 +58,7 @@ export function AssistantMessage({ itemId, text, streaming, questionTitle, at, a
                 <SwipeHint />
             </Show>
             {questionTitle && <h4 className={styles.questionTitle}>{questionTitle}</h4>}
-            {text && <Markdown text={displayText(text, streaming)} streaming={streaming} />}
+            {text && <Markdown text={displayText(text, streaming)} streaming={streaming} allowRecap />}
             <Show when={actions}>
                 {config => <MessageActions text={text} at={at} align="start" actions={config} />}
             </Show>
