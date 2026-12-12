@@ -1,6 +1,7 @@
 import { isTerminalRunStatus } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { readThreadLimits } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { chatDepth, inSameTree, requireChat } from '../domain/chats';
@@ -234,12 +235,17 @@ export function workflowTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .optional()
                     .describe(`How many runs, 1 to ${MAX_RUN_PAGE}; default 20`),
             }),
-            input =>
-                workflows.list({
-                    ...(input.all === true ? { projectId: caller.projectId } : { chatId }),
+            input => {
+                const owner = getChatOwner(deps.store.db, chatId);
+                const actor = owner
+                    ? memberActor(owner.backendId, owner.userId, new Set([caller.projectId]))
+                    : LOCAL_OWNER_ACTOR;
+                return workflows.list({
+                    ...(input.all === true ? { projectId: caller.projectId, actor } : { chatId }),
                     cursor: given(input.cursor),
                     limit: input.limit,
-                }),
+                });
+            },
             { cli: {} }
         ),
 

@@ -198,7 +198,8 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
             project.id,
             chat.id,
             command.annotationDraft.draftId,
-            command.annotationDraft.screenshotIds
+            command.annotationDraft.screenshotIds,
+            services.actor ?? LOCAL_OWNER_ACTOR
         );
     }
 

@@ -95,6 +95,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'task_detach',
             'task_archive',
             'task_unarchive',
+            'task_assignees',
         ],
     },
     {

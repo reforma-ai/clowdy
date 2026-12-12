@@ -37,7 +37,8 @@ interface RawEventRow extends EventRow {
 function resolveEventOwner(
     db: Database,
     data: EventData,
-    explicitOwner?: ChatOwner
+    explicitOwner?: ChatOwner,
+    ownerScoped = false
 ): { scoped: boolean; owner?: ChatOwner } {
     switch (data.type) {
         case 'chat.upserted':
@@ -67,6 +68,8 @@ function resolveEventOwner(
             return data.artifact.runId
                 ? { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.artifact.runId) }
                 : { scoped: false };
+        case 'notice':
+            return ownerScoped ? { scoped: true, owner: explicitOwner } : { scoped: false };
         default:
             return { scoped: false };
     }
@@ -211,7 +214,13 @@ export class Store {
      * the newest event and ends where one that read them all ends, because the newest says everything the others said. Listeners and `beforeCommit` still get every event.
      * A key the store does not remember (after a restart, or a long while) only leaves the event before it in the log.
      */
-    emit(projectId: string, data: EventData, key?: string, explicitOwner?: ChatOwner): ClowdyEvent {
+    emit(
+        projectId: string,
+        data: EventData,
+        key?: string,
+        explicitOwner?: ChatOwner,
+        ownerScoped = false
+    ): ClowdyEvent {
         if (this.depth === 0) {
             throw new Error('emit() called outside a transaction');
         }
@@ -232,7 +241,7 @@ export class Store {
         }
 
         const at = Date.now();
-        const { scoped, owner } = resolveEventOwner(this.db, data, explicitOwner);
+        const { scoped, owner } = resolveEventOwner(this.db, data, explicitOwner, ownerScoped);
         const row = this.db
             .query(
                 'INSERT INTO events (at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING cursor'

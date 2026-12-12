@@ -3,7 +3,13 @@ import { stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, sep } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 
-import { type ActorContext, assertProjectAccess, canAccessProject, LOCAL_OWNER_ACTOR } from '../actor';
+import {
+    type ActorContext,
+    assertProjectAccess,
+    canAccessProject,
+    isWorkspaceVisible,
+    LOCAL_OWNER_ACTOR,
+} from '../actor';
 import { chatCountsByFolder, clearChatFolders } from '../db/chats';
 import {
     deleteProjectRow,
@@ -641,7 +647,14 @@ export async function projectsInfo(
             projects: wanted,
             counts: projectCounts(store.db, actor),
             chatsIn: chatCountsByFolder(store.db, actor),
-            workspacesOf: new Map(wanted.map(project => [project.id, listWorkspaceUses(store.db, project.id)])),
+            workspacesOf: new Map(
+                wanted.map(project => [
+                    project.id,
+                    listWorkspaceUses(store.db, project.id).filter(use =>
+                        isWorkspaceVisible(store.db, use.record.id, actor)
+                    ),
+                ])
+            ),
         };
     });
     const info: ProjectInfo[] = [];

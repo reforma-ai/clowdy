@@ -51,7 +51,8 @@ export async function openFsWatchSocket(
             services.store,
             project,
             url.searchParams.get('folderId') ?? '',
-            url.searchParams.get('workspaceId') ?? undefined
+            url.searchParams.get('workspaceId') ?? undefined,
+            actor
         );
         const stream = await services.fs.watch(project, place, heartbeatMs);
         reader = stream.getReader();

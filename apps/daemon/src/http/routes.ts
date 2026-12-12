@@ -20,6 +20,7 @@ import { z } from 'zod';
 
 import {
     type ActorContext,
+    actorKey,
     assertMachineOwner,
     assertProjectAccess,
     canAccessProject,
@@ -344,19 +345,20 @@ export function createRoutes(context: RouteContext): Route[] {
         }
     };
     /** The worktree a request of the documents or the file names asks for (`workspaceId`), in place of its folder's own checkout; none when it names no workspace. */
-    const workspacePlaceOf = (project: Project, url: URL) => {
+    const workspacePlaceOf = (project: Project, url: URL, actor: ActorContext) => {
         const workspaceId = url.searchParams.get('workspaceId');
 
-        return workspaceId ? resolveWorkspacePlace(store, project, workspaceId) : undefined;
+        return workspaceId ? resolveWorkspacePlace(store, project, workspaceId, actor) : undefined;
     };
 
     /** The place a request of the git reads names: the folder's own checkout, or its worktree (`workspaceId`), judged by `resolvePlace` as the file routes' are. */
-    const gitPlaceOf = (projectId: string, url: URL) =>
+    const gitPlaceOf = (projectId: string, url: URL, actor: ActorContext) =>
         resolvePlace(
             store,
             requireProject(store, projectId),
             url.searchParams.get('folderId') ?? '',
-            url.searchParams.get('workspaceId') ?? undefined
+            url.searchParams.get('workspaceId') ?? undefined,
+            actor
         );
     /** The base of the place's pull request, when `GET .../git/pull-request` found one lately, for the reads that compare a place with its base: they never ask GitHub themselves. */
     const gitBaseOf = async (place: Place): Promise<BaseOptions> => {
@@ -366,10 +368,11 @@ export function createRoutes(context: RouteContext): Route[] {
         return base === undefined ? {} : { base };
     };
     /** The place the marks of viewed files are kept under: the project's folder, and the worktree of it when the place is one (empty for the folder's own checkout). */
-    const viewedPlaceOf = (projectId: string, place: Place): ViewedPlace => ({
+    const viewedPlaceOf = (projectId: string, place: Place, actor: ActorContext): ViewedPlace => ({
         projectId,
         folderId: place.folder.id,
         workspaceId: place.workspace?.id ?? '',
+        actorKey: actorKey(actor),
     });
     /** The scope a request of the changes asks for: `all` when it names none. */
     const gitScopeOf = (url: URL) => {
@@ -791,8 +794,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/head$/,
-            handle: async (_request, url, [id]) => {
-                const { path } = gitPlaceOf(id, url);
+            handle: async (request, url, [id]) => {
+                const { path } = gitPlaceOf(id, url, actorOf(request));
 
                 return json((await workingTreeRoot(path)) ? ((await folderHead(path)) ?? {}) : {});
             },
@@ -800,8 +803,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/status$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
 
                 return json(await placeStatus(place, await gitBaseOf(place)));
             },
@@ -809,8 +812,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/changes$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
 
                 return json(await placeChanges(place, gitScopeOf(url), await gitBaseOf(place)));
             },
@@ -818,7 +821,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/branches$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const project = requireProject(store, id);
 
                 return json(
@@ -829,7 +832,8 @@ export function createRoutes(context: RouteContext): Route[] {
                             store,
                             project,
                             url.searchParams.get('folderId') ?? '',
-                            url.searchParams.get('workspaceId') ?? undefined
+                            url.searchParams.get('workspaceId') ?? undefined,
+                            actorOf(request)
                         )
                     )
                 );
@@ -838,8 +842,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/file$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
                 // A card sends the start of the list it belongs to: with it nothing is looked up to find the base (and the pull request's hint is not asked).
                 const from = url.searchParams.get('from') ?? undefined;
 
@@ -857,17 +861,19 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
-            handle: async (_request, url, [id]) => {
-                const place = gitPlaceOf(id, url);
+            handle: async (request, url, [id]) => {
+                const actor = actorOf(request);
+                const place = gitPlaceOf(id, url, actor);
                 const key = await viewedScopeKey(place, gitScopeOf(url), await gitBaseOf(place));
 
-                return json(listViewed(store.db, viewedPlaceOf(id, place), key) satisfies GitViewedMark[]);
+                return json(listViewed(store.db, viewedPlaceOf(id, place, actor), key) satisfies GitViewedMark[]);
             },
         },
         {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
             handle: async (request, _url, [id]) => {
+                const actor = actorOf(request);
                 const body = await readJson(request, viewedBody);
                 const scope = parseGitScope(body.scope);
 
@@ -880,11 +886,11 @@ export function createRoutes(context: RouteContext): Route[] {
                 checkViewedPath(body.path);
                 checkRevision(body.revision);
 
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId, actor);
                 const key = await viewedScopeKey(place, scope, await gitBaseOf(place));
                 const mark = { path: body.path, revision: body.revision } satisfies GitViewedMark;
 
-                store.tx(() => setViewed(store.db, viewedPlaceOf(id, place), key, mark, Date.now()));
+                store.tx(() => setViewed(store.db, viewedPlaceOf(id, place, actor), key, mark, Date.now()));
 
                 return json(mark);
             },
@@ -892,15 +898,16 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/viewed$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
+                const actor = actorOf(request);
                 const path = url.searchParams.get('path') ?? '';
 
                 checkViewedPath(path);
 
-                const place = gitPlaceOf(id, url);
+                const place = gitPlaceOf(id, url, actor);
                 const key = await viewedScopeKey(place, gitScopeOf(url), await gitBaseOf(place));
 
-                store.tx(() => clearViewed(store.db, viewedPlaceOf(id, place), key, path));
+                store.tx(() => clearViewed(store.db, viewedPlaceOf(id, place, actor), key, path));
 
                 return json({ ok: true });
             },
@@ -937,13 +944,20 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request$/,
-            handle: async (_request, url, [id]) => json(await services.pullRequests.read(gitPlaceOf(id, url))),
+            handle: async (request, url, [id]) =>
+                json(await services.pullRequests.read(gitPlaceOf(id, url, actorOf(request)))),
         },
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-requests$/,
             handle: async (request, url, [id]) => {
-                const place = resolvePlace(store, requireProject(store, id), url.searchParams.get('folderId') ?? '');
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    url.searchParams.get('folderId') ?? '',
+                    undefined,
+                    actorOf(request)
+                );
                 const branch = url.searchParams.get('branch') ?? '';
 
                 context.keepOpen(request);
@@ -955,7 +969,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-requests\/archive$/,
             handle: async (request, _url, [id]) => {
                 const body: GitPullRequestArchiveRequest = await readJson(request, pullRequestArchiveBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    undefined,
+                    actorOf(request)
+                );
 
                 return json(
                     await services.pullRequests.archiveHistory(
@@ -974,7 +994,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/commit$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitCommitBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
 
                 // A commit may wait for a fingerprint (a signing key that asks for one), longer than the connection's idle timeout.
                 context.keepOpen(request);
@@ -988,7 +1014,7 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitDiscardBody);
                 const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
 
                 // A restore is usually quick, but a filter that has to fetch (Git LFS) may take longer than the connection's idle timeout.
                 context.keepOpen(request);
@@ -1001,7 +1027,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/init$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitInitBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
 
                 return gitOperation(async () => json(await services.gitInit.init(place)));
             },
@@ -1011,7 +1043,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/publish$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitPublishBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
 
                 // Making the repository on GitHub and sending the branch over SSH may wait for GitHub or for a fingerprint, longer than the connection's idle timeout.
                 context.keepOpen(request);
@@ -1150,7 +1188,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/github-access$/,
-            handle: async (_request, url, [id]) => json(await services.githubConnection.access(gitPlaceOf(id, url))),
+            handle: async (request, url, [id]) =>
+                json(await services.githubConnection.access(gitPlaceOf(id, url, actorOf(request)))),
         },
         {
             method: 'POST',
@@ -1163,7 +1202,13 @@ export function createRoutes(context: RouteContext): Route[] {
                         repository: z.object({ owner: z.string().min(1).max(100), name: z.string().min(1).max(100) }),
                     })
                 );
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
                 return json(await services.githubConnection.setMode(place, body));
             },
         },
@@ -1209,7 +1254,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/sync$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitSyncBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
 
                 context.keepOpen(request);
 
@@ -1235,8 +1286,9 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/(fetch|pull|push|update|abort)$/,
             handle: async (request, _url, [id, action]) => {
+                const actor = actorOf(request);
                 const body = await readJson(request, gitPushBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId, actor);
 
                 // A fetch or a push over SSH may wait for a fingerprint, longer than the connection's idle timeout.
                 context.keepOpen(request);
@@ -1255,7 +1307,8 @@ export function createRoutes(context: RouteContext): Route[] {
                                                 store,
                                                 requireProject(store, id),
                                                 body.folderId,
-                                                body.workspaceId
+                                                body.workspaceId,
+                                                actor
                                             );
                                             if (
                                                 latest.workspace?.comparisonBase !== place.workspace?.comparisonBase ||
@@ -1280,7 +1333,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/merge$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitMergeBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
 
                 context.keepOpen(request);
 
@@ -1328,7 +1387,7 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitStashBody);
                 const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
                 context.keepOpen(request);
                 return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)));
             },
@@ -1339,7 +1398,7 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitSwitchBody);
                 const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
 
                 // A `post-checkout` hook of the person's may take a while, longer than the connection's idle timeout.
                 context.keepOpen(request);
@@ -1353,7 +1412,7 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitSwitchBody);
                 const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
                 if (!body.create) throw invalid('Choose where the branch starts');
                 context.keepOpen(request);
                 return gitOperation(async () =>
@@ -1373,7 +1432,7 @@ export function createRoutes(context: RouteContext): Route[] {
                     requireOwner(request);
                 }
                 const project = requireProject(store, id);
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
 
                 context.keepOpen(request);
 
@@ -1390,8 +1449,9 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request\/create$/,
             handle: async (request, _url, [id]) => {
+                const actor = actorOf(request);
                 const body = await readJson(request, gitCreatePullRequestBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId, actor);
                 context.keepOpen(request);
                 return gitOperation(async () => {
                     await services.pullRequests.forget(place).catch(() => undefined);
@@ -1402,7 +1462,8 @@ export function createRoutes(context: RouteContext): Route[] {
                                     store,
                                     requireProject(store, id),
                                     body.folderId,
-                                    body.workspaceId
+                                    body.workspaceId,
+                                    actor
                                 );
                                 return { place: latest, options: await gitBaseOf(latest) };
                             })
@@ -1421,7 +1482,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/message$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitMessageBody);
-                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                const place = resolvePlace(
+                    store,
+                    requireProject(store, id),
+                    body.folderId,
+                    body.workspaceId,
+                    actorOf(request)
+                );
 
                 // The agent has 30 seconds, and the place's other requests for a message may be ahead of this one.
                 context.keepOpen(request);
@@ -1437,16 +1504,16 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/docs$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const project = requireProject(store, id);
 
-                return json(await readDocsTree(project, workspacePlaceOf(project, url)));
+                return json(await readDocsTree(project, workspacePlaceOf(project, url, actorOf(request))));
             },
         },
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/files$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const limit = Math.min(
                     Math.max(integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_FILE_LIMIT), 1),
                     MAX_FILE_LIMIT
@@ -1459,7 +1526,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         project,
                         url.searchParams.get('query') ?? '',
                         limit,
-                        workspacePlaceOf(project, url)
+                        workspacePlaceOf(project, url, actorOf(request))
                     )
                 );
             },
@@ -1467,11 +1534,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-draft-state$/,
-            handle: (_request, url, [id]) =>
+            handle: (request, url, [id]) =>
                 json(
                     attachments.annotationDraftState(
                         requireProject(store, id).id,
-                        url.searchParams.get('draftId') ?? ''
+                        url.searchParams.get('draftId') ?? '',
+                        actorOf(request)
                     )
                 ),
         },
@@ -1491,7 +1559,8 @@ export function createRoutes(context: RouteContext): Route[] {
                         requireProject(store, id).id,
                         url.searchParams.get('draftId') ?? '',
                         body.revision,
-                        body.annotations
+                        body.annotations,
+                        actorOf(request)
                     )
                 );
             },
@@ -1499,32 +1568,39 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-drafts$/,
-            handle: (_request, url, [id]) =>
+            handle: (request, url, [id]) =>
                 json(
                     attachments.annotationDraftBinding(
                         requireProject(store, id).id,
-                        url.searchParams.get('draftId') ?? ''
+                        url.searchParams.get('draftId') ?? '',
+                        actorOf(request)
                     )
                 ),
         },
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-drafts$/,
-            handle: (_request, url, [id]) => {
-                attachments.discardAnnotationDraft(requireProject(store, id).id, url.searchParams.get('draftId') ?? '');
+            handle: (request, url, [id]) => {
+                attachments.discardAnnotationDraft(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    actorOf(request)
+                );
                 return json({ ok: true });
             },
         },
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
-            handle: (_request, url, [id, pinId]) =>
-                url.searchParams.get('status') === '1'
+            handle: (request, url, [id, pinId]) => {
+                const actor = actorOf(request);
+                return url.searchParams.get('status') === '1'
                     ? json({
                           status: attachments.annotationPinStatus(
                               requireProject(store, id).id,
                               url.searchParams.get('draftId') ?? '',
-                              pinId
+                              pinId,
+                              actor
                           ),
                       })
                     : json({
@@ -1532,18 +1608,21 @@ export function createRoutes(context: RouteContext): Route[] {
                               attachments.annotationPinImage(
                                   requireProject(store, id).id,
                                   url.searchParams.get('draftId') ?? '',
-                                  pinId
+                                  pinId,
+                                  actor
                               ) ?? null,
-                      }),
+                      });
+            },
         },
         {
             method: 'PUT',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
-            handle: (_request, url, [id, pinId]) => {
+            handle: (request, url, [id, pinId]) => {
                 attachments.acquireAnnotationPin(
                     requireProject(store, id).id,
                     url.searchParams.get('draftId') ?? '',
-                    pinId
+                    pinId,
+                    actorOf(request)
                 );
                 return json({ ok: true });
             },
@@ -1551,13 +1630,14 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
-            handle: (_request, url, [id, pinId]) => {
+            handle: (request, url, [id, pinId]) => {
                 attachments.finishAnnotationCapture(
                     requireProject(store, id).id,
                     url.searchParams.get('draftId') ?? '',
                     pinId,
                     url.searchParams.get('onlyEmpty') === '1',
-                    url.searchParams.get('discard') === '1'
+                    url.searchParams.get('discard') === '1',
+                    actorOf(request)
                 );
                 return json({ ok: true });
             },
@@ -1577,18 +1657,20 @@ export function createRoutes(context: RouteContext): Route[] {
                             body: request.body,
                             declaredLength: declaredLength(request),
                         },
-                        url.searchParams.get('pinId') ?? ''
+                        url.searchParams.get('pinId') ?? '',
+                        actorOf(request)
                     )
                 ),
         },
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-images\/([^/]+)$/,
-            handle: (_request, url, [id, attachmentId]) => {
+            handle: (request, url, [id, attachmentId]) => {
                 const { record, bytes } = attachments.readAnnotationContent(
                     requireProject(store, id).id,
                     url.searchParams.get('draftId') ?? '',
-                    attachmentId
+                    attachmentId,
+                    actorOf(request)
                 );
                 return new Response(new Uint8Array(bytes), {
                     headers: {
@@ -1603,11 +1685,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/annotation-images\/([^/]+)$/,
-            handle: (_request, url, [id, attachmentId]) => {
+            handle: (request, url, [id, attachmentId]) => {
                 attachments.removeAnnotation(
                     requireProject(store, id).id,
                     url.searchParams.get('draftId') ?? '',
-                    attachmentId
+                    attachmentId,
+                    actorOf(request)
                 );
                 return json({ ok: true });
             },
@@ -1618,19 +1701,26 @@ export function createRoutes(context: RouteContext): Route[] {
             maxBody: MAX_ATTACHMENT_BYTES + UPLOAD_BODY_SLACK,
             handle: async (request, url, [id]) =>
                 json(
-                    await attachments.upload(requireProject(store, id), {
-                        name: url.searchParams.get('name'),
-                        contentType: request.headers.get('content-type'),
-                        body: request.body,
-                        declaredLength: declaredLength(request),
-                    })
+                    await attachments.upload(
+                        requireProject(store, id),
+                        {
+                            name: url.searchParams.get('name'),
+                            contentType: request.headers.get('content-type'),
+                            body: request.body,
+                            declaredLength: declaredLength(request),
+                        },
+                        undefined,
+                        undefined,
+                        undefined,
+                        actorOf(request)
+                    )
                 ),
         },
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/attachments\/([^/]+)$/,
-            handle: (_request, _url, [id, attachmentId]) => {
-                const { record, path } = attachments.read(requireProject(store, id).id, attachmentId);
+            handle: (request, _url, [id, attachmentId]) => {
+                const { record, path } = attachments.read(requireProject(store, id).id, attachmentId, actorOf(request));
 
                 // The bytes of a stranger's file next to the daemon's API: nothing here may be taken for a page, whatever its name says.
                 return new Response(Bun.file(path), {
@@ -1693,8 +1783,8 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/attachments\/([^/]+)$/,
-            handle: (_request, _url, [id, attachmentId]) => {
-                attachments.remove(requireProject(store, id).id, attachmentId);
+            handle: (request, _url, [id, attachmentId]) => {
+                attachments.remove(requireProject(store, id).id, attachmentId, actorOf(request));
 
                 return json({ ok: true });
             },

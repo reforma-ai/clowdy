@@ -12,7 +12,7 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
-import { getChatOwner } from '../actor';
+import { getChatOwner, sameChatOwner } from '../actor';
 import { backendLinkOf } from '../backend/client';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
@@ -686,7 +686,13 @@ export class ThreadService {
             const sender = this.callerChat(caller);
             const id = input.chat.startsWith('chat:') ? input.chat.slice(5) : input.chat;
             const target = getChat(store.db, id);
-            if (!target || target.projectId !== sender.projectId) throw notFound('Chat', id);
+            if (
+                !target ||
+                target.projectId !== sender.projectId ||
+                !sameChatOwner(getChatOwner(store.db, target.id), getChatOwner(store.db, sender.id))
+            ) {
+                throw notFound('Chat', id);
+            }
             if (target.id === sender.id) throw invalid('Cannot message your own chat');
             if (target.archivedAt !== undefined) throw conflict('Cannot message an archived chat');
             const { delivery } = sendMessage(this.deps, target.id, {

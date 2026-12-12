@@ -5,6 +5,7 @@ import {
     assertProjectAccess,
     getRunOwner,
     isOwnerVisible,
+    isWorkspaceVisible,
     LOCAL_OWNER_ACTOR,
 } from '../actor';
 import { writeBranchPrefix, writeDelegation, writeThreadLimit, writeWorktreeStart } from '../db/appSettings';
@@ -13,6 +14,7 @@ import { getRun } from '../db/runs';
 import { getLabel } from '../db/taskLabels';
 import { getTask } from '../db/tasks';
 import { writeWorkflowConcurrency } from '../db/workflowSettings';
+import { getWorkspace } from '../db/workspaces';
 import { requireChat } from '../domain/chats';
 import { CommandError, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
@@ -103,6 +105,13 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
 
     if ('projectId' in command && typeof command.projectId === 'string') {
         assertProjectAccess(actor, command.projectId);
+    }
+
+    if ('workspaceId' in command && typeof command.workspaceId === 'string') {
+        const workspace = getWorkspace(store.db, command.workspaceId);
+        if (workspace && !isWorkspaceVisible(store.db, workspace.id, actor)) {
+            throw notFound('Workspace', command.workspaceId);
+        }
     }
 
     if ('taskId' in command && typeof command.taskId === 'string') {

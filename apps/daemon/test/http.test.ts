@@ -133,6 +133,28 @@ describe('auth', () => {
             ALTER TABLE events DROP COLUMN owner_scoped;
             ALTER TABLE events DROP COLUMN owner_backend_id;
             ALTER TABLE events DROP COLUMN owner_user_id;
+            ALTER TABLE workspaces DROP COLUMN owner_backend_id;
+            ALTER TABLE workspaces DROP COLUMN owner_user_id;
+            ALTER TABLE attachments DROP COLUMN owner_backend_id;
+            ALTER TABLE attachments DROP COLUMN owner_user_id;
+            ALTER TABLE annotation_draft_bindings DROP COLUMN owner_backend_id;
+            ALTER TABLE annotation_draft_bindings DROP COLUMN owner_user_id;
+            ALTER TABLE annotation_capture_pins DROP COLUMN owner_backend_id;
+            ALTER TABLE annotation_capture_pins DROP COLUMN owner_user_id;
+            ALTER TABLE annotation_draft_state DROP COLUMN owner_backend_id;
+            ALTER TABLE annotation_draft_state DROP COLUMN owner_user_id;
+            DROP TABLE viewed_files;
+            CREATE TABLE viewed_files (
+                project_id TEXT NOT NULL,
+                folder_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                scope_key TEXT NOT NULL,
+                path TEXT NOT NULL,
+                revision TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (project_id, folder_id, workspace_id, scope_key, path)
+            );
+            CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
             PRAGMA user_version = 59
         `);
         db.close();

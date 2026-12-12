@@ -1,7 +1,7 @@
 import { deniedToolNames } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { getChatOwner } from '../actor';
+import { getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getDelegationSnapshot, readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
 import { getChat } from '../db/chats';
@@ -53,7 +53,8 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
  */
 function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolDefinition[] {
     const workers = workerStoreFor(deps.config.dataDir);
-    const ownerUserId = run.chatId ? getChatOwner(deps.store.db, run.chatId)?.userId : undefined;
+    const ownerUserId = (run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id))
+        ?.userId;
     const client = new BackendTaskClient(link, {
         chatId: run.chatId,
         runId: run.id,

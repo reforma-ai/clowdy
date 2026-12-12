@@ -42,7 +42,7 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
                     throw invalid('Expected one folderId and workspaceId, with optional tidy=true');
                 const project = nativeProject(request, id);
                 const { folderId, workspaceId, tidy } = parsed.data;
-                resolvePlace(store, project, folderId, workspaceId);
+                resolvePlace(store, project, folderId, workspaceId, actor);
                 const initial = worktreeRemovalSnapshot(store, id, workspaceId);
                 if (initial.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
                     throw conflict('Another member has chats in this worktree');

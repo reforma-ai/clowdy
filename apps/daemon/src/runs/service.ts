@@ -1,5 +1,6 @@
 import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
+import { type ChatOwner, getChatOwner, getRunOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
@@ -1273,14 +1274,29 @@ export class RunService {
                 }
             }
 
-            for (const projectId of new Set(dead.map(run => run.projectId))) {
-                const count = dead.filter(run => run.projectId === projectId).length;
+            const grouped = new Map<string, { projectId: string; owner?: ChatOwner; count: number }>();
 
-                this.store.emit(projectId, {
-                    type: 'notice',
-                    level: 'warn',
-                    text: `The daemon restarted; ${count} ${count === 1 ? 'run was' : 'runs were'} interrupted`,
-                });
+            for (const run of dead) {
+                const owner = run.chatId ? getChatOwner(this.store.db, run.chatId) : getRunOwner(this.store.db, run.id);
+                const ownerKey = owner ? `${owner.backendId}\0${owner.userId}` : 'owner';
+                const groupKey = `${run.projectId}\0${ownerKey}`;
+                const entry = grouped.get(groupKey);
+                if (entry) entry.count++;
+                else grouped.set(groupKey, { projectId: run.projectId, owner, count: 1 });
+            }
+
+            for (const { projectId, owner, count } of grouped.values()) {
+                this.store.emit(
+                    projectId,
+                    {
+                        type: 'notice',
+                        level: 'warn',
+                        text: `The daemon restarted; ${count} ${count === 1 ? 'run was' : 'runs were'} interrupted`,
+                    },
+                    undefined,
+                    owner,
+                    true
+                );
             }
 
             return dead.length;

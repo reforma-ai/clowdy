@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { mainFolder } from '@clowdy/protocol';
 
+import { type ActorContext, isWorkspaceVisible } from '../actor';
 import { getChat } from '../db/chats';
 import { getRunWork, listActiveRuns } from '../db/runs';
 import { getWorkspace } from '../db/workspaces';
@@ -41,7 +42,13 @@ function isDirectory(path: string): boolean {
  * its real path by whoever reads (`FsService`); the row's path is the daemon's own record (a path git named for the folder's repository, or one under the workspaces
  * folder), so a worktree directory that someone replaced by a link is as much the person's doing as a folder that was.
  */
-export function resolvePlace(store: Store, project: Project, folderId: FolderId, workspaceId?: WorkspaceId): Place {
+export function resolvePlace(
+    store: Store,
+    project: Project,
+    folderId: FolderId,
+    workspaceId?: WorkspaceId,
+    actor?: ActorContext
+): Place {
     if (!folderId) {
         throw invalid('The folder is not given');
     }
@@ -62,6 +69,10 @@ export function resolvePlace(store: Store, project: Project, folderId: FolderId,
         throw notFound('Workspace', workspaceId);
     }
 
+    if (actor && !isWorkspaceVisible(store.db, workspace.id, actor)) {
+        throw notFound('Workspace', workspaceId);
+    }
+
     if (!workspace.ready) {
         throw unavailable(`The worktree ${workspace.path} is not made yet`);
     }
@@ -74,14 +85,19 @@ export function resolvePlace(store: Store, project: Project, folderId: FolderId,
 }
 
 /** The place of a workspace alone, for the routes that are not given its folder (the documents and the file names): the folder is the workspace's own. */
-export function resolveWorkspacePlace(store: Store, project: Project, workspaceId: WorkspaceId): Place {
+export function resolveWorkspacePlace(
+    store: Store,
+    project: Project,
+    workspaceId: WorkspaceId,
+    actor?: ActorContext
+): Place {
     const workspace = getWorkspace(store.db, workspaceId);
 
     if (!workspace || workspace.projectId !== project.id) {
         throw notFound('Workspace', workspaceId);
     }
 
-    return resolvePlace(store, project, workspace.folderId, workspaceId);
+    return resolvePlace(store, project, workspace.folderId, workspaceId, actor);
 }
 
 /**

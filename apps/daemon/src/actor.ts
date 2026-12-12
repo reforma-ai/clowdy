@@ -140,3 +140,38 @@ export function getWorkflowRunOwner(db: Database, workflowRunId: string): ChatOw
 
     return toChatOwner(row);
 }
+
+export function getWorkspaceOwner(db: Database, workspaceId: string): ChatOwner | undefined {
+    const chatRow = db
+        .query(
+            'SELECT owner_backend_id, owner_user_id FROM chats WHERE workspace_id = ? ORDER BY created_at, id LIMIT 1'
+        )
+        .get(workspaceId) as OwnerRow | null;
+    if (chatRow) return toChatOwner(chatRow);
+
+    const row = db
+        .query('SELECT owner_backend_id, owner_user_id FROM workspaces WHERE id = ?')
+        .get(workspaceId) as OwnerRow | null;
+
+    return toChatOwner(row);
+}
+
+export function isWorkspaceVisible(
+    db: Database,
+    workspaceId: string,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): boolean {
+    const chatRows = db
+        .query('SELECT owner_backend_id, owner_user_id FROM chats WHERE workspace_id = ?')
+        .all(workspaceId) as OwnerRow[];
+
+    if (chatRows.length > 0) {
+        return chatRows.some(row => isOwnerVisible(toChatOwner(row), actor));
+    }
+
+    const row = db
+        .query('SELECT owner_backend_id, owner_user_id FROM workspaces WHERE id = ?')
+        .get(workspaceId) as OwnerRow | null;
+
+    return row !== null && isOwnerVisible(toChatOwner(row), actor);
+}

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { getChatOwner, isOwnerVisible, LOCAL_OWNER_ACTOR } from '../actor';
+import { actorChatOwner, getChatOwner, isOwnerVisible, isWorkspaceVisible, LOCAL_OWNER_ACTOR } from '../actor';
 import { backendLinkOf } from '../backend/client';
 import { spaceBranchPrefix } from '../backend/worker/settings';
 import { getChat } from '../db/chats';
@@ -22,9 +22,15 @@ import { cancelWorkflowsOfTrees } from './chat';
 import type { AsyncHandlers, Handlers } from './context';
 
 export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.setComparisonBase'> = {
-    'workspace.setComparisonBase': ({ store }, command) => {
+    'workspace.setComparisonBase': ({ store, actor = LOCAL_OWNER_ACTOR }, command) => {
         const workspace = getWorkspace(store.db, command.workspaceId);
-        if (!workspace || workspace.projectId !== command.projectId) throw notFound('Workspace', command.workspaceId);
+        if (
+            !workspace ||
+            workspace.projectId !== command.projectId ||
+            !isWorkspaceVisible(store.db, workspace.id, actor)
+        ) {
+            throw notFound('Workspace', command.workspaceId);
+        }
         requireProject(store, command.projectId);
         assertWorkspaceAvailable(store, workspace.path);
         const base = mergeFolderSettings(undefined, { baseBranch: command.baseBranch })!.baseBranch!;
@@ -41,13 +47,13 @@ export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.set
         if (!actor.owner) assertManagedWorkspacePath(config, project, command.path);
 
         return {
-            workspace: openWorkspace(store, project, command.folderId, command.path),
+            workspace: openWorkspace(store, project, command.folderId, command.path, undefined, actorChatOwner(actor)),
         };
     },
 };
 
 export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'workspace.remove'> = {
-    'workspace.create': async ({ store, config }, command) => {
+    'workspace.create': async ({ store, config, actor = LOCAL_OWNER_ACTOR }, command) => {
         const resolvedPrefix =
             command.branchPrefix === undefined && command.branchName === undefined
                 ? await spaceBranchPrefix(config.dataDir, command.projectId)
@@ -57,7 +63,8 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
             store,
             config,
             requireProject(store, command.projectId),
-            resolved
+            resolved,
+            actorChatOwner(actor)
         );
 
         return () => created;

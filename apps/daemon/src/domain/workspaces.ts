@@ -11,6 +11,7 @@ import {
     STOPPED_TOOL,
 } from '@clowdy/protocol';
 
+import { getWorkspaceOwner, sameChatOwner } from '../actor';
 import { chatIsBeingEmptied, readWorktreeStart } from '../db/appSettings';
 import { getChat, listChats } from '../db/chats';
 import { getProject } from '../db/projects';
@@ -46,6 +47,7 @@ import type {
     ProjectFolder,
     StreamItemBody,
 } from '@clowdy/protocol';
+import type { ChatOwner } from '../actor';
 import type { Config } from '../config';
 import type { ListedWorktree } from '../git/state';
 import type { GitNetwork } from '../github/gitTransport';
@@ -512,6 +514,8 @@ export interface WorkspaceRequest {
     choice: ChatWorktreeChoice;
     /** What was read of the folder's repository before the transaction (`readRepository`). */
     repository: RepositoryFacts;
+    /** Owning member when created through a non-owner tunnel. */
+    owner?: ChatOwner;
 }
 
 /** Checks out and applies the folder's setup before returning a new standalone worktree. */
@@ -519,7 +523,8 @@ export async function createStandaloneWorktree(
     store: Store,
     config: Pick<Config, 'workspacesDir' | 'timings'>,
     project: Project,
-    request: { folderId: string; branchName: string; branchPrefix?: string }
+    request: { folderId: string; branchName: string; branchPrefix?: string },
+    owner?: ChatOwner
 ): Promise<CreatedWorktree> {
     const problem = branchPrefixProblem(request.branchPrefix) ?? branchNameProblem(request.branchName);
 
@@ -580,6 +585,7 @@ export async function createStandaloneWorktree(
                     managed: true,
                     ready: false,
                     createdAt: Date.now(),
+                    ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
                 })
             );
 
@@ -664,8 +670,8 @@ export function createWorkspace(
     const folder = repositoryFolder(project, request.folderId, repository);
 
     return choice.mode === 'new'
-        ? createNewWorkspace(store, config, project, folder, repository, chatId, choice)
-        : openExistingWorkspace(store, project, folder, choice.path, repository.worktrees);
+        ? createNewWorkspace(store, config, project, folder, repository, chatId, choice, request.owner)
+        : openExistingWorkspace(store, project, folder, choice.path, repository.worktrees, request.owner);
 }
 
 /**
@@ -710,13 +716,14 @@ export function openWorkspace(
     project: Project,
     folderId: string | undefined,
     path: string,
-    now = Date.now()
+    now = Date.now(),
+    owner?: ChatOwner
 ): ChatWorkspace {
     const folder = repositoryFolder(project, folderId);
 
     dropIdleWorkspaces(store, project.id, now);
 
-    return openExistingWorkspace(store, project, folder, path);
+    return openExistingWorkspace(store, project, folder, path, undefined, owner);
 }
 
 /** Drops the project's rows that nobody uses and Clowdy did not make: the worktree on the disk is not touched, and a managed one is kept for whoever removes it. */
@@ -752,7 +759,8 @@ function createNewWorkspace(
     folder: ProjectFolder,
     repository: RepositoryFacts,
     chatId: string,
-    choice: Extract<ChatWorkspaceChoice, { mode: 'new' }>
+    choice: Extract<ChatWorkspaceChoice, { mode: 'new' }>,
+    owner?: ChatOwner
 ): ChatWorkspace {
     const problem =
         branchPrefixProblem(choice.branchPrefix) ??
@@ -798,6 +806,7 @@ function createNewWorkspace(
         managed: true,
         ready: false,
         createdAt: Date.now(),
+        ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
     };
 
     insertWorkspace(store.db, record);
@@ -1049,7 +1058,8 @@ function openExistingWorkspace(
     project: Project,
     folder: ProjectFolder,
     path: string,
-    worktrees?: readonly ListedWorktree[]
+    worktrees?: readonly ListedWorktree[],
+    owner?: ChatOwner
 ): ChatWorkspace {
     if (!isAbsolute(path)) {
         throw invalid('The path of a worktree must be absolute');
@@ -1078,6 +1088,9 @@ function openExistingWorkspace(
     );
 
     if (shared) {
+        if (!sameChatOwner(getWorkspaceOwner(store.db, shared.id), owner)) {
+            throw conflict('Another member already uses this worktree');
+        }
         return toChatWorkspace(shared);
     }
 
@@ -1090,6 +1103,7 @@ function openExistingWorkspace(
         managed: false,
         ready: true,
         createdAt: Date.now(),
+        ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
     };
 
     insertWorkspace(store.db, record);
@@ -1105,7 +1119,8 @@ export function inheritWorkspace(
     store: Store,
     project: Project,
     workspaceId: string,
-    folderId: string | undefined
+    folderId: string | undefined,
+    owner?: ChatOwner
 ): ChatWorkspace {
     const record = getWorkspace(store.db, workspaceId);
 
@@ -1115,6 +1130,10 @@ export function inheritWorkspace(
 
     if (record.projectId !== project.id || (folderId !== undefined && record.folderId !== folderId)) {
         throw invalid(`Workspace ${workspaceId} is not a worktree of the folder the chat works in`);
+    }
+
+    if (!sameChatOwner(getWorkspaceOwner(store.db, workspaceId), owner)) {
+        throw notFound('Workspace', workspaceId);
     }
 
     assertWorkspaceAvailable(store, record.path);

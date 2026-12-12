@@ -1,3 +1,4 @@
+import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
 import { taskIdsOfChat } from '../db/chats';
@@ -112,7 +113,11 @@ export function sendMessage(
 
     requireEnabled(agents, engine);
 
-    const files = attachments.claim(chat.projectId, attachmentIds);
+    const chatOwner = getChatOwner(store.db, chat.id);
+    const chatActor = chatOwner
+        ? memberActor(chatOwner.backendId, chatOwner.userId, new Set([chat.projectId]))
+        : LOCAL_OWNER_ACTOR;
+    const files = attachments.claim(chat.projectId, attachmentIds, undefined, chatActor);
     if (
         draftAnnotations.some(
             annotation => annotation.owner.projectId !== chat.projectId || annotation.owner.draftId !== chatId
@@ -129,18 +134,25 @@ export function sendMessage(
     if (
         input.annotationRevision === undefined &&
         (draftAnnotations.length ||
-            (!input.from && attachments.annotationDraftState(chat.projectId, chatId).annotations.length))
+            (!input.from && attachments.annotationDraftState(chat.projectId, chatId, chatActor).annotations.length))
     )
         throw conflict('Browser comments must be sent from the current draft');
     const copied = draftAnnotations.length
         ? attachments.copyAnnotationsForSend(
               chat.projectId,
               chatId,
-              draftAnnotations.map(annotation => annotation.screenshotId)
+              draftAnnotations.map(annotation => annotation.screenshotId),
+              chatActor
           )
         : undefined;
     if (input.annotationRevision !== undefined)
-        attachments.acceptAnnotationDraft(chat.projectId, chatId, input.annotationRevision, draftAnnotations);
+        attachments.acceptAnnotationDraft(
+            chat.projectId,
+            chatId,
+            input.annotationRevision,
+            draftAnnotations,
+            chatActor
+        );
     const images = copied?.files ?? [];
     const annotations = draftAnnotations.map(annotation => ({
         ...annotation,

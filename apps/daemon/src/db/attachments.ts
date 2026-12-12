@@ -15,6 +15,8 @@ export interface AttachmentRecord extends Attachment {
     taskId?: string;
     /** Who put the file on the task; set with `taskId`. */
     taskCreatedBy?: Actor;
+    ownerBackendId?: string;
+    ownerUserId?: string;
 }
 
 interface AttachmentRow {
@@ -29,6 +31,8 @@ interface AttachmentRow {
     annotation_draft_id: string | null;
     task_id: string | null;
     task_created_by: string | null;
+    owner_backend_id: string | null;
+    owner_user_id: string | null;
 }
 
 const toRecord = (row: AttachmentRow): AttachmentRecord =>
@@ -44,6 +48,8 @@ const toRecord = (row: AttachmentRow): AttachmentRecord =>
         annotationDraftId: row.annotation_draft_id,
         taskId: row.task_id,
         taskCreatedBy: row.task_created_by ? (JSON.parse(row.task_created_by) as Actor) : null,
+        ownerBackendId: row.owner_backend_id,
+        ownerUserId: row.owner_user_id,
     }) as AttachmentRecord;
 
 export function getAttachment(db: Database, id: string): AttachmentRecord | undefined {
@@ -54,7 +60,7 @@ export function getAttachment(db: Database, id: string): AttachmentRecord | unde
 
 export function insertAttachment(db: Database, record: AttachmentRecord): void {
     db.query(
-        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id, task_id, task_created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id, task_id, task_created_by, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
         record.id,
         record.projectId,
@@ -66,7 +72,9 @@ export function insertAttachment(db: Database, record: AttachmentRecord): void {
         record.createdAt,
         record.annotationDraftId ?? null,
         record.taskId ?? null,
-        record.taskCreatedBy ? JSON.stringify(record.taskCreatedBy) : null
+        record.taskCreatedBy ? JSON.stringify(record.taskCreatedBy) : null,
+        record.ownerBackendId ?? null,
+        record.ownerUserId ?? null
     );
 }
 

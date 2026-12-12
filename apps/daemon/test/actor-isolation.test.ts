@@ -18,11 +18,22 @@ import { serverRoutes } from '../src/http/servers';
 import { eventStream } from '../src/http/sse';
 import { terminalRoutes } from '../src/http/terminals';
 import { newId } from '../src/ids';
+import { coordinationTools } from '../src/runs/coordination-tools';
 import { prepareFork } from '../src/runs/fork';
 import { ServerService } from '../src/servers/service';
 import { Store } from '../src/store';
 import { TerminalService } from '../src/terminals/service';
-import { cleanTempDirs, command, git, makeRepo, ScriptEngine, startHarness, tempDir, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    command,
+    git,
+    makeRepo,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
 
 import type { Pty } from '../src/terminals/pty';
 
@@ -486,5 +497,277 @@ describe('daemon actor isolation (Stage B1)', () => {
         terminals.remove(bobTrm.id, bob);
         expect(terminals.find(aliceTrm.id, LOCAL_OWNER_ACTOR)).toBeDefined();
         expect(await servers.list(shared, place, bob)).toEqual({ servers: [], problems: [] });
+    });
+
+    test('isolates workspaces, chat_tell, attachments, annotation drafts, workflows, viewed marks, board notes, and recovery notices', async () => {
+        const engine = new ScriptEngine(async function* ({ number }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            yield { type: 'text', delta: 'ok', done: false };
+            yield { type: 'text', delta: '', done: true, messageId: `m-${number}` };
+            yield { type: 'done', result: 'ok' };
+        });
+        const h = await startHarness({}, { engines: scriptEngines(engine) });
+        cleanup.push(() => h.stop());
+        const repo = makeRepo(tempDir('iso-deep'), 'iso-repo');
+        git(repo, 'branch', 'other-base');
+        const { project } = h.ok('project.add', { name: 'Iso Space', folders: [repo] });
+        const folderId = project.folders[0]!.id;
+        const bob = memberActor('bnd_1', 'usr_bob', new Set([project.id]));
+
+        // Alice creates a managed worktree chat; Bob creates a chat too.
+        const aliceCreated = (await executeCommandAsync(
+            h.daemon.services,
+            {
+                requestId: 'iso-alice-wt',
+                type: 'chat.create',
+                projectId: project.id,
+                title: 'Alice Workspace Chat',
+                workspace: { mode: 'new', branchName: 'alice-iso' },
+            },
+            LOCAL_OWNER_ACTOR
+        )) as { ok: true; data: { chat: { id: string; workspace: { id: string; path: string } } } };
+        expect(aliceCreated.ok).toBe(true);
+        const aliceChatId = aliceCreated.data.chat.id;
+        const aliceWs = aliceCreated.data.chat.workspace;
+        const aliceSent = executeCommand(
+            h.daemon.services,
+            command('chat.send', { chatId: aliceChatId, text: 'make tree' }),
+            LOCAL_OWNER_ACTOR
+        ) as { ok: true; data: { runId: string } };
+        await waitFor(
+            () => h.daemon.services.runs.require(aliceSent.data.runId).status === 'succeeded',
+            'Alice run done'
+        );
+
+        const bobChat = executeCommand(
+            h.daemon.services,
+            command('chat.create', { projectId: project.id, title: 'Bob Workspace Chat' }),
+            bob
+        ) as { ok: true; data: { chat: { id: string } } };
+        const bobChatId = bobChat.data.chat.id;
+        const bobSent = executeCommand(
+            h.daemon.services,
+            command('chat.send', { chatId: bobChatId, text: 'hello' }),
+            bob
+        ) as { ok: true; data: { runId: string } };
+        await waitFor(() => h.daemon.services.runs.require(bobSent.data.runId).status === 'succeeded', 'Bob run done');
+
+        // 1. Cross-actor workspaceId discovery & access isolation
+        const bobInfo = await projectsInfo(h.store, project.id, bob);
+        expect(bobInfo[0]!.workspaces ?? []).toEqual([]);
+        const bobWts = await projectWorktrees(h.store, project, undefined, bob);
+        const aliceEntryInBobWts = bobWts[0]!.worktrees.find(w => w.path === realpathSync(aliceWs.path));
+        expect(aliceEntryInBobWts).toBeDefined();
+        expect(aliceEntryInBobWts!.workspaceId).toBeUndefined();
+        expect(aliceEntryInBobWts!.blocked).toBe('chats');
+        expect(aliceEntryInBobWts!.chats).toEqual([]);
+
+        const actors = routeActorMap(LOCAL_OWNER_ACTOR);
+        const routes = [
+            ...createRoutes({
+                services: h.daemon.services,
+                startedAt: Date.now(),
+                version: '0.0.1',
+                actorOf: actors.actorOf,
+                shutdown: () => {},
+                keepOpen: () => {},
+            }),
+            ...fsRoutes({
+                services: h.daemon.services,
+                startedAt: Date.now(),
+                version: '0.0.1',
+                actorOf: actors.actorOf,
+                shutdown: () => {},
+                keepOpen: () => {},
+            }),
+        ];
+        const call = async (
+            method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+            path: string,
+            actor: ActorContext,
+            body?: unknown,
+            rawBytes?: Uint8Array
+        ) => {
+            const url = new URL(`http://127.0.0.1${path}`);
+            const init: RequestInit = { method };
+            if (rawBytes) {
+                init.body = Buffer.from(rawBytes);
+                init.headers = { 'content-type': 'image/png' };
+            } else if (body !== undefined) {
+                init.body = JSON.stringify(body);
+                init.headers = { 'content-type': 'application/json' };
+            }
+            const req = actors.bind(new Request(url, init), actor);
+            for (const r of routes) {
+                if (r.method !== method) continue;
+                const match = r.pattern.exec(url.pathname);
+                if (!match) continue;
+                try {
+                    return await r.handle(req, url, match.slice(1).map(decodeURIComponent));
+                } catch (error) {
+                    const code = (error as { code?: string })?.code;
+                    const status =
+                        code === 'not_found' ? 404 : code === 'unauthorized' ? 403 : code === 'conflict' ? 409 : 400;
+                    return Response.json({ error: code ?? 'error' }, { status });
+                }
+            }
+            throw new Error(`No route matched ${method} ${path}`);
+        };
+
+        const fsRes = await call(
+            'GET',
+            `/v1/projects/${project.id}/fs/list?folderId=${folderId}&workspaceId=${aliceWs.id}`,
+            bob
+        );
+        expect(fsRes.status).toBe(404);
+        const docsRes = await call('GET', `/v1/projects/${project.id}/docs?workspaceId=${aliceWs.id}`, bob);
+        expect(docsRes.status).toBe(404);
+
+        expect(
+            executeCommand(
+                h.daemon.services,
+                command('workspace.setComparisonBase', {
+                    projectId: project.id,
+                    workspaceId: aliceWs.id,
+                    baseBranch: 'other-base',
+                }),
+                bob
+            )
+        ).toMatchObject({ ok: false, error: { code: 'not_found' } });
+        expect(
+            executeCommand(
+                h.daemon.services,
+                command('workspace.open', {
+                    projectId: project.id,
+                    folderId,
+                    path: aliceWs.path,
+                }),
+                bob
+            )
+        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+
+        // 2. chat_tell cannot cross actors
+        const bobRunRecord = h.store.tx(() =>
+            h.daemon.services.runs.createRun({
+                project,
+                role: 'orchestrator',
+                chatId: bobChatId,
+                summary: 'tell test',
+                engine: 'fake',
+            })
+        );
+        h.store.db.query("UPDATE runs SET status = 'running' WHERE id = ?").run(bobRunRecord.id);
+        const liveBobRun = h.daemon.services.runs.require(bobRunRecord.id);
+        expect(() => h.daemon.services.threads.tellChat(liveBobRun, { chat: aliceChatId, message: 'pwn' })).toThrow();
+
+        // 3. Attachments and annotation drafts isolation
+        const att = await h.daemon.services.attachments.upload(
+            project,
+            {
+                name: 'secret.txt',
+                contentType: 'text/plain',
+                body: new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode('alice-secret'));
+                        controller.close();
+                    },
+                }),
+                declaredLength: 12,
+            },
+            undefined,
+            undefined,
+            undefined,
+            LOCAL_OWNER_ACTOR
+        );
+        expect((await call('GET', `/v1/projects/${project.id}/attachments/${att.id}`, bob)).status).toBe(404);
+        expect((await call('DELETE', `/v1/projects/${project.id}/attachments/${att.id}`, bob)).status).toBe(404);
+        expect((await call('GET', `/v1/projects/${project.id}/attachments/${att.id}`, LOCAL_OWNER_ACTOR)).status).toBe(
+            200
+        );
+        expect(() => h.daemon.services.attachments.claim(project.id, [att.id], undefined, bob)).toThrow();
+
+        const newDraftId = `@new-chat:${project.id}:${crypto.randomUUID()}`;
+        const pinId = crypto.randomUUID();
+        expect(
+            (
+                await call(
+                    'PUT',
+                    `/v1/projects/${project.id}/annotation-capture-pins/${pinId}?draftId=${encodeURIComponent(newDraftId)}`,
+                    bob
+                )
+            ).status
+        ).toBe(200);
+        expect(
+            (
+                await call(
+                    'GET',
+                    `/v1/projects/${project.id}/annotation-draft-state?draftId=${encodeURIComponent(newDraftId)}`,
+                    LOCAL_OWNER_ACTOR
+                )
+            ).status
+        ).toBe(404);
+        expect(
+            (
+                await call(
+                    'GET',
+                    `/v1/projects/${project.id}/annotation-draft-state?draftId=${encodeURIComponent(aliceChatId)}`,
+                    bob
+                )
+            ).status
+        ).toBe(404);
+
+        // 4. Workflow list & resume isolation
+        const wfScript =
+            "export const meta = { name: 'alice-wf', description: 'Alice workflow' };\nreturn { ok: true };";
+        const aliceWf = await h.daemon.services.workflows.start({
+            originChatId: aliceChatId,
+            script: wfScript,
+        });
+        const bobList = h.daemon.services.workflows.list({ projectId: project.id, actor: bob });
+        expect(bobList.runs.map(r => r.runId)).not.toContain(aliceWf.runId);
+        await waitFor(
+            () => h.daemon.services.workflows.status(aliceWf.runId).state !== 'running',
+            'Alice workflow settled'
+        );
+        await expect(
+            h.daemon.services.workflows.start({
+                originChatId: bobChatId,
+                resume: aliceWf.runId,
+            })
+        ).rejects.toMatchObject({ code: 'not_found' });
+
+        // 5. Coordination board_list & viewed marks isolation
+        const aliceRunRecord = h.daemon.services.runs.require(aliceSent.data.runId);
+        const aliceTools = coordinationTools(h.store, aliceRunRecord);
+        const bobTools = coordinationTools(h.store, liveBobRun);
+        const signal = new AbortController().signal;
+        await aliceTools.find(t => t.name === 'board_post')!.execute({ text: 'Alice private note', cwd: repo }, signal);
+        const bobBoard = (await bobTools.find(t => t.name === 'board_list')!.execute({}, signal)) as {
+            notes: Array<{ text: string }>;
+        };
+        expect(bobBoard.notes).toEqual([]);
+
+        await call('POST', `/v1/projects/${project.id}/git/viewed`, LOCAL_OWNER_ACTOR, {
+            folderId,
+            scope: 'all',
+            path: 'README.md',
+            revision: 'worktree',
+        });
+        const aliceViewed = await (
+            await call('GET', `/v1/projects/${project.id}/git/viewed?folderId=${folderId}&scope=all`, LOCAL_OWNER_ACTOR)
+        ).json();
+        const bobViewed = await (
+            await call('GET', `/v1/projects/${project.id}/git/viewed?folderId=${folderId}&scope=all`, bob)
+        ).json();
+        expect(aliceViewed.length).toBe(1);
+        expect(bobViewed).toEqual([]);
+
+        // 6. RunService.recover() restart notice isolation per actor
+        const cursorBeforeRecover = h.store.headCursor();
+        await h.daemon.services.runs.recover();
+        const aliceEvents = h.store.eventsAfter(cursorBeforeRecover, project.id, 50, LOCAL_OWNER_ACTOR);
+        const bobEvents = h.store.eventsAfter(cursorBeforeRecover, project.id, 50, bob);
+        expect(bobEvents.some(e => e.data.type === 'notice')).toBe(true);
+        expect(aliceEvents.some(e => e.data.type === 'notice')).toBe(false);
     });
 });

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { z } from 'zod';
 
+import { type ChatOwner, getChatOwner, getRunOwner, sameChatOwner } from '../actor';
 import { getChat } from '../db/chats';
 import { getRun } from '../db/runs';
 import { gitRead } from '../domain/git';
@@ -17,6 +18,7 @@ type Note = {
     createdAt: string;
     /** The chat whose agent posted it; absent when the run answers no chat. */
     chatId?: string;
+    owner?: ChatOwner;
     time: number;
     timer: ReturnType<typeof setTimeout>;
 };
@@ -86,11 +88,15 @@ export function coordinationTools(store: Store, run: Run) {
                 }, 1_800_000);
                 timer.unref();
                 const chatId = store.read(() => chatOf(store, run));
+                const owner = store.read(() =>
+                    chatId ? getChatOwner(store.db, chatId) : getRunOwner(store.db, run.id)
+                );
                 const note: Note = {
                     text,
                     cwd: actual,
                     createdAt: new Date(time).toISOString(),
                     ...(chatId && { chatId }),
+                    ...(owner && { owner }),
                     time,
                     timer,
                 };
@@ -109,14 +115,19 @@ export function coordinationTools(store: Store, run: Run) {
             'List the unexpired coordination notes in this space. Each names the chat that posted it with its title and current state (working, asking, idle, failed, stopped, interrupted or new); read it with chat read',
             z.object({}),
             () => {
-                const notes = (state.notes.get(run.projectId) ?? []).filter(note => {
-                    if (Date.now() - note.time < 1_800_000) return true;
+                const now = Date.now();
+                const owner = store.read(() =>
+                    run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id)
+                );
+                const unexpired = (state.notes.get(run.projectId) ?? []).filter(note => {
+                    if (now - note.time < 1_800_000) return true;
                     clearTimeout(note.timer);
                     return false;
                 });
-                if (notes.length) state.notes.set(run.projectId, notes);
+                if (unexpired.length) state.notes.set(run.projectId, unexpired);
                 else state.notes.delete(run.projectId);
-                return { notes: store.read(() => notes.map(note => shown(store, note))) };
+                const visible = unexpired.filter(note => sameChatOwner(note.owner, owner));
+                return { notes: store.read(() => visible.map(note => shown(store, note))) };
             },
             { cli: {} }
         ),

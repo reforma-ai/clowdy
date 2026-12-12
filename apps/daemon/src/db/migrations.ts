@@ -1059,4 +1059,82 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 67,
+        rebuildsTables: true,
+        up(db) {
+            db.run(`
+                ALTER TABLE workspaces ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE workspaces ADD COLUMN owner_user_id TEXT;
+                UPDATE workspaces
+                SET
+                    owner_backend_id = (
+                        SELECT c.owner_backend_id FROM chats c
+                        WHERE c.workspace_id = workspaces.id
+                        ORDER BY c.created_at, c.id LIMIT 1
+                    ),
+                    owner_user_id = (
+                        SELECT c.owner_user_id FROM chats c
+                        WHERE c.workspace_id = workspaces.id
+                        ORDER BY c.created_at, c.id LIMIT 1
+                    )
+                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.workspace_id = workspaces.id);
+
+                ALTER TABLE attachments ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE attachments ADD COLUMN owner_user_id TEXT;
+                UPDATE attachments
+                SET
+                    owner_backend_id = (
+                        SELECT c.owner_backend_id FROM chats c
+                        WHERE c.id = COALESCE(attachments.chat_id, attachments.annotation_draft_id)
+                    ),
+                    owner_user_id = (
+                        SELECT c.owner_user_id FROM chats c
+                        WHERE c.id = COALESCE(attachments.chat_id, attachments.annotation_draft_id)
+                    )
+                WHERE COALESCE(chat_id, annotation_draft_id) IS NOT NULL;
+
+                ALTER TABLE annotation_draft_bindings ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE annotation_draft_bindings ADD COLUMN owner_user_id TEXT;
+                UPDATE annotation_draft_bindings
+                SET
+                    owner_backend_id = (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_draft_bindings.chat_id),
+                    owner_user_id = (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_draft_bindings.chat_id)
+                WHERE chat_id <> '';
+
+                ALTER TABLE annotation_capture_pins ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE annotation_capture_pins ADD COLUMN owner_user_id TEXT;
+                UPDATE annotation_capture_pins
+                SET
+                    owner_backend_id = (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_capture_pins.draft_id),
+                    owner_user_id = (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_capture_pins.draft_id)
+                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.id = annotation_capture_pins.draft_id);
+
+                ALTER TABLE annotation_draft_state ADD COLUMN owner_backend_id TEXT;
+                ALTER TABLE annotation_draft_state ADD COLUMN owner_user_id TEXT;
+                UPDATE annotation_draft_state
+                SET
+                    owner_backend_id = (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_draft_state.draft_id),
+                    owner_user_id = (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_draft_state.draft_id)
+                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.id = annotation_draft_state.draft_id);
+
+                CREATE TABLE viewed_files_next (
+                    project_id TEXT NOT NULL,
+                    folder_id TEXT NOT NULL,
+                    workspace_id TEXT NOT NULL,
+                    actor_key TEXT NOT NULL DEFAULT 'owner',
+                    scope_key TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    revision TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (project_id, folder_id, workspace_id, actor_key, scope_key, path)
+                );
+                INSERT INTO viewed_files_next (project_id, folder_id, workspace_id, actor_key, scope_key, path, revision, updated_at)
+                SELECT project_id, folder_id, workspace_id, 'owner', scope_key, path, revision, updated_at FROM viewed_files;
+                DROP TABLE viewed_files;
+                ALTER TABLE viewed_files_next RENAME TO viewed_files;
+                CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
+            `);
+        },
+    },
 ];

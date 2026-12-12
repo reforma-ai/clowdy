@@ -210,6 +210,13 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
         }
 
         const id = input.id ?? newId('cht');
+        const owner =
+            input.owner ??
+            (input.parentChatId
+                ? getChatOwner(store.db, input.parentChatId)
+                : input.workflowRunId !== undefined
+                  ? getWorkflowRunOwner(store.db, input.workflowRunId)
+                  : undefined);
         let workspace: ChatWorkspace | undefined;
 
         if (input.workspace) {
@@ -225,20 +232,14 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
                 folderId: input.folderId,
                 choice: input.workspace,
                 repository: input.repository,
+                owner,
             });
         } else if (input.workspaceId) {
-            workspace = inheritWorkspace(store, project, input.workspaceId, input.folderId);
+            workspace = inheritWorkspace(store, project, input.workspaceId, input.folderId, owner);
         }
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
-        const owner =
-            input.owner ??
-            (input.parentChatId
-                ? getChatOwner(store.db, input.parentChatId)
-                : input.workflowRunId !== undefined
-                  ? getWorkflowRunOwner(store.db, input.workflowRunId)
-                  : undefined);
 
         return saveChat(
             store,

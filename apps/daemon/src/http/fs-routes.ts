@@ -60,10 +60,11 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
     const location = (url: URL) => ({ ...target(url), path: url.searchParams.get('path') ?? '' });
     /** The project and the place (the folder's own checkout, or the worktree) that a request reads: judged here, so no route reaches a path the project does not own. */
     const placed = (request: Request, projectId: string, folderId: string, workspaceId: string | undefined) => {
-        assertProjectAccess(requestActor(context, request), projectId);
+        const actor = requestActor(context, request);
+        assertProjectAccess(actor, projectId);
         const project = requireProject(store, projectId);
 
-        return { project, place: resolvePlace(store, project, folderId, workspaceId) };
+        return { project, place: resolvePlace(store, project, folderId, workspaceId, actor) };
     };
 
     return [
