@@ -58,6 +58,7 @@ const ACTIVITY_VERBS: Record<string, string> = {
     'Editing file': 'Editing',
     'Writing file': 'Writing',
     'Finding files': 'Finding',
+    Call: 'Calling',
 };
 
 /** One tool call as a line of activity: `Reading form.tsx`, `Searching useBookingPrice`, `Running bun test`, `Using Task get`. */
@@ -71,7 +72,7 @@ export function toolActivity(name: string, input: unknown): string {
 
     if (view.verb === 'Using skill') return target ? `${view.verb} ${target}` : view.verb;
 
-    if (view.icon === 'tool' || view.icon === 'mcp') return `Using ${view.verb}`;
+    if (view.icon === 'tool' || (view.icon === 'mcp' && view.verb.startsWith('MCP '))) return `Using ${view.verb}`;
 
     const verb = ACTIVITY_VERBS[view.verb] ?? view.verb;
 

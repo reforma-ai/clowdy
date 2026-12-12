@@ -99,20 +99,31 @@ export function commandOf(input: unknown): string | undefined {
     return undefined;
 }
 
-const PATH_KEYS = ['file_path', 'path', 'file', 'filePath', 'Path'];
+const PATH_KEYS = ['file_path', 'path', 'file', 'filePath', 'Path', 'notebook_path', 'notebookPath'];
 
 // The names agents give their tools, as `toolKey` writes them: lower case, letters and digits only.
 const READ_TOOLS = ['read', 'readfile', 'view', 'cat'];
-const EDIT_TOOLS = ['edit', 'multiedit', 'editfile', 'strreplace', 'strreplaceeditor', 'applypatch'];
+const EDIT_TOOLS = ['edit', 'multiedit', 'editfile', 'notebookedit', 'strreplace', 'strreplaceeditor', 'applypatch'];
 const WRITE_TOOLS = ['write', 'writefile', 'createfile'];
 const SEARCH_TOOLS = ['grep', 'search', 'ripgrep', 'websearch', 'searchweb', 'grepsearch'];
-const GLOB_TOOLS = ['glob'];
+const GLOB_TOOLS = ['glob', 'findbyname'];
 const LIST_TOOLS = ['ls', 'list', 'listdir', 'listdirectory'];
-const COMMAND_TOOLS = ['bash', 'shell', 'run', 'runcommand', 'exec', 'execcommand', 'terminal', 'command'];
+export const COMMAND_TOOLS = [
+    'bash',
+    'shell',
+    'run',
+    'runcommand',
+    'exec',
+    'execcommand',
+    'terminal',
+    'command',
+    'powershell',
+    'pwsh',
+];
 const DELETE_TOOLS = ['delete', 'deletefile', 'remove', 'removefile'];
 const MOVE_TOOLS = ['move', 'movefile', 'rename', 'renamefile'];
 
-const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+export const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** The daemon's browser call, not unrelated tools that happen to mention a browser. */
 export const isBrowserCall = (name: string) => name.toLowerCase() === 'browser';
@@ -197,11 +208,24 @@ export function relativeToolPath(path: string, cwd?: string): string {
     return a.startsWith(`${b}/`) ? target.slice(root.length + 1) : path;
 }
 
-/** MCP tool invocation shape sent by Codex (`server`/`tool`) or Antigravity (`ServerName`/`ToolName`). */
-function mcpCallOf(input: unknown): { server: string; tool: string } | undefined {
+const formatMcpTool = (tool: string) =>
+    tool
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+/** MCP tool invocation shape sent by Codex (`server`/`tool`), Antigravity (`ServerName`/`ToolName`), or Claude (`mcp__<server>__<tool>`). */
+function mcpCallOf(name: string, input: unknown): { server: string; tool: string; fromInput: boolean } | undefined {
     const server = firstString(input, ['server', 'ServerName'])?.trim();
     const tool = firstString(input, ['tool', 'ToolName'])?.trim();
-    return server && tool ? { server, tool } : undefined;
+    if (server && tool) return { server, tool, fromInput: true };
+    if (!/^mcp__/i.test(name)) return undefined;
+    const rest = name.slice(5);
+    const separator = rest.indexOf('__');
+    if (separator <= 0) return undefined;
+    const namedTool = rest.slice(separator + 2);
+    return namedTool ? { server: rest.slice(0, separator), tool: namedTool, fromInput: false } : undefined;
 }
 
 /** Names delivered by providers for image generation, including ACP's display title. */
@@ -243,17 +267,13 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
 
         return { icon: 'workspace', verb, target: firstString(input, ['branch']), log: true };
     }
-    const mcpCall = mcpCallOf(input);
+    const mcpCall = mcpCallOf(name, input);
     if (mcpCall) {
         return {
             icon: 'mcp',
             verb: 'Call',
-            target: mcpCall.tool
-                .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-                .replace(/[_-]+/g, ' ')
-                .trim()
-                .toLowerCase(),
-            shownKeys: ['server', 'tool', 'ServerName', 'ToolName'],
+            target: formatMcpTool(mcpCall.tool),
+            ...(mcpCall.fromInput && { shownKeys: ['server', 'tool', 'ServerName', 'ToolName'] }),
         };
     }
 
@@ -305,6 +325,12 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
 
     if (['webfetch', 'fetch'].includes(key))
         return { icon: 'web', verb: 'Fetching page', target: firstString(input, ['url']) };
+
+    if (['listmcpresourcestool', 'listmcpresources', 'listresources'].includes(key))
+        return { icon: 'mcp', verb: 'Listing resources', target: firstString(input, ['server', 'ServerName']) };
+
+    if (['readmcpresourcetool', 'readmcpresource', 'readresource'].includes(key))
+        return { icon: 'mcp', verb: 'Reading resource', target: firstString(input, ['uri', 'Uri']) };
 
     if (key === 'toolsearch') {
         const query = firstString(input, ['query']);
@@ -399,7 +425,7 @@ export type ToolActivity = 'read' | 'list' | 'search' | 'edit' | 'command' | 'ot
  * (`WebSearch`, `WebFetch`); an edit covers writing, deleting and moving a file. Anything else is `other`.
  */
 export function classifyTool(name: string, input: unknown): { activity: ToolActivity; target?: string } {
-    if (mcpCallOf(input)) return { activity: 'other' };
+    if (mcpCallOf(name, input)) return { activity: 'other' };
 
     const key = toolKey(name);
     const titled = titledFile(name, input);

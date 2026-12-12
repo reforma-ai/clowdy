@@ -80,7 +80,7 @@ function pathsOf({ locations, content, rawInput }: PermissionParams['toolCall'])
     const found = [
         ...(locations ?? []).map(location => text(location?.path)),
         ...(content ?? []).flatMap(diffPaths),
-        firstText(rawInput, ['file_path', 'filePath', 'path', 'Path']),
+        firstText(rawInput, ['file_path', 'filePath', 'path', 'Path', 'notebook_path', 'notebookPath']),
     ];
 
     return [...new Set(found.filter((path): path is string => path !== undefined))];

@@ -683,6 +683,18 @@ describe('ToolCard', () => {
         expect(container.textContent).toContain('"query": "describeTool"');
     });
 
+    it('renders Claude mcp__ calls with MCP icon, Call verb, and preserved arguments', async () => {
+        await draw({
+            name: 'mcp__codegraph__codegraph_explore',
+            input: { query: 'describeTool' },
+            output: '[]',
+        });
+        expect(header().textContent).toContain('Call');
+        expect(header().querySelector('code')?.textContent).toBe('codegraph explore');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('describeTool');
+    });
+
     it('shows the command in the header when the description is missing or blank', async () => {
         for (const description of [undefined, '   ']) {
             await draw({ name: 'Bash', input: { command: 'bun install', description } });

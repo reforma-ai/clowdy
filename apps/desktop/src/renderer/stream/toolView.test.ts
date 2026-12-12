@@ -20,6 +20,24 @@ describe('Claude tool activity', () => {
         });
         expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
         expect(describeTool('TaskStop', { task_id: 'task-1' })).toMatchObject({ icon: 'stop', target: 'task-1' });
+        expect(
+            describeTool('NotebookEdit', { notebook_path: 'notebooks/analyze.ipynb', new_source: 'x = 1' })
+        ).toMatchObject({ icon: 'edit', verb: 'Editing file', target: 'notebooks/analyze.ipynb', fileOperation: true });
+        expect(describeTool('PowerShell', { command: 'Get-ChildItem', description: 'List files' })).toEqual({
+            icon: 'terminal',
+            verb: 'List files',
+            target: 'Get-ChildItem',
+        });
+        expect(describeTool('ListMcpResourcesTool', { server: 'codegraph' })).toEqual({
+            icon: 'mcp',
+            verb: 'Listing resources',
+            target: 'codegraph',
+        });
+        expect(describeTool('ReadMcpResourceTool', { server: 'codegraph', uri: 'file://index' })).toEqual({
+            icon: 'mcp',
+            verb: 'Reading resource',
+            target: 'file://index',
+        });
     });
 });
 
@@ -200,7 +218,19 @@ describe('describeTool', () => {
         });
         expect(describeTool('Delete', { path: 'old.ts' })).toMatchObject({ icon: 'file', target: 'old.ts' });
         expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
-        expect(describeTool('mcp__docs__read', {})).toMatchObject({ icon: 'mcp' });
+        expect(describeTool('mcp__docs__read', {})).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'read',
+        });
+        expect(describeTool('mcp__codegraph__codegraph_explore', { query: 'describeTool' })).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'codegraph explore',
+        });
+        expect(classifyTool('mcp__codegraph__codegraph_explore', { query: 'describeTool' })).toEqual({
+            activity: 'other',
+        });
         expect(
             describeTool('Bash', {
                 server: 'codegraph',
