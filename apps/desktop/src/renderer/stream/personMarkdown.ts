@@ -44,7 +44,7 @@ function jsonBlockAt(lines: readonly string[], start: number): { code: string; e
         const code = lines.slice(start, end + 1).join('\n');
         try {
             JSON.parse(opening[1] ? `{${code}}` : code);
-            return { code, end };
+            return { code: code.replace(/^[ \t\r]*\n/gm, ''), end };
         } catch {
             return;
         }
