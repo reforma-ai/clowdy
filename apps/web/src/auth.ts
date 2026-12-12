@@ -49,7 +49,15 @@ export function readEntry(location: Pick<Location, 'href'>, history: Pick<Histor
     const token = fragment.get('setup') ?? '';
     const invitation = fragment.get('invite') ?? fragment.get('invitation') ?? '';
     const emailEntry = ['register', 'reset', 'email'].find(key => fragment.has(key));
-    if (url.hash) history.replaceState(null, '', `${url.pathname}${url.search}`);
+    const desktopCompleted = url.pathname === '/desktop-authorize' && url.searchParams.get('completed') === '1';
+    const desktopFailed = url.pathname === '/desktop-authorize' && url.searchParams.get('failed') === '1';
+    if (url.hash || desktopCompleted || desktopFailed) {
+        const cleanSearch = new URLSearchParams(url.search);
+        cleanSearch.delete('completed');
+        cleanSearch.delete('failed');
+        const query = cleanSearch.size ? `?${cleanSearch}` : '';
+        history.replaceState(null, '', `${url.pathname}${query}`);
+    }
     const id = url.searchParams.get('desktop');
     const state = url.searchParams.get('state');
     const port = parseLoopbackPort(url.searchParams.get('port'));
@@ -63,6 +71,8 @@ export function readEntry(location: Pick<Location, 'href'>, history: Pick<Histor
         ...(emailEntry
             ? { emailEntry: { kind: emailEntry as 'register' | 'reset' | 'email', token: fragment.get(emailEntry)! } }
             : {}),
+        ...(desktopCompleted ? { desktopCompleted: true as const } : {}),
+        ...(desktopFailed ? { desktopFailed: true as const } : {}),
         desktop: id && state ? ({ id, state, ...(port !== undefined ? { port } : {}) } as DesktopRequest) : null,
         invalidDesktop: !!(id || state) && !(id && state),
     };

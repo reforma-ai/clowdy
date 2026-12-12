@@ -613,12 +613,13 @@ describe('browser sign-in', () => {
                 const bad = await fetch(`http://127.0.0.1:${port}/callback?state=wrong&grant=${'g'.repeat(24)}`);
                 expect(bad.status).toBe(400);
 
-                // Valid state + grant triggers immediate completion poll carrying the grant.
+                // Valid state + grant triggers immediate completion poll carrying the grant and redirects back to the web app.
                 const good = await fetch(
-                    `http://127.0.0.1:${port}/callback?state=${encodeURIComponent(state!)}&grant=${'g'.repeat(24)}`
+                    `http://127.0.0.1:${port}/callback?state=${encodeURIComponent(state!)}&grant=${'g'.repeat(24)}`,
+                    { redirect: 'manual' }
                 );
-                expect(good.status).toBe(200);
-                expect(await good.text()).toContain('Clowdy desktop is signed in');
+                expect(good.status).toBe(302);
+                expect(good.headers.get('location')).toBe(`${fake.url}/desktop-authorize?completed=1`);
             },
             wait: (_ms, signal) =>
                 new Promise(resolve => {
@@ -635,6 +636,41 @@ describe('browser sign-in', () => {
         expect(new URL(openedUrl).searchParams.get('port')).toBeTruthy();
         const poll = desktopRoutes().find(request => request.url === '/auth/desktop/poll');
         expect(poll?.body).toMatchObject({ id: ID, pollSecret: POLL_SECRET, grant: 'g'.repeat(24) });
+    });
+
+    test('redirects loopback callback back to backend failure page when completion fails', async () => {
+        const pool = new BackendPool();
+
+        fake.polls.push({ status: 409, body: { error: 'expired' } });
+
+        const flow = new DesktopSignIn({
+            url: fake.url,
+            ca: null,
+            checkBackend: () => undefined,
+            call: (target, request) => pool.call(target, request),
+            open: async url => {
+                const parsed = new URL(url);
+                const port = parsed.searchParams.get('port');
+                const state = parsed.searchParams.get('state');
+
+                const failed = await fetch(
+                    `http://127.0.0.1:${port}/callback?state=${encodeURIComponent(state!)}&grant=${'g'.repeat(24)}`,
+                    { redirect: 'manual' }
+                );
+                expect(failed.status).toBe(302);
+                expect(failed.headers.get('location')).toBe(`${fake.url}/desktop-authorize?failed=1`);
+            },
+            wait: (_ms, signal) =>
+                new Promise(resolve => {
+                    const timer = setTimeout(resolve, 60_000);
+                    signal.addEventListener('abort', () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                }),
+        });
+
+        await expect(flow.done).rejects.toThrow('expired or was refused');
     });
 
     test('includes port in consentUrl only when supplied', () => {

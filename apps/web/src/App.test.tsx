@@ -677,7 +677,7 @@ it.each([
     expect(reads).toContain('/auth/social/exchange');
 });
 
-it('completes desktop loopback login automatically via grant redirect', async () => {
+it('asks an already signed-in browser session to confirm or switch accounts before loopback redirect', async () => {
     window.history.replaceState(null, '', '/?desktop=request&state=proof&port=54321');
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
     const writes: { path: string; body: unknown; csrf: string | null }[] = [];
@@ -693,9 +693,11 @@ it('completes desktop loopback login automatically via grant redirect', async ()
         return Response.json(
             path === '/auth/session'
                 ? { backendId: 'b', userId: 'u', csrf: 'rotated', expiresAt: 1 }
-                : path === '/auth/desktop/grant'
-                  ? { grant: 'one-time-grant' }
-                  : []
+                : path === '/auth/directory'
+                  ? { account: { id: 'u', name: 'Max', email: 'max@example.test' }, organizations: [], spaces: [] }
+                  : path === '/auth/desktop/grant'
+                    ? { grant: 'one-time-grant' }
+                    : []
         );
     });
     const { App } = await import('./App');
@@ -704,6 +706,18 @@ it('completes desktop loopback login automatically via grant redirect', async ()
     const root = createRoot(host);
     dispose = () => act(() => root.unmount());
     await act(async () => root.render(<App />));
+    // Must not silently authorize when a session was already active.
+    expect(writes).toEqual([]);
+    expect(assign).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+    expect(host.textContent).toContain('Max');
+    expect(host.textContent).toContain('max@example.test');
+    expect(host.textContent).toContain('Sign out and use another account');
+
+    const authorize = Array.from(host.querySelectorAll('button')).find(
+        button => button.textContent === 'Authorize desktop'
+    );
+    await act(async () => authorize!.click());
     expect(writes).toEqual([
         {
             path: '/auth/desktop/grant',
@@ -713,6 +727,45 @@ it('completes desktop loopback login automatically via grant redirect', async ()
     ]);
     expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=one-time-grant');
     expect(host.textContent).toContain('Signing in to Clowdy desktop');
+});
+
+it('allows signing out from desktop confirmation to log in with another account', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof&port=54321');
+    const writes: { path: string; csrf: string | null }[] = [];
+    let signedIn = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST') {
+            writes.push({ path, csrf: new Headers(init.headers).get('x-clowdy-csrf') });
+        }
+        if (path === '/auth/logout') {
+            signedIn = false;
+            return Response.json({ ok: true });
+        }
+        if (path === '/auth/session') {
+            return signedIn
+                ? Response.json({ backendId: 'b', userId: 'u', csrf: 'rotated', expiresAt: 1 })
+                : new Response('Unauthorized', { status: 401 });
+        }
+        return Response.json(
+            path === '/auth/directory'
+                ? { account: { id: 'u', name: 'Max', email: 'max@example.test' }, organizations: [], spaces: [] }
+                : { publicOrigin: window.location.origin, providers: ['google'] }
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    const switchButton = Array.from(host.querySelectorAll('button')).find(
+        button => button.textContent === 'Sign out and use another account'
+    );
+    await act(async () => switchButton!.click());
+    expect(writes).toContainEqual({ path: '/auth/logout', csrf: 'rotated' });
+    expect(host.textContent).toContain('Sign in to authorize Clowdy');
+    expect(window.location.search).toContain('port=54321');
 });
 
 it('restores desktop loopback port after social callback and redirects', async () => {
@@ -759,6 +812,10 @@ it('falls back to manual verification code when server does not support desktop 
     const root = createRoot(host);
     dispose = () => act(() => root.unmount());
     await act(async () => root.render(<App />));
+    const authorize = Array.from(host.querySelectorAll('button')).find(
+        button => button.textContent === 'Authorize desktop'
+    );
+    await act(async () => authorize!.click());
     expect(assign).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Authorize Clowdy desktop?');
     expect(host.querySelector('input[aria-label="Verification code"]')).not.toBeNull();
@@ -780,7 +837,56 @@ it('shows error and cancel action when desktop grant fails', async () => {
     const root = createRoot(host);
     dispose = () => act(() => root.unmount());
     await act(async () => root.render(<App />));
+    const authorize = Array.from(host.querySelectorAll('button')).find(
+        button => button.textContent === 'Authorize desktop'
+    );
+    await act(async () => authorize!.click());
     expect(assign).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('expired or was cancelled');
     expect(host.textContent).toContain('Cancel desktop request');
+});
+
+it('renders styled desktop completion page after loopback redirect and continues cleanly', async () => {
+    window.history.replaceState(null, '', '/desktop-authorize?completed=1');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) =>
+        Response.json(
+            path === '/auth/session'
+                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }
+                : path === '/auth/directory'
+                  ? { account: { id: 'u', name: 'Max' }, organizations: [], spaces: [] }
+                  : []
+        )
+    );
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(window.location.search).toBe('');
+    expect(host.textContent).toContain('Clowdy desktop is signed in');
+    expect(host.textContent).toContain('You can close this page and return to Clowdy');
+    expect(host.querySelector('canvas')).not.toBeNull();
+    const cont = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Continue');
+    await act(async () => cont!.click());
+    expect(window.location.pathname).toBe('/organizations');
+});
+
+it('renders styled desktop failure page after failed loopback redirect', async () => {
+    window.history.replaceState(null, '', '/desktop-authorize?failed=1');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) =>
+        Response.json(path === '/auth/session' ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 } : [])
+    );
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(window.location.search).toBe('');
+    expect(host.textContent).toContain('Sign-in could not be completed');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Return to Clowdy and try again');
+    expect(host.querySelector('canvas')).not.toBeNull();
 });

@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { Administration } from './administration/Administration';
+import { UserAvatar } from './administration/UserAvatar';
 import { AuthError, auth, readEntry, type Session, takeDesktopPort } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
@@ -13,7 +14,7 @@ import { Router } from './Router';
 import { Signup } from './Signup';
 import { SocialButtons, socialErrorMessage } from './SocialAuth';
 
-import type { BackendAuthCapabilities, BackendBrowserDirectory } from '@clowdy/protocol';
+import type { BackendAuthCapabilities, BackendBrowserDirectory, BackendProfileAvatar } from '@clowdy/protocol';
 
 /** Chrome compiles `pattern` with the `v` flag, where a bare `-` at the end of a class is a syntax error: escape it. */
 export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
@@ -88,13 +89,30 @@ export function AppContent() {
     );
     const [notice, setNotice] = useState('');
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
-    const [finished, setFinished] = useState<{ title: string; message: string } | null>(null);
+    const [finished, setFinished] = useState<{ title: string; message: string; isError?: boolean } | null>(
+        entry.desktopCompleted
+            ? { title: 'Clowdy desktop is signed in', message: 'You can close this page and return to Clowdy' }
+            : entry.desktopFailed
+              ? {
+                    title: 'Sign-in could not be completed',
+                    message: 'Return to Clowdy and try again',
+                    isError: true,
+                }
+              : null
+    );
     const [code, setCode] = useState('');
     const [grantError, setGrantError] = useState('');
+    const [freshSignIn, setFreshSignIn] = useState(Boolean(entry.social));
+    const [grantConfirmed, setGrantConfirmed] = useState(false);
     const grantedFor = useRef('');
     const desktopKeyRef = useRef('');
-    /** The signed-in account's name, for the pages that ask the person to confirm who they are. */
-    const [named, setNamed] = useState<{ userId: string; name: string } | null>(null);
+    /** The signed-in account's profile details, for confirmation screens. */
+    const [named, setNamed] = useState<{
+        userId: string;
+        name: string;
+        email?: string | null;
+        avatar?: BackendProfileAvatar;
+    } | null>(null);
     async function checkSession() {
         const generation = ++epoch.current;
         try {
@@ -128,7 +146,10 @@ export function AppContent() {
             await action();
         } catch (cause) {
             setError(cause instanceof AuthError ? cause.message : 'Couldn’t reach the backend. Try again.');
-            if (cause instanceof AuthError && cause.status === 401) setSession(null);
+            if (cause instanceof AuthError && cause.status === 401) {
+                setSession(null);
+                setFreshSignIn(false);
+            }
         } finally {
             busy.current = false;
             setPending(false);
@@ -142,6 +163,8 @@ export function AppContent() {
     const accountChanged = useCallback(() => {
         ++epoch.current;
         setSession(null);
+        setGrantConfirmed(false);
+        setFreshSignIn(false);
         if (busy.current) recheck.current = true;
         else void run(refresh);
     }, []);
@@ -200,7 +223,14 @@ export function AppContent() {
         let active = true;
         void auth<BackendBrowserDirectory>('directory')
             .then(directory => {
-                if (active && directory.account.id === userId) setNamed({ userId, name: directory.account.name });
+                if (active && directory?.account?.id === userId) {
+                    setNamed({
+                        userId,
+                        name: directory.account.name,
+                        email: directory.account.email,
+                        avatar: directory.account.avatar,
+                    });
+                }
             })
             .catch(() => undefined);
         return () => {
@@ -213,10 +243,13 @@ export function AppContent() {
         else if (!session && route === '/' && !entry.invalidDesktop) navigate('/login', true);
         else if (session && route === '/login') navigate(desktop ? '/desktop-authorize' : returnPage.current, true);
     }, [loaded, session, route, token, invitation, entryFlow, finished, desktop]);
-    const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
+    const currentAccount = session && named?.userId === session.userId ? named : null;
+    const accountName = currentAccount?.name ?? session?.userId ?? '';
+    const accountEmail = currentAccount?.email && currentAccount.email !== accountName ? currentAccount.email : null;
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
+    const canAutoGrant = freshSignIn || grantConfirmed;
     const desktopKey =
-        loaded && session && desktop?.port && !finished && !token && !invitation && !entryFlow
+        loaded && session && desktop?.port && canAutoGrant && !finished && !token && !invitation && !entryFlow
             ? `${desktop.id}:${desktop.state}:${desktop.port}`
             : '';
     desktopKeyRef.current = desktopKey;
@@ -332,6 +365,7 @@ export function AppContent() {
                 error={feedback}
                 toLogin={() => navigate('/login')}
                 signedIn={async current => {
+                    setFreshSignIn(true);
                     setSession(current);
                     await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
@@ -363,6 +397,7 @@ export function AppContent() {
                 closeHref={loginHref}
                 close={() => navigate('/login')}
                 signedIn={async current => {
+                    setFreshSignIn(true);
                     setSession(current);
                     await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
@@ -372,11 +407,24 @@ export function AppContent() {
     }
     if (finished)
         return (
-            <AuthCard title={finished.title}>
-                <Text>{finished.message}</Text>
+            <AuthCard title={finished.title} caption={finished.isError ? undefined : finished.message}>
+                {finished.isError && (
+                    <Text role="alert" color="danger">
+                        {finished.message}
+                    </Text>
+                )}
                 {feedback}
                 <div className={authStyles.actions}>
-                    <Button size="lg" variant="bordered" fullWidth onPress={() => setFinished(null)}>
+                    <Button
+                        size="lg"
+                        variant="bordered"
+                        color="secondary"
+                        fullWidth
+                        onPress={() => {
+                            setFinished(null);
+                            if (route === '/desktop-authorize') navigate(session ? returnPage.current : '/login', true);
+                        }}
+                    >
                         Continue
                     </Button>
                 </div>
@@ -473,6 +521,7 @@ export function AppContent() {
                                         setSession(null);
                                         setNotice('Password saved. Sign in to continue.');
                                     } else {
+                                        setFreshSignIn(true);
                                         setSession(await auth<Session>('login', { login, password }));
                                         await refresh();
                                     }
@@ -579,35 +628,116 @@ export function AppContent() {
         );
     }
     if (desktop) {
-        if (desktop.port !== undefined)
+        if (desktop.port !== undefined && canAutoGrant)
             return (
-                <AuthCard title="Signing in to Clowdy desktop">
+                <AuthCard
+                    title="Signing in to Clowdy desktop"
+                    caption={grantError ? undefined : 'Returning to Clowdy…'}
+                >
                     {grantError ? (
                         <Text role="alert" color="danger">
                             {grantError}
                         </Text>
                     ) : (
-                        <>
-                            <div style={{ display: 'grid', placeItems: 'center', paddingBlock: '0.5rem' }}>
-                                <Spinner size="lg" />
-                            </div>
-                            <Text align="center">Returning to Clowdy…</Text>
-                        </>
+                        <div style={{ display: 'grid', placeItems: 'center', paddingBlock: '0.5rem' }}>
+                            <Spinner size="lg" />
+                        </div>
                     )}
                     <div className={authStyles.actions}>
-                        <Button variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                        <Button
+                            size="lg"
+                            variant="bordered"
+                            color="secondary"
+                            fullWidth
+                            isDisabled={pending}
+                            onPress={cancelDesktop}
+                        >
                             Cancel desktop request
                         </Button>
                     </div>
                 </AuthCard>
             );
-        return (
-            <AuthCard title="Authorize Clowdy desktop?">
-                <Text>
-                    Clowdy desktop will sign in as <strong>{accountName}</strong>. Continue only if you started this
-                    request in Clowdy.
+        const switchAccount = () => {
+            void run(async () => {
+                await write('logout');
+                setSession(null);
+                setNamed(null);
+                setFreshSignIn(false);
+                setGrantConfirmed(false);
+                setCode('');
+            });
+        };
+        const accountSummary = (
+            <div className={authStyles.accountCard}>
+                <UserAvatar size="md" userId={session.userId} avatar={currentAccount?.avatar} />
+                <div className={authStyles.accountMeta}>
+                    <span className={authStyles.accountName}>{accountName}</span>
+                    {accountEmail && (
+                        <Text variant="sm" color="secondary" truncate>
+                            {accountEmail}
+                        </Text>
+                    )}
+                </div>
+                <Text variant="sm" color="secondary">
+                    Signed in
                 </Text>
+            </div>
+        );
+        const secondaryActions = (
+            <>
+                <Button
+                    size="lg"
+                    variant="bordered"
+                    color="secondary"
+                    fullWidth
+                    isDisabled={pending}
+                    onPress={switchAccount}
+                >
+                    Sign out and use another account
+                </Button>
+                <Button
+                    size="lg"
+                    variant="bordered"
+                    color="secondary"
+                    fullWidth
+                    isDisabled={pending}
+                    onPress={cancelDesktop}
+                >
+                    Cancel desktop request
+                </Button>
+            </>
+        );
+        if (desktop.port !== undefined)
+            return (
+                <AuthCard
+                    title="Authorize Clowdy desktop?"
+                    caption="Continue only if you started this request in Clowdy"
+                >
+                    {grantError && (
+                        <Text role="alert" color="danger">
+                            {grantError}
+                        </Text>
+                    )}
+                    {feedback}
+                    {accountSummary}
+                    <div className={authStyles.actions}>
+                        <Button
+                            size="lg"
+                            color="primary"
+                            fullWidth
+                            isDisabled={pending}
+                            onPress={() => setGrantConfirmed(true)}
+                        >
+                            Authorize desktop
+                        </Button>
+                        {secondaryActions}
+                    </div>
+                </AuthCard>
+            );
+        return (
+            <AuthCard title="Authorize Clowdy desktop?" caption="Continue only if you started this request in Clowdy">
                 {feedback}
+                {accountSummary}
                 <form
                     className={authStyles.form}
                     onSubmit={event => {
@@ -651,12 +781,10 @@ export function AppContent() {
                         isDisabled={pending}
                     />
                     <div className={authStyles.actions}>
-                        <Button type="submit" color="primary" fullWidth isDisabled={pending || !code.trim()}>
+                        <Button size="lg" type="submit" color="primary" fullWidth isDisabled={pending || !code.trim()}>
                             Authorize desktop
                         </Button>
-                        <Button variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
-                            Cancel desktop request
-                        </Button>
+                        {secondaryActions}
                     </div>
                 </form>
             </AuthCard>

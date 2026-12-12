@@ -111,6 +111,15 @@ export function consentUrl(origin: string, id: string, state: string, port?: num
     return url.toString();
 }
 
+/** Where the loopback callback sends the browser once desktop sign-in finishes or fails. */
+export function loopbackResultUrl(origin: string, result: 'completed' | 'failed'): string {
+    const url = new URL('/desktop-authorize', origin);
+
+    url.searchParams.set(result, '1');
+
+    return url.toString();
+}
+
 /**
  * One browser sign-in (`/auth/desktop/*` of `auth-contract.md`): start a transaction with a random state, open the backend's
  * consent page, poll until it completes, and check that the credential is a client one of the backend that started it, for the
@@ -201,10 +210,12 @@ export class DesktopSignIn {
             : undefined;
 
         loopback?.onCallback((grant, response) => {
+            const successLocation = loopbackResultUrl(this.#options.url, 'completed');
+            const failureLocation = loopbackResultUrl(this.#options.url, 'failed');
             if (loopbackOutcome) {
                 void loopbackOutcome.then(
-                    () => sendLoopbackHtml(response, 200, LOOPBACK_SUCCESS_HTML),
-                    () => sendLoopbackHtml(response, 409, LOOPBACK_ERROR_HTML)
+                    () => sendLoopbackRedirect(response, successLocation),
+                    () => sendLoopbackRedirect(response, failureLocation)
                 );
                 return;
             }
@@ -236,12 +247,12 @@ export class DesktopSignIn {
             loopbackOutcome = attempt;
             void attempt.then(
                 signed => {
-                    sendLoopbackHtml(response, 200, LOOPBACK_SUCCESS_HTML);
+                    sendLoopbackRedirect(response, successLocation);
                     resolveLoopback?.({ kind: 'done', signed });
                     this.#wake.abort();
                 },
                 error => {
-                    sendLoopbackHtml(response, 409, LOOPBACK_ERROR_HTML);
+                    sendLoopbackRedirect(response, failureLocation);
                     resolveLoopback?.({ kind: 'error', error });
                     this.#wake.abort();
                 }
@@ -407,29 +418,6 @@ function completion(answer: Record<string, unknown>, backendId: string, state: s
     };
 }
 
-const LOOPBACK_SUCCESS_HTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Clowdy desktop is signed in</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8f7f5; color: #1b1c1d; }
-  @media (prefers-color-scheme: dark) { body { background: #171718; color: #f8f7f5; } .card { background: #202022; border-color: rgba(255,255,255,0.1); } .muted { color: rgba(248,247,245,0.68); } }
-  .card { max-width: 24rem; padding: 2rem; border-radius: 0.75rem; border: 1px solid rgba(27,28,29,0.1); background: #fff; text-align: center; }
-  h1 { margin: 0 0 0.5rem; font-size: 1.125rem; font-weight: 500; }
-  .muted { margin: 0; font-size: 0.875rem; color: rgba(27,28,29,0.65); }
-</style>
-</head>
-<body>
-  <main class="card">
-    <h1>Clowdy desktop is signed in</h1>
-    <p class="muted">You can close this page and return to Clowdy</p>
-  </main>
-</body>
-</html>`;
-
 const LOOPBACK_ERROR_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -452,6 +440,16 @@ const LOOPBACK_ERROR_HTML = `<!doctype html>
   </main>
 </body>
 </html>`;
+
+function sendLoopbackRedirect(response: ServerResponse, location: string): void {
+    if (response.writableEnded) return;
+    response.writeHead(302, {
+        location,
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+    });
+    response.end();
+}
 
 function sendLoopbackHtml(response: ServerResponse, status: number, body: string): void {
     if (response.writableEnded) return;

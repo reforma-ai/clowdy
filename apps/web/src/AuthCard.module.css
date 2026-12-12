@@ -193,6 +193,36 @@
     gap: var(--spacing-12);
 }
 
+.accountCard {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    width: 100%;
+    min-height: var(--spacing-56);
+    padding: var(--spacing-10) var(--spacing-16);
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: transparent;
+}
+
+.accountMeta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+
+.accountName {
+    @ruleset typography-button-lg;
+    font-weight: 500;
+    color: var(--color-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .facts {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
