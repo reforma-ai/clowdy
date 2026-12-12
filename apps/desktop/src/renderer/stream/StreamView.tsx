@@ -377,8 +377,10 @@ export const StreamView = observer(function StreamView({
                             {history && (
                                 <>
                                     <Button
-                                        variant="ghost"
+                                        variant="filling"
+                                        color="secondary"
                                         size="sm"
+                                        className={styles.olderMessages}
                                         isPending={history.loading}
                                         onPress={() => {
                                             if (scroller.current)
@@ -399,7 +401,13 @@ export const StreamView = observer(function StreamView({
                                 </>
                             )}
                             {hidden && (
-                                <Button variant="ghost" size="sm" onPress={() => setExpandedBoundary(boundary)}>
+                                <Button
+                                    variant="filling"
+                                    color="secondary"
+                                    size="sm"
+                                    className={styles.olderMessages}
+                                    onPress={() => setExpandedBoundary(boundary)}
+                                >
                                     Show older messages
                                 </Button>
                             )}

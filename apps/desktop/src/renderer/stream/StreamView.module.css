@@ -26,6 +26,10 @@
     padding-block-end: var(--spacing-192);
 }
 
+.olderMessages {
+    align-self: center;
+}
+
 /*
  * Fade at the top, under the header of the page, over the height of the air above the first message (so a stream at rest is not dimmed), and across the banner stack
  * at the bottom, to the message box's top edge, with at least 48px of fade.
