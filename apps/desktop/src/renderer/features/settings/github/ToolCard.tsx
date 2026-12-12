@@ -140,7 +140,7 @@ export const ToolCard = observer(function ToolCard({
             <SettingsLayout.Block className={providerStyles.identity}>
                 <ToolIdentity tool={tool} versionLabel={tool.version && `v${tool.version}`} line={line} />
 
-                <div className={providerStyles.actions}>
+                <SettingsLayout.RowActions className={providerStyles.actions}>
                     {!tool.installed && (
                         <InstallActions
                             canInstall={!!tool.canInstall}
@@ -157,7 +157,7 @@ export const ToolCard = observer(function ToolCard({
                         />
                     )}
                     {actions}
-                </div>
+                </SettingsLayout.RowActions>
 
                 {!tool.installed && installing && (
                     <Text as="div" variant="xs" color="secondary" className={providerStyles.signIn} role="status">

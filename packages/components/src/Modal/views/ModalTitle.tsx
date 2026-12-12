@@ -8,6 +8,7 @@ import { ModalActions } from './ModalActions';
 import { ModalResponsiveToggle } from './ModalResponsiveToggle';
 import { ModalTitleTabs } from './ModalTitleTabs';
 
+import type { PressEvent } from 'react-aria-components';
 import type { ModalInstance } from '../typings';
 
 export type ModalTitleProps = {
@@ -36,6 +37,10 @@ export const ModalTitle = observer(
         const tabs = modal.options.tabs || [];
         const hasTitle = tabs.length > 0 || !!options.title || !!options.modalActions?.length;
 
+        const closeWithoutPointer = ({ pointerType }: PressEvent) => {
+            if (pointerType === 'keyboard' || pointerType === 'virtual') modal.dismissFromCloseButton();
+        };
+
         const resolvedTitleClassName = clsx(titleClassName, className, options.handle && 'draggable');
 
         return (
@@ -58,7 +63,8 @@ export const ModalTitle = observer(
                                 className={closeClassName}
                                 data-modal-close
                                 aria-label="Close"
-                                isDisabled={!modal.dismissable}
+                                onPress={closeWithoutPointer}
+                                isDisabled={!modal.dismissable || modal.disabled}
                             >
                                 <Close />
                             </Button>
@@ -74,7 +80,8 @@ export const ModalTitle = observer(
                         className={closeClassName}
                         data-modal-close
                         aria-label="Close"
-                        isDisabled={!modal.dismissable}
+                        onPress={closeWithoutPointer}
+                        isDisabled={!modal.dismissable || modal.disabled}
                     >
                         <Close />
                     </Button>

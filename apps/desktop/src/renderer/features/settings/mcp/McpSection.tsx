@@ -2,7 +2,6 @@ import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { openFormDialog } from '@clowdy/components/modals';
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
@@ -121,6 +120,22 @@ export const McpSection = observer(function McpSection() {
         <ReadFailed message={`MCP configuration could not be loaded: ${message}`} onRetry={reload} />
     );
 
+    const addServer = (
+        <Button color="contrast" size="sm" onPress={() => openServerDialog()}>
+            <Plus aria-hidden="true" /> Add MCP server
+        </Button>
+    );
+    const openConfig = active.status === 'ready' && !project && active.catalog.configPath && (
+        <Button
+            variant="bordered"
+            size="sm"
+            isPending={openingKey === 'clowdy:global'}
+            onPress={() => void openClowdyConfig()}
+        >
+            {canOpen ? 'Open mcp.json' : 'Copy mcp.json path'}
+        </Button>
+    );
+
     return (
         <SettingsLayout.Page description="MCP servers give agents external tools and integrations">
             {warnings.length > 0 && (
@@ -144,7 +159,6 @@ export const McpSection = observer(function McpSection() {
                     <Select
                         aria-label="MCP scope"
                         size="sm"
-                        className={styles.select}
                         icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
                         selectedKey={selectedId || 'global'}
@@ -166,48 +180,38 @@ export const McpSection = observer(function McpSection() {
                 ) : active.status === 'failed' ? (
                     error(active.message)
                 ) : active.catalog.servers.length > 0 ? (
-                    <SettingsLayout.Card as="ul" divided>
-                        {active.catalog.servers.map(server => (
-                            <McpServerRow
-                                key={server.id}
-                                server={server}
-                                isPending={pending.has(server.id)}
-                                canOpen={canOpen}
-                                onToggle={enabled => void toggle(server.id, project?.id, enabled)}
-                                onEdit={() => openServerDialog(server)}
-                                onRemove={() => void remove(server.id, project?.id)}
-                                onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
-                            />
-                        ))}
-                    </SettingsLayout.Card>
+                    <>
+                        <SettingsLayout.Card as="ul" divided>
+                            {active.catalog.servers.map(server => (
+                                <McpServerRow
+                                    key={server.id}
+                                    server={server}
+                                    isPending={pending.has(server.id)}
+                                    canOpen={canOpen}
+                                    onToggle={enabled => void toggle(server.id, project?.id, enabled)}
+                                    onEdit={() => openServerDialog(server)}
+                                    onRemove={() => void remove(server.id, project?.id)}
+                                    onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
+                                />
+                            ))}
+                        </SettingsLayout.Card>
+                        <SettingsLayout.ListActions>
+                            {addServer}
+                            {openConfig}
+                        </SettingsLayout.ListActions>
+                    </>
                 ) : (
-                    <SettingsLayout.Card>
-                        <PanelEmptyState
-                            fill={false}
+                    <>
+                        <SettingsLayout.EmptyCard
                             label={
                                 project
                                     ? `No MCP servers configured in ${project.name}`
                                     : 'No global MCP servers configured'
                             }
+                            action={addServer}
                         />
-                    </SettingsLayout.Card>
-                )}
-                {active.status === 'ready' && (
-                    <div className={styles.serverActions}>
-                        <Button variant="filled" color="contrast" size="sm" onPress={() => openServerDialog()}>
-                            <Plus aria-hidden="true" /> Add MCP server
-                        </Button>
-                        {!project && active.catalog.configPath && (
-                            <Button
-                                variant="bordered"
-                                size="sm"
-                                isPending={openingKey === 'clowdy:global'}
-                                onPress={() => void openClowdyConfig()}
-                            >
-                                {canOpen ? 'Open mcp.json' : 'Copy mcp.json path'}
-                            </Button>
-                        )}
-                    </div>
+                        {openConfig && <SettingsLayout.ListActions>{openConfig}</SettingsLayout.ListActions>}
+                    </>
                 )}
             </SettingsLayout.Section>
 
@@ -271,16 +275,13 @@ export const McpSection = observer(function McpSection() {
                         </SettingsLayout.Card>
                     )
                 ) : (
-                    <SettingsLayout.Card>
-                        <PanelEmptyState
-                            fill={false}
-                            label={
-                                project
-                                    ? `No provider config files available for ${project.name}`
-                                    : 'No installed providers with known MCP config files'
-                            }
-                        />
-                    </SettingsLayout.Card>
+                    <SettingsLayout.EmptyCard
+                        label={
+                            project
+                                ? `No provider config files available for ${project.name}`
+                                : 'No installed providers with known MCP config files'
+                        }
+                    />
                 )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>

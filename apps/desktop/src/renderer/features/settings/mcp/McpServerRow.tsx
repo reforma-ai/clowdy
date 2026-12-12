@@ -84,7 +84,7 @@ export function McpServerRow({
 
             {!server.sourceFile && (
                 <div className={styles.side}>
-                    <div className={styles.hoverActions}>
+                    <SettingsLayout.RowActions>
                         <Button
                             variant="ghost"
                             size="sm"
@@ -109,7 +109,7 @@ export function McpServerRow({
                         >
                             <Trash aria-hidden="true" />
                         </ConfirmButton>
-                    </div>
+                    </SettingsLayout.RowActions>
                     <Switch
                         size="sm"
                         isSelected={server.enabled}

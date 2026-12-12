@@ -167,7 +167,7 @@ export function EnvironmentCard({
                 }
                 description={<span className={styles.address}>{addressOf(environment)}</span>}
             >
-                <div className={styles.actions}>
+                <SettingsLayout.RowActions className={styles.actions}>
                     {!isActive && (
                         <Button
                             variant="filling"
@@ -285,7 +285,7 @@ export function EnvironmentCard({
                     >
                         <Trash />
                     </Button>
-                </div>
+                </SettingsLayout.RowActions>
             </SettingsLayout.Row>
             {(isUpdating || updateError || updateCheck || updated || updateResult) && (
                 <SettingsLayout.Block>

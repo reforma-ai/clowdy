@@ -79,7 +79,7 @@ export function FilesPage() {
                     <SettingsLayout.Row
                         title="Default IDE"
                         description="The editor that opens a folder as a workspace"
-                        controlWidth="14rem"
+                        controlWidth
                     >
                         <AppSelect
                             kind="editor"
@@ -91,7 +91,7 @@ export function FilesPage() {
                     <SettingsLayout.Row
                         title="Default file manager"
                         description="The program that shows a folder with the rest of your files"
-                        controlWidth="14rem"
+                        controlWidth
                     >
                         <AppSelect
                             kind="fileManager"
@@ -103,7 +103,7 @@ export function FilesPage() {
                     <SettingsLayout.Row
                         title="Default terminal"
                         description="The terminal that opens a shell in a folder"
-                        controlWidth="14rem"
+                        controlWidth
                     >
                         <AppSelect
                             kind="terminal"

@@ -7,11 +7,6 @@
     list-style: none;
 }
 
-.select {
-    width: 100%;
-    min-width: 0;
-}
-
 .skeletonRow {
     display: flex;
     align-items: center;

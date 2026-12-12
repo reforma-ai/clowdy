@@ -162,7 +162,7 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
                         <SettingsLayout.Row
                             title="Input device"
                             description="Choose the microphone used for dictation"
-                            controlWidth="14rem"
+                            controlWidth
                         >
                             <MicrophoneSettings microphones={microphones} />
                         </SettingsLayout.Row>

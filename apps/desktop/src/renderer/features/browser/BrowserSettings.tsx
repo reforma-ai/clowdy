@@ -130,7 +130,7 @@ const BrowserOptions = observer(function BrowserOptions() {
                         <Spinner size="sm" /> Finding browsers
                     </div>
                 ) : profiles.length === 0 ? (
-                    <p role="status">No supported browsers found</p>
+                    <SettingsLayout.EmptyCard label="No supported browsers found" />
                 ) : (
                     <SettingsLayout.Card divided>
                         {[...groups].map(([browser, options]) => {
@@ -169,43 +169,45 @@ const BrowserOptions = observer(function BrowserOptions() {
                                                 {option => <ListBoxItem id={option.id} text={option.profile} />}
                                             </Select>
                                         )}
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            color="secondary"
-                                            aria-label={`${done ? 'Imported' : 'Import'} ${browser}`}
-                                            isDisabled={!bridge || pending !== null || done}
-                                            isPending={pending === profile}
-                                            onPress={() => {
-                                                if (!bridge || pending) return;
-                                                setPending(profile);
-                                                void bridge
-                                                    .importData(profile)
-                                                    .then(result => {
-                                                        const complete =
-                                                            result.ok &&
-                                                            (!result.siteStorage ||
-                                                                result.siteStorage.status === 'complete');
-                                                        if (complete) {
-                                                            setImported(current => new Set(current).add(profile));
-                                                            if (
-                                                                result.imported > 0 ||
-                                                                (result.siteStorage?.imported ?? 0) > 0
-                                                            )
-                                                                dismissBrowserImportOffer();
-                                                            toast.success({ message: resultMessage(result) });
-                                                        } else if (result.ok)
-                                                            toast.warning({ message: resultMessage(result) });
-                                                        else toast.error({ message: resultMessage(result) });
-                                                    })
-                                                    .catch(() =>
-                                                        toast.error({ message: 'Couldn’t import browser data' })
-                                                    )
-                                                    .finally(() => setPending(null));
-                                            }}
-                                        >
-                                            {done ? 'Imported' : 'Import'}
-                                        </Button>
+                                        <SettingsLayout.RowActions>
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                color="secondary"
+                                                aria-label={`${done ? 'Imported' : 'Import'} ${browser}`}
+                                                isDisabled={!bridge || pending !== null || done}
+                                                isPending={pending === profile}
+                                                onPress={() => {
+                                                    if (!bridge || pending) return;
+                                                    setPending(profile);
+                                                    void bridge
+                                                        .importData(profile)
+                                                        .then(result => {
+                                                            const complete =
+                                                                result.ok &&
+                                                                (!result.siteStorage ||
+                                                                    result.siteStorage.status === 'complete');
+                                                            if (complete) {
+                                                                setImported(current => new Set(current).add(profile));
+                                                                if (
+                                                                    result.imported > 0 ||
+                                                                    (result.siteStorage?.imported ?? 0) > 0
+                                                                )
+                                                                    dismissBrowserImportOffer();
+                                                                toast.success({ message: resultMessage(result) });
+                                                            } else if (result.ok)
+                                                                toast.warning({ message: resultMessage(result) });
+                                                            else toast.error({ message: resultMessage(result) });
+                                                        })
+                                                        .catch(() =>
+                                                            toast.error({ message: 'Couldn’t import browser data' })
+                                                        )
+                                                        .finally(() => setPending(null));
+                                                }}
+                                            >
+                                                {done ? 'Imported' : 'Import'}
+                                            </Button>
+                                        </SettingsLayout.RowActions>
                                     </div>
                                 </SettingsLayout.Row>
                             );

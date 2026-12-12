@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import { Plus, Version } from '@clowdy/icons/14';
@@ -156,8 +157,8 @@ export function FolderList<T>({
                   )}
             {onAdd &&
                 (useAddDialog && transport ? (
-                    <div data-folder-adder>
-                        {separateCards ? (
+                    separateCards ? (
+                        <SettingsLayout.ListActions data-folder-adder>
                             <Button
                                 variant="filled"
                                 color="contrast"
@@ -166,7 +167,9 @@ export function FolderList<T>({
                             >
                                 <Plus /> Add to space…
                             </Button>
-                        ) : (
+                        </SettingsLayout.ListActions>
+                    ) : (
+                        <div data-folder-adder>
                             <button
                                 type="button"
                                 className={styles.add}
@@ -174,8 +177,8 @@ export function FolderList<T>({
                             >
                                 <Plus /> Add to space…
                             </button>
-                        )}
-                    </div>
+                        </div>
+                    )
                 ) : (
                     <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
                 ))}

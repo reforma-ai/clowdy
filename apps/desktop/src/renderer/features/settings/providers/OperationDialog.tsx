@@ -1,4 +1,3 @@
-import { Button } from '@clowdy/components/Button';
 import { Dialog } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
@@ -43,18 +42,21 @@ export function OperationDialog({ name, title, running, isOpen, onOpenChange, ma
     );
 
     return (
-        <Dialog name={name} width={720} isOpen={isOpen} onOpenChange={onOpenChange} closeButton closeOnEscape clickOut>
+        <Dialog
+            name={name}
+            width={720}
+            isOpen={isOpen}
+            onCancel={() => onOpenChange(false)}
+            closeButton
+            closeOnEscape
+            clickOut
+        >
             <DialogLayout
                 title={
                     <span className={styles.operationStatus}>
                         {title}
                         {running && <Spinner size="xs" aria-hidden="true" />}
                     </span>
-                }
-                actions={
-                    <Button variant="bordered" size="sm" onPress={() => onOpenChange(false)}>
-                        Close
-                    </Button>
                 }
             >
                 <div className={styles.operationTerminal}>

@@ -119,8 +119,8 @@ function NotificationsSettings() {
 }
 
 /** The main action of a page, drawn at the end of the title's line. */
-function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
-    if (page === 'projects' && !projectOpen) return <AddProjectButton />;
+function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
+    if (page === 'projects' && showAddSpace) return <AddProjectButton />;
 
     if (page === 'backends') return <AddBackendButton />;
 
@@ -133,7 +133,7 @@ function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
  * Nothing here belongs to a project.
  */
 export const SettingsWindow = observer(function SettingsWindow() {
-    const { ui, navigationProjects: projects } = useRootStore();
+    const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = useRootStore();
     const page = PAGES.find(candidate => candidate.id === ui.settingsPage) ?? PAGES[0]!;
     const project =
         page.id === 'projects' && ui.settingsProjectId
@@ -150,8 +150,10 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsLayout.Sidebar aria-label="Settings pages" />
-            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Machines has Add remote server. */}
-            <SettingsLayout.Content headerRight={headerAction(page.id, project !== undefined)}>
+            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Machines has Add machine. */}
+            <SettingsLayout.Content
+                headerRight={headerAction(page.id, !project && (localProjects.length > 0 || sharedSpaces.length > 0))}
+            >
                 {page.render()}
             </SettingsLayout.Content>
         </SettingsLayout>

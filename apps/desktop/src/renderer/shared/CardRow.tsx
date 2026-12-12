@@ -1,3 +1,4 @@
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { cn } from '@clowdy/lib';
 
 import styles from './CardRow.module.css';
@@ -16,6 +17,8 @@ export interface CardRowProps extends Omit<ComponentPropsWithoutRef<'div'>, 'tit
     children?: ReactNode;
     /** Buttons at the end of the row, outside the part a press opens. */
     actions?: ReactNode;
+    /** Persistent information beside the actions, such as a keyboard shortcut. */
+    trailing?: ReactNode;
     /** Makes the row, all but its actions, one button: a press anywhere on it opens what the row is. */
     onPress?: () => void;
     /** Attributes of that button. */
@@ -32,6 +35,7 @@ export function CardRow({
     marks,
     children,
     actions,
+    trailing,
     onPress,
     pressProps,
     className,
@@ -51,7 +55,12 @@ export function CardRow({
     );
 
     return (
-        <div {...props} className={cn(styles.row, className)} data-actions={actions ? '' : undefined}>
+        <div
+            {...props}
+            className={cn(styles.row, className)}
+            data-actions={actions || trailing ? '' : undefined}
+            data-settings-action-row
+        >
             {onPress ? (
                 <button type="button" {...pressProps} className={styles.body} onClick={onPress}>
                     {body}
@@ -59,7 +68,12 @@ export function CardRow({
             ) : (
                 <div className={styles.body}>{body}</div>
             )}
-            {actions && <span className={styles.actions}>{actions}</span>}
+            {(trailing || actions) && (
+                <div className={styles.actions}>
+                    {trailing}
+                    {actions && <SettingsLayout.RowActions>{actions}</SettingsLayout.RowActions>}
+                </div>
+            )}
         </div>
     );
 }

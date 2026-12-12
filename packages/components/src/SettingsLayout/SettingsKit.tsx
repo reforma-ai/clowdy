@@ -12,6 +12,7 @@ import {
     ToggleButtonGroupContext,
 } from 'react-aria-components';
 
+import { PanelEmptyState } from '../Panel';
 import { Text } from '../Text';
 import styles from './SettingsKit.module.css';
 
@@ -69,6 +70,25 @@ function Card({ as: Tag = 'div', divided = true, className, ...props }: Settings
     return <Element {...props} className={cn(styles.card, className)} data-divided={divided || undefined} />;
 }
 
+/** A collection with no entries keeps the same surface as its populated card. */
+function EmptyCard({ label, action }: { label: ReactNode; action?: ReactNode }) {
+    return (
+        <Card>
+            <PanelEmptyState fill={false} label={label} action={action} className={styles.emptyCard} />
+        </Card>
+    );
+}
+
+/** Compact collection actions, placed immediately below a populated list. */
+function ListActions({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+    return <div {...props} className={cn(styles.listActions, className)} />;
+}
+
+/** Secondary record actions stay in the tab order and are revealed when the row is engaged. */
+function RowActions({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+    return <div {...props} className={cn(styles.rowActions, className)} />;
+}
+
 export interface SettingsBlockProps extends HTMLAttributes<HTMLElement> {
     /** `li` for a block of a card that is a list. */
     as?: 'div' | 'li';
@@ -97,8 +117,8 @@ export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLElement>, 'tit
     as?: 'div' | 'li';
     /** The card's inset around the row (the default); off for a row inside a block or a list of the feature's own. */
     inset?: boolean;
-    /** A fixed width for the control (`14rem`), so the controls of a card line up. */
-    controlWidth?: string;
+    /** Align fields at the standard settings width, or supply a custom width for a compound control. */
+    controlWidth?: true | string;
 }
 
 /** One setting: what it is, a line on what it does, and its control at the end, as in macOS and iOS settings. */
@@ -124,7 +144,7 @@ function Row({
         <Element
             {...props}
             className={cn(styles.row, inset && styles.block, className)}
-            style={controlWidth ? { ...style, '--settings-control-width': controlWidth } : style}
+            style={typeof controlWidth === 'string' ? { ...style, '--settings-control-width': controlWidth } : style}
             data-stacked={stacked || undefined}
             data-control-width={controlWidth ? '' : undefined}
         >
@@ -164,4 +184,4 @@ Card.displayName = 'SettingsLayout.Card';
 Block.displayName = 'SettingsLayout.Block';
 Row.displayName = 'SettingsLayout.Row';
 
-export { Block, Card, Row, Section };
+export { Block, Card, EmptyCard, ListActions, Row, RowActions, Section };

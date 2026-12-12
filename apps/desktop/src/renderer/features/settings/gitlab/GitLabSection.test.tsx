@@ -82,7 +82,8 @@ const button = (within: ParentNode, label: string) =>
         element => element.textContent?.trim() === label || element.getAttribute('aria-label') === label
     );
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
-const field = () => hosts().querySelector<HTMLInputElement>('input[aria-label="GitLab hostname"]')!;
+const addHost = () => container.querySelector<HTMLElement>('[role="group"][aria-label="Add GitLab host"]')!;
+const field = () => addHost().querySelector<HTMLInputElement>('input[aria-label="GitLab hostname"]')!;
 
 async function type(text: string) {
     const input = field();
@@ -184,7 +185,7 @@ describe('adding a host', () => {
         await start();
 
         await type('https://git.example.com:8443/group/project');
-        await press(button(hosts(), 'Add host'));
+        await press(button(addHost(), 'Add host'));
         await until(() => expect(row('git.example.com')).not.toBeNull());
 
         expect(row('git.example.com')!.textContent).toContain('Not signed in');
@@ -196,9 +197,9 @@ describe('adding a host', () => {
         const add = vi.spyOn(store.transport, 'addGitLabHost');
 
         await type('not a host');
-        await press(button(hosts(), 'Add host'));
+        await press(button(addHost(), 'Add host'));
 
-        expect(hosts().querySelector('[role="alert"]')?.textContent).toBe(
+        expect(addHost().querySelector('[role="alert"]')?.textContent).toBe(
             'Enter a hostname such as gitlab.example.com'
         );
         expect(add).not.toHaveBeenCalled();
@@ -208,7 +209,7 @@ describe('adding a host', () => {
         await start();
 
         await type('github.com');
-        await press(button(hosts(), 'Add host'));
-        await until(() => expect(hosts().querySelector('[role="alert"]')?.textContent).toBe('This is a GitHub host'));
+        await press(button(addHost(), 'Add host'));
+        await until(() => expect(addHost().querySelector('[role="alert"]')?.textContent).toBe('This is a GitHub host'));
     });
 });

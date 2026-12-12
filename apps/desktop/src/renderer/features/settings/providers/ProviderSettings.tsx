@@ -95,7 +95,6 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
             <AdvancedPanel>
                 <SettingsLayout.Row
                     stacked
-                    inset={false}
                     title="Program"
                     description={<Text color={programNote.tone ?? 'secondary'}>{programNote.text}</Text>}
                 >
@@ -122,7 +121,6 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
 
                 <SettingsLayout.Row
                     stacked
-                    inset={false}
                     title="Environment"
                     description="Variables the program starts with, one KEY=VALUE per line. An empty box clears them. They apply to the next run."
                     footer={
@@ -171,13 +169,7 @@ export function ProviderSettings({
     return (
         <ul className={styles.list} aria-label={`${name} settings`}>
             {settings.map(setting => (
-                <SettingsLayout.Row
-                    key={setting.id}
-                    as="li"
-                    inset={false}
-                    title={setting.label}
-                    description={setting.description}
-                >
+                <SettingsLayout.Row key={setting.id} as="li" title={setting.label} description={setting.description}>
                     <Switch
                         size="sm"
                         isSelected={setting.value}

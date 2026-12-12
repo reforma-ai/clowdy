@@ -11,7 +11,7 @@ import { Scrollable } from '../Scrollable';
 import { Show } from '../Show';
 import { Text } from '../Text';
 import { layerRest, paneTransition, SLIDE_IN } from './motion';
-import { Block, Card, Row, Section } from './SettingsKit';
+import { Block, Card, EmptyCard, ListActions, Row, RowActions, Section } from './SettingsKit';
 import kitStyles from './SettingsKit.module.css';
 import styles from './SettingsLayout.module.css';
 
@@ -434,6 +434,9 @@ export const SettingsLayout = Object.assign(SettingsLayoutRoot, {
     Card,
     Block,
     Row,
+    RowActions,
+    ListActions,
+    EmptyCard,
 });
 
 SettingsLayoutRoot.displayName = 'SettingsLayout';

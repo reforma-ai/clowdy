@@ -126,7 +126,7 @@ describe('delegation settings', () => {
         expect(button('Configure Design')).toBeDefined();
         await press(button('Configure Default'));
         expect(removeButton()).toBeUndefined();
-        await press(button('Cancel'));
+        await press(button('Close'));
 
         await press(button('Configure Advisor'));
         const trigger = document.querySelector('[aria-label="Advisor: Add model"]')!;
@@ -612,7 +612,7 @@ describe('delegation settings', () => {
         await press(button('Configure Research'));
         expect(document.body.textContent).toContain('A selected provider is unavailable or switched off');
         await press(document.querySelector('[aria-label^="Remove Research model"]')!);
-        await press(button('Cancel'));
+        await press(button('Close'));
         await press(button('Configure Research'));
         expect(document.querySelector('[aria-label^="Remove Research model"]')).not.toBeNull();
         expect((await transport.getRootSnapshot()).delegation?.research).toEqual([

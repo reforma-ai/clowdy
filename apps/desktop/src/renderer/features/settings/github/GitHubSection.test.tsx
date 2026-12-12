@@ -198,7 +198,9 @@ describe('gh that is not installed', () => {
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
 
         await press(
-            [...dialog.querySelectorAll<HTMLElement>('button')].find(element => element.textContent === 'Close')
+            [...dialog.querySelectorAll<HTMLElement>('button')].find(
+                element => element.getAttribute('aria-label') === 'Close'
+            )
         );
         await until(() => expect(document.querySelector('[data-modal="github-install-gh"]')).toBeNull());
 

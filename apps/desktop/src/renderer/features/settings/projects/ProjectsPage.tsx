@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
@@ -68,11 +67,9 @@ export function ProjectsPage() {
                     )}
 
                     {own.length === 0 ? (
+                        !personal &&
                         root.sharedSpaces.length === 0 && (
-                            <PanelEmptyState
-                                fill={false}
-                                label="No spaces yet. Add the folders you work in, or start one in a new folder."
-                            />
+                            <SettingsLayout.EmptyCard label="No spaces yet" action={<AddProjectButton />} />
                         )
                     ) : (
                         <SortableList

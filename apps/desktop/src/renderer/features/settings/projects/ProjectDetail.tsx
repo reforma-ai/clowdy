@@ -75,7 +75,7 @@ function WorktreesSection({ project }: { project: Project }) {
         <SettingsLayout.Section title="Worktrees">
             <SettingsLayout.Card>
                 <SettingsLayout.Row title="Worktrees" description="Manage or clean up worktrees across this space">
-                    <Button onPress={() => openManageWorktrees({ root, projectId: project.id })}>
+                    <Button size="sm" onPress={() => openManageWorktrees({ root, projectId: project.id })}>
                         Manage worktrees
                     </Button>
                 </SettingsLayout.Row>
@@ -97,7 +97,7 @@ function NameRow({ project }: { project: Project }) {
     });
 
     return (
-        <SettingsLayout.Row title="Name" description="How the space is listed in Clowdy" controlWidth="18rem">
+        <SettingsLayout.Row title="Name" description="How the space is listed in Clowdy" controlWidth>
             <Input {...fieldProps} type="text" variant="bordered" className={styles.nameField}>
                 <IconField slot="prefix" project={project} />
             </Input>
@@ -189,7 +189,7 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
                 )
             }
         >
-            <Button color="danger" isDisabled={working} onPress={() => removeProject(root, project, info)}>
+            <Button color="danger" size="sm" isDisabled={working} onPress={() => removeProject(root, project, info)}>
                 Remove space
             </Button>
         </SettingsLayout.Row>

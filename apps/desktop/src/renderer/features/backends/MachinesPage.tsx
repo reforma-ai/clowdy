@@ -69,9 +69,7 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
                 </Text>
             )}
             {directory && machines.length === 0 && !directory.error && (
-                <Text variant="sm" color="secondary">
-                    No machines yet
-                </Text>
+                <SettingsLayout.EmptyCard label="No machines yet" />
             )}
             {machines.map(machine => (
                 <section key={machine.id} aria-label={machine.name}>

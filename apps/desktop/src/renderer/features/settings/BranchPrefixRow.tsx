@@ -19,7 +19,7 @@ export function BranchPrefixRow() {
         <SettingsLayout.Row
             title="Branch prefix"
             description={`Branches of new worktrees are named like ${branchPrefix.value}/feature`}
-            controlWidth="14rem"
+            controlWidth
             footer={
                 problem && (
                     <Text variant="sm" color="danger" role="alert">

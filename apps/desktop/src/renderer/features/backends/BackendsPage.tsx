@@ -141,7 +141,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     </span>
                 }
             >
-                <div className={styles.actions}>
+                <SettingsLayout.RowActions className={styles.actions}>
                     {/* The backend on this computer has no web pages: its settings are the ones in this window. */}
                     {!local && (
                         <ManageAdministration
@@ -238,7 +238,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             </Button>
                         </>
                     )}
-                </div>
+                </SettingsLayout.RowActions>
             </SettingsLayout.Row>
         </SettingsLayout.Card>
     );

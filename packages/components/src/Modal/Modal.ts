@@ -802,34 +802,24 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         this.windowEl = element;
     }
 
+    /** Close from the title button and dismiss any dialogs stacked over this one first. */
+    dismissFromCloseButton() {
+        if (!this.dismissable || this.disabled || this.hidden || this.isClosing) return;
+
+        const modals = Modal.visible;
+        const index = modals.findIndex(modal => modal.id === this.id);
+        const above = index >= 0 ? modals.slice(index + 1) : [];
+        if (above.some(modal => !modal.dismissable) || !above.every(modal => modal.cancel())) return;
+
+        this.cancel();
+    }
+
     /**
      * Init core modal events (close on ESC or overlay and other)
      */
     #bindEvents() {
         const { overlay } = this;
         const windowEl = this.windowEl;
-
-        const handleClose = () => {
-            if (!this.dismissable) {
-                return false;
-            }
-
-            const modals = Modal.visible;
-
-            // close all nested modals
-            if (modals.length > 1) {
-                const currentModalIndex = modals.findIndex(modal => modal.id === this.id);
-                const modalsToClose = modals.slice(currentModalIndex + 1);
-
-                const eachClosed = modalsToClose.every(modal => modal.cancel());
-
-                if (!eachClosed) {
-                    return false;
-                }
-            }
-
-            this.cancel();
-        };
 
         // Helper to check if element matches selector or is within selector
         const matchesSelector = (element: HTMLElement, selector: string): boolean => {
@@ -897,12 +887,12 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
                 );
 
                 if (+distance.toFixed(0) <= CLOSE_BUTTON_DISTANCE_THRESHOLD) {
-                    handleClose();
+                    this.dismissFromCloseButton();
                 }
 
                 this.#initialCoords = null;
             } else {
-                handleClose();
+                this.dismissFromCloseButton();
             }
         };
 

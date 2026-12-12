@@ -715,7 +715,7 @@ describe('the cards', () => {
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"] [data-terminal]')).not.toBeNull());
         await press(
             [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
-                item => item.textContent?.trim() === 'Close'
+                item => item.getAttribute('aria-label') === 'Close'
             )
         );
         expect(close).not.toHaveBeenCalled();
@@ -1943,7 +1943,7 @@ describe('install and update operations', () => {
         await press(button(card('Codex'), 'Update available'));
         await press(
             [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
-                item => item.textContent?.trim() === 'Close'
+                item => item.getAttribute('aria-label') === 'Close'
             )
         );
         expect(toasts.queue.add).toHaveBeenCalledTimes(1);
@@ -2006,7 +2006,7 @@ describe('install and update operations', () => {
         await press(button(card('Codex'), 'Update available'));
         await press(
             [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
-                item => item.textContent?.trim() === 'Close'
+                item => item.getAttribute('aria-label') === 'Close'
             )
         );
         await act(async () => release());
@@ -2024,7 +2024,7 @@ describe('install and update operations', () => {
         for (let index = 0; index < 2; index++) {
             await press(
                 [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
-                    item => item.textContent?.trim() === 'Close'
+                    item => item.getAttribute('aria-label') === 'Close'
                 )
             );
             await vi.waitFor(() => expect(modal('codex')).toBeNull());
@@ -2046,14 +2046,14 @@ describe('install and update operations', () => {
         await press(button(card('Codex'), 'Updating'));
         await press(
             [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
-                item => item.textContent?.trim() === 'Close'
+                item => item.getAttribute('aria-label') === 'Close'
             )
         );
         await vi.waitFor(() => expect(modal('codex')).toBeNull());
         await press(button(card('Cursor'), 'Updating'));
         await press(
             [...modal('cursor')!.querySelectorAll<HTMLElement>('button')].find(
-                item => item.textContent?.trim() === 'Close'
+                item => item.getAttribute('aria-label') === 'Close'
             )
         );
         codex.maintenance = { state: 'done', action: 'update', message: 'Codex updated' };

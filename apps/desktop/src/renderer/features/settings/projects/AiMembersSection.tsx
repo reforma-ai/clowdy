@@ -187,33 +187,45 @@ function MembersSection({
         if (!canManage) return;
         dialog.current = openFormDialog({ width: 480, component: <MemberForm member={member} save={save} /> });
     };
+    const addMember = (
+        <Button size="sm" isDisabled={!canManage} onPress={() => edit()}>
+            <Plus aria-hidden="true" /> Add member
+        </Button>
+    );
+
     return (
         <SettingsLayout.Section title="AI members">
-            <SettingsLayout.Card divided>
-                {[...members]
-                    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-                    .map(member => (
-                        <SettingsLayout.Row
-                            key={member.id}
-                            title={member.name}
-                            description={member.archived ? `${member.role} (archived)` : member.role}
-                        >
-                            <Button
-                                isDisabled={!canManage}
-                                size="sm"
-                                onPress={() => edit(member)}
-                                aria-label={`Edit ${member.name}`}
-                            >
-                                Edit
-                            </Button>
-                        </SettingsLayout.Row>
-                    ))}
-                <div>
-                    <Button isDisabled={!canManage} variant="filling" size="md" fullWidth onPress={() => edit()}>
-                        <Plus aria-hidden="true" /> Add member
-                    </Button>
-                </div>
-            </SettingsLayout.Card>
+            {members.length === 0 ? (
+                <SettingsLayout.EmptyCard label="No AI members yet" action={addMember} />
+            ) : (
+                <>
+                    <SettingsLayout.Card as="ul">
+                        {[...members]
+                            .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+                            .map(member => (
+                                <SettingsLayout.Row
+                                    key={member.id}
+                                    as="li"
+                                    title={member.name}
+                                    description={member.archived ? `${member.role} (archived)` : member.role}
+                                >
+                                    <SettingsLayout.RowActions>
+                                        <Button
+                                            isDisabled={!canManage}
+                                            variant="ghost"
+                                            size="sm"
+                                            onPress={() => edit(member)}
+                                            aria-label={`Edit ${member.name}`}
+                                        >
+                                            Edit
+                                        </Button>
+                                    </SettingsLayout.RowActions>
+                                </SettingsLayout.Row>
+                            ))}
+                    </SettingsLayout.Card>
+                    <SettingsLayout.ListActions>{addMember}</SettingsLayout.ListActions>
+                </>
+            )}
         </SettingsLayout.Section>
     );
 }

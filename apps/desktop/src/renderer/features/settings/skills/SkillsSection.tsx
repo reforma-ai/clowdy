@@ -1,6 +1,5 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { ListBoxItem } from '@clowdy/components/List';
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
@@ -129,7 +128,6 @@ export const SkillsSection = observer(function SkillsSection() {
                     <Select
                         aria-label="Skills scope"
                         size="sm"
-                        className={styles.select}
                         icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
                         selectedKey={selectedId || 'global'}
@@ -161,8 +159,7 @@ export const SkillsSection = observer(function SkillsSection() {
                         {rows(shown)}
                     </SettingsLayout.Card>
                 ) : (
-                    <PanelEmptyState
-                        fill={false}
+                    <SettingsLayout.EmptyCard
                         label={project ? `No skills found in ${project.name}` : 'No global skills found'}
                     />
                 )}

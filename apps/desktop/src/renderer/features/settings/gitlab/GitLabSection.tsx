@@ -66,8 +66,8 @@ export const GitLabSection = observer(function GitLabSection() {
                         {setup.hosts.map(host => (
                             <GitLabHostRow key={host.host} setup={setup} host={host} commands={commands} />
                         ))}
-                        <AddHostRow commands={commands} />
                     </SettingsLayout.Card>
+                    <AddHostRow commands={commands} />
                 </div>
             )}
         </SettingsLayout.Section>
@@ -114,30 +114,32 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 )
             }
         >
-            {setup.glab.installed && !running && (
-                <Button
-                    variant={signedIn ? 'bordered' : 'filled'}
-                    color={signedIn ? 'secondary' : 'primary'}
-                    size="sm"
-                    isPending={commands.pending.has(`signIn:${host.host}`)}
-                    onPress={() => void commands.signIn(host.host)}
-                >
-                    {signedIn ? 'Sign in again' : 'Sign in'}
-                </Button>
-            )}
-            {!host.builtIn && (
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    size="sm"
-                    aria-label={`Remove ${name}`}
-                    isDisabled={running}
-                    isPending={commands.pending.has(`remove:${host.host}`)}
-                    onPress={() => void commands.removeHost(host.host)}
-                >
-                    Remove
-                </Button>
-            )}
+            <SettingsLayout.RowActions>
+                {setup.glab.installed && !running && (
+                    <Button
+                        variant={signedIn ? 'bordered' : 'filled'}
+                        color={signedIn ? 'secondary' : 'primary'}
+                        size="sm"
+                        isPending={commands.pending.has(`signIn:${host.host}`)}
+                        onPress={() => void commands.signIn(host.host)}
+                    >
+                        {signedIn ? 'Sign in again' : 'Sign in'}
+                    </Button>
+                )}
+                {!host.builtIn && (
+                    <Button
+                        variant="bordered"
+                        color="secondary"
+                        size="sm"
+                        aria-label={`Remove ${name}`}
+                        isDisabled={running}
+                        isPending={commands.pending.has(`remove:${host.host}`)}
+                        onPress={() => void commands.removeHost(host.host)}
+                    >
+                        Remove
+                    </Button>
+                )}
+            </SettingsLayout.RowActions>
         </SettingsLayout.Row>
     );
 }
@@ -252,9 +254,11 @@ function AddHostRow({ commands }: { commands: GitLabCommands }) {
 
     return (
         <SettingsLayout.Row
+            role="group"
+            aria-label="Add GitLab host"
             title="Self-managed GitLab"
             description="Add the hostname of your GitLab server, or paste its address"
-            controlWidth="18rem"
+            controlWidth
             footer={
                 problem && (
                     <Text variant="sm" color="danger" role="alert">
