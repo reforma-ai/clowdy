@@ -63,6 +63,7 @@ export function QuestionProse({
     note,
     itemId,
     answered = false,
+    active = false,
     number,
 }: {
     title: string;
@@ -70,6 +71,7 @@ export function QuestionProse({
     note?: string;
     itemId?: string;
     answered?: boolean;
+    active?: boolean;
     number?: number;
 }) {
     const heading = `${answered ? '######' : '####'} ${title.replace(/^#+\s*/, '')}`;
@@ -78,7 +80,7 @@ export function QuestionProse({
     return (
         <div className={styles.prose} data-message="" data-message-id={itemId} data-scroll-anchor={itemId}>
             {number !== undefined && (
-                <Chip size="xs" className={styles.proseNumber}>
+                <Chip size="xs" className={styles.proseNumber} data-active={active || undefined}>
                     {`Q${number}`}
                 </Chip>
             )}
@@ -651,6 +653,7 @@ export function QuestionPanel({
                                 description={q.description}
                                 note={copy.note}
                                 itemId={index === 0 ? itemId : undefined}
+                                active
                                 number={questions.length > 1 ? index + 1 : undefined}
                             />
                             <QuestionOptionsCard
