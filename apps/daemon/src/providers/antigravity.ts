@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs';
 
+import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedSession } from './acp-options';
+import { antigravityCommitMessage, antigravityPullRequest } from './antigravity-text';
 import { RpcError } from './appserver';
 
 import type { AgentModels, AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
@@ -348,6 +350,9 @@ export const antigravity: Provider = {
     read: readAntigravity,
     models: antigravityModels,
     freshMs: 10 * 60_000,
+    gitTextPriority: 8,
+    commitMessage: { kind: 'custom', run: antigravityCommitMessage },
+    pullRequest: { kind: 'comparison', outputLimitIsTooLarge: true, run: antigravityPullRequest },
     installGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     updateGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     async latestRelease(fetcher, signal) {
@@ -379,6 +384,7 @@ export const antigravity: Provider = {
         fork: true,
         // Verified against `agy` 1.5.29: sending a second `session/prompt` mid-turn settles the prior `session/prompt` (`end_turn`), keeps active tool calls running, and finishes under the latest prompt.
         promptSteer: true,
+        settings: [commitMessageSetting('Antigravity')],
         // `session_info_update` carries a title Antigravity gives a session after the first message, and it reads the system prompt too: with Clowdy's in front of the first message the
         // titles were "Clowdy Desktop App Orchestrator Setup", with it as the system prompt "Clowdy Orchestrate Shell Date" for a prompt that ran `date` (a bare prompt got "Run Date Command In
         // Shell"). Its title is model-written, right after the first message, so the chat takes it unless it names Clowdy and the person's message does not (`namesClowdy`).

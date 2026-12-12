@@ -95,6 +95,7 @@ describe('shared agent settings', () => {
             'grok',
             'copilot',
             'hermes',
+            'antigravity',
             'other',
         ]);
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);

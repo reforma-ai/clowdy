@@ -40,7 +40,8 @@ export async function withAppServer<T>(
     context: ProbeContext,
     run: (rpc: Rpc) => Promise<T>,
     timeoutMs: number,
-    args: string[] = ['app-server']
+    args: string[] = ['app-server'],
+    onNotification?: (method: string, params: unknown) => void
 ): Promise<T> {
     if (context.signal?.aborted) {
         throw new Error('stopped');
@@ -77,6 +78,7 @@ export async function withAppServer<T>(
         let message: {
             id?: unknown;
             method?: unknown;
+            params?: unknown;
             result?: unknown;
             error?: { message?: unknown; code?: unknown };
         };
@@ -88,10 +90,12 @@ export async function withAppServer<T>(
         }
 
         // A request or notification of the program, whatever its id: it may reuse the id of a call of ours, and it is not the answer to it. A request
-        // is refused (a program that waits for the reply, a permission or a login for one, goes on), a notification is not ours to answer.
+        // is refused (a program that waits for the reply, a permission or a login for one, goes on), a notification is delivered to an interested caller.
         if (typeof message.method === 'string') {
             if (typeof message.id === 'number' || typeof message.id === 'string') {
                 write({ id: message.id, error: { code: METHOD_NOT_FOUND, message: 'Method not found' } });
+            } else {
+                onNotification?.(message.method, message.params);
             }
 
             return;
