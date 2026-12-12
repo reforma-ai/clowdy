@@ -184,6 +184,7 @@ export function connectWorkspace(
                     spaceId: String(msg.spaceId ?? ''),
                     spaceName: String(msg.spaceName ?? ''),
                     folders: Array.isArray(msg.folders) ? msg.folders : [],
+                    owner: msg.owner === true,
                     ...(msg.gitIdentities && typeof msg.gitIdentities === 'object'
                         ? { gitIdentities: msg.gitIdentities as Record<string, 'team' | 'personal'> }
                         : {}),

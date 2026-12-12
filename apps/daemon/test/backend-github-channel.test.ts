@@ -136,7 +136,6 @@ test('real authenticated worker socket executes without durable credential envel
     const { BackendGitHub } = await import('../src/backend/github');
     const { BackendMachines } = await import('../src/backend/machines');
     const { startBackend } = await import('../src/backend/server');
-    const { BackendChats } = await import('../src/backend/chats');
     const { BackendTasks } = await import('../src/backend/tasks');
     const { WorkerStore } = await import('../src/backend/worker/store');
     const { BackendWorker } = await import('../src/backend/worker/worker');
@@ -177,29 +176,14 @@ test('real authenticated worker socket executes without durable credential envel
             code: machines.createPairing(b.client.principal).code,
         });
         machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
-        const chats = new BackendChats(store, machines, new BackendTasks(store));
-        const folder = chats.createFolder(b.client.principal, space.id, {
+        const tasks = new BackendTasks(store);
+        const folder = tasks.createFolder(b.client.principal, space.id, {
             name: 'Repo',
             gitUrl: 'https://github.com/org/repo.git',
         });
         store.db.run(
-            'INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,folderId,workspace,state,error,runStatus,seq,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [
-                'chat',
-                space.id,
-                paired.machine.id,
-                'private',
-                b.user.id,
-                'Chat',
-                folder.id,
-                JSON.stringify({ mode: 'root' }),
-                'ready',
-                null,
-                null,
-                0,
-                Date.now(),
-                Date.now(),
-            ]
+            'INSERT INTO machine_chats (id,spaceId,machineId,projectId,ownerUserId,runStatus,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?)',
+            ['chat', space.id, paired.machine.id, '', b.user.id, null, Date.now(), Date.now()]
         );
         const github = new BackendGitHub(store);
         github.bindInstallation(b.admin.principal, 1, b.team.id);

@@ -639,10 +639,7 @@ const workspaceCommand = commandSchema.refine(command => {
     return (
         ['backend', 'aiMember', 'assigneeUserId'].every(key => value[key] === undefined) &&
         !(command.type === 'chat.delete' && command.removeWorkspace) &&
-        !(
-            command.type === 'workspace.remove' &&
-            ((command.chatDisposition && !command.expectedChatIds) || command.expectedOrigin)
-        )
+        !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
     );
 });
 
@@ -783,86 +780,4 @@ export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, 
     }
     const parsed = schema.safeParse(value);
     return parsed.success ? JSON.stringify(parsed.data) : null;
-}
-
-// Legacy removal types kept temporarily until Stage C2/C3 removes BackendWorktreeRemovals and removalOutcome.ts.
-export type BackendChatBinding =
-    | { state: 'pending' | 'not_ready' | 'missing' }
-    | {
-          state: 'ready';
-          projectId: Chat['projectId'];
-          chatId: Chat['id'];
-          folder: Pick<ProjectFolder, 'id' | 'path'>;
-          workspace?: ChatWorkspace;
-      };
-
-export type BackendChatBindingStatus =
-    | BackendChatBinding
-    | { state: 'unavailable' }
-    | {
-          state: 'missing-worktree';
-          projectId: Chat['projectId'];
-          chatId: Chat['id'];
-          folder: Pick<ProjectFolder, 'id' | 'path'>;
-          workspace: ChatWorkspace;
-      };
-
-export interface BackendChatExpectedPlace {
-    projectId: string;
-    chatId: string;
-    folderId: string;
-    workspaceId: string | null;
-}
-
-export interface BackendChatWorktreeRemovalPreview {
-    state: 'ready';
-    previewId: string;
-    operationId: string;
-    expiresAt: number;
-    expectedPlace: BackendChatExpectedPlace;
-    participants: { spaceId: string; chatId: string; title: string }[];
-    choices?: {
-        discardRequired: boolean;
-        deleteBranch?: { name: string; commit: string };
-        deleteOrigin?: { branch: string; commit: string; repository: string; identity?: 'personal' };
-        originUnavailable?:
-            | 'not-present'
-            | 'personal-identity'
-            | 'unsupported-provider'
-            | 'not-authorized'
-            | 'issuer-unavailable';
-    };
-}
-export interface BackendChatWorktreeRemovalConfirm {
-    previewId: string;
-    disposition: 'archive' | 'delete';
-    discard?: true;
-    deleteBranch?: true;
-    deleteOrigin?: true;
-}
-export const BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER = 'x-clowdy-worktree-removal-version';
-export const BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION = '2';
-export const BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION = '3';
-export const BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION = '4';
-export type BackendWorktreeRemovalBranchOutcome =
-    | 'not-requested'
-    | 'pending'
-    | 'deleting'
-    | 'deleted'
-    | 'not-attempted'
-    | 'failed'
-    | 'uncertain';
-
-export interface BackendChatWorktreeRemovalStatus {
-    id: string;
-    state: 'reserved' | 'started' | 'finalized' | 'refused';
-    disposition: 'archive' | 'delete';
-    participants: { spaceId: string; chatId: string }[];
-    progress: 'tree-removed' | 'local-disposed' | 'completed' | 'reconciliation-required' | null;
-    discard?: true;
-    deleteBranch?: true;
-    branchOutcome?: BackendWorktreeRemovalBranchOutcome;
-    deleteOrigin?: true;
-    originOutcome?: BackendWorktreeRemovalBranchOutcome;
-    error?: string;
 }

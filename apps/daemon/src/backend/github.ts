@@ -144,7 +144,9 @@ export class BackendGitHub {
     private allowed(lease: Lease): BackendGitHubGrant {
         if (lease.actor.kind !== 'client') throw new BackendError('forbidden');
         const grant = this.get(lease.actor, lease.spaceId).find(grant => grant.repository === lease.repository);
-        new BackendMachines(this.store).get(lease.actor, lease.machineId, false);
+        const backendMachines = new BackendMachines(this.store);
+        backendMachines.get(lease.actor, lease.machineId, false);
+        backendMachines.authorizeWorkspace(lease.actor, lease.machineId);
         this.store.spaceFor(
             { backendId: this.store.backendId, kind: 'worker', machineId: lease.machineId },
             lease.spaceId

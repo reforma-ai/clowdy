@@ -59,6 +59,50 @@ for (const operation of ['clone', 'fetch', 'push'] as const)
         expect(command).toContain('--');
         expect(command.join(' ')).not.toContain('fixture-secret');
     });
+test('team delete_branch accepts prefixed branch names like clowdy/team-delete without credential leak', async () => {
+    const cwd = directory();
+    git(cwd, 'init');
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    let ranArgs: string[] = [];
+    let validated = false;
+    let effectStarted = false;
+    const sha = 'a'.repeat(40);
+    const program: typeof runProgram = async (_name, args) => {
+        if (args.includes('push') && !args.includes('get-url')) ranArgs = args;
+        if (args.includes('get-url'))
+            return { code: 0, stdout: 'https://github.com/org/repo.git\n', stderr: '', timedOut: false };
+        if (args.includes('ls-remote'))
+            return {
+                code: 0,
+                stdout: `ref: refs/heads/main\tHEAD\n${sha}\trefs/heads/clowdy/team-delete\n`,
+                stderr: '',
+                timedOut: false,
+            };
+        return { code: 0, stdout: '', stderr: '', timedOut: false };
+    };
+    await runTeamGit(
+        {
+            operation: 'delete_branch',
+            repository: 'org/repo',
+            token: 'fixture-secret',
+            mapping: {
+                cwd,
+                deleteOrigin: { branch: 'clowdy/team-delete', commit: sha, url: 'https://github.com/org/repo.git' },
+                validate: async () => {
+                    validated = true;
+                },
+                beforeEffect: () => {
+                    effectStarted = true;
+                },
+            },
+            credentialDirectory: join(cwd, 'credentials'),
+        },
+        program
+    );
+    expect(validated).toBe(true);
+    expect(effectStarted).toBe(true);
+    expect(ranArgs).toContain(':refs/heads/clowdy/team-delete');
+});
 for (const origin of ['https://github.com/other/repo.git', 'https://example.com/org/repo.git'])
     test(`team fetch refuses unrelated origin ${origin}`, async () => {
         const cwd = directory();

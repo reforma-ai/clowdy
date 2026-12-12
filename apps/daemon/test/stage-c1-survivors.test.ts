@@ -4,6 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
 import { closeWorkerStore, workerStoreFor } from '../src/backend/client';
@@ -54,29 +55,209 @@ describe('Stage C1: backend chat registry survivors', () => {
             arch: 'arm64',
         });
         machines.setSpaceGrant(b.client.principal, pair.machine.id, space.id, true);
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run("INSERT INTO task_spaces VALUES (?, 'SP', 1, 1)", [space.id]);
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run("INSERT INTO task_statuses VALUES ('sts_1', ?, 'Todo', 'todo', 0)", [space.id]);
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run(
             "INSERT INTO tasks (id, spaceId, number, title, description, statusId, createdBy, createdAt, updatedAt, revision) VALUES ('tsk_1', ?, 1, 'T', '', 'sts_1', '{}', 1, 1, 1)",
             [space.id]
         );
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run("INSERT INTO space_folders VALUES ('fld_1', ?, 'app', 'https://github.com/org/repo.git', 1)", [
             space.id,
         ]);
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run(
             "INSERT INTO chats VALUES ('cht_keep', ?, ?, 'private', ?, 'Kept', 'fld_1', '{\"mode\":\"root\"}', 'ready', NULL, 'running', 0, 10, 20, 'default')",
             [space.id, pair.machine.id, b.user.id]
         );
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run(
             "INSERT INTO chats VALUES ('cht_gone', ?, ?, 'private', ?, 'Deleted', 'fld_1', '{\"mode\":\"root\"}', 'ready', NULL, NULL, 0, 10, 20, 'default')",
             [space.id, pair.machine.id, b.user.id]
         );
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run(
             "INSERT INTO worktree_removal_operations VALUES ('op_1', ?, ?, ?, 'delete', 'finalized', '[]', 'fp', '{}', NULL, 1, 1)",
             [first.backendId, pair.machine.id, b.user.id]
         );
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run("INSERT INTO backend_chat_dispositions VALUES ('cht_gone', 'op_1', NULL, 30)");
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run("INSERT INTO chat_tasks VALUES ('cht_keep', 'tsk_1')");
+        first.db.exec(`
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+                visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+                seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
+            CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+            CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+        `);
         first.db.run("INSERT INTO task_local_chats VALUES ('tsk_1', ?, ?, ?, 'cht_local', 'waiting_user', 15, 25)", [
             space.id,
             pair.machine.id,
@@ -93,7 +274,11 @@ describe('Stage C1: backend chat registry survivors', () => {
 
         const upgraded = new BackendStore(dir);
         cleanup.push(() => upgraded.close());
-        expect((upgraded.db.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(24);
+        expect((upgraded.db.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(25);
+        expect(upgraded.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats'").get()).toBeNull();
+        expect(
+            upgraded.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_tasks'").get()
+        ).toBeNull();
         const rows = upgraded.db.query('SELECT id, ownerUserId, runStatus FROM machine_chats ORDER BY id').all() as {
             id: string;
             ownerUserId: string;
@@ -134,7 +319,11 @@ describe('Stage C1: backend chat registry survivors', () => {
             platform: 'darwin',
             arch: 'arm64',
         });
+        machines.update(b.client.principal, paired.machine.id, { teamId: b.team.id }, false);
         machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
+        machines.grantWorkspace(b.client.principal, paired.machine.id, bob.user.id, {
+            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+        });
 
         const { privateKey } = generateKeyPairSync('rsa', {
             modulusLength: 2048,
@@ -304,7 +493,7 @@ describe('Stage C1: backend chat registry survivors', () => {
             },
         ]);
 
-        // GitHub execute validates native machine_chats ownership (rejects Carol, accepts Bob's chat target).
+        // GitHub execute validates native machine_chats ownership (rejects Carol, rejects Bob after workspace grant revocation).
         const carolExec = await api(carol.credential.token, 'POST', `spaces/${space.id}/github/execute`, {
             machineId: paired.machine.id,
             chatId: bobChatId,
@@ -313,7 +502,20 @@ describe('Stage C1: backend chat registry survivors', () => {
             repository: 'org/repo',
             operation: 'fetch',
         });
-        expect(carolExec.status).toBe(403);
+        expect(carolExec.status).toBe(404);
+        expect(
+            (await api(b.client.token, 'DELETE', `machines/${paired.machine.id}/workspace-grants/${bob.user.id}`))
+                .status
+        ).toBe(200);
+        const revokedBobExec = await api(bob.credential.token, 'POST', `spaces/${space.id}/github/execute`, {
+            machineId: paired.machine.id,
+            chatId: bobChatId,
+            folderId: folder.id,
+            identity: 'team',
+            repository: 'org/repo',
+            operation: 'fetch',
+        });
+        expect(revokedBobExec.status).toBe(403);
 
         // Deleting Bob's native chat syncs deletion to machine_chats and releases its claim.
         h.store.tx(() =>

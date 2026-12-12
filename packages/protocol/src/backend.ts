@@ -1,5 +1,5 @@
 import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
-import type { AiMember, Run, StreamItem, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
+import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -191,32 +191,9 @@ export interface BackendPairing {
  * `user` operations are open to every user allowed on the machine; `owner` operations only to its owner, as they may use the
  * owner's personal credentials or files.
  */
-export const BACKEND_MACHINE_OPS: Readonly<
-    Record<
-        | 'machine.ping'
-        | 'chat.create'
-        | 'chat.send'
-        | 'chat.send.uploads'
-        | 'chat.cancel'
-        | 'chat.edit'
-        | 'chat.fork'
-        | 'chat.respond',
-        { access: 'user' | 'owner' | 'chat' }
-    >
-> = {
+export const BACKEND_MACHINE_OPS: Readonly<Record<'machine.ping', { access: 'user' | 'owner' }>> = {
     /** Round trip through the worker; the worker answers with its time and the acting user. */
     'machine.ping': { access: 'user' },
-    /**
-     * `chat` operations are made only by the backend's chat routes, which build the payload from canonical records (folders,
-     * task text) after the chat's own access checks; `POST /v1/machines/:id/requests` refuses them.
-     */
-    'chat.create': { access: 'chat' },
-    'chat.send': { access: 'chat' },
-    'chat.send.uploads': { access: 'chat' },
-    'chat.cancel': { access: 'chat' },
-    'chat.edit': { access: 'chat' },
-    'chat.fork': { access: 'chat' },
-    'chat.respond': { access: 'chat' },
 };
 export type BackendMachineOp = keyof typeof BACKEND_MACHINE_OPS;
 
@@ -271,8 +248,6 @@ export type BackendWorkerMessage =
     /** Sent until the backend answers `result-ack`; the worker keeps it in its outbox until then. */
     | { type: 'result'; id: string; ok: true; result: unknown }
     | { type: 'result'; id: string; ok: false; error: string }
-    /** One transcript entry of a chat pinned to this machine, from the worker's durable outbox; sent until `transcript-ack`. */
-    | { type: 'transcript'; seq: number; chatId: string; entry: BackendTranscriptEntry }
     /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
     | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] };
 /** Backend → worker. */
@@ -280,20 +255,7 @@ export type BackendServerMessage =
     | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
     | BackendRequestEnvelope
     | { type: 'result-ack'; id: string }
-    | { type: 'transcript-ack'; seq: number }
     | { type: 'chat-activity-ack'; id: string };
-
-/**
- * What a worker reports of a chat it executes. Applying an entry twice changes nothing: items are upserts by id, a truncation
- * removes the same items again, a status is a value.
- */
-export type BackendTranscriptEntry =
-    /** `actorUserId`: the user whose routed message this `user` item is. */
-    | { kind: 'item'; item: StreamItem; actorUserId?: BackendUserId }
-    /** An edit rewrote the run's stream from `fromSeq` on. */
-    | { kind: 'truncate'; runId: string; fromSeq: number }
-    /** The status of the chat's orchestrator run (`Run['status']`). */
-    | { kind: 'status'; runStatus: string };
 
 /** A portable folder of a Space: a Git repository by URL, or a plain folder each machine must map explicitly. */
 export interface BackendFolder {
@@ -302,204 +264,10 @@ export interface BackendFolder {
     name: string;
     git: { url: string } | null;
 }
-/** `root`: the folder's checkout on the machine. `worktree`: a new worktree of a Git folder, made by the chat's first turn. */
-export type BackendChatWorkspace = { mode: 'root' } | { mode: 'worktree'; base?: string };
-/**
- * A chat of a Space, pinned to the machine that executes it. Only its creator can open it through the backend.
- */
-export interface BackendChat {
-    /** Archived by an explicitly finalized worktree disposition; history remains readable. */
-    archivedAt?: number;
-    id: string;
-    spaceId: BackendSpaceId;
-    machineId: BackendMachineId;
-    visibility: 'private' | 'team';
-    creatorUserId: BackendUserId;
-    title: string;
-    folderId: BackendFolderId | null;
-    workspace: BackendChatWorkspace;
-    /** `pending` until the machine made it, `failed` with `error` when it could not. */
-    state: 'pending' | 'ready' | 'failed';
-    error?: string;
-    /** Tasks the chat works on (`start`) or was linked to. */
-    taskIds: string[];
-    /** Status of the orchestrator run as last reported by the machine; null before the first turn. */
-    runStatus: string | null;
-    /** `default`: the agent may ask its users (questions); `autopilot`: it decides alone. Forks keep the source's. */
-    mode: 'default' | 'autopilot';
-    /** The newest transcript sequence: a client reads `items?after=` from the last one it applied. */
-    seq: number;
-    createdAt: number;
-    updatedAt: number;
-}
-/** A routed user action on a chat, with who did it; its state is that of its machine request. */
-export interface BackendChatCommand {
-    id: string;
-    chatId: string;
-    /** `fork` is recorded on the new chat it makes. */
-    kind: 'create' | 'send' | 'cancel' | 'edit' | 'fork' | 'respond';
-    actorUserId: BackendUserId;
-    text?: string;
-    state: BackendMachineRequest['state'];
-    error?: string;
-    createdAt: number;
-}
-/** Total decoded bytes of the files one routed message may carry inline. */
-export const BACKEND_CHAT_ATTACHMENT_BYTES = 40 * 1024;
-/** A file sent with a routed message; the machine stores it as the daemon's own attachment of the chat's project. */
-export interface BackendChatAttachmentUpload {
-    name: string;
-    mediaType?: string;
-    /** The bytes, base64. */
-    data: string;
-}
-/** Opaque binary-upload reference; the backend binds it to one author/chat/machine request. */
-export interface BackendChatUploadRef {
-    id: string;
-    name: string;
-    mediaType: string;
-    size: number;
-    sha256: string;
-}
-export interface BackendChatUpload extends BackendChatUploadRef {
-    expiresAt: number;
-}
-export const BACKEND_CHAT_UPLOAD_TTL_MS = 60 * 60_000;
-/** One transcript row: the item as the machine last reported it, or a tombstone (`item: null`) after an edit removed it. */
-export interface BackendChatItem {
-    seq: number;
-    itemId: string;
-    item: StreamItem | null;
-    actorUserId: BackendUserId | null;
-}
-export interface BackendChatRoutes {
-    'GET /v1/spaces/:space/folders': { response: BackendFolder[] };
-    /** A member of the Space's team. `gitUrl` makes a Git folder; without it every machine must map the folder. */
-    'POST /v1/spaces/:space/folders': { body: { name: string; gitUrl?: string }; response: BackendFolder };
-    /** Chats the caller may read. */
-    'GET /v1/spaces/:space/chats': { response: BackendChat[] };
-    /**
-     * Creates the chat pinned to `machineId` and routes its creation (and first message) to the machine. `commandId` is the
-     * idempotency key. `taskId` starts the task: a pending claim bound to this machine and chat, refused for a closed task or one
-     * another execution holds; accepted when the machine made the chat, failed otherwise. Without `text` a task start sends the
-     * task as the first message.
-     */
-    'POST /v1/spaces/:space/chats': {
-        body: {
-            commandId: string;
-            machineId: BackendMachineId;
-            /** Required for each Git folder; personal is permitted only on the requesting member's own machine. */
-            gitIdentities?: Record<BackendFolderId, 'team' | 'personal'>;
-            visibility?: 'private' | 'team';
-            title?: string;
-            folderId?: BackendFolderId;
-            workspace?: BackendChatWorkspace;
-            taskId?: string;
-            text?: string;
-            /** `default` unless `autopilot` is asked for. */
-            mode?: 'default' | 'autopilot';
-        };
-        response: { chat: BackendChat; command: BackendChatCommand };
-    };
-    'GET /v1/spaces/:space/chats/:chat': { response: { chat: BackendChat; commands: BackendChatCommand[] } };
-    /** Transcript rows changed after `after` (0 by default), in sequence order. Readable while the machine is offline. */
-    'GET /v1/spaces/:space/chats/:chat/items': {
-        query: { after?: string };
-        response: { seq: number; items: BackendChatItem[] };
-    };
-    /**
-     * A reader allowed on the chat's machine. Idempotent by `commandId`. Commands of a chat reach the machine in the order they were
-     * accepted; one never delivered (expired, or its sender lost the machine) fails every later pending command of the chat with
-     * `An earlier message of this chat was not delivered`, so no turn is skipped silently. `mode: 'steer'` hands the message to a
-     * running turn when the agent can take one. `attachments` carry small files inline (`BACKEND_CHAT_ATTACHMENT_BYTES` in total,
-     * base64). `uploadIds` reference bounded binary uploads; larger message bytes never enter command JSON.
-     */
-    'POST /v1/spaces/:space/chats/:chat/messages': {
-        body: {
-            commandId: string;
-            text: string;
-            mode?: 'queue' | 'steer';
-            attachments?: BackendChatAttachmentUpload[];
-            /** Binary uploads from this actor/chat; mutually exclusive with inline attachments. */
-            uploadIds?: string[];
-        };
-        response: BackendChatCommand;
-    };
-    /** Stream one file with a positive Content-Length, bounded by MAX_ATTACHMENT_BYTES. */
-    'POST /v1/spaces/:space/chats/:chat/uploads': {
-        query: { name: string };
-        body: Uint8Array;
-        response: BackendChatUpload;
-    };
-    'GET /v1/spaces/:space/chats/:chat/uploads/:upload': { response: BackendChatUpload };
-    'DELETE /v1/spaces/:space/chats/:chat/uploads/:upload': { response: { ok: true } };
-    /**
-     * Answers an open `question` item (`answer`) or decides an open `approval` item (`decision`, one the item offers) of the chat,
-     * as the daemon's `run.answer` and `run.decide`. Any reader allowed on the chat's machine may respond, recorded as the
-     * command's actor; `allow_always` only the machine's owner (`403` for anyone else), since it lets the agent repeat the request on
-     * that machine for the rest of the run. A response is never held back by an undelivered earlier message. Nothing is approved
-     * without a response.
-     */
-    'POST /v1/spaces/:space/chats/:chat/responses': {
-        body: {
-            commandId: string;
-            itemId: string;
-            answer?: string;
-            decision?: 'allow_once' | 'allow_always' | 'reject';
-        };
-        response: BackendChatCommand;
-    };
-    /** Its sender withdraws a command that is still `pending`; a delivered command is a `conflict`. */
-    'POST /v1/spaces/:space/chats/:chat/commands/:command/withdraw': { response: BackendChatCommand };
-    /**
-     * Rewrites the chat from one of the caller's own messages (`itemId` of a `user` item with `actorUserId` of the caller), as the
-     * daemon's `chat.edit`: the transcript from there on becomes tombstones and `text` is sent as a new turn. Refused (`conflict`)
-     * while a later message of anyone else, or a waiting send of anyone else, would be dropped: fork the chat instead.
-     */
-    'POST /v1/spaces/:space/chats/:chat/edits': {
-        body: { commandId: string; itemId: string; text: string };
-        response: BackendChatCommand;
-    };
-    /**
-     * A new chat on the same machine with the conversation up to `itemId` (the daemon's `chat.fork`). The caller creates it, so it is
-     * theirs; `visibility` defaults to the source's, and a private source forks only into a private chat (`403`). Copied messages
-     * keep the `actorUserId` of the source messages. Its `fork` command settles it like a creation.
-     */
-    'POST /v1/spaces/:space/chats/:chat/forks': {
-        body: { commandId: string; itemId: string; visibility?: 'private' | 'team'; title?: string };
-        response: { chat: BackendChat; command: BackendChatCommand };
-    };
-    /** Stops the chat's running turn; the same access as a message. */
-    'POST /v1/spaces/:space/chats/:chat/cancel': { body: { commandId: string }; response: BackendChatCommand };
-    /** Links a task of the Space to the chat, without claiming it. */
-    'POST /v1/spaces/:space/chats/:chat/tasks': { body: { taskId: string }; response: BackendChat };
-    /**
-     * Its creator makes a private chat a team chat: every member of the Space's team then reads it, its earlier history included.
-     * One way only; a team chat answers as it is. Anyone else's private chat reads as missing (`404`).
-     */
-    /**
-     * The chats working on or linked to a task, as the caller may see them (`BackendTaskChatActivity`), local chats that recorded
-     * their activity included.
-     */
-    'GET /v1/spaces/:space/tasks/:task/chats': { response: BackendTaskChatActivity[] };
-    /**
-     * A worker records that an ordinary local chat of its machine (named in `x-clowdy-chat`, not a backend chat) works on the task:
-     * metadata only, private to the machine's owner, with no title or transcript. Its run status follows through the worker's
-     * transcript channel as `{ kind: 'status' }` entries for the chat ID `local:<localChatId>`; any other entry for such an ID is
-     * dropped. Archived and canceled tasks are refused; repeating the call is safe.
-     */
-    'POST /v1/spaces/:space/tasks/:task/local-chats': {
-        body: { runStatus?: string };
-        response: { taskId: string; localChatId: string; runStatus: string | null };
-    };
-}
-
-/** The transcript channel's chat ID prefix for a machine's own local chat: only `{ kind: 'status' }` entries count for it. */
-export const BACKEND_LOCAL_CHAT_PREFIX = 'local:';
 
 /**
- * A chat linked to a task (or holding its claim), as a member of the Space sees it. A chat the caller reads carries its ID, title
- * and machine; another member's private chat shows only who works in it and how far it is, never its title, text or history.
+ * A chat linked to a task (or holding its claim), as a member of the Space sees it. Another member's private chat shows only
+ * who works in it and how far it is, never its title, text or history.
  */
 export type BackendTaskChatActivity =
     | {
@@ -509,7 +277,7 @@ export type BackendTaskChatActivity =
           machineId: BackendMachineId;
           visibility: 'private' | 'team';
           creatorUserId: BackendUserId;
-          state: BackendChat['state'];
+          state: 'pending' | 'ready' | 'failed';
           runStatus: string | null;
           /** The chat holds the task's live claim. */
           claim: boolean;
@@ -519,13 +287,9 @@ export type BackendTaskChatActivity =
           readable: false;
           visibility: 'private';
           creatorUserId: BackendUserId;
-          state: BackendChat['state'];
+          state: 'pending' | 'ready' | 'failed';
           runStatus: string | null;
           claim: boolean;
-          /**
-           * An ordinary chat on its creator's machine, not a chat of the backend: only that it works on the task and its run status
-           * reach the backend, never its title, messages or history. It holds no claim.
-           */
           local?: true;
           /** Only for the creator of a local chat: where it is, so their own machine can open it. */
           localChat?: { machineId: BackendMachineId; localChatId: string };
@@ -702,8 +466,19 @@ export interface BackendTaskRoutes {
     'PATCH /v1/spaces/:space/labels/:label': { body: { name?: string; color?: string }; response: BackendTaskLabel };
     /** Member only. Takes the label off every task. */
     'DELETE /v1/spaces/:space/labels/:label': { response: { labelId: string } };
-    /** The tasks linked to a chat the caller reads, archived ones included. */
+    /** The tasks linked to a chat, archived ones included. */
     'GET /v1/spaces/:space/chats/:chat/tasks': { response: BackendTask[] };
+    /** Portable folders of a Space. */
+    'GET /v1/spaces/:space/folders': { response: BackendFolder[] };
+    /** A member of the Space's team. `gitUrl` makes a Git folder; without it every machine must map the folder. */
+    'POST /v1/spaces/:space/folders': { body: { name: string; gitUrl?: string }; response: BackendFolder };
+    /** The chats working on or linked to a task (`BackendTaskChatActivity`). */
+    'GET /v1/spaces/:space/tasks/:task/chats': { response: BackendTaskChatActivity[] };
+    /** A worker records that a native chat works on the task (metadata only). */
+    'POST /v1/spaces/:space/tasks/:task/local-chats': {
+        body: { runStatus?: string };
+        response: { taskId: string; localChatId: string; runStatus: string | null };
+    };
 }
 
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */

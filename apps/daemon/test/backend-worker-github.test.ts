@@ -36,14 +36,13 @@ async function fixture(worktree = false) {
         ca: null,
     });
     worker.link(project.id, 'backend', 'space');
-    worker.linkChat({ backendId: 'backend', chatId: 'chat', localChatId: chat.id, projectId: project.id });
     worker.mapFolder('backend', 'space', 'folder', root);
     const scope = {
         backendId: 'backend',
         machineId: 'machine',
         actorUserId: 'member',
         spaceId: 'space',
-        chatId: 'chat',
+        chatId: chat.id,
         folderId: 'folder',
         repository: 'org/repo',
         operation: 'fetch',

@@ -1,7 +1,5 @@
 import type {
     AiMember,
-    BackendChat,
-    BackendChatItem,
     BackendMachineView,
     BackendResolvedSettings,
     BackendSettingsDocument,
@@ -347,68 +345,6 @@ function fixtureBoard() {
     };
 }
 
-/** A transcript remains on its collaboration backend when the execution machine is offline. */
-function fixtureHistory(connectionId: string, method: string, path: string): unknown {
-    if (method !== 'GET') return undefined;
-    const base = '/v1/spaces/space_site/chats';
-    const team = connectionId === 'team';
-    if (!team && connectionId !== 'local') return undefined;
-    const chat: BackendChat = {
-        id: 'chat_1',
-        spaceId: 'space_site',
-        machineId: team ? 'machine_linux' : 'machine_mac',
-        visibility: team ? 'team' : 'private',
-        creatorUserId: 'user_max',
-        title: team ? 'Footer links' : 'Personal notes',
-        folderId: null,
-        workspace: { mode: 'root' },
-        state: 'ready',
-        taskIds: team ? ['task_3'] : [],
-        runStatus: null,
-        mode: 'default',
-        seq: 2,
-        createdAt: NOW,
-        updatedAt: NOW,
-    };
-    if (path === base) return [chat];
-    const query = new URL(path, 'http://fixture');
-    if (query.pathname === `${base}/chat_1/items`) {
-        const items: BackendChatItem[] = [
-            {
-                seq: 1,
-                itemId: 'message_1',
-                actorUserId: 'user_max',
-                item: {
-                    id: 'message_1',
-                    runId: 'run_1',
-                    seq: 1,
-                    at: NOW,
-                    body: { kind: 'user', text: team ? 'Check WEB-3 before release' : 'Keep this personal note' },
-                },
-            },
-            {
-                seq: 2,
-                itemId: 'message_2',
-                actorUserId: null,
-                item: {
-                    id: 'message_2',
-                    runId: 'run_1',
-                    seq: 2,
-                    at: NOW,
-                    body: {
-                        kind: 'assistant',
-                        text: team ? 'The footer links are ready to review.' : 'Noted.',
-                        done: true,
-                    },
-                },
-            },
-        ];
-        const after = Number(query.searchParams.get('after') ?? 0);
-        return { seq: 2, items: items.filter(item => item.seq > after) };
-    }
-    return undefined;
-}
-
 export function fixtureBackends(): BackendsBridge {
     const boards = new Map<string, ReturnType<typeof fixtureBoard>>();
     const documents = new Map<string, BackendSettingsDocument>();
@@ -461,9 +397,6 @@ export function fixtureBackends(): BackendsBridge {
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
         if (method === 'POST' && path === '/v1/pairings')
             return answer({ code: 'K7QX-92MD', expiresAt: NOW + 10 * 60_000 });
-
-        const history = fixtureHistory(connectionId, method, path);
-        if (history !== undefined) return answer(history);
 
         let board = boards.get(connectionId);
         if (!board) {

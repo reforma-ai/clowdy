@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { BackendChats } from '../src/backend/chats';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendSettingsService } from '../src/backend/settings';
@@ -43,7 +42,6 @@ function fixture() {
     store.setMembership(root, globex.id, ada.user.id, 'member');
     const tasks = new BackendTasks(store);
     const machines = new BackendMachines(store);
-    const chats = new BackendChats(store, machines, tasks);
     const pairing = machines.createPairing(root, sam.user.id);
     const machine = machines.pair({
         code: pairing.code,
@@ -70,7 +68,6 @@ function fixture() {
         labs,
         tasks,
         machines,
-        chats,
         worker,
         machineToken,
         as,
@@ -186,20 +183,14 @@ test('assignees and AI profiles follow exact Space access and keep historical at
     expect(tasks.detail(as(ada), web.id, draft.id).task.assigneeUserId).toBe('ai_00000000-0000-0000-0000-000000000001');
 });
 
-test('an administrator reads no private chat of another person and settings follow the role', () => {
-    const { store, ada, sam, web, chats, as, acme } = fixture();
-    const machine = store.db.query('SELECT id FROM machines').get() as { id: string };
-    const chat = (id: string, visibility: string) =>
-        store.db.run(
-            `INSERT INTO chats (id, spaceId, machineId, visibility, creatorUserId, title, workspace, state, createdAt, updatedAt)
-            VALUES (?,?,?,?,?,'Chat','{"mode":"root"}','ready',0,0)`,
-            [id, web.id, machine.id, visibility, sam.user.id]
-        );
-    chat('chat_private', 'private');
-    chat('chat_team', 'team');
-    expect(chats.list(as(ada), web.id).map(item => item.id)).toEqual(['chat_team']);
-    expect(code(() => chats.get(as(ada), web.id, 'chat_private'))).toBe('not_found');
-    expect(chats.get(as(sam), web.id, 'chat_private').chat.id).toBe('chat_private');
+test('an administrator reads no private chat tasks of another person and settings follow the role', () => {
+    const { ada, sam, web, tasks, machines, worker, as, acme, store } = fixture();
+    machines.setSpaceGrant(as(sam), (worker as { machineId: string }).machineId, web.id, true);
+    tasks.registerMachineChat(worker, web.id, 'chat_sam', {}, {});
+    const task = tasks.create(as(sam), web.id, { title: 'Sam work' });
+    tasks.link(web.id, 'chat_sam', task.id);
+    expect(code(() => tasks.linkedTasks(as(ada), web.id, 'chat_sam'))).toBe('not_found');
+    expect(tasks.linkedTasks(as(sam), web.id, 'chat_sam').map(item => item.id)).toEqual([task.id]);
     const settings = new BackendSettingsService(store);
     expect(code(() => settings.put(as(sam), 'team', acme.id, { values: {}, revision: 0 }))).toBe('forbidden');
     expect(settings.put(as(ada), 'team', acme.id, { values: {}, revision: 0 }).revision).toBe(1);
@@ -208,17 +199,13 @@ test('an administrator reads no private chat of another person and settings foll
 });
 
 test('narrowing access revokes at once: claims released, grants removed, revision moved, grants never widen', () => {
-    const { store, ada, sam, acme, web, ops, tasks, machines, chats, worker, as } = fixture();
+    const { store, ada, sam, acme, web, ops, tasks, machines, worker, as } = fixture();
     const machineId = (worker as { machineId: string }).machineId;
     // A grant for a Space the owner does not reach is refused as unknown.
     expect(code(() => machines.setSpaceGrant(as(sam), machineId, ops.id, true))).toBe('not_found');
     machines.setSpaceGrant(as(sam), machineId, web.id, true);
     const task = tasks.create(as(sam), web.id, { title: 'Claimed' });
-    store.db.run(
-        `INSERT INTO chats (id, spaceId, machineId, visibility, creatorUserId, title, workspace, state, createdAt, updatedAt)
-        VALUES ('chat_w',?,?,'team',?,'Chat','{"mode":"root"}','ready',0,0)`,
-        [web.id, machineId, sam.user.id]
-    );
+    tasks.registerMachineChat(worker, web.id, 'chat_w', {}, {});
     tasks.claim(worker, web.id, task.id, { chatId: 'chat_w' });
     const before = tasks.revision(as(ada), web.id).revision;
     store.setMembership(as(ada), acme.id, sam.user.id, { role: 'member', spaceAccess: 'selected', spaceIds: [ops.id] });
@@ -227,13 +214,6 @@ test('narrowing access revokes at once: claims released, grants removed, revisio
     expect(tasks.revision(as(ada), web.id).revision).toBeGreaterThan(before);
     expect(tasks.detail(as(ada), web.id, task.id).task.claim).toBeNull();
     expect(store.db.query('SELECT 1 FROM machine_grants WHERE spaceId=?').get(web.id)).toBeNull();
-    // The machine's transcript of a chat in the lost Space is not taken any more.
-    const seqBefore = (store.db.query("SELECT seq FROM chats WHERE id='chat_w'").get() as { seq: number }).seq;
-    chats.ingest(machineId, 'chat_w', { kind: 'status', runStatus: 'running' } as never);
-    expect(store.db.query("SELECT runStatus, seq FROM chats WHERE id='chat_w'").get()).toEqual({
-        runStatus: null,
-        seq: seqBefore,
-    });
     // Access back: the old grant does not come back by itself.
     store.setMembership(as(ada), acme.id, sam.user.id, { role: 'member', spaceAccess: 'all' });
     expect(code(() => tasks.board(worker, web.id))).toBe('forbidden');

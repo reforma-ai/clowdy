@@ -287,7 +287,7 @@ test('v13 upgrade recovers invitation authority without changing accepted member
     const pending = invites.issue(owner, input);
     const directory = dirname(store.db.filename);
     store.db.exec(
-        'DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
+        'DROP TRIGGER IF EXISTS workspace_user_disabled; DROP TRIGGER IF EXISTS workspace_membership_deleted; DROP TABLE workspace_grant_epochs; DROP TABLE workspace_user_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
     );
     store.close();
     const upgraded = new BackendStore(directory);

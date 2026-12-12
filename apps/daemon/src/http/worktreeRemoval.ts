@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { assertProjectAccess, getChatOwner, isOwnerVisible, requestActor } from '../actor';
-import { workerStoreFor } from '../backend/client';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import {
@@ -20,13 +19,13 @@ const querySchema = z.strictObject({
     tidy: z.literal('true').optional(),
 });
 
-/** Native machine API only. Routed chats retain their independent backend actor policy. */
+/** Native machine API: enforces actor visibility on worktrees across local and linked Space projects. */
 export function worktreeRemovalRoutes(context: RouteContext): Route[] {
     const { services } = context;
-    const { store, config } = services;
+    const { store } = services;
     const nativeProject = (request: Request, id: string) => {
         assertProjectAccess(requestActor(context, request), id);
-        return { project: requireProject(store, id), worker: workerStoreFor(config.dataDir) };
+        return requireProject(store, id);
     };
     return [
         {
@@ -41,21 +40,17 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
                     [...url.searchParams.keys()].some(key => url.searchParams.getAll(key).length !== 1)
                 )
                     throw invalid('Expected one folderId and workspaceId, with optional tidy=true');
-                const { project, worker } = nativeProject(request, id);
+                const project = nativeProject(request, id);
                 const { folderId, workspaceId, tidy } = parsed.data;
                 resolvePlace(store, project, folderId, workspaceId);
                 const initial = worktreeRemovalSnapshot(store, id, workspaceId);
                 if (initial.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
                     throw conflict('Another member has chats in this worktree');
-                if (initial.localChatIds.some(chatId => worker.chatOfLocal(chatId)))
-                    throw invalid('Use the backend worktree removal route for a routed chat');
                 context.keepOpen(request);
                 const result = await previewWorktreeRemoval(store, id, workspaceId, true, tidy === 'true');
                 nativeProject(request, id);
                 if (result.snapshot.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
                     throw conflict('Another member has chats in this worktree');
-                if (result.snapshot.localChatIds.some(chatId => worker.chatOfLocal(chatId)))
-                    throw invalid('Use the backend worktree removal route for a routed chat');
                 return json({
                     removable: result.removable,
                     ...('reason' in result && { reason: result.reason }),
@@ -72,14 +67,12 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/worktree-removal-operations\/([^/]+)$/,
             handle: (request, _url, [id, operationId]) => {
                 const actor = requestActor(context, request);
-                const { worker } = nativeProject(request, id);
+                nativeProject(request, id);
                 const journal = new NativeWorktreeRemovalJournal(services);
                 const record = operationId.startsWith('native-worktree:') ? journal.get(operationId) : undefined;
                 if (!record || record.projectId !== id) throw notFound('Worktree removal', operationId);
                 if (record.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
                     throw notFound('Worktree removal', operationId);
-                if (record.localChatIds.some(chatId => worker.chatOfLocal(chatId)))
-                    throw invalid('Use the backend worktree removal route for a routed chat');
                 const running = journal.isExecuting(operationId);
                 return json({
                     operationId,

@@ -71,12 +71,12 @@ async function fixture() {
         platform: 'linux',
         arch: 'x64',
     });
-    /** Claims name a chat of the Space pinned to the machine: these stand for chats routed there (Stage 5 makes real ones). */
+    /** Claims name a native chat of the Space pinned to the machine (`machine_chats`). */
     const pin = (...chatIds: string[]) => {
         for (const chatId of chatIds)
             store.db.run(
-                `INSERT INTO chats (id, spaceId, machineId, visibility, creatorUserId, title, workspace, state, createdAt, updatedAt)
-                VALUES (?,?,?,'team',?,'Chat','{"mode":"root"}','ready',0,0)`,
+                `INSERT INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, createdAt, updatedAt)
+                VALUES (?,?,?,'',?,0,0)`,
                 [chatId, space.id, machine.machine.id, aliceUser.id]
             );
     };
@@ -493,7 +493,10 @@ test('archive takes closed batches off the board, refuses open or claimed ones, 
         (await call(machine.credential.token, 'POST', path(`tasks/${epic.key}/claims`), undefined, header('cht_b')))
             .status
     ).toBe(409);
-    expect((await call(alice.token, 'POST', path('chats/cht_a/tasks'), { taskId: epic.key })).status).toBe(400);
+    expect(
+        (await call(machine.credential.token, 'POST', path(`tasks/${epic.key}/local-chats`), {}, header('cht_a')))
+            .status
+    ).toBe(400);
 
     // The archive pages latest batch first; a cursor continues it.
     const first = await call(alice.token, 'GET', path('archive?limit=2'));
@@ -526,7 +529,13 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
     const middle = await make('Middle', { parent: top.key, labels: ['ui'] });
     const child = await make('Child', { parent: middle.key });
     const dependent = await make('Dependent', { dependsOn: [middle.key] });
-    await call(alice.token, 'POST', path('chats/cht_a/tasks'), { taskId: middle.key });
+    await call(
+        machine.credential.token,
+        'POST',
+        path(`tasks/${middle.key}/local-chats`),
+        {},
+        { 'x-clowdy-chat': 'cht_a' }
+    );
     const comment = (
         await call(bob.credential.token, 'POST', path(`tasks/${middle.key}/comments`), { body: 'Bob says' })
     ).body;
@@ -567,10 +576,11 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
     await call(alice.token, 'DELETE', path(`labels/${ui.id}`));
     expect((await call(alice.token, 'GET', path(`tasks/${middle.key}`))).body.task.labelIds).toEqual([]);
 
-    // The chat task list: readers and the chat's own worker read it.
+    // The chat task list: its owner and its worker machine read it; other members do not.
     expect(
-        (await call(bob.credential.token, 'GET', path('chats/cht_a/tasks'))).body.map((task: BackendTask) => task.key)
+        (await call(alice.token, 'GET', path('chats/cht_a/tasks'))).body.map((task: BackendTask) => task.key)
     ).toEqual([middle.key]);
+    expect((await call(bob.credential.token, 'GET', path('chats/cht_a/tasks'))).status).toBe(404);
     expect(
         (
             await call(machine.credential.token, 'GET', path('chats/cht_a/tasks'), undefined, {
@@ -651,17 +661,17 @@ test('agent tools link, archive, restore and move locations through the backend'
         restored: [other.key],
     });
 
-    // A run whose chat is not a backend chat of this machine gets explicit answers, not a silent local list.
-    const stray = backendTaskTools(
-        new BackendTaskClient(link, { chatId: 'cht_local', runId: 'run_x' }),
-        run('cht_local', 'run_x')
-    );
+    // A run without a chat gets explicit answers, not a silent local list.
+    const stray = backendTaskTools(new BackendTaskClient(link, { runId: 'run_x' }), {
+        id: 'run_x',
+        projectId: 'prj_local',
+    } as Run);
     const strayTask = (await tool(stray, 'task_create').execute({ title: 'Stray' }, signal)) as {
         linked?: boolean;
         reason?: string;
     };
     expect(strayTask.linked).toBe(false);
-    await expect(tool(stray, 'task_list').execute({ mine: true }, signal)).rejects.toThrow('Chat not found');
+    await expect(tool(stray, 'task_list').execute({ mine: true }, signal)).rejects.toThrow('This run has no chat');
 });
 
 test('a newly added linked project has one task authority and switching keeps both backend boards', async () => {

@@ -157,56 +157,12 @@ test('the state names each routed chat with its folder and creation identity, ne
     const { store, url, harness, code, call } = await setup();
     await call('POST', '/pair', { url, code: await code() });
     const worker = workerStoreFor(harness.config.dataDir);
-    const projectId = harness.personal.id;
-    worker.linkChat({
-        backendId: store.backendId,
-        chatId: 'chat-team',
-        localChatId: 'local-team',
-        projectId,
-        folderId: 'folder-1',
-        gitIdentity: 'team',
-    });
-    worker.linkChat({
-        backendId: store.backendId,
-        chatId: 'chat-personal',
-        localChatId: 'local-personal',
-        projectId,
-        folderId: 'folder-1',
-        gitIdentity: 'personal',
-    });
-    worker.linkChat({ backendId: store.backendId, chatId: 'chat-plain', localChatId: 'local-plain', projectId });
-
     const state = (await (await call('GET', '')).json()) as WorkerBackendState;
-    expect((state.chats ?? []).toSorted((a, b) => a.chatId.localeCompare(b.chatId))).toEqual([
-        {
-            localChatId: 'local-personal',
-            backendId: store.backendId,
-            chatId: 'chat-personal',
-            projectId,
-            folderId: 'folder-1',
-            gitIdentity: 'personal',
-        },
-        {
-            localChatId: 'local-plain',
-            backendId: store.backendId,
-            chatId: 'chat-plain',
-            projectId,
-            folderId: null,
-            gitIdentity: null,
-        },
-        {
-            localChatId: 'local-team',
-            backendId: store.backendId,
-            chatId: 'chat-team',
-            projectId,
-            folderId: 'folder-1',
-            gitIdentity: 'team',
-        },
-    ]);
+    expect(state.chats ?? []).toEqual([]);
     expect(JSON.stringify(state)).not.toContain('token');
 });
 
-test('a worker database from before the chat identity gets the columns and keeps its links', () => {
+test('a worker database drops legacy chat link and outbox tables at startup', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-bw-migrate-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const old = new Database(join(dir, 'backend-worker.sqlite'), { create: true });
@@ -219,26 +175,6 @@ test('a worker database from before the chat identity gets the columns and keeps
     old.close();
 
     const worker = new WorkerStore(dir);
-    expect(worker.chatLink('b', 'old-chat')).toEqual({
-        backendId: 'b',
-        chatId: 'old-chat',
-        localChatId: 'old-local',
-        projectId: 'p',
-        folderId: null,
-        gitIdentity: null,
-    });
-    worker.linkChat({
-        backendId: 'b',
-        chatId: 'new-chat',
-        localChatId: 'new-local',
-        projectId: 'p',
-        folderId: 'f',
-        gitIdentity: 'team',
-    });
-    expect(worker.chatOfLocal('new-local')).toMatchObject({ folderId: 'f', gitIdentity: 'team' });
+    expect(worker.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_links'").get()).toBeNull();
     worker.close();
-    // Opening it again finds the columns and changes nothing.
-    const again = new WorkerStore(dir);
-    expect(again.chatLink('b', 'new-chat')).toMatchObject({ folderId: 'f', gitIdentity: 'team' });
-    again.close();
 });

@@ -5,22 +5,17 @@ import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
-import { WorkerChats } from './backend/worker/chats';
-import { workerGitResolver } from './backend/worker/github';
+import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
-import { WorkerRemovalOrigins } from './backend/worker/removalOrigins';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
-import { workerWorktreeRemovals } from './backend/worker/worktreeRemovals';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
-import { cancelWorkflowsOfTrees } from './commands/chat';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
-import { NativeWorktreeRemovalJournal } from './domain/worktreeRemovalJournal';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
@@ -137,8 +132,10 @@ export interface DaemonOptions {
     /** Replaces the retention and the timing of the event log's pruner; tests use it to prune at once. */
     eventLog?: EventLogPrunerOptions;
     heartbeatMs?: number;
-    /** Timings of the machine role's backend connections; tests shorten them. */
-    backendWorker?: Pick<BackendWorkerOptions, 'rescanMs' | 'backoffMs' | 'maxBackoffMs'>;
+    /** Timings and test hooks of the machine role's backend connections. */
+    backendWorker?: Pick<BackendWorkerOptions, 'rescanMs' | 'backoffMs' | 'maxBackoffMs'> & {
+        githubExecute?: Parameters<typeof workerGitResolver>[3];
+    };
     /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
     workflowDelay?: Delay;
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
@@ -413,7 +410,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
         let backendWorker: BackendWorker | undefined;
-        let backendChats: WorkerChats | undefined;
         let backendChatActivity: WorkerChatActivity | undefined;
         let spaceSettingsPolicies: SpaceSettingsPolicies | undefined;
         let removeInfo: (() => void) | undefined;
@@ -470,7 +466,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 skills.stop();
                 backendChatActivity?.stop();
                 spaceSettingsPolicies?.stop();
-                backendChats?.stop();
                 backendWorker?.stop();
                 closeWorkerStore(config.dataDir);
                 store.db.close();
@@ -526,46 +521,24 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
             const workerStore = workerStoreFor(config.dataDir);
-            // Chats a backend routes here run through this daemon's own commands, queue and agents.
-            const chats = new WorkerChats(services, workerStore, WorkerChats.managedRootOf(config.workspacesDir));
-            const removalJournal = new NativeWorktreeRemovalJournal({
-                ...services,
-                beforeChatDisposition: roots =>
-                    cancelWorkflowsOfTrees(
-                        services,
-                        roots.map(root => root.id),
-                        'The worktree of the chat that started the workflow was removed'
-                    ),
-            });
-            const removalOrigins = new WorkerRemovalOrigins(
-                services.store,
-                workerStore,
-                removalJournal,
-                services.gitSwitch
-            );
+            const originRendezvous = new WorkerOriginRendezvous(workerStore);
+            services.deleteLinkedOrigin = input => originRendezvous.deleteOriginBranch(input);
             const spaceEnsurer = new WorkerSpaceEnsurer(services, workerStore, join(config.workspacesDir, 'backend'));
             let chatActivityRef: WorkerChatActivity | undefined;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
                 onConnected: backendId => chatActivityRef?.syncBackend(backendId),
-                ops: { ...defaultWorkerOps, ...chats.ops },
-                removalReconcile: workerWorktreeRemovals(
-                    services.store,
-                    workerStore,
-                    removalJournal,
-                    WorkerChats.managedRootOf(config.workspacesDir),
-                    removalOrigins
-                ),
+                ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(services, workerStore, server.dispatch, options.heartbeatMs),
                 spaceEnsure: (membership, payload) => spaceEnsurer.ensure(membership, payload),
                 githubResolve: workerGitResolver(
                     services,
                     workerStore,
                     join(config.dataDir, 'team-github-credentials'),
+                    options.backendWorker?.githubExecute,
                     undefined,
-                    undefined,
-                    removalOrigins
+                    originRendezvous
                 ),
             });
             const chatActivity = new WorkerChatActivity(services.store, workerStore, (backendId, entries) =>
@@ -573,14 +546,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             );
             chatActivityRef = chatActivity;
             const spacePolicies = new SpaceSettingsPolicies(config.dataDir);
-            chats.deliver = row => worker.transcript(row);
-            backendChats = chats;
             backendChatActivity = chatActivity;
             spaceSettingsPolicies = spacePolicies;
             backendWorker = worker;
             archiveRetention.usePolicies(spacePolicies.policies);
             spacePolicies.start();
-            chats.start();
             chatActivity.start();
             worker.start();
         }

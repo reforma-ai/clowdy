@@ -21,6 +21,7 @@ export interface SpaceEnsurePayload {
     spaceName: string;
     folders: SpaceEnsureFolder[];
     gitIdentities?: Record<string, 'team' | 'personal'>;
+    owner?: boolean;
 }
 
 const realpath = (path: string) => {
@@ -67,7 +68,11 @@ export class WorkerSpaceEnsurer {
                     ? async () => {
                           throw new Error('Team repository must be provisioned through scoped Git access');
                       }
-                    : undefined;
+                    : payload.owner !== true
+                      ? async () => {
+                            throw new Error('Only the machine owner can clone unmapped folders with personal Git');
+                        }
+                      : undefined;
             prepared.push(
                 ...(await new WorkspaceProvisioner(
                     this.managedRoot,

@@ -481,7 +481,7 @@ describe('local repository writes', () => {
                     expectedContentPin: 'a'.repeat(64),
                 })
             )
-        ).toBeNull();
+        ).not.toBeNull();
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...remove, chatDisposition: 'archive' }))
         ).toBeNull();

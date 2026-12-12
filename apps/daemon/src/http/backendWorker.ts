@@ -41,14 +41,7 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 pinnedCa: ca !== null,
             })),
             links: worker.links(),
-            chats: worker.chatLinks().map(({ localChatId, backendId, chatId, projectId, folderId, gitIdentity }) => ({
-                localChatId,
-                backendId,
-                chatId,
-                projectId,
-                folderId: folderId ?? null,
-                gitIdentity: gitIdentity === 'team' || gitIdentity === 'personal' ? gitIdentity : null,
-            })),
+            chats: [],
         };
     };
 

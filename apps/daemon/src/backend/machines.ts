@@ -87,10 +87,7 @@ function optionalId(value: unknown, what: string): string | null {
 /** Reasons a request never reached its machine; a chat command after one of them is not delivered either (except a withdrawal). */
 export const REVOKED = 'Access to the machine was revoked';
 export const MACHINE_REMOVED = 'The machine was removed';
-export const UNDELIVERED_EARLIER = 'An earlier message of this chat was not delivered';
 export const WITHDRAWN = 'Withdrawn by its sender';
-/** Chat operations that act on the run as it is now (stop it, answer it): never held back by an earlier message, and holding nothing back. */
-const UNHELD = new Set<string>(['chat.cancel', 'chat.respond']);
 const isOp = (op: unknown): op is BackendMachineOp => typeof op === 'string' && Object.hasOwn(BACKEND_MACHINE_OPS, op);
 
 /**
@@ -101,22 +98,15 @@ export const MACHINE_REQUEST_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MACHINE_CLEANUP_INTERVAL_MS = 60_000;
 
 export class BackendMachines {
-    /** Called after requests may have reached a final state, so the chat service settles what waits on them. */
-    onSettled: () => void = () => {};
-
     private nextCleanup = 0;
 
     private cleanup(): void {
         const now = Date.now();
         if (now < this.nextCleanup) return;
         this.db.run('DELETE FROM pairings WHERE expiresAt<?', [now]);
-        this.db.run(
-            `DELETE FROM machine_requests WHERE state IN ('completed','failed','expired') AND updatedAt<?
-             AND NOT EXISTS (SELECT 1 FROM chat_commands
-                 WHERE chat_commands.requestId=machine_requests.id
-                 AND chat_commands.actorUserId=machine_requests.requesterUserId)`,
-            [now - MACHINE_REQUEST_RETENTION_MS]
-        );
+        this.db.run("DELETE FROM machine_requests WHERE state IN ('completed','failed','expired') AND updatedAt<?", [
+            now - MACHINE_REQUEST_RETENTION_MS,
+        ]);
         this.nextCleanup = now + MACHINE_CLEANUP_INTERVAL_MS;
     }
 
@@ -506,7 +496,6 @@ export class BackendMachines {
                 );
             })
             .immediate();
-        this.onSettled();
     }
 
     private releaseClaims(machineId: string, spaceId: string, now: number): void {
@@ -578,11 +567,10 @@ export class BackendMachines {
     expire(machineId: string): void {
         this.cleanup();
         // Only a request never put on a connection expires: one that was delivered may already run on the worker.
-        const { changes } = this.db.run(
+        this.db.run(
             "UPDATE machine_requests SET state='expired', updatedAt=? WHERE machineId=? AND state='pending' AND expiresAt<?",
             [Date.now(), machineId, Date.now()]
         );
-        if (changes) this.onSettled();
     }
 
     /** Whether the requester may still send this request: checked on create and again before every delivery. */
@@ -598,37 +586,17 @@ export class BackendMachines {
             const space = this.db.query('SELECT archivedAt FROM spaces WHERE id=?').get(spaceId) as {
                 archivedAt: number | null;
             };
-            if (op !== 'chat.cancel' && space.archivedAt !== null) return 'conflict';
+            if (space.archivedAt !== null) return 'conflict';
         }
         return null;
     }
 
-    /** The same admission policy used before queueing, for bounded chat uploads before any bytes are accepted. */
-    authorizeOperation(actor: BackendPrincipal, machineId: string, op: BackendMachineOp, spaceId: string): void {
-        const { machine, userId } = this.usable(actor, machineId);
-        const denied = this.allowed(machine, userId, op, spaceId);
-        if (denied === 'not_found') throw new BackendError('not_found');
-        if (denied) throw new BackendError('forbidden', 'The machine does not accept this request from you');
-        const capabilities = machine.capabilities
-            ? (JSON.parse(machine.capabilities) as BackendMachineCapabilities)
-            : null;
-        if (!capabilities?.ops.includes(op)) throw new BackendError('invalid', `The machine does not support ${op}`);
-    }
-
-    /** `internal`: made by the backend's chat service, the only maker of `chat` operations. */
-    createRequest(
-        actor: BackendPrincipal,
-        machineId: string,
-        body: Record<string, unknown>,
-        internal = false
-    ): BackendMachineRequest {
+    createRequest(actor: BackendPrincipal, machineId: string, body: Record<string, unknown>): BackendMachineRequest {
         this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         const id = printable(body.requestId, 'requestId', 300);
         if (!isOp(body.op)) throw new BackendError('invalid', 'Unknown operation');
         const op = body.op;
-        if (BACKEND_MACHINE_OPS[op].access === 'chat' && !internal)
-            throw new BackendError('forbidden', 'Chat operations go through the chat routes');
         const spaceId = optionalId(body.spaceId, 'spaceId');
         const chatId = optionalId(body.chatId, 'chatId');
         const runId = optionalId(body.runId, 'runId');
@@ -677,18 +645,6 @@ export class BackendMachines {
             .immediate();
     }
 
-    private canAccessChatRequest(row: RequestRow): boolean {
-        if (BACKEND_MACHINE_OPS[row.op].access !== 'chat') return true;
-        const owns = (id: unknown) =>
-            typeof id === 'string' &&
-            Boolean(
-                this.db
-                    .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=? AND creatorUserId=?')
-                    .get(id, row.spaceId, row.machineId, row.requesterUserId)
-            );
-        return owns(row.chatId) && (row.op !== 'chat.fork' || owns(JSON.parse(row.payload)?.sourceChatId));
-    }
-
     getRequest(actor: BackendPrincipal, machineId: string, requestId: string): BackendMachineRequest {
         const userId = this.client(actor);
         this.expire(machineId);
@@ -696,7 +652,7 @@ export class BackendMachines {
             .query('SELECT * FROM machine_requests WHERE machineId=? AND requesterUserId=? AND id=?')
             .get(machineId, userId, requestId) as RequestRow | null;
         const machine = this.row(machineId);
-        if (!row || !machine || !this.canAccessChatRequest(row) || this.allowed(machine, userId, row.op, row.spaceId))
+        if (!row || !machine || this.allowed(machine, userId, row.op, row.spaceId))
             throw new BackendError('not_found', 'Request not found');
         return this.request(row);
     }
@@ -713,35 +669,14 @@ export class BackendMachines {
             .query("SELECT * FROM machine_requests WHERE machineId=? AND state IN ('pending','delivered') ORDER BY seq")
             .all(machineId) as RequestRow[];
         const envelopes: BackendRequestEnvelope[] = [];
-        let failed = false;
-        // A chat whose earlier command could not go out: its later commands must not overtake it.
-        const held = new Set<string>();
         for (const row of rows) {
-            if (!this.canAccessChatRequest(row)) {
-                this.db.run("UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE seq=?", [
-                    'Chat access ended',
-                    Date.now(),
-                    row.seq,
-                ]);
-                failed = true;
-                continue;
-            }
-            const chatOp = row.chatId && BACKEND_MACHINE_OPS[row.op].access === 'chat';
-            // Only a command still waiting is held back (one already delivered may be running); a cancel or a response always goes out.
-            const error =
-                chatOp && row.state === 'pending' && !UNHELD.has(row.op) && held.has(row.chatId as string)
-                    ? UNDELIVERED_EARLIER
-                    : this.allowed(machine, row.requesterUserId, row.op, row.spaceId)
-                      ? REVOKED
-                      : null;
+            const error = this.allowed(machine, row.requesterUserId, row.op, row.spaceId) ? REVOKED : null;
             if (error) {
                 this.db.run("UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE seq=?", [
                     error,
                     Date.now(),
                     row.seq,
                 ]);
-                if (chatOp && row.state === 'pending' && !UNHELD.has(row.op)) held.add(row.chatId as string);
-                failed = true;
                 continue;
             }
             envelopes.push({
@@ -760,7 +695,6 @@ export class BackendMachines {
                 expiresAt: row.expiresAt,
             });
         }
-        if (failed) this.onSettled();
         return envelopes;
     }
 
@@ -773,7 +707,6 @@ export class BackendMachines {
         );
         if (!changes)
             throw new BackendError('conflict', 'Only a command that has not reached the machine can be withdrawn');
-        this.onSettled();
     }
 
     delivered(machineId: string, wireId: string): void {
@@ -796,7 +729,6 @@ export class BackendMachines {
                 machineId,
             ]
         );
-        if (!accepted) this.onSettled();
     }
 
     /** A worker result; it settles a request once, later copies are acknowledged and dropped. */
@@ -815,6 +747,5 @@ export class BackendMachines {
             AND state IN ('pending','delivered','accepted')`,
             [error === null ? 'completed' : 'failed', result, error, Date.now(), Number(message.id), machineId]
         );
-        this.onSettled();
     }
 }

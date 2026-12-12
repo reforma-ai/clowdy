@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { branchNameProblem } from '@clowdy/protocol';
 
 import { BackendError } from './store';
 
 import type { RemovalGitScope } from './github';
+
+/** Validates a full git remote branch ref name (which may contain `/` prefixes unlike leaf `branchNameProblem`). */
+export function validRemoteBranchName(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        value.length <= 255 &&
+        !value.startsWith('-') &&
+        !value.startsWith('/') &&
+        !value.endsWith('/') &&
+        !value.endsWith('.') &&
+        !value.includes('..') &&
+        !value.includes('@{') &&
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: reject control characters and git ref metacharacters
+        !/[\x00-\x20\x7f~^:?*[\\]/.test(value)
+    );
+}
 
 export interface EphemeralGitScope {
     backendId: string;
@@ -60,8 +76,7 @@ function validRemoval(value: RemovalGitScope | undefined): boolean {
         /^[a-f0-9]{64}$/.test(value.fingerprint) &&
         !!value.origin &&
         Object.keys(value.origin).every(key => ['branch', 'commit', 'url'].includes(key)) &&
-        typeof value.origin.branch === 'string' &&
-        !branchNameProblem(value.origin.branch) &&
+        validRemoteBranchName(value.origin.branch) &&
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.origin.commit) &&
         typeof value.origin.url === 'string' &&
         value.origin.url.length > 0 &&

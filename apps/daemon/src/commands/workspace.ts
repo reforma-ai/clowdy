@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { getChatOwner, isOwnerVisible, LOCAL_OWNER_ACTOR } from '../actor';
-import { backendLinkOf, workerStoreFor } from '../backend/client';
+import { backendLinkOf } from '../backend/client';
 import { spaceBranchPrefix } from '../backend/worker/settings';
 import { getChat } from '../db/chats';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../db/workspaces';
@@ -16,7 +16,7 @@ import {
     samePlace,
 } from '../domain/workspaces';
 import { NativeWorktreeRemovalJournal } from '../domain/worktreeRemovalJournal';
-import { conflict, invalid, notFound } from '../errors';
+import { conflict, invalid, notFound, unauthorized } from '../errors';
 import { cancelWorkflowsOfTrees } from './chat';
 
 import type { AsyncHandlers, Handlers } from './context';
@@ -77,8 +77,6 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
             throw conflict('Another member has chats in this worktree');
         }
         if (command.expectedOrigin) {
-            if (backendLinkOf(config.dataDir, command.projectId))
-                throw invalid('Origin deletion for a linked project requires the backend actor route');
             if (
                 !command.deleteBranch ||
                 !command.expectedBranch ||
@@ -143,28 +141,53 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
                 );
             }
             const pinned = prepared;
-            const assertNativeAuthority = () => {
-                if (
-                    backendLinkOf(config.dataDir, pinned.projectId) ||
-                    pinned.localChatIds.some(chatId => workerStoreFor(config.dataDir).chatOfLocal(chatId))
-                )
-                    throw invalid('Origin deletion for a routed chat requires the backend actor route');
+            const assertOwnerAuthority = () => {
+                if (pinned.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
+                    throw conflict('Another member has chats in this worktree');
             };
-            assertNativeAuthority();
+            assertOwnerAuthority();
             const outcome = await journal.execute(
                 pinned,
-                async () => assertNativeAuthority,
-                (pin, beforeEffect) => {
+                async () => assertOwnerAuthority,
+                async (pin, beforeEffect) => {
                     const project = requireProject(store, pinned.projectId);
                     const folder = project.folders.find(candidate => candidate.id === pinned.folderId);
                     if (!folder || folder.path !== pinned.nativeSnapshot?.folderPath)
                         throw invalid('The pinned worktree folder changed');
+                    const linked = backendLinkOf(config.dataDir, pinned.projectId);
+                    if (linked) {
+                        if (services.deleteLinkedOrigin) {
+                            const status = await services.deleteLinkedOrigin({
+                                actor,
+                                project,
+                                folderId: pinned.folderId,
+                                record: {
+                                    operationId: pinned.operationId,
+                                    journalId: pinned.journalId,
+                                    fingerprint: pinned.fingerprint,
+                                    path: pinned.nativeSnapshot.folderPath,
+                                },
+                                origin: pin,
+                                beforeEffect: () => {
+                                    assertOwnerAuthority();
+                                    beforeEffect();
+                                },
+                            });
+                            if (status === 'deleted') return;
+                        }
+                        if (!actor.owner)
+                            throw unauthorized(
+                                'Team GitHub permission is required to delete remote branches on a shared machine'
+                            );
+                    } else if (!actor.owner) {
+                        throw unauthorized('Only the machine owner can delete remote branches');
+                    }
                     return services.gitSwitch.deleteConfirmedOriginBranch(
                         project,
                         { folder, path: folder.path },
                         pin,
                         () => {
-                            assertNativeAuthority();
+                            assertOwnerAuthority();
                             beforeEffect();
                         }
                     );

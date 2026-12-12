@@ -11,7 +11,6 @@ import {
     SIGNUP_SCHEMA,
     SOCIAL_SCHEMA,
 } from './authSchema';
-import { CHAT_SCHEMA, WORKTREE_REMOVAL_SCHEMA } from './chatSchema';
 import { INVITATION_SCHEMA } from './invitationsSchema';
 import { MACHINE_SCHEMA, MACHINE_WORKSPACE_EPOCH_SCHEMA, MACHINE_WORKSPACE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
@@ -32,7 +31,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode =
@@ -216,6 +215,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 24 &&
             version !== 23 &&
             version !== 22 &&
             version !== 21 &&
@@ -465,7 +465,18 @@ export class BackendStore {
                 .transaction(() => {
                     if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 22)
                         return;
-                    this.db.exec(WORKTREE_REMOVAL_SCHEMA);
+                    this.db.exec(`
+                        CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                            id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                            actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                            state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                            fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+                        CREATE TABLE IF NOT EXISTS worktree_removal_reservations (
+                            chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id));
+                        CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                            chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                            archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+                    `);
                     this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
                         Date.now(),
                         JSON.stringify({ kind: 'system' }),
@@ -498,6 +509,38 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 24) {
+            const backup = join(directory, `backend.v24-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 24)
+                        return;
+                    this.db.exec(TASK_SCHEMA);
+                    backfillMachineChats(this.db);
+                    for (const table of [
+                        'backend_chat_dispositions',
+                        'worktree_removal_reservations',
+                        'worktree_removal_operations',
+                        'chat_fork_senders',
+                        'chat_items',
+                        'chat_commands',
+                        'chat_tasks',
+                        'chats',
+                    ])
+                        this.db.exec(`DROP TABLE IF EXISTS ${table}`);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 24, to: 25, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=25');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -523,8 +566,6 @@ export class BackendStore {
             );
         if (!taskColumns.some(column => column.name === 'estimate'))
             this.db.exec("ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))");
-        this.db.exec(CHAT_SCHEMA);
-        this.db.exec(WORKTREE_REMOVAL_SCHEMA);
         this.db.exec(
             'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
         );

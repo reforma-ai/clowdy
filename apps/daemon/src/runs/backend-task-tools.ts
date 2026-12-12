@@ -64,13 +64,13 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
     };
     const chatTasks = () => client.request<BackendTask[]>('GET', chatPath());
     /** Records this local chat's work on the task, metadata only, and remembers it on this machine for the status that follows. */
-    const recordLocal = async (taskId: string, chat: LocalTaskChat) => {
+    const recordLocal = async (taskId: string, chat?: LocalTaskChat) => {
         const recorded = await client.request<{ taskId: string }>(
             'POST',
             `/tasks/${encodeURIComponent(taskId)}/local-chats`,
             { runStatus: 'running' }
         );
-        chat.record(recorded.taskId);
+        chat?.record(recorded.taskId);
     };
 
     async function assigneeId(value: string): Promise<string> {
@@ -269,11 +269,9 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
                     status: input.status,
                     assigneeUserId: input.assignee === undefined ? undefined : await assigneeId(input.assignee),
                 });
-                // The new task joins this chat's task list when the chat is a backend chat of this machine; the result says when not.
                 let linked: true | { linked: false; reason: string } = true;
                 try {
-                    if (local) await recordLocal(task.id, local);
-                    else await client.request('POST', chatPath(), { taskId: task.id });
+                    await recordLocal(task.id, local);
                 } catch (error) {
                     linked = { linked: false, reason: error instanceof Error ? error.message : 'failed' };
                 }
@@ -411,12 +409,10 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
             z.strictObject({ taskId: taskRef }),
             async input => {
                 if (!run.chatId) throw invalid('This run has no chat');
-                if (local) {
-                    await client.request('PUT', `/machine-chats/${encodeURIComponent(client.chatId ?? run.chatId)}`, {
-                        projectId: run.projectId,
-                        runStatus: run.status,
-                    });
-                }
+                await client.request('PUT', `/machine-chats/${encodeURIComponent(client.chatId ?? run.chatId)}`, {
+                    projectId: run.projectId,
+                    runStatus: run.status,
+                });
                 const pending = await client.request<BackendTaskClaim>(
                     'POST',
                     `/tasks/${encodeURIComponent(input.taskId)}/claims`
@@ -472,8 +468,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
             "Lists an existing task in this chat's task list on the collaboration backend. Archived and canceled tasks are refused. Does not change its status or claim it. Repeating the call is safe.",
             z.strictObject({ taskId: taskRef }),
             async input => {
-                if (local) await recordLocal(input.taskId, local);
-                else await client.request('POST', chatPath(), { taskId: input.taskId });
+                await recordLocal(input.taskId, local);
                 return { task: await described((await detail(input.taskId)).task) };
             },
             { cli: { positional: ['taskId'] } }

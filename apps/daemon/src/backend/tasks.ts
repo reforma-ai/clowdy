@@ -7,16 +7,19 @@ import {
     taskPriority,
 } from '@clowdy/protocol';
 
-import { BackendError } from './store';
+import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
+import { BackendError, nameOf } from './store';
 
 import type {
     AiMember,
     BackendActor,
     BackendChatActivityEntry,
+    BackendFolder,
     BackendPrincipal,
     BackendSpace,
     BackendTask,
     BackendTaskBoard,
+    BackendTaskChatActivity,
     BackendTaskClaim,
     BackendTaskComment,
     BackendTaskDetail,
@@ -689,14 +692,10 @@ export class BackendTasks {
         execution: BackendExecution
     ): BackendTaskClaim {
         const { machine, chatId, actor } = this.requireWorker(principal, spaceId, execution);
-        // A claim names an execution that exists: a chat of this Space registered in `machine_chats` or legacy `chats`.
-        const known =
-            this.db
-                .query('SELECT 1 FROM machine_chats WHERE id=? AND spaceId=? AND machineId=?')
-                .get(chatId, spaceId, machine.id) ??
-            this.db
-                .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=?')
-                .get(chatId, spaceId, machine.id);
+        // A claim names an execution that exists: a chat of this Space registered in `machine_chats`.
+        const known = this.db
+            .query('SELECT 1 FROM machine_chats WHERE id=? AND spaceId=? AND machineId=?')
+            .get(chatId, spaceId, machine.id);
         if (!known)
             throw new BackendError('forbidden', 'The claim must name a chat of this Space that runs on this machine');
         return this.write(spaceId, () =>
@@ -1042,7 +1041,7 @@ export class BackendTasks {
                 'task_locations',
                 'task_claims',
                 'task_archive',
-                'chat_tasks',
+                'machine_chat_tasks',
                 'task_local_chats',
             ])
                 this.db.run(`DELETE FROM ${table} WHERE taskId=?`, [row.id]);
@@ -1251,13 +1250,9 @@ export class BackendTasks {
     /** A worker acting for one of its own chats: a chat of this Space registered to this machine. */
     requireOwnChat(principal: BackendPrincipal, spaceId: string, chatId: string): void {
         const { machine } = this.requireWorker(principal, spaceId, { chatId });
-        const owned =
-            this.db
-                .query('SELECT 1 FROM machine_chats WHERE id=? AND spaceId=? AND machineId=?')
-                .get(chatId, spaceId, machine.id) ??
-            this.db
-                .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=?')
-                .get(chatId, spaceId, machine.id);
+        const owned = this.db
+            .query('SELECT 1 FROM machine_chats WHERE id=? AND spaceId=? AND machineId=?')
+            .get(chatId, spaceId, machine.id);
         if (!owned) throw new BackendError('not_found', 'Chat not found');
     }
 
@@ -1284,13 +1279,6 @@ export class BackendTasks {
                     .query('SELECT spaceId, machineId FROM machine_chats WHERE id=?')
                     .get(chatId) as { spaceId: string; machineId: string } | null;
                 if (existing && (existing.spaceId !== spaceId || existing.machineId !== machine.id)) {
-                    throw new BackendError('forbidden', 'Chat belongs to another Space or machine');
-                }
-                const legacy = this.db.query('SELECT spaceId, machineId FROM chats WHERE id=?').get(chatId) as {
-                    spaceId: string;
-                    machineId: string;
-                } | null;
-                if (legacy && (legacy.spaceId !== spaceId || legacy.machineId !== machine.id)) {
                     throw new BackendError('forbidden', 'Chat belongs to another Space or machine');
                 }
                 const now = Date.now();
@@ -1344,17 +1332,15 @@ export class BackendTasks {
                     const machineOwner = ownerForSpace(entry.spaceId);
                     if (!machineOwner) continue;
                     if (entry.deleted) {
-                        if (!this.db.query('SELECT 1 FROM chats WHERE id=?').get(chatId)) {
-                            this.db.run('DELETE FROM machine_chats WHERE id=? AND spaceId=? AND machineId=?', [
-                                chatId,
-                                entry.spaceId,
-                                machineId,
-                            ]);
-                            this.db.run(
-                                "UPDATE task_claims SET state='released', reason='Chat deleted', updatedAt=? WHERE chatId=? AND machineId=? AND state IN ('pending','accepted')",
-                                [now, chatId, machineId]
-                            );
-                        }
+                        this.db.run('DELETE FROM machine_chats WHERE id=? AND spaceId=? AND machineId=?', [
+                            chatId,
+                            entry.spaceId,
+                            machineId,
+                        ]);
+                        this.db.run(
+                            "UPDATE task_claims SET state='released', reason='Chat deleted', updatedAt=? WHERE chatId=? AND machineId=? AND state IN ('pending','accepted')",
+                            [now, chatId, machineId]
+                        );
                         continue;
                     }
                     let ownerUserId = machineOwner;
@@ -1406,9 +1392,6 @@ export class BackendTasks {
     link(spaceId: string, chatId: string, reference: string): void {
         this.write(spaceId, () => {
             const row = this.linkable(spaceId, reference);
-            if (this.db.query('SELECT 1 FROM chats WHERE id=?').get(chatId)) {
-                this.db.run('INSERT OR IGNORE INTO chat_tasks VALUES (?,?)', [chatId, row.id]);
-            }
             if (this.db.query('SELECT 1 FROM machine_chats WHERE id=?').get(chatId)) {
                 this.db.run('INSERT OR IGNORE INTO machine_chat_tasks VALUES (?,?)', [chatId, row.id]);
             }
@@ -1427,16 +1410,10 @@ export class BackendTasks {
         const chatIds = (
             this.db
                 .query(
-                    `SELECT id FROM (
-                        SELECT id, createdAt FROM chats WHERE spaceId=?1 AND id IN (
-                            SELECT chatId FROM chat_tasks WHERE taskId=?2
-                            UNION SELECT chatId FROM task_claims WHERE taskId=?2 AND state IN ('pending','accepted'))
-                        UNION
-                        SELECT id, createdAt FROM machine_chats WHERE spaceId=?1 AND id IN (
-                            SELECT chatId FROM machine_chat_tasks WHERE taskId=?2
-                            UNION SELECT chatId FROM chat_tasks WHERE taskId=?2
-                            UNION SELECT chatId FROM task_claims WHERE taskId=?2 AND state IN ('pending','accepted'))
-                    ) GROUP BY id ORDER BY MIN(createdAt), id`
+                    `SELECT id FROM machine_chats WHERE spaceId=?1 AND id IN (
+                        SELECT chatId FROM machine_chat_tasks WHERE taskId=?2
+                        UNION SELECT chatId FROM task_claims WHERE taskId=?2 AND state IN ('pending','accepted')
+                    ) ORDER BY createdAt, id`
                 )
                 .all(spaceId, row.id) as { id: string }[]
         ).map(chat => chat.id);
@@ -1444,8 +1421,8 @@ export class BackendTasks {
     }
 
     /**
-     * A worker records that an ordinary chat of its machine works on the task: the chat named in `x-clowdy-chat`, which must
-     * not be a legacy routed backend chat (those link with `chats/:chat/tasks`). Metadata only: no title, no transcript.
+     * A worker records that an ordinary chat of its machine works on the task: the chat named in `x-clowdy-chat`.
+     * Metadata only: no title, no transcript.
      */
     recordLocalChat(
         principal: BackendPrincipal,
@@ -1458,9 +1435,6 @@ export class BackendTasks {
         const ownerUserId = actor.kind === 'agent' ? actor.ownerUserId : machine.ownerUserId;
         const localChatId = localChatRef(chatId);
         const runStatus = body.runStatus === undefined ? null : localRunStatus(body.runStatus);
-        // Only this machine's own chats count, so the check tells nothing of other machines' chats.
-        if (this.db.query('SELECT 1 FROM chats WHERE id=? AND machineId=?').get(localChatId, machine.id))
-            throw new BackendError('conflict', 'A chat of the backend links its tasks through its own chat route');
         return this.write(spaceId, () => {
             const row = this.linkable(spaceId, reference);
             const now = Date.now();
@@ -1557,12 +1531,134 @@ export class BackendTasks {
         return (
             this.db
                 .query(
-                    `SELECT tasks.* FROM tasks WHERE tasks.spaceId=? AND (
-                        EXISTS (SELECT 1 FROM chat_tasks WHERE chat_tasks.chatId=? AND chat_tasks.taskId=tasks.id)
-                        OR EXISTS (SELECT 1 FROM machine_chat_tasks WHERE machine_chat_tasks.chatId=? AND machine_chat_tasks.taskId=tasks.id)
+                    `SELECT tasks.* FROM tasks WHERE tasks.spaceId=? AND EXISTS (
+                        SELECT 1 FROM machine_chat_tasks WHERE machine_chat_tasks.chatId=? AND machine_chat_tasks.taskId=tasks.id
                     ) ORDER BY tasks.number`
                 )
-                .all(spaceId, chatId, chatId) as TaskRow[]
+                .all(spaceId, chatId) as TaskRow[]
         ).map(row => this.task(row));
+    }
+
+    folders(actor: BackendPrincipal, spaceId: string): BackendFolder[] {
+        this.actorOf(actor, spaceId);
+        return (
+            this.db.query('SELECT * FROM space_folders WHERE spaceId=? ORDER BY createdAt, id').all(spaceId) as {
+                id: string;
+                spaceId: string;
+                name: string;
+                gitUrl: string | null;
+            }[]
+        ).map(row => ({
+            id: row.id,
+            spaceId: row.spaceId,
+            name: row.name,
+            git: row.gitUrl ? { url: row.gitUrl } : null,
+        }));
+    }
+
+    createFolder(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendFolder {
+        const name = nameOf(body.name as string);
+        let gitUrl: string | null = null;
+        if (body.gitUrl !== undefined) {
+            if (!isRemoteGitUrl(body.gitUrl))
+                throw invalid('The Git URL must be an HTTPS or SSH remote without credentials');
+            gitUrl = body.gitUrl;
+        }
+        return this.db
+            .transaction(() => {
+                const { space } = this.actorOf(actor, spaceId);
+                this.store.assertTeamAdmin(actor, space.teamId);
+                this.store.assertSpaceWritable(spaceId);
+                const row = { id: newId('fld'), spaceId, name, gitUrl };
+                this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
+                    row.id,
+                    spaceId,
+                    name,
+                    gitUrl,
+                    Date.now(),
+                ]);
+                return {
+                    id: row.id,
+                    spaceId: row.spaceId,
+                    name: row.name,
+                    git: row.gitUrl ? { url: row.gitUrl } : null,
+                };
+            })
+            .immediate();
+    }
+
+    /** The chat's linked tasks: for the chat's owner or the worker machine holding it. */
+    linkedTasks(actor: BackendPrincipal, spaceId: string, chatId: string): BackendTask[] {
+        if (actor.kind === 'worker') {
+            this.requireOwnChat(actor, spaceId, chatId);
+        } else {
+            const { actor: client } = this.actorOf(actor, spaceId);
+            const mc = this.db
+                .query('SELECT ownerUserId FROM machine_chats WHERE id=? AND spaceId=?')
+                .get(chatId, spaceId) as { ownerUserId: string } | null;
+            if (!mc || client.kind !== 'user' || mc.ownerUserId !== client.userId)
+                throw new BackendError('not_found', 'Chat not found');
+        }
+        return this.chatTasks(spaceId, chatId);
+    }
+
+    /** Privacy-safe activity of chats working on a task from the registry + local records. */
+    taskActivity(actor: BackendPrincipal, spaceId: string, taskRef: string): BackendTaskChatActivity[] {
+        if (actor.backendId !== this.store.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
+        this.prepare(actor, spaceId);
+        const ref = text(taskRef, 'task', 200);
+        const { chatIds, claimChatId } = this.taskChats(spaceId, ref);
+        const seen = new Set<string>();
+        const fromRegistry = chatIds.flatMap((chatId): BackendTaskChatActivity[] => {
+            const mc = this.db.query('SELECT * FROM machine_chats WHERE id=? AND spaceId=?').get(chatId, spaceId) as {
+                id: string;
+                machineId: string;
+                ownerUserId: string;
+                runStatus: string | null;
+            } | null;
+            if (!mc) return [];
+            try {
+                const { machine } = this.store.spaceFor(
+                    { backendId: this.store.backendId, kind: 'worker', machineId: mc.machineId },
+                    spaceId
+                );
+                if (!machine) return [];
+            } catch (error) {
+                if (error instanceof BackendError) return [];
+                throw error;
+            }
+            seen.add(mc.id);
+            return [
+                {
+                    readable: false as const,
+                    visibility: 'private' as const,
+                    creatorUserId: mc.ownerUserId,
+                    state: 'ready' as const,
+                    runStatus: mc.runStatus,
+                    claim: mc.id === claimChatId,
+                    local: true as const,
+                    ...(mc.ownerUserId === actor.userId && {
+                        localChat: { machineId: mc.machineId, localChatId: mc.id },
+                    }),
+                },
+            ];
+        });
+        const locals = this.localChats(spaceId, ref)
+            .filter(local => !seen.has(local.localChatId))
+            .map(
+                (local): BackendTaskChatActivity => ({
+                    readable: false,
+                    visibility: 'private',
+                    creatorUserId: local.ownerUserId,
+                    state: 'ready',
+                    runStatus: local.runStatus,
+                    claim: local.localChatId === claimChatId,
+                    local: true,
+                    ...(local.ownerUserId === actor.userId && {
+                        localChat: { machineId: local.machineId, localChatId: local.localChatId },
+                    }),
+                })
+            );
+        return fromRegistry.concat(locals);
     }
 }

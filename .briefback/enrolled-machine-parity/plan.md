@@ -114,13 +114,13 @@
 
 **This stage:** Delete the obsolete duplicate backend chat/upload/worktree-removal planes in clean dependency order: worktree removal plane -> dispatch helpers -> uploads -> `worker/chats.ts` -> `chats.ts` & `chatSchema.ts` -> `BackendChatRoutes` protocol types -> `transcript_outbox` and chat coupling in `machines.ts` (`machine_requests` cleanup). Also delete/rewrite `http/worktreeRemoval.ts` & `commands/workspace.ts` linked-project blockers so all local and enrolled worktree removals run through the unified `NativeWorktreeRemovalJournal` + backend registry/Team origin hook.
 
-- [ ] Complete
-  - [ ] Remove `BackendWorktreeRemovals`, `worktreeRemovalHttp.ts`, `worker/worktreeRemovals.ts`, `worker/removalOrigins.ts`, `chat-worktree-removal-*` tests, and rewrite `worktreeRemoval.ts` / `commands/workspace.ts` to allow linked projects using `NativeWorktreeRemovalJournal` + actor ownership + origin lease
-  - [ ] Remove `BackendChatUploads`, `worker/chatUploads.ts`, `gitDispatch.ts`, `worker/servers.ts`, `worker/binding.ts`, `worker/workspaceContext.ts`, `worker/chats.ts`, `chats.ts`, `chatSchema.ts`, `transcript_outbox`, and `BackendChatRoutes` protocol types + `machines.ts` chat coupling
+- [x] Complete
+  - [x] Remove `BackendWorktreeRemovals`, `worktreeRemovalHttp.ts`, `worker/worktreeRemovals.ts`, `worker/removalOrigins.ts`, `chat-worktree-removal-*` tests, and rewrite `worktreeRemoval.ts` / `commands/workspace.ts` to allow linked projects using `NativeWorktreeRemovalJournal` + actor ownership + origin lease
+  - [x] Remove `BackendChatUploads`, `worker/chatUploads.ts`, `gitDispatch.ts`, `worker/servers.ts`, `worker/binding.ts`, `worker/workspaceContext.ts`, `worker/chats.ts`, `chats.ts`, `chatSchema.ts`, `transcript_outbox`, and `BackendChatRoutes` protocol types + `machines.ts` chat coupling
 
 **Done when:** Only one chat/command/upload/git/server/removal implementation exists across backend, worker, and protocol.
-**Verify:** `cd apps/daemon && bun test test/backend-*.test.ts test/workspace-*.test.ts` and `bunx turbo run typecheck test --filter=@clowdy/protocol`.
-**Commits:** None yet.
+**Verify:** `cd apps/daemon && bun test test/backend-*.test.ts test/actor-isolation.test.ts test/stage-c1-survivors.test.ts test/workspace-*.test.ts --timeout 20000` (41 files / 287 tests passed), `bunx turbo run typecheck test --filter=@clowdy/protocol` (14 files / 415 tests passed), `bun run --cwd apps/desktop typecheck` (passed), and `bun run lint` (passed).
+**Commits:** Pending Stage C2 commit on `clowdy/dev`.
 
 ---
 

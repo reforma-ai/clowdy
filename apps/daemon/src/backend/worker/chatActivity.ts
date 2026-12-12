@@ -33,11 +33,9 @@ export class WorkerChatActivity {
 
                 const { data } = event;
                 if (data.type === 'chat.upserted') {
-                    if (this.worker.chatOfLocal(data.chat.id)) continue;
                     const entry = this.entryForChat(link.spaceId, link.backendId, data.chat);
                     if (entry) this.push(byBackend, link.backendId, entry);
                 } else if (data.type === 'chat.deleted') {
-                    if (this.worker.chatOfLocal(data.chatId)) continue;
                     this.push(byBackend, link.backendId, {
                         id: data.chatId,
                         spaceId: link.spaceId,
@@ -48,7 +46,6 @@ export class WorkerChatActivity {
                         updatedAt: event.at,
                     });
                 } else if (data.type === 'run.upserted' && data.run.role === 'orchestrator' && data.run.chatId) {
-                    if (this.worker.chatOfLocal(data.run.chatId)) continue;
                     const chat = getChat(this.store.db, data.run.chatId);
                     const entry = chat ? this.entryForChat(link.spaceId, link.backendId, chat, data.run) : undefined;
                     if (entry) this.push(byBackend, link.backendId, entry);
@@ -66,7 +63,6 @@ export class WorkerChatActivity {
         for (const link of this.worker.projectLinks()) {
             if (link.backendId !== backendId) continue;
             for (const chat of listChats(this.store.db, link.projectId)) {
-                if (this.worker.chatOfLocal(chat.id)) continue;
                 const entry = this.entryForChat(link.spaceId, link.backendId, chat);
                 if (entry) entries.push(entry);
             }

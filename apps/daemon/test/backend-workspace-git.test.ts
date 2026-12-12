@@ -56,9 +56,9 @@ async function setup() {
     const projectId = project.id as string;
     const folderId = project.folders[0].id as string;
     const P = `projects/${projectId}`;
-    /** One request through the machine session, as the client sends it. */
+    /** One request through the machine tunnel, as the client sends it. */
     const remote = async (target: string, init?: RequestInit) => {
-        const response = await f.remote(f.client.token, f.session.id, target, init?.method ?? 'GET', init);
+        const response = await f.remote(f.client.token, target, init?.method ?? 'GET', init);
         return { status: response.status, body: await response.json() };
     };
     /** The same request to the native daemon. */
@@ -70,20 +70,10 @@ async function setup() {
     return { f, path, projectId, folderId, P, remote, native, commits };
 }
 
-test('the session offers the local repository writes', async () => {
-    const { f } = await setup();
-    for (const operation of <const>[
-        'git-commit',
-        'git-discard',
-        'git-init',
-        'git-switch',
-        'git-branch-create',
-        'git-branch-delete',
-        'git-stash',
-        'git-viewed-set',
-        'git-viewed-clear',
-    ])
-        expect(f.session.operations).toContain(operation);
+test('the machine tunnel offers the local repository writes for owner', async () => {
+    const { folderId, P, remote } = await setup();
+    const changes = await remote(`${P}/git/changes?folderId=${folderId}&scope=uncommitted`);
+    expect(changes.status).toBe(200);
 });
 
 test('viewed marks, commit and discard keep native results and change the repository once', async () => {
@@ -231,16 +221,12 @@ test('branch create, switch, delete and managed stashes keep native guards', asy
     expect(deleted.status).toBe(200);
     expect(git(path, 'branch', '--list', 'feature')).toBe('');
 
-    // Deleting on origin pushes with the machine's credentials: not part of the local relay.
+    // Deleting on origin matches native behavior (conflict here because no remote origin exists); push/merge remain excluded from the workspace tunnel.
     const sha = 'a'.repeat(40);
-    expect(
-        (
-            await remote(
-                `${P}/git/branch-delete`,
-                json({ folderId, action: 'delete', branch: 'main', originCommit: sha })
-            )
-        ).status
-    ).toBe(400);
+    const deleteOriginBody = json({ folderId, action: 'delete', branch: 'main', originCommit: sha });
+    expect((await remote(`${P}/git/branch-delete`, deleteOriginBody)).status).toBe(
+        (await native(`${P}/git/branch-delete`, deleteOriginBody)).status
+    );
     expect((await remote(`${P}/git/push`, json({ folderId }))).status).toBe(400);
     expect((await remote(`${P}/git/merge`, json({ folderId }))).status).toBe(400);
 });
@@ -337,74 +323,12 @@ test('worktree creation, fresh inspection and removal keep confirmation and drif
     });
 });
 
-test('repository writes on a backend-linked project are refused through the machine session only', async () => {
-    const { f, path, projectId, folderId, P, remote, native, commits } = await setup();
-    workerStoreFor(f.h.config.dataDir).link(projectId, f.session.backendId, 'space_fixture');
+test('repository writes on a backend-linked project work natively for the machine owner over the tunnel', async () => {
+    const { f, path, projectId, folderId, P, remote, commits } = await setup();
+    workerStoreFor(f.h.config.dataDir).link(projectId, f.backendId, f.space.id);
     writeFileSync(join(path, 'README.md'), '# Linked\n');
     const before = commits();
-    for (const [target, body, method] of [
-        [`${P}/git/commit`, { folderId, paths: ['README.md'], message: 'x' }, 'POST'],
-        [`${P}/git/discard`, { folderId, paths: ['README.md'] }, 'POST'],
-        [`${P}/git/init`, { folderId }, 'POST'],
-        [`${P}/git/switch`, { folderId, branch: 'main' }, 'POST'],
-        [`${P}/git/branch-create`, { folderId, branch: 'x', create: { start: 'current' } }, 'POST'],
-        [`${P}/git/branch-delete`, { folderId, action: 'preview', branch: 'main' }, 'POST'],
-        [`${P}/git/stash`, { folderId, action: 'list' }, 'POST'],
-        [`${P}/git/viewed`, { folderId, scope: 'uncommitted', path: 'README.md', revision: 'abc' }, 'POST'],
-    ] as const) {
-        const answer = await remote(target, json(body, method));
-        expect(answer.status).toBe(403);
-        expect(answer.body).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
-    }
-    expect((await remote(`${P}/git/viewed?folderId=${folderId}&path=README.md`, { method: 'DELETE' })).status).toBe(
-        403
-    );
-    expect(commits()).toBe(before);
-    expect(readFileSync(join(path, 'README.md'), 'utf8')).toBe('# Linked\n');
-    expect(git(path, 'branch', '--list', 'x')).toBe('');
-    // The native door on the machine itself is unchanged.
-    expect((await native(`${P}/git/commit`, json({ folderId, paths: ['README.md'], message: 'Local' }))).status).toBe(
-        200
-    );
-});
-
-test('a removal that disposes of a backend-routed chat is refused', async () => {
-    const { f, projectId, folderId, remote } = await setup();
-    const created = await remote(
-        'commands',
-        json({ type: 'workspace.create', requestId: 'routed-tree-1', projectId, folderId, branchName: 'routed' })
-    );
-    const tree = created.body.data.path as string;
-    const made = await f.h.fetch(
-        '/v1/commands',
-        json({
-            type: 'chat.create',
-            requestId: 'routed-chat-1',
-            projectId,
-            folderId,
-            workspace: { mode: 'existing', path: tree },
-        })
-    );
-    const { chat } = ((await made.json()) as { data: { chat: { id: string } } }).data;
-    workerStoreFor(f.h.config.dataDir).linkChat({
-        backendId: f.session.backendId,
-        chatId: 'backend-chat',
-        localChatId: chat.id,
-        projectId,
-    });
-    const removal = {
-        type: 'workspace.remove',
-        projectId,
-        folderId,
-        path: tree,
-        chatDisposition: 'archive',
-    };
-    // Without the confirmed chats the body is out of policy; with them the routed chat is refused.
-    expect((await remote('commands', json({ ...removal, requestId: 'routed-tree-2' }))).status).toBe(400);
-    const refused = await remote(
-        'commands',
-        json({ ...removal, requestId: 'routed-tree-3', expectedChatIds: [chat.id] })
-    );
-    expect(refused.status).toBe(403);
-    expect(existsSync(tree)).toBe(true);
+    const committed = await remote(`${P}/git/commit`, json({ folderId, paths: ['README.md'], message: 'Linked' }));
+    expect(committed.status).toBe(200);
+    expect(commits()).toBe(before + 1);
 });

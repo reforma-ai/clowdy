@@ -3,12 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { BackendChats } from '../src/backend/chats';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore } from '../src/backend/store';
 import { BackendTasks } from '../src/backend/tasks';
 
-test('archiving blocks queued work while preserving delivered history, private boundaries and cancellation', () => {
+test('archiving blocks new task and folder writes while preserving reads and restoring cleanly', () => {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-space-archive-'));
     const store = new BackendStore(directory);
     try {
@@ -17,7 +16,6 @@ test('archiving blocks queued work while preserving delivered history, private b
         const space = store.createSpace(actor, local.team.id, 'Shared');
         const machines = new BackendMachines(store);
         const tasks = new BackendTasks(store);
-        const chats = new BackendChats(store, machines, tasks);
         const paired = machines.pair({
             code: machines.createPairing(actor).code,
             machineKey: 'synthetic-machine',
@@ -26,45 +24,26 @@ test('archiving blocks queued work while preserving delivered history, private b
             arch: 'arm64',
         });
         const machineId = paired.machine.id;
-        machines.hello(machineId, {
-            type: 'hello',
-            platform: 'linux',
-            arch: 'arm64',
-            capabilities: { version: 'test', ops: ['chat.create', 'chat.send', 'chat.cancel'] },
-        });
         machines.setSpaceGrant(actor, machineId, space.id, true);
-        const folder = chats.createFolder(actor, space.id, { name: 'Logical folder' });
-        const first = chats.create(actor, space.id, {
-            commandId: 'first',
-            machineId,
-            folderId: folder.id,
-            text: 'Start',
-            visibility: 'private',
-        });
-        const [dispatched] = machines.outgoing(machineId);
-        machines.delivered(machineId, dispatched!.id);
-        machines.ack(machineId, dispatched!.id, 'accepted');
-        machines.result(machineId, { type: 'result', id: dispatched!.id, ok: true, result: {} });
-        chats.reconcile();
-        chats.send(actor, space.id, first.chat.id, { commandId: 'queued', text: 'Must not dispatch' });
+        const folder = tasks.createFolder(actor, space.id, { name: 'Logical folder' });
+        expect(folder.name).toBe('Logical folder');
+        const task = tasks.create(actor, space.id, { title: 'Work item' });
+        const worker = paired.credential.principal;
+        tasks.registerMachineChat(worker, space.id, 'cht_native', {}, {});
+        tasks.recordLocalChat(worker, space.id, task.key, { chatId: 'cht_native' }, { runStatus: 'running' });
+
         store.updateSpace(actor, local.team.id, space.id, { archived: true });
-        expect(machines.outgoing(machineId)).toEqual([]);
+        expect(() => tasks.createFolder(actor, space.id, { name: 'Denied' })).toThrow();
+        expect(() => tasks.create(actor, space.id, { title: 'Denied' })).toThrow();
         expect(() =>
-            chats.send(actor, space.id, first.chat.id, { commandId: 'denied', text: 'No new work' })
+            tasks.recordLocalChat(worker, space.id, task.key, { chatId: 'cht_native' }, { runStatus: 'succeeded' })
         ).toThrow();
-        expect(() => chats.createFolder(actor, space.id, { name: 'Denied' })).toThrow();
-        chats.ingest(machineId, first.chat.id, { kind: 'status', runStatus: 'completed' });
-        expect(chats.get(actor, space.id, first.chat.id).chat.runStatus).toBe('completed');
-        const outsider = store.createUser(local.admin.principal, 'Other member');
-        store.setMembership(local.admin.principal, local.team.id, outsider.user.id, 'member');
-        expect(() => chats.get(outsider.credential.principal, space.id, first.chat.id)).toThrow();
-        chats.cancel(actor, space.id, first.chat.id, { commandId: 'cancel' });
-        expect(machines.outgoing(machineId).map(request => request.op)).toEqual(['chat.cancel']);
+        expect(tasks.taskActivity(actor, space.id, task.key)).toEqual([
+            expect.objectContaining({ creatorUserId: local.user.id, runStatus: 'running' }),
+        ]);
+
         store.updateSpace(actor, local.team.id, space.id, { archived: false });
-        expect(chats.list(actor, space.id).map(chat => chat.id)).toEqual([first.chat.id]);
-        expect(chats.send(actor, space.id, first.chat.id, { commandId: 'restored', text: 'New work' }).kind).toBe(
-            'send'
-        );
+        expect(tasks.create(actor, space.id, { title: 'Restored' }).key).toBe('SHA-2');
     } finally {
         store.close();
         rmSync(directory, { recursive: true, force: true });

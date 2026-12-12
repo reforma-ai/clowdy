@@ -274,9 +274,38 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
 
     // Selected-space restriction excludes Bob from another Space even with a machine workspace grant.
     const privateSpace = f.store.createSpace(f.client.principal, f.team.id, 'Leadership');
+    const ungrantedSpace = f.store.createSpace(f.client.principal, f.team.id, 'Ungranted');
     const localRepo = join(f.h.daemon.services.config.projectsDir, 'repo-plain');
     mkdirSync(localRepo, { recursive: true });
     writeFileSync(join(localRepo, 'README.md'), '# Eng');
+
+    // Before granting f.space.id on the machine, ensure refuses with 403 (even for owner).
+    expect(
+        (await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST')).status
+    ).toBe(403);
+    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    // An ungranted Space visible to Bob still fails with 403!
+    expect(
+        (await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${ungrantedSpace.id}/ensure`, 'POST'))
+            .status
+    ).toBe(403);
+    // Malformed JSON and non-owner personal gitIdentities fail cleanly (400 / 403).
+    expect(
+        (
+            await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
+                body: '{broken-json',
+                headers: { 'content-type': 'application/json' },
+            })
+        ).status
+    ).toBe(400);
+    expect(
+        (
+            await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
+                body: JSON.stringify({ gitIdentities: { fld_space_1: 'personal' } }),
+                headers: { 'content-type': 'application/json' },
+            })
+        ).status
+    ).toBe(403);
 
     f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
         'fld_space_1',

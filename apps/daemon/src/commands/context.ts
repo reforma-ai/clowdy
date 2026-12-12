@@ -1,4 +1,4 @@
-import type { Command, CommandType } from '@clowdy/protocol';
+import type { Command, CommandType, Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
@@ -41,6 +41,15 @@ import type { WorkflowService } from '../workflows/service';
 
 /** What a command handler may use. */
 export interface Services {
+    /** Deletes a confirmed remote origin branch on a Space-linked project through Team GitHub when granted. */
+    deleteLinkedOrigin?: (input: {
+        actor: ActorContext;
+        project: Project;
+        folderId: string;
+        record: { operationId: string; journalId: string; fingerprint: string; path: string };
+        origin: { branch: string; commit: string; url: string };
+        beforeEffect: () => void;
+    }) => Promise<'deleted' | 'unavailable'>;
     /** Caller identity for actor-scoped queries, command ownership, and command idempotency caching. */
     actor?: ActorContext;
     browser: BrowserBroker;

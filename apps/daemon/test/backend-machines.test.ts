@@ -762,14 +762,6 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
             [id, b.alice.id, state, old, updated, Date.now() + 60_000]
         );
     }
-    store.db.run(
-        `INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,workspace,state,createdAt,updatedAt) VALUES ('retained-chat',?,'retention','private',?,'Test','test','ready',?,?)`,
-        [b.space.id, b.alice.id, old, old]
-    );
-    store.db.run("INSERT INTO chat_commands VALUES ('retained-chat',?,'command','create',NULL,'history',?)", [
-        b.alice.id,
-        old,
-    ]);
     new BackendMachines(store).createPairing(principal);
     expect(store.db.query("SELECT hash FROM pairings WHERE hash IN ('expired','active')").all()).toEqual([
         { hash: 'active' },
@@ -777,7 +769,6 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
     expect(store.db.query('SELECT id FROM machine_requests ORDER BY id').all()).toEqual([
         { id: 'accepted' },
         { id: 'delivered' },
-        { id: 'history' },
         { id: 'pending' },
         { id: 'recent' },
     ]);

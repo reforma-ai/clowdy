@@ -53,14 +53,13 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
  */
 function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolDefinition[] {
     const workers = workerStoreFor(deps.config.dataDir);
-    const routed = run.chatId ? workers.chatOfLocal(run.chatId) : undefined;
     const ownerUserId = run.chatId ? getChatOwner(deps.store.db, run.chatId)?.userId : undefined;
     const client = new BackendTaskClient(link, {
-        chatId: routed?.chatId ?? run.chatId,
+        chatId: run.chatId,
         runId: run.id,
         ...(ownerUserId && { ownerUserId }),
     });
-    const own = run.chatId && !routed ? getChat(deps.store.db, run.chatId) : undefined;
+    const own = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
     const membership = workers.linkOf(run.projectId)?.membership;
     if (!own || own.projectId !== run.projectId || !membership) return backendTaskTools(client, run);
     const chatId = own.id;

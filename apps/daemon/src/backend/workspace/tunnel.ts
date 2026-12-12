@@ -85,6 +85,7 @@ export interface SpaceEnsureInput {
     spaceName: string;
     folders: { id: string; name: string; git: { url: string } | null }[];
     gitIdentities?: Record<string, 'team' | 'personal'>;
+    owner?: boolean;
 }
 
 /**
@@ -186,6 +187,7 @@ export class BackendDaemonTunnel {
         const access = this.machines.authorizeWorkspace(actor, machineId);
         if (!this.store.access.canUseSpace(input.spaceId, access.userId))
             throw new BackendError('not_found', 'Space not found');
+        this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, input.spaceId);
         const peer = this.peers.get(machineId);
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
         const epochs = this.epochs(machineId, access.userId, access.ownerUserId);
@@ -215,6 +217,7 @@ export class BackendDaemonTunnel {
                     spaceId: input.spaceId,
                     spaceName: input.spaceName,
                     folders: input.folders,
+                    owner: access.access === 'owner' && input.owner !== false,
                     ...(input.gitIdentities && { gitIdentities: input.gitIdentities }),
                 })
             ) {
