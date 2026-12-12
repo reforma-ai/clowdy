@@ -2,7 +2,7 @@ import { makeAutoObservable } from 'mobx';
 
 import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
 import { Fact } from '../changes/gitFacts';
-import { remoteEnvironments } from '../remote/remoteStore';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 
 import type { FolderId, ProjectId, ServerFileProblem, ServerInfo, ServerList, WorkspaceId } from '@clowdy/protocol';
 
@@ -21,8 +21,8 @@ export const SERVERS_EXTERNAL_NOTE = 'Running outside Clowdy';
 /** What every surface says, quietly, when the last read of the list failed and its rows are from an earlier one. */
 export const SERVERS_STALE_NOTE = 'Couldn’t refresh the list';
 
-/** Whether the window works on a daemon of another machine, where servers are not shown, started or read. */
-export const serversAreRemote = (): boolean => remoteEnvironments.remote;
+/** Whether the daemon for this place runs on another machine, where local preview servers cannot run. */
+export const serversAreRemote = (transport?: Pick<Transport, 'isLocal'>): boolean => isRemoteDaemon(transport);
 
 /** The place a server belongs to: a folder's own checkout, or the worktree of it. A server belongs to its place, never to a chat, so every chat of a worktree shares it. */
 export interface ServerPlaceKey {
@@ -174,8 +174,8 @@ export class ServersStore {
     #listening = false;
 
     constructor(
-        private readonly transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>,
-        private readonly isRemote: () => boolean = serversAreRemote,
+        private readonly transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer' | 'isLocal'>,
+        private readonly isRemote: () => boolean = () => serversAreRemote(transport),
         private readonly permits: (action: 'start' | 'stop' | 'open') => boolean = () => true
     ) {}
 
@@ -215,7 +215,7 @@ export class ServersStore {
         slot.timer = undefined;
         slot.running = true;
 
-        return this.#tick(slot, ++slot.loop);
+        return this.#tick(slot, ++slot.loop, true);
     }
 
     /**
@@ -308,8 +308,8 @@ export class ServersStore {
     }
 
     /** One read of the place, and the wait for the next, for as long as the loop `loop` is the place's own. */
-    async #tick(slot: Slot, loop: number): Promise<void> {
-        await slot.servers.list.refresh(true);
+    async #tick(slot: Slot, loop: number, force = false): Promise<void> {
+        await slot.servers.list.refresh(true, force);
 
         if (loop !== slot.loop) return;
 
@@ -354,7 +354,7 @@ const stores = new WeakMap<object, ServersStore>();
 
 /** The servers store of a transport: made on first use and kept while the app runs, so every surface of a place reads the same list. */
 export function serversOf(
-    transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>,
+    transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer' | 'isLocal'>,
     isRemote?: () => boolean,
     permits?: (action: 'start' | 'stop' | 'open') => boolean
 ): ServersStore {

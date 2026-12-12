@@ -53,11 +53,8 @@ export class Backends {
     /** This computer's memberships and the Spaces its projects are linked to. */
     worker: WorkerBackendState = EMPTY_WORKER;
     workerFailed = false;
-    /**
-     * Whether the routed chats of this computer are known: `ready` once a read answered with them, `failed` when the read failed before that or the daemon
-     * answered without them. Until `ready`, a place of a project linked to a Space cannot tell which GitHub identity it may use.
-     */
-    workerChats: 'loading' | 'ready' | 'failed' = 'loading';
+    /** Whether the daemon's `/v1/backend-worker` state has been read once: `'ready'` after a read succeeds, `'failed'` when the first read fails. */
+    workerStatus: 'loading' | 'ready' | 'failed' = 'loading';
     directories = new Map<string, BackendDirectory>();
     /** When the last read ended: relative times ("last seen") are counted from it. */
     now = Date.now();
@@ -103,7 +100,7 @@ export class Backends {
         this.readFailed = false;
         this.worker = EMPTY_WORKER;
         this.workerFailed = false;
-        this.workerChats = 'loading';
+        this.workerStatus = 'loading';
         this.directories = new Map();
 
         if (!bridge) return { stop: () => undefined, loaded: Promise.resolve() };
@@ -189,14 +186,14 @@ export class Backends {
 
                 this.worker = worker;
                 this.workerFailed = false;
-                this.workerChats = Array.isArray(worker.chats) ? 'ready' : 'failed';
+                this.workerStatus = 'ready';
                 return true;
             });
         } catch {
             runInAction(() => {
                 if (read !== this.#workerReads) return;
                 this.workerFailed = true;
-                if (this.workerChats !== 'ready') this.workerChats = 'failed';
+                if (this.workerStatus !== 'ready') this.workerStatus = 'failed';
             });
             return false;
         }

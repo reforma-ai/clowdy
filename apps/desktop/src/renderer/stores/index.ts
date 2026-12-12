@@ -6,6 +6,8 @@ export {
     useAgentModels,
     useAgents,
     useChatStream,
+    useOptionalProjectState,
+    useOptionalRootStore,
     useProjectIcon,
     useProjectState,
     useProjectUi,

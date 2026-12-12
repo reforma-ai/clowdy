@@ -167,6 +167,8 @@ export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state
 
 /** The only way the UI talks to a daemon. */
 export interface Transport {
+    /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
+    readonly isLocal?: boolean;
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;

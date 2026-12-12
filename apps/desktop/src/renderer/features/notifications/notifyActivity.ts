@@ -116,6 +116,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
                     : 'Chat finished',
             projectId: event.projectId,
             chatId,
+            daemonId: root.resolveDaemonId({ projectId: event.projectId, chatId }),
         };
         if (
             notificationPreferences.delivery === 'toast' ||

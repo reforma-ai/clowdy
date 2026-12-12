@@ -20,6 +20,7 @@ import {
     useState,
 } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
@@ -325,6 +326,7 @@ export function Composer({
 }: ComposerProps) {
     const root = useRootStore();
     const project = useProjectState();
+    const transport = usePlaceTransport();
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -496,18 +498,18 @@ export function Composer({
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
     const annotations = useAnnotations(key);
     const authoritativeKey = !editMode && (chat?.id === key || /^@new-chat:[^:]+:[0-9a-f-]{36}$/i.test(key));
-    const refreshComments = (draftKey: string) => refreshAnnotationDraft(root.transport, project.project.id, draftKey);
+    const refreshComments = (draftKey: string) => refreshAnnotationDraft(transport, project.project.id, draftKey);
     useEffect(() => {
         if (!authoritativeKey) return;
         const refresh = () => {
             void refreshComments(key)
-                .then(() => reconcileAnnotationCaptures(root.transport, project.project.id, key))
+                .then(() => reconcileAnnotationCaptures(transport, project.project.id, key))
                 .catch(() => {});
         };
         refresh();
         window.addEventListener('focus', refresh);
         return () => window.removeEventListener('focus', refresh);
-    }, [key, authoritativeKey, root.transport]);
+    }, [key, authoritativeKey, transport]);
 
     // What can be sent besides words; `ComposerSendSlot` adds the words, which are the only part that changes with a letter.
     const hasOther =
@@ -654,6 +656,7 @@ export function Composer({
         void pasteFiles(files, {
             folders,
             place,
+            transport,
             mention: chips => field.current?.insertMentions(chips),
             attach: attach.add,
         });
@@ -785,7 +788,7 @@ export function Composer({
             if (result.ok) {
                 if (animateFirst && activeKey.current === chatKey) {
                     const { runId } = result.data as { runId?: string };
-                    if (runId) root.streams.of(runId).markFirstEntrance();
+                    if (runId) root.streamsFor({ transport }).of(runId).markFirstEntrance();
                 }
                 releaseFiles(pending.files);
             }
@@ -1193,16 +1196,17 @@ export function Composer({
             if (!chat) {
                 // Keep the send indicator until the new conversation is ready to show its first message.
                 const { runId } = result.data as { runId?: string };
+                const targetStreams = root.streamsFor({ transport });
                 if (runId) {
-                    const stream = root.streams.of(runId);
-                    const release = root.streams.hold(stream);
+                    const stream = targetStreams.of(runId);
+                    const release = targetStreams.hold(stream);
                     try {
                         await stream.load();
                     } finally {
                         release();
                     }
                 }
-                const entrance = runId && !pending && activeKey.current === key ? root.streams.of(runId) : undefined;
+                const entrance = runId && !pending && activeKey.current === key ? targetStreams.of(runId) : undefined;
                 entrance?.markFirstEntrance();
                 if (annotationDraftKey) {
                     const source = annotationDraftOf(sendKey);
@@ -1462,7 +1466,7 @@ export function Composer({
             try {
                 const blob =
                     file.source ??
-                    (file.attachment && (await root.transport.getAttachment(source.projectId, file.attachment.id)));
+                    (file.attachment && (await transport.getAttachment(source.projectId, file.attachment.id)));
                 if (!blob) {
                     toast.error({ message: `Could not copy ${file.name}` });
                     return;

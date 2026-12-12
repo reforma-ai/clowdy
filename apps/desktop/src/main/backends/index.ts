@@ -35,6 +35,8 @@ export interface BackendsOptions {
     storage: SecureStorage;
     /** Opens a backend's sign-in page in the system browser. */
     openBrowser?: (url: string) => Promise<void>;
+    /** Shared known_hosts store; imports any legacy `<dir>/ssh_known_hosts` keys on startup. */
+    known?: KnownHosts;
     log?: (message: string) => void;
 }
 
@@ -50,6 +52,7 @@ export async function createBackendService({
     remoteActive,
     storage,
     openBrowser,
+    known,
     log = () => undefined,
 }: BackendsOptions): Promise<BackendService> {
     const store = new ConnectionStore(dir, log);
@@ -111,9 +114,14 @@ export async function createBackendService({
         return running && daemonCaller(running.info);
     };
 
+    const knownHosts = known ?? new KnownHosts(path.join(dir, 'known_hosts'));
+    if (known) {
+        await knownHosts.importFile(path.join(dir, 'ssh_known_hosts'));
+    }
+
     return new BackendService({
         store,
-        tunnels: new BackendTunnels(new KnownHosts(path.join(dir, 'ssh_known_hosts'))),
+        tunnels: new BackendTunnels(knownHosts),
         daemon: daemonCall,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         startLocal,

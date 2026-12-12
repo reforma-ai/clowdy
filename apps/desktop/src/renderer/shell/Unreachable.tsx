@@ -14,6 +14,8 @@ export interface UnreachableProps {
     /** What went wrong, as the transport put it. */
     message: string;
     onRetry: () => void;
+    /** Offered when an unavailable remote/enrolled selection is held open fail-closed. */
+    onUseLocal?: () => void;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface UnreachableProps {
  * made, waiting for the host key to be trusted, failed and why) and offers the ways out the person needs most, back to this computer and the Environments page, since nothing else
  * of the window is there to open Settings from. A connection that is up, or being brought back, only did not answer.
  */
-export function Unreachable({ message, onRetry }: UnreachableProps) {
+export function Unreachable({ message, onRetry, onUseLocal }: UnreachableProps) {
     const root = useRootStore();
     const environment = remoteEnvironments.active;
     const { bridge } = remoteEnvironments;
@@ -88,6 +90,11 @@ export function Unreachable({ message, onRetry }: UnreachableProps) {
                 <Button color="contrast" onPress={onRetry}>
                     Retry
                 </Button>
+                {onUseLocal && (
+                    <Button variant="bordered" onPress={onUseLocal}>
+                        {`Use ${thisComputerName()}`}
+                    </Button>
+                )}
                 {bridge && remote && (
                     <>
                         <Button variant="bordered" onPress={() => run(bridge.disconnect())}>

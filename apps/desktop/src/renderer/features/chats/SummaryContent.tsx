@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { useProjectState, useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useProjectState } from '../../stores';
 import styles from './ChatSummary.module.css';
 import { SUMMARY_BLOCKS, type SummaryBlock } from './composerBannerPreferences';
 import { restingItems } from './LastRunBanner';
@@ -78,7 +79,7 @@ export function SummaryContent({
 }
 
 function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
-    const root = useRootStore();
+    const transport = usePlaceTransport();
     const project = useProjectState();
     const state = summaryGitState(git);
     const base = state.kind === 'repository' ? state.status.base : undefined;
@@ -93,7 +94,7 @@ function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
         if (!base || (scope === 'branch' && base.state !== 'ready')) return;
         let active = true;
         const place = { folderId: folder.id, ...(workspace && { workspaceId: workspace.id }) };
-        root.transport
+        transport
             .getGitChanges(project.id, place, scope)
             .then(changes => {
                 if (active) setRead({ key, changes });
@@ -107,7 +108,7 @@ function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
         return () => {
             active = false;
         };
-    }, [root, project.id, folder.id, workspace?.id, key, generation, scope]);
+    }, [transport, project.id, folder.id, workspace?.id, key, generation, scope]);
     const answer = read?.key === key ? read.changes : undefined;
     return answer &&
         answer.isRepository &&

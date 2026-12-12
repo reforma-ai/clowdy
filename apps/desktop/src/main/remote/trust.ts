@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -107,6 +107,45 @@ export class KnownHosts {
             }
 
             await this.#write(entries);
+        });
+    }
+
+    /** Merges entries from an older known-hosts file into this store and removes the legacy file on success. */
+    async importFile(sourceFile: string): Promise<void> {
+        if (path.resolve(sourceFile) === path.resolve(this.file)) return;
+        const text = await readFile(sourceFile, 'utf8').catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return undefined;
+            throw error;
+        });
+        if (text === undefined) return;
+        const legacy = text.split(/\r?\n/).flatMap(line => parseLine(line) ?? []);
+        await this.#change(async () => {
+            if (legacy.length > 0) {
+                const entries = await this.#read(true);
+                let changed = false;
+                for (const entry of legacy) {
+                    const same = entries.find(
+                        candidate => candidate.name === entry.name && candidate.key.key === entry.key.key
+                    );
+                    if (same) {
+                        for (const envId of entry.environments) {
+                            if (!same.environments.includes(envId)) {
+                                same.environments.push(envId);
+                                changed = true;
+                            }
+                        }
+                    } else {
+                        entries.push({
+                            name: entry.name,
+                            key: entry.key,
+                            environments: [...entry.environments],
+                        });
+                        changed = true;
+                    }
+                }
+                if (changed) await this.#write(entries);
+            }
+            await rm(sourceFile, { force: true }).catch(() => undefined);
         });
     }
 

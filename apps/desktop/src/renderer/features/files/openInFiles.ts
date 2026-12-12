@@ -19,7 +19,11 @@ export async function filesManagerOf(
 ): Promise<FileManager> {
     const { filesStoreOf } = await import('./useFilesStore');
 
-    return filesStoreOf(root).startedManagerOf(projectId, place, kind);
+    return filesStoreOf(root, root.transportFor({ projectId, workspaceId: place.workspace?.id })).startedManagerOf(
+        projectId,
+        place,
+        kind
+    );
 }
 
 /** The tab a path belongs on: a document is opened in the Docs tab, any other file in the Files tab. */
@@ -110,7 +114,8 @@ export async function openInFiles(
         if (initial.filterQuery) await initial.filter('');
         const { filesStoreOf } = await import('./useFilesStore');
         if (stale()) return true;
-        filesStoreOf(root).clearOtherReveals(initial);
+        const placeTransport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
+        filesStoreOf(root, placeTransport).clearOtherReveals(initial);
         initial.tree.revealPath(relative || null);
         if (!treeLayout.open) treeLayout.toggle();
         if (relative) initial.reveal(relative, true);

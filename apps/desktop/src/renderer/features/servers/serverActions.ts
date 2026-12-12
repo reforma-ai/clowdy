@@ -10,6 +10,7 @@ import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { SERVERS_REMOTE_NOTE, type ServerPlaceKey, serversAreRemote, serversOf } from './serversStore';
 
 import type { ProjectId, ServerInfo } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { RootStore } from '../../stores';
 
 /** Where the actions of a surface act: the window's store, and the project and place whose servers the surface shows. */
@@ -17,6 +18,7 @@ export interface ServerContext {
     root: RootStore;
     projectId: ProjectId;
     place: Place;
+    transport?: Transport;
 }
 
 /** How an action ended: `message` is one phrase with no period, for a place on the surface that has none of its own (a title, a tooltip). A refusal that was already told in a toast is told again here. */
@@ -77,12 +79,16 @@ export async function startServer(
     server: ServerInfo,
     options: StartOptions = {}
 ): Promise<ServerResult> {
-    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+    const transport =
+        context.transport ??
+        context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
+        context.root.transport;
+    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
     const { name } = server;
-    const store = serversOf(context.root.transport);
+    const store = serversOf(transport);
     const key = serverKeyOf(context);
     const servers = store.of(key);
     const release = store.observe(key);
@@ -166,12 +172,16 @@ export async function startServer(
 
 /** Ends a server and its process tree. Nothing is asked of the daemon on a remote host. A refusal is a toast and a result; a server that is not running is answered as it is. */
 export async function stopServer(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
-    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+    const transport =
+        context.transport ??
+        context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
+        context.root.transport;
+    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
     try {
-        await serversOf(context.root.transport).stop(serverKeyOf(context), server.name);
+        await serversOf(transport).stop(serverKeyOf(context), server.name);
 
         return done;
     } catch (error) {
@@ -194,9 +204,10 @@ export type OpenMode = 'navigate' | 'browser-new-tab' | 'new-tab';
 export function whyNotOpen(
     projectId: ProjectId | undefined,
     server: ServerInfo,
-    browserEnabled = true
+    browserEnabled = true,
+    transport?: Pick<Transport, 'isLocal'>
 ): string | undefined {
-    if (serversAreRemote()) return SERVERS_REMOTE_NOTE;
+    if (serversAreRemote(transport)) return SERVERS_REMOTE_NOTE;
 
     if (browserEnabled && !window.desktop?.browser) return 'The browser is available in the desktop app';
 
@@ -269,18 +280,20 @@ export async function openServer(
  * the shells, so a terminal that is not known yet is looked for once more. A toast says so when it is gone. A call that another move of the side panel overtook ends quietly.
  */
 export async function showServerOutput(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
-    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+    const { root, projectId, place } = context;
+    const transport =
+        context.transport ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
+    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     const { terminalId } = server;
 
     if (terminalId === null) return refused('This server has no output');
 
-    const { root, projectId, place } = context;
     const ui = root.ui.forProject(projectId);
     const version = ui.beginSidePanelNavigation();
     const navigation = ui.navigationVersion;
     const current = () => ui.sidePanelPlaceVersion === version && ui.navigationVersion === navigation;
-    const terminals = terminalsStoreOf(root.transport);
+    const terminals = terminalsStoreOf(transport);
     const find = () => terminals.sessions.find(session => session.id === terminalId);
 
     await terminals.load(projectId);

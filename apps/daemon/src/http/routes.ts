@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { cpus } from 'node:os';
+import { join } from 'node:path';
 import {
     archiveRetentionSchema,
     browserAnnotationSchema,
@@ -26,6 +28,7 @@ import {
     requestActor,
 } from '../actor';
 import { contentDisposition, servedMediaType } from '../attachments/names';
+import { workerStoreFor } from '../backend/client';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
@@ -495,15 +498,28 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/snapshot$/,
-            handle: request =>
-                json({
-                    ...rootSnapshot(store, actorOf(request)),
+            handle: request => {
+                const actor = actorOf(request);
+                const links =
+                    services.config.dataDir && existsSync(join(services.config.dataDir, 'backend-worker.sqlite'))
+                        ? workerStoreFor(services.config.dataDir)
+                              .links()
+                              .filter(
+                                  link =>
+                                      canAccessProject(actor, link.projectId) &&
+                                      (actor.backendId === undefined || link.backendId === actor.backendId)
+                              )
+                        : [];
+                return json({
+                    ...rootSnapshot(store, actor),
+                    ...(links.length > 0 && { spaceLinks: links }),
                     threadLimits: readThreadLimits(store.db, services.config),
                     workflowMaxConcurrentAgents: readWorkflowConcurrency(
                         store.db,
                         services.config.workflowMaxConcurrentAgents
                     ),
-                }),
+                });
+            },
         },
         // `info` is not a project id (they all start with `prj_`), and the pattern is exact, so no route below can take it for one.
         {

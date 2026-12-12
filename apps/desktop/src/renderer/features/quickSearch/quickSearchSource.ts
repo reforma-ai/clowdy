@@ -121,6 +121,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
     const { folder } = place;
     const workspaceId = place.workspace?.id;
     const ready = isPlaceReady(place);
+    const transport = root.transportFor({ projectId, workspaceId });
     let manager: FileManager | undefined;
     // The documents are read from the disk once for the palette that is open: it is a few seconds of someone typing, not a watch.
     let documents: Promise<DocsTree> | undefined;
@@ -140,7 +141,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
             // Two answers: the project's list (git's tracked and unignored files, the words matched one by one), and the files the tree has, which is what the person
             // sees: a file that git ignores is in the tree and not in that list. Either one on its own is an answer; a failure is one only when both fail.
             const [listed, shown] = await Promise.allSettled([
-                root.transport.getProjectFiles(projectId, query, FILE_LIMIT, workspaceId),
+                transport.getProjectFiles(projectId, query, FILE_LIMIT, workspaceId),
                 managerOf(root, projectId, place).then(manager => {
                     manager.tree.setShowHidden(treeLayout.showHidden);
 
@@ -167,7 +168,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
 
             // The daemon reads the folder's document sources from the disk (`.briefback`, `.clowdy/docs`, the roots of Spec Kit, OpenSpec and Kiro), which the file names leave out as
             // hidden: the Docs tab's own tree is the same files. A path is the document's own in the folder, the root of its source first.
-            documents ??= root.transport.getDocsTree(projectId, workspaceId);
+            documents ??= transport.getDocsTree(projectId, workspaceId);
 
             const tree = await documents.catch((error: unknown) => {
                 documents = undefined;

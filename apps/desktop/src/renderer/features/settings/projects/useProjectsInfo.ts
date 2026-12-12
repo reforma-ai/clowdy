@@ -50,7 +50,8 @@ export function useProjectsInfo({
         const request = ++sequence.current;
         latest.current = request;
 
-        root.transport.getProjectsInfo().then(
+        const transport = refreshProjectId ? root.transportFor({ projectId: refreshProjectId }) : root.transportFor();
+        transport.getProjectsInfo().then(
             entries => {
                 if (request !== latest.current) return;
 
@@ -81,20 +82,22 @@ export function useProjectsInfo({
         (projectId: ProjectId) => {
             const request = ++sequence.current;
             projectReads.current.set(projectId, request);
-            root.transport.getProjectsInfo(projectId).then(
-                entries => {
-                    if (request < latest.current || projectReads.current.get(projectId) !== request) return;
-                    const entry = entries.find(candidate => candidate.projectId === projectId);
-                    if (!entry) return;
-                    projectAnswers.current.set(projectId, request);
-                    setInfo(known => {
-                        const kept = keepKnown(known.get(projectId), entry);
+            root.transportFor({ projectId })
+                .getProjectsInfo(projectId)
+                .then(
+                    entries => {
+                        if (request < latest.current || projectReads.current.get(projectId) !== request) return;
+                        const entry = entries.find(candidate => candidate.projectId === projectId);
+                        if (!entry) return;
+                        projectAnswers.current.set(projectId, request);
+                        setInfo(known => {
+                            const kept = keepKnown(known.get(projectId), entry);
 
-                        return known.get(projectId) === kept ? known : new Map(known).set(projectId, kept);
-                    });
-                },
-                () => undefined
-            );
+                            return known.get(projectId) === kept ? known : new Map(known).set(projectId, kept);
+                        });
+                    },
+                    () => undefined
+                );
         },
         [root]
     );

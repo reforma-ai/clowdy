@@ -29,6 +29,8 @@ export function LocationsSection({ task }: { task: Task }) {
     const locations = task.locations ?? [];
     const identity = JSON.stringify(locations.map(location => [location.id, location.path]));
 
+    const transport = root.transportFor({ projectId: project.id });
+
     useEffect(() => {
         if (locations.length === 0) return;
 
@@ -36,7 +38,7 @@ export function LocationsSection({ task }: { task: Task }) {
         let sequence = 0;
         const refresh = () => {
             const current = ++sequence;
-            root.transport.getTaskDetail(task.id).then(
+            transport.getTaskDetail(task.id).then(
                 detail => {
                     if (active && current === sequence) setStates(detail.locationStates ?? []);
                 },
@@ -54,7 +56,7 @@ export function LocationsSection({ task }: { task: Task }) {
             window.clearInterval(timer);
             window.removeEventListener('focus', refresh);
         };
-    }, [root.transport, task.id, identity]);
+    }, [transport, task.id, identity]);
 
     if (locations.length === 0) return null;
 

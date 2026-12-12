@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { type GitPlaceKey, gitFactsOf } from '../changes/gitFacts';
 import { useBranchSwitch } from '../changes/useBranchSwitch';
@@ -43,9 +44,10 @@ export function useMainBranch(
     choice: ChatWorkspaceChoice | undefined
 ): MainBranch {
     const root = useRootStore();
+    const transport = usePlaceTransport({ projectId });
     const { chats, runs, project } = useProjectState();
     const key: GitPlaceKey = { projectId, folderId };
-    const facts = gitFactsOf(root.transport).of(key);
+    const facts = gitFactsOf(transport).of(key);
     const model = useBranchSwitch(facts);
     const branch = choice?.mode === 'main' ? choice.branch : undefined;
     const [refused, setRefused] = useState<{ branch: string; folderId: FolderId; why: MainBranchBlock }>();

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { chatPlace, placePath } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
@@ -21,6 +22,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
+    const transport = usePlaceTransport(chat ? { projectId: project.id, chatId: chat.id } : undefined);
     const skillOfName = useSkillLookup();
 
     return useMemo(
@@ -30,21 +32,16 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             skillOfName,
             onOpenTask: (taskId: string) => ui.openTask(taskId),
             annotationBlob: (annotation, signal) =>
-                root.transport.getAnnotationImage(
-                    project.id,
-                    annotation.owner.draftId,
-                    annotation.screenshotId,
-                    signal
-                ),
+                transport.getAnnotationImage(project.id, annotation.owner.draftId, annotation.screenshotId, signal),
             attachmentBlob: (attachment: Attachment, signal?: AbortSignal) =>
-                root.transport.getAttachment(project.id, attachment.id, signal),
+                transport.getAttachment(project.id, attachment.id, signal),
             imagePathBlob: async (path: string, signal?: AbortSignal) => {
                 if (!chat) throw new Error('Image unavailable');
                 const place = chatPlace(project.project.folders, chat);
                 const ref = { folderId: place.folder.id, workspaceId: place.workspace?.id };
-                const resolved = await root.transport.resolvePath(project.id, ref, path, signal);
+                const resolved = await transport.resolvePath(project.id, ref, path, signal);
                 if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
-                const file = await root.transport
+                const file = await transport
                     .fileSystem(project.id, ref.folderId, ref.workspaceId)
                     .read(resolved.relative, signal);
                 return file.kind === 'binary' ? file.blob : new Blob([file.text]);

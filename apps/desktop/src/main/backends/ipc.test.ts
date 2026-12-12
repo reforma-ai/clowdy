@@ -18,7 +18,9 @@ function setup(trusted: boolean) {
         cancelSignIn: vi.fn(),
         signOut: vi.fn(),
         pendingSignIn: vi.fn(),
+        ensureWorkspace: vi.fn(),
         onSignInChange: vi.fn(),
+        onWorkspaceStatus: vi.fn(),
         onChange: vi.fn(),
     } satisfies BackendsBridge;
 
@@ -37,7 +39,7 @@ describe('backends IPC', () => {
     test('registers every request channel, and each one refuses an untrusted sender', () => {
         const { handlers, service } = setup(false);
         const channels = Object.entries(BACKEND_CHANNELS).filter(
-            ([name]) => name !== 'changed' && name !== 'signInChanged'
+            ([name]) => name !== 'changed' && name !== 'signInChanged' && name !== 'workspaceStatus'
         );
 
         expect([...handlers.keys()].sort()).toEqual(channels.map(([, channel]) => channel).sort());
@@ -55,6 +57,11 @@ describe('backends IPC', () => {
         expect(() => handlers.get(BACKEND_CHANNELS.request)!({}, { connectionId: 'a', method: 'GET' })).toThrow();
         expect(() => handlers.get(BACKEND_CHANNELS.remove)!({}, { id: 'a' })).toThrow();
         expect(() => handlers.get(BACKEND_CHANNELS.leave)!({}, { id: 'a' })).toThrow();
+        expect(() => handlers.get(BACKEND_CHANNELS.ensureWorkspace)!({}, { connectionId: 'a' })).toThrow();
+        expect(() => handlers.get(BACKEND_CHANNELS.ensureWorkspace)!({}, null)).toThrow();
+
+        handlers.get(BACKEND_CHANNELS.ensureWorkspace)!({}, { connectionId: 'a', machineId: 'm1' });
+        expect(service.ensureWorkspace).toHaveBeenCalledWith({ connectionId: 'a', machineId: 'm1' });
 
         handlers.get(BACKEND_CHANNELS.leave)!({}, 'a');
 

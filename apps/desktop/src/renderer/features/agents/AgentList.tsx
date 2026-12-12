@@ -29,6 +29,7 @@ import {
     useState,
 } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
@@ -195,7 +196,8 @@ export function AgentList({
     const [menuOpenId, setMenuOpenId] = useState<ChatId | null>(null);
     const list = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
-    const histories = branchPullRequestsOf(root.transport);
+    const transport = usePlaceTransport({ projectId: project.id });
+    const histories = branchPullRequestsOf(transport);
     useEffect(() => {
         if (!projectInfo) return;
         for (const workspace of projectInfo.workspaces ?? []) {
@@ -211,7 +213,7 @@ export function AgentList({
     const runOf = (chat: Chat) => orchestratorOf(chat, project.runs);
     const branchBusy = useRef(false);
     const actions: ChatActions = {
-        download: chat => void downloadChat(root.transport, chat),
+        download: chat => void downloadChat(root.transportFor({ projectId: project.id, chatId: chat.id }), chat),
         canFork: chat =>
             Boolean(chat.orchestratorRunId) &&
             chatWritability(chat, runOf(chat), root.agents, root.agentsStatus).writable,
@@ -222,7 +224,9 @@ export function AgentList({
                 const version = ui.navigationVersion;
                 const stillOpen = () => ui.navigationVersion === version;
                 try {
-                    const stream = root.streams.of(chat.orchestratorRunId);
+                    const stream = root
+                        .streamsFor({ projectId: project.id, chatId: chat.id })
+                        .of(chat.orchestratorRunId);
                     await stream.load();
                     if (stream.status === 'loading') await when(() => stream.status !== 'loading');
                     if (!stillOpen()) return;
@@ -310,7 +314,7 @@ export function AgentList({
             for (const draft of ui.newChatDrafts.drafts) {
                 if (draft.annotationCaptures?.length && !draft.deleting)
                     void reconcileAnnotationCaptures(
-                        root.transport,
+                        root.transportFor({ projectId: project.id }),
                         project.id,
                         `@new-chat:${project.id}:${draft.id}`
                     ).catch(() => {});
@@ -319,7 +323,7 @@ export function AgentList({
         reconcile();
         window.addEventListener('focus', reconcile);
         return () => window.removeEventListener('focus', reconcile);
-    }, [project.id, root.transport, ui]);
+    }, [project.id, root, ui]);
     const draftFolder = (draft: NewChatDraft) =>
         folders.find(folder => folder.id === draft.folderId)?.id ?? mainFolder(project.project).id;
     const additionalDraftKey = (draft: NewChatDraft) =>
@@ -816,7 +820,7 @@ export function AgentList({
                                             if (
                                                 await discardAnnotationDraft(
                                                     ui.newChatDrafts,
-                                                    root.transport,
+                                                    root.transportFor({ projectId: project.id }),
                                                     project.id,
                                                     draft.id,
                                                     draftKey
@@ -849,7 +853,12 @@ export function AgentList({
                                         try {
                                             const results = await Promise.allSettled(
                                                 draft.annotationCaptures!.map(pin =>
-                                                    abandonDraftCapture(root.transport, project.id, draftKey, pin)
+                                                    abandonDraftCapture(
+                                                        root.transportFor({ projectId: project.id }),
+                                                        project.id,
+                                                        draftKey,
+                                                        pin
+                                                    )
                                                 )
                                             );
                                             if (results.some(result => result.status === 'rejected'))

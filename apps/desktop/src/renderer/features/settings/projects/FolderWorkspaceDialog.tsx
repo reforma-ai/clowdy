@@ -110,12 +110,14 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
     useEffect(() => {
         let current = true;
 
-        root.transport.getFolderGit(projectId, folderId).then(
-            answer => {
-                if (current) setGit(answer);
-            },
-            () => undefined
-        );
+        root.transportFor({ projectId })
+            .getFolderGit(projectId, folderId)
+            .then(
+                answer => {
+                    if (current) setGit(answer);
+                },
+                () => undefined
+            );
 
         return () => {
             current = false;

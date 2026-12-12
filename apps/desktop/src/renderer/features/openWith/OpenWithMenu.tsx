@@ -6,6 +6,7 @@ import { ChevronRight } from '@clowdy/icons/8';
 import { Close, Copy, Folder, Follow, Globe, NewChat, Search, Settings, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { openInFiles } from '../files/openInFiles';
@@ -107,7 +108,7 @@ export function OpenInSubmenu({
     actions: readonly OpenAction[];
     onAction: (key: string) => void;
 }) {
-    const { remote } = useRemoteMode();
+    const { remote } = useRemoteMode(useOptionalPlaceTransport());
 
     if (actions.length === 0 && !remote) return null;
 

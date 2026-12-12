@@ -1,5 +1,6 @@
 import { type RefObject, useMemo, useRef } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { MENTION_TRIGGER, SKILL_TRIGGER } from './composerMentions';
@@ -24,6 +25,7 @@ export function useMentionTriggers(
 ): readonly RichInputTrigger[] {
     const root = useRootStore();
     const project = useProjectState();
+    const transport = usePlaceTransport();
     // The ids and the state of the place, not the object, which is made again on every draw of the box.
     const folderId = place.folder.id;
     const workspaceId = place.workspace?.id;
@@ -37,7 +39,7 @@ export function useMentionTriggers(
 
         const catalog = () => {
             if (skills.current?.revision !== root.skillsRevision) {
-                const entries = root.transport.getSkills(projectId).then(found => found.entries);
+                const entries = transport.getSkills(projectId).then(found => found.entries);
 
                 skills.current = { revision: root.skillsRevision, entries };
                 // A catalog that could not be read is asked for again with the next key, not kept until the skills change.
@@ -60,12 +62,12 @@ export function useMentionTriggers(
                 const [docs, files] = ready
                     ? await Promise.all([
                           orNothing(
-                              root.transport
+                              transport
                                   .getDocsTree(projectId, workspaceId)
                                   .then(tree => docItems(tree, folders, query, folderId))
                           ),
                           orNothing(
-                              root.transport
+                              transport
                                   .getProjectFiles(projectId, query, FILES_SHOWN, workspaceId)
                                   .then(found => fileItems(found, folders, folderId))
                           ),

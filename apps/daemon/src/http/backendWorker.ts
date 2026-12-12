@@ -41,7 +41,6 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 pinnedCa: ca !== null,
             })),
             links: worker.links(),
-            chats: [],
         };
     };
 

@@ -41,14 +41,15 @@ const refused = (message: string): AddServerResult => ({ ok: false, message });
  * settings button of a list that has servers reuses this to open the file for editing.
  */
 export async function addServer(
-    { root, projectId, place }: ServerContext,
+    { root, projectId, place, transport: bound }: ServerContext,
     failure = 'Couldn’t add a command or link'
 ): Promise<AddServerResult> {
-    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+    const transport = bound ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
+    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(place)) return refused('The worktree is not made yet');
 
-    const files = root.transport.fileSystem(projectId, place.folder.id, place.workspace?.id);
+    const files = transport.fileSystem(projectId, place.folder.id, place.workspace?.id);
     let file: string | undefined;
     // The file that was being read or written when something failed.
     let at: string = SERVER_FILES[0];

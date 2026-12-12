@@ -7,6 +7,7 @@ import { ChevronDown } from '@clowdy/icons/14';
 import { commitScope } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { ChangeKindGlyph } from '../changes/ChangeKindGlyph';
 import { placeChangesOf } from '../changes/PlaceChanges';
@@ -33,6 +34,7 @@ export function SummaryBranchLists({
 }) {
     const root = useRootStore();
     const project = useProjectState();
+    const transport = usePlaceTransport();
     const close = useCloseSummary();
     const [allFiles, setAllFiles] = useState(false);
     const state = summaryGitState(git);
@@ -42,7 +44,7 @@ export function SummaryBranchLists({
     if (!base) return null;
     const openChanges = (scope: string, path?: string) => {
         if (!git.facts) return;
-        const model = placeChangesOf(root.transport, git.facts);
+        const model = placeChangesOf(transport, git.facts);
         if (path !== undefined) model.showAllFile(path);
         else model.setScope(commitScope(scope));
         root.ui.forProject(project.id).openSidePanelTab('changes');

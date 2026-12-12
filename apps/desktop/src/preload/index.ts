@@ -6,6 +6,7 @@ import {
     type BackendConnection,
     type BackendSignInPending,
     type BackendsBridge,
+    type BackendWorkspaceStatus,
 } from '../shared/backends';
 import {
     type DesktopBridge,
@@ -76,6 +77,21 @@ const backends: BackendsBridge = {
         ipcRenderer.on(BACKEND_CHANNELS.signInChanged, handler);
 
         return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.signInChanged, handler);
+    },
+    ensureWorkspace: input => invokePlain(BACKEND_CHANNELS.ensureWorkspace, input),
+    onWorkspaceStatus: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            if (
+                typeof value === 'object' &&
+                value !== null &&
+                typeof (value as { daemonId?: unknown }).daemonId === 'string' &&
+                typeof (value as { status?: unknown }).status === 'string'
+            ) {
+                listener(value as { daemonId: string; status: BackendWorkspaceStatus });
+            }
+        };
+        ipcRenderer.on(BACKEND_CHANNELS.workspaceStatus, handler);
+        return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.workspaceStatus, handler);
     },
     onChange: listener => {
         const handler = (_event: unknown, value: unknown) => {
@@ -245,8 +261,14 @@ const desktop: DesktopBridge = {
     onNotificationClick: listener => {
         const handler = (_event: unknown, value: unknown) => {
             if (typeof value !== 'object' || value === null) return;
-            const { projectId, chatId } = value as Record<string, unknown>;
-            if (typeof projectId === 'string' && typeof chatId === 'string') listener({ projectId, chatId });
+            const { projectId, chatId, daemonId } = value as Record<string, unknown>;
+            if (typeof projectId === 'string' && typeof chatId === 'string') {
+                listener({
+                    projectId,
+                    chatId,
+                    ...(typeof daemonId === 'string' && { daemonId }),
+                });
+            }
         };
 
         ipcRenderer.on(IPC_CHANNELS.notificationClicked, handler);
@@ -280,6 +302,7 @@ const desktop: DesktopBridge = {
     remote,
     backends,
     speech,
+    resolveDaemon: daemonId => invokePlain(IPC_CHANNELS.resolveDaemon, daemonId),
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (
@@ -288,8 +311,12 @@ const desktop: DesktopBridge = {
                 typeof (address as { url?: unknown }).url === 'string' &&
                 typeof (address as { token?: unknown }).token === 'string'
             ) {
-                const value = address as { url: string; token: string };
-                listener({ url: value.url, token: value.token });
+                const value = address as { url: string; token: string; daemonId?: unknown };
+                listener({
+                    url: value.url,
+                    token: value.token,
+                    ...(typeof value.daemonId === 'string' && { daemonId: value.daemonId }),
+                });
             }
         };
 

@@ -1,10 +1,11 @@
 import { pathInside } from '../files/systemClipboard';
-import { remoteEnvironments } from '../remote/remoteStore';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { type Place, placePath } from '../sidePanel/currentPlace';
 
 import type { ComposerMentionAttrs } from '@clowdy/components/RichInput';
 import type { ProjectFolder } from '@clowdy/protocol';
 import type { ClipboardFile } from '../../../shared/bridge';
+import type { Transport } from '../../daemon/transport';
 
 /**
  * The chips for the files and folders on the clipboard that are inside the place the message is written in, or inside the project's folders, in the order they were copied.
@@ -50,6 +51,8 @@ export interface PasteTargets {
     folders: readonly ProjectFolder[];
     /** Where the message is written: its paths are from there. The main folder when absent. */
     place?: Place;
+    /** Bound daemon transport for locality checks (skips local clipboard paths on remote/enrolled daemons). */
+    transport?: Pick<Transport, 'isLocal'>;
     /** Puts the chips in the message, at the caret, in one edit. */
     mention: (mentions: readonly ComposerMentionAttrs[]) => void;
     /** Attaches files to the message, to be uploaded. */
@@ -64,12 +67,12 @@ export interface PasteTargets {
  */
 export async function pasteFiles(
     files: readonly File[],
-    { folders, place, mention, attach }: PasteTargets
+    { folders, place, transport, mention, attach }: PasteTargets
 ): Promise<void> {
     let held: ClipboardFile[] = [];
 
     try {
-        if (!remoteEnvironments.remote) held = (await window.desktop?.readClipboardFiles?.()) ?? [];
+        if (!isRemoteDaemon(transport)) held = (await window.desktop?.readClipboardFiles?.()) ?? [];
     } catch {
         // The clipboard cannot be read: the files go up as they are.
     }

@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useCommands } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
-import { useProjectState, useRootStore } from '../../stores';
+import { useOptionalProjectState, useProjectState, useRootStore } from '../../stores';
 import { sendCommand } from './commands';
 import { InlineRetry, Section } from './DetailSections';
 import styles from './TaskAttachments.module.css';
@@ -62,7 +62,7 @@ export function TaskAttachments({
         }, 700);
         try {
             for (const [index, file] of files.entries()) {
-                await root.transport.uploadTaskAttachment(taskId, file);
+                await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
                 progress?.update(index + 1);
             }
         } catch (error) {
@@ -155,7 +155,10 @@ export function TaskAttachments({
 }
 
 function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; onRemove: () => void }) {
-    const { transport } = useRootStore();
+    const root = useRootStore();
+    const project = useOptionalProjectState();
+    const daemonId = project ? root.resolveDaemonId({ projectId: project.id }) : root.resolveDaemonId();
+    const transport = root.daemons.transportOf(daemonId);
     const [preview, setPreview] = useState<string>();
     const [open, setOpen] = useState(false);
     const image = attachment.mediaType.startsWith('image/');
@@ -201,6 +204,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                     attachmentId: attachment.id,
                     name: attachment.name,
                     action,
+                    daemonId,
                 });
                 return;
             }

@@ -220,4 +220,19 @@ export function registerBackendsIpc(
 
         return service.signOut(parseId(id));
     });
+    ipcMain.handle(BACKEND_CHANNELS.ensureWorkspace, (event, input: unknown) => {
+        assertTrusted(event);
+        if (
+            !service.ensureWorkspace ||
+            typeof input !== 'object' ||
+            input === null ||
+            Array.isArray(input) ||
+            !isText((input as Record<string, unknown>).connectionId, 100) ||
+            !isText((input as Record<string, unknown>).machineId, 200)
+        ) {
+            throw new BackendInputError('Select a saved connection and a machine');
+        }
+        const { connectionId, machineId } = input as { connectionId: string; machineId: string };
+        return service.ensureWorkspace({ connectionId, machineId });
+    });
 }

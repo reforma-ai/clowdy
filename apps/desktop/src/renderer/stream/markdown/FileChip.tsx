@@ -9,6 +9,7 @@ import { Folder, Globe } from '@clowdy/icons/14';
 import { use, useEffect, useState } from 'react';
 
 import { isWebPage } from '../../../shared/browser';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOpenFileInBrowser } from '../../features/browser/useOpenFileInBrowser';
 import { openInFiles } from '../../features/files/openInFiles';
 import {
@@ -49,7 +50,9 @@ export interface FileChipProps {
 type Resolution = Awaited<ReturnType<RootStore['transport']['resolvePath']>>;
 
 async function resolve(root: RootStore, projectId: OpenTarget['projectId'], place: Place, path: string) {
-    return root.transport.resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, path);
+    return root
+        .transportFor({ projectId, workspaceId: place.workspace?.id })
+        .resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, path);
 }
 
 /** Search relative paths, but never reinterpret an explicitly rooted path. */
@@ -219,6 +222,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
     const { onPressStart, isSelectionPress } = useSelectionPress();
     const clean = normalizeChipPath(path);
     const written = path.trim();
+    const transport = usePlaceTransport();
     const current = currentPlace(project, ui);
     const key = JSON.stringify([project.id, current.folder.id, current.workspace?.id, written]);
     const [resolvedKey, setResolvedKey] = useState<string>();
@@ -227,7 +231,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const lookup = async () => {
             const result = await resolveCandidate(
-                root.transport,
+                transport,
                 project.id,
                 { folderId: current.folder.id, workspaceId: current.workspace?.id },
                 written,
@@ -245,7 +249,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
             controller.abort();
             if (timer !== undefined) clearTimeout(timer);
         };
-    }, [root.transport, project.id, current.folder.id, current.workspace?.id, written, key]);
+    }, [transport, project.id, current.folder.id, current.workspace?.id, written, key]);
     const name = resolvedKey === key ? chipLabelFromPath(clean) : written;
     const label = lines ? `${name} (${lines})` : name;
 

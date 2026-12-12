@@ -219,7 +219,15 @@ export function ArchiveList({
                                                             isOpen={menuOpenId === chat.id}
                                                             onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
                                                             ago={formatElapsed(now - chat.archivedAt!)}
-                                                            onDownload={() => void downloadChat(root.transport, chat)}
+                                                            onDownload={() =>
+                                                                void downloadChat(
+                                                                    root.transportFor({
+                                                                        projectId: project.id,
+                                                                        chatId: chat.id,
+                                                                    }),
+                                                                    chat
+                                                                )
+                                                            }
                                                             onUnarchive={() =>
                                                                 void (showContext
                                                                     ? bringBack(root, project, chat)

@@ -28,6 +28,7 @@ import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
 import { parseBrowsingDataChoice } from '../shared/browsingData';
+import { LOCAL_DAEMON_ID, parseEnrolledDaemonId, parseRemoteDaemonId, remoteDaemonId } from '../shared/daemons';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
     destinationOf,
@@ -77,7 +78,7 @@ import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
 import { releaseConfig } from './releaseConfig';
-import { createRemoteService } from './remote';
+import { createRemoteService, KnownHosts } from './remote';
 import { askAtLaunch } from './remote/dialog';
 import { settleAtLaunch } from './remote/launch';
 import {
@@ -579,21 +580,35 @@ function start(): void {
         refreshAppMenu();
 
         const release = releaseConfig(app.isPackaged, process.env);
+        const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'remote', 'known_hosts'));
         // The environments of remote hosts and the tunnel to the one in use. Made first: a relaunch ends its `ssh` too.
         const remote = await createRemoteService({
             dir: path.join(app.getPath('userData'), 'remote'),
-            // A window asks `getDaemon` as it loads, so loading again is how it moves to another daemon.
-            reloadWindows: () => BrowserWindow.getAllWindows().forEach(window => window.webContents.reload()),
-            daemonChanged: address =>
+            known: knownHosts,
+            // Switching environments notifies the renderer registry without destroying the open window or resetting state.
+            reloadWindows: () => undefined,
+            daemonChanged: address => {
+                const activeId = remote.state().activeId;
+                const payload = activeId ? { ...address, daemonId: remoteDaemonId(activeId) } : address;
                 BrowserWindow.getAllWindows().forEach(window =>
-                    window.webContents.send(IPC_CHANNELS.daemonChanged, address)
-                ),
+                    window.webContents.send(IPC_CHANNELS.daemonChanged, payload)
+                );
+            },
             log: message => console.info(`[remote] ${message}`),
         });
 
-        remote.onChange(state =>
-            BrowserWindow.getAllWindows().forEach(window => window.webContents.send(REMOTE_CHANNELS.changed, state))
-        );
+        remote.onChange(state => {
+            BrowserWindow.getAllWindows().forEach(window => window.webContents.send(REMOTE_CHANNELS.changed, state));
+            if (state.status.state === 'connected') {
+                const addr = remote.address();
+                if (addr) {
+                    const daemonId = state.activeId ? remoteDaemonId(state.activeId) : LOCAL_DAEMON_ID;
+                    BrowserWindow.getAllWindows().forEach(window =>
+                        window.webContents.send(IPC_CHANNELS.daemonChanged, { ...addr, daemonId })
+                    );
+                }
+            }
+        });
         // A canceled window close must keep its SSH tunnel; dispose only when the quit will complete.
         app.on('will-quit', () => remote.dispose());
 
@@ -725,6 +740,7 @@ function start(): void {
             storage: safeStorage,
             // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
             openBrowser: url => shell.openExternal(url),
+            known: knownHosts,
             log: message => console.info(`[backends] ${message}`),
         });
 
@@ -734,6 +750,7 @@ function start(): void {
                 .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
                 .forEach(window => window.webContents.send(channel, value));
 
+        backends.onWorkspaceStatus(event => toAppWindows(BACKEND_CHANNELS.workspaceStatus, event));
         app.on('will-quit', () => backends.dispose());
         backends.onChange(connections => toAppWindows(BACKEND_CHANNELS.changed, connections));
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
@@ -861,17 +878,33 @@ function start(): void {
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
             },
-            // Asked on every page load, so a daemon the person restarted is found again by reloading the window.
-            getDaemon: async () => {
-                // On a remote environment the window talks to the tunnel, or to nothing while there is none (its first connection, a failure,
-                // a host key to trust): never to this machine's daemon, which keeps running untouched.
-                const source = remote.source();
-
-                if (source !== 'local') return source === 'tunnel' ? remote.address() : undefined;
-
-                const info = await attachDaemon(context);
-
-                return info && daemonAddress(info);
+            // Resolve requested daemon cleanly by daemonId; enrolled and remote ids never fall back to local.
+            getDaemon: async (daemonId?: string) => {
+                if (daemonId === undefined) {
+                    const source = remote.source();
+                    if (source !== 'local') {
+                        const addr = remote.address();
+                        const activeId = remote.state().activeId;
+                        return addr ? { ...addr, ...(activeId && { daemonId: remoteDaemonId(activeId) }) } : undefined;
+                    }
+                    const info = await attachDaemon(context);
+                    return info && { ...daemonAddress(info), daemonId: LOCAL_DAEMON_ID };
+                }
+                if (daemonId === LOCAL_DAEMON_ID) {
+                    const info = await attachDaemon(context);
+                    return info && { ...daemonAddress(info), daemonId: LOCAL_DAEMON_ID };
+                }
+                if (parseEnrolledDaemonId(daemonId)) {
+                    const addr = backends.workspaceAddress(daemonId);
+                    return addr && { ...addr, daemonId };
+                }
+                const remoteEnvId = parseRemoteDaemonId(daemonId);
+                if (remoteEnvId) {
+                    const activeId = remote.state().activeId;
+                    const addr = activeId === remoteEnvId ? remote.address() : undefined;
+                    return addr && { ...addr, daemonId };
+                }
+                return undefined;
             },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),

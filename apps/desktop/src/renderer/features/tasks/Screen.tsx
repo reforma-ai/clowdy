@@ -314,7 +314,11 @@ export function Screen() {
             openChat: chatId => void openChat(root, project, ui, chatId),
             chatsOf: taskId => project.chatsOfTask(taskId),
             docPathOf: async taskId =>
-                source ? null : newestDocPath((await root.transport.getTaskDetail(taskId)).artifacts),
+                source
+                    ? null
+                    : newestDocPath(
+                          (await root.transportFor({ projectId: project.id }).getTaskDetail(taskId)).artifacts
+                      ),
             copy: copyWithToast,
             notify: (message, tone = 'info') =>
                 void (tone === 'error' ? toast.error({ message }) : toast.info({ message })),

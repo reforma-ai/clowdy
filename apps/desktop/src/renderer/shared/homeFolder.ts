@@ -1,12 +1,12 @@
-import { makeAutoObservable } from 'mobx';
+import { makeAutoObservable, observable } from 'mobx';
 
 /**
- * The home folder of the person the daemon runs as, which `PathText` shows as `~`. One for the window: `RootStore` sets it when it loads the daemon's snapshot.
- * It is a value of its own, not a field to reach through the store's context, because a modal (Add project) stands outside the React tree of the app and still
- * draws paths. Unset until the daemon says, and for a daemon that does not: paths then show in full.
+ * The home folder of the person a daemon runs as, which `PathText` shows as `~`. `RootStore` sets the primary daemon's
+ * path (`path`) and each daemon's transport-keyed home path (`setFor(transport, path)`). Unset until the daemon answers.
  */
 class HomeFolder {
     path: string | undefined;
+    readonly #byTransport = observable.map<object, string | undefined>({}, { deep: false });
 
     constructor() {
         makeAutoObservable(this);
@@ -14,6 +14,15 @@ class HomeFolder {
 
     set(path: string | undefined): void {
         this.path = path;
+    }
+
+    setFor(transport: object, path: string | undefined): void {
+        this.#byTransport.set(transport, path);
+    }
+
+    forTransport(transport?: object): string | undefined {
+        if (transport && this.#byTransport.has(transport)) return this.#byTransport.get(transport);
+        return this.path;
     }
 }
 

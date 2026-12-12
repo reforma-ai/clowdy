@@ -1,3 +1,4 @@
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { nativeFolderDialog } from '../remote/useRemoteMode';
 import { locateFolderByDialog, removeFolder } from '../settings/projects/projectActions';
@@ -19,9 +20,10 @@ export interface FolderRepair {
 export function useFolderRepair(folder: ProjectFolder, missing: boolean): FolderRepair | undefined {
     const root = useRootStore();
     const state = useProjectState();
+    const transport = usePlaceTransport();
     if (!missing || state.project.personal || !window.desktop?.chooseDirectories) return undefined;
 
-    const canLocate = nativeFolderDialog() !== undefined;
+    const canLocate = nativeFolderDialog(transport) !== undefined;
     const canRemove = state.project.folders.length > 1;
 
     if (!canLocate && !canRemove) return undefined;

@@ -1,3 +1,4 @@
+import type { WorkerBackendLink } from './backendWorker';
 import type { DelegationSettings } from './commands';
 import type {
     Artifact,
@@ -131,6 +132,8 @@ export interface RootSnapshot {
     projects: Project[];
     /** Compact chat and run data for activity across spaces, at the same cursor. */
     activity?: ActivitySnapshot;
+    /** Space links visible to this actor for projects included in this snapshot. */
+    spaceLinks?: WorkerBackendLink[];
     /** The home folder of the person the daemon runs as: where a path is shown as `~`. Absent from a daemon that does not tell it. */
     home?: string;
 }

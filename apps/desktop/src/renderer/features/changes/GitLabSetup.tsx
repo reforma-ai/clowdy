@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import styles from './GitHubSetup.module.css';
@@ -30,6 +31,7 @@ export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): s
  */
 export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
+    const transport = usePlaceTransport();
     const statusId = useId();
     const { key } = facts;
 
@@ -38,10 +40,10 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
             reaction(
                 () => readiness(root.gitlab.setup),
                 (_, before) => {
-                    if (before !== undefined) gitFactsOf(root.transport).refresh(key);
+                    if (before !== undefined) gitFactsOf(transport).refresh(key);
                 }
             ),
-        [root, key]
+        [root, transport, key]
     );
 
     return (
@@ -72,7 +74,7 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
                 variant="bordered"
                 color="secondary"
                 isDisabled={facts.pullRequest.loading}
-                onPress={() => gitFactsOf(root.transport).refresh(key)}
+                onPress={() => gitFactsOf(transport).refresh(key)}
             >
                 Recheck GitLab
             </Button>

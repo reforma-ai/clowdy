@@ -15,7 +15,10 @@ export function visibleEditorContext(
         return;
     const place = panelPlace(project, ui);
     if (!isPlaceReady(place)) return;
-    const manager = filesStoreOf(root).existingManagerOf(project.id, place, ui.sidePanelTab);
+    const manager = filesStoreOf(
+        root,
+        root.transportFor({ projectId: project.id, workspaceId: place.workspace?.id })
+    ).existingManagerOf(project.id, place, ui.sidePanelTab);
     const editor = manager?.activeEditor;
     const document = manager?.tabs.active;
     if (!editor || !document) return;

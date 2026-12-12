@@ -1,6 +1,7 @@
 import { type RichInputHandle } from '@clowdy/components/RichInput';
 import { useEffect, useRef } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState } from '../../stores';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AnswerField } from './AnswerField';
@@ -36,6 +37,7 @@ export interface OwnAnswerBox extends OwnAnswer {
  * kept under this hook's key and nothing is registered; files dropped on the chat or pasted on the page while one waits go into the answer (`answerBoxes`).
  */
 export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: string | undefined): OwnAnswerBox {
+    const transport = usePlaceTransport();
     const key = questionAnswerKey(chat.id, questionId ?? '');
     const field = useRef<RichInputHandle>(null);
     const attach = useComposerFiles(key, chat.projectId);
@@ -49,6 +51,7 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
         void pasteFiles(files, {
             folders,
             place,
+            transport,
             mention: chips => field.current?.insertMentions(chips),
             attach: attach.add,
         });

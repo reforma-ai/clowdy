@@ -3,7 +3,6 @@ import { reaction } from 'mobx';
 
 import { TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
-import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
 import { gitFactsOf } from './features/changes/gitFacts';
 import { configureGitHubPolicy, guardGitHubIdentity } from './features/changes/gitHubIdentityGate';
@@ -54,40 +53,50 @@ const gitHubPolicy = new WindowGitHubPolicy(backends, {
     projectIds: () => windowRoot?.projects.map(project => project.id) ?? [],
     project: projectId => {
         const state = windowRoot?.projectState(projectId);
-        return state && { folders: state.project.folders, chats: state.chats };
+        return (
+            state && {
+                folders: state.project.folders,
+                chats: state.chats,
+                transport: windowRoot?.transportFor({ projectId }),
+                spaceForChat: chatId => windowRoot?.spaceTargetFor({ projectId, chatId }),
+            }
+        );
     },
 });
 configureGitHubPolicy(gitHubPolicy);
-const transport = guardGitHubIdentity(await createTransport(config));
+const transport = guardGitHubIdentity(
+    await createTransport(config.kind === 'daemon' ? { ...config, isLocal: !remoteEnvironments.remote } : config)
+);
 
-// A daemon that was replaced listens elsewhere: the transport follows it and its feed resumes where it was. A window that
-// loaded without one (the running daemon spoke another protocol) is handed the new one by a reload.
-const initialSshId = remoteEnvironments.state?.activeId;
+// Update bound daemon endpoints in place without reloading the window; only an unconfigured window that gains a daemon reloads.
 const stopFollowing = window.desktop?.onDaemonChange(address => {
-    if (initialSshId !== remoteEnvironments.state?.activeId) {
-        location.reload();
-        return;
+    if (windowRoot) {
+        if (config.kind === 'none') location.reload();
+        else windowRoot.applyDaemonChange(address);
     }
-    if (transport instanceof HttpTransport) transport.setAddress(address);
-    else if (config.kind === 'none') location.reload();
 });
 
 // An OTA update starts at the next launch, and the app may stay open for weeks: a toast offers the restart once nothing runs.
 const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
 
 /** The app's one store. It starts loading when the module is first imported. */
+const bridge = desktopBackends();
 export const root = new RootStore(transport, {
     notify: showNotice,
     activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
     backends,
     canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.remote,
+    primaryDaemonId: config.kind === 'daemon' ? config.daemonId : undefined,
+    ensureWorkspace: bridge?.ensureWorkspace,
+    wrapEnrolledTransport: guardGitHubIdentity,
 });
+const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
 const stopWatchingLinks = root.watchLinks();
 windowRoot = root;
-// What may be read of GitHub changes when the routed chats or the local projects and chats become known: the places read again.
+// What may be read of GitHub changes when the worker links or status become known: the places read again.
 const stopGitHubPolicy = reaction(
-    () => [backends.workerChats, gitHubPolicy.verifiedProjects.size, gitHubPolicy.verifiedChats.size, backends.worker],
+    () => [backends.workerStatus, backends.worker],
     () => gitFactsOf(transport).refreshAll()
 );
 
@@ -98,7 +107,7 @@ if (import.meta.env.DEV && config.kind === 'fixtures') {
     fixtureBackendsBridge = (await import('./features/backends/fixtureBackends')).fixtureBackends();
 }
 
-const backendsStarted = backends.start(desktopBackends() ?? fixtureBackendsBridge, transport);
+const backendsStarted = backends.start(bridge ?? fixtureBackendsBridge, transport);
 
 void backendsStarted.loaded.then(() => backends.refresh());
 
@@ -149,6 +158,7 @@ if (import.meta.env.DEV) {
 import.meta.hot?.dispose(() => {
     stopNativeActivity();
     stopFollowing?.();
+    stopWorkspaceStatus?.();
     stopNotificationClicks?.();
     stopNotificationFailures?.();
     stopUpdates?.();

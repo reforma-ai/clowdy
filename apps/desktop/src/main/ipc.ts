@@ -17,6 +17,7 @@ import {
     TEST_NOTIFICATION_ID,
     type UpdateStatus,
 } from '../shared/bridge';
+import { isValidDaemonId } from '../shared/daemons';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { registerBackendsIpc } from './backends/ipc';
 import { computerIssue } from './computer/diagnostics';
@@ -36,9 +37,10 @@ const activeNotifications = new Set<Notification>();
 
 function parseNotification(value: unknown): DesktopNotification {
     if (typeof value !== 'object' || value === null) throw new Error('Invalid notification');
-    const { title, body, projectId, chatId, kind } = value as Record<string, unknown>;
+    const { title, body, projectId, chatId, kind, daemonId } = value as Record<string, unknown>;
     if (
         (kind !== undefined && kind !== 'completion' && kind !== 'attention' && kind !== 'failure') ||
+        (daemonId !== undefined && !isValidDaemonId(daemonId)) ||
         typeof title !== 'string' ||
         title.length === 0 ||
         title.length > 512 ||
@@ -53,7 +55,14 @@ function parseNotification(value: unknown): DesktopNotification {
     )
         throw new Error('Invalid notification');
 
-    return { title, body, projectId, chatId, ...(kind === undefined ? {} : { kind }) };
+    return {
+        title,
+        body,
+        projectId,
+        chatId,
+        ...(kind === undefined ? {} : { kind }),
+        ...(daemonId === undefined ? {} : { daemonId }),
+    };
 }
 
 function isTrustedSender({ sender, senderFrame }: Sender, trustedOrigin: string): boolean {
@@ -98,8 +107,8 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
 
 export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
-    /** Where the daemon is, or `undefined` when none answers. */
-    getDaemon: () => Promise<DesktopBridge['daemon']>;
+    /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
+    getDaemon: (daemonId?: string) => Promise<DesktopBridge['daemon']>;
     /** The page rendered: an OTA bundle on its first launch stays. */
     ready: () => Promise<void>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
@@ -149,7 +158,7 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         if (!input || typeof input !== 'object') throw new Error('Invalid attachment');
-        const { taskId, attachmentId, name, action } = input as Record<string, unknown>;
+        const { taskId, attachmentId, name, action, daemonId } = input as Record<string, unknown>;
         if (
             typeof taskId !== 'string' ||
             typeof attachmentId !== 'string' ||
@@ -160,10 +169,11 @@ export function registerIpc(
             name.includes('\0') ||
             basename(name) !== name ||
             name.includes('\\') ||
-            (action !== 'open' && action !== 'download')
+            (action !== 'open' && action !== 'download') ||
+            (daemonId !== undefined && !isValidDaemonId(daemonId))
         )
             throw new Error('Invalid attachment');
-        const daemon = await getDaemon();
+        const daemon = await getDaemon(daemonId);
         if (!daemon) throw new Error('No daemon is configured');
         const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
             headers: { authorization: `Bearer ${daemon.token}` },
@@ -294,6 +304,15 @@ export function registerIpc(
             });
     });
 
+    ipcMain.handle(IPC_CHANNELS.resolveDaemon, async (event, daemonId: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (daemonId !== undefined && !isValidDaemonId(daemonId)) throw new Error('Invalid daemon identifier');
+        const resolved = await getDaemon(daemonId);
+        return resolved
+            ? { daemonId: resolved.daemonId ?? 'local', url: resolved.url, token: resolved.token }
+            : undefined;
+    });
+
     ipcMain.handle(IPC_CHANNELS.titlePointer, event => {
         assertTrustedSender(event, trustedOrigin);
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -318,7 +337,7 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.showNotification, (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         const details = parseNotification(input);
-        const { title, body, projectId, chatId } = details;
+        const { title, body, projectId, chatId, daemonId } = details;
         if (!Notification.isSupported()) throw new Error('Notifications unavailable');
 
         const notification = new Notification({ title, body, silent: true });
@@ -342,7 +361,11 @@ export function registerIpc(
             window.show();
             window.focus();
             if (projectId !== TEST_NOTIFICATION_ID || chatId !== TEST_NOTIFICATION_ID) {
-                event.sender.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+                event.sender.send(IPC_CHANNELS.notificationClicked, {
+                    projectId,
+                    chatId,
+                    ...(daemonId !== undefined && { daemonId }),
+                });
             }
         });
         try {

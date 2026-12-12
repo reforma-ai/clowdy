@@ -73,7 +73,7 @@ const NO_PROJECT = 'No project is open';
 export function useServers(projectId: ProjectId | undefined, place: Place | undefined): ServersView {
     const root = useOptionalRootStore();
     const transport = usePlaceTransport();
-    const remote = serversAreRemote();
+    const remote = serversAreRemote(transport);
     const store = serversOf(transport);
     const key: ServerPlaceKey | undefined =
         !remote && projectId && place && isPlaceReady(place)
@@ -89,7 +89,7 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
     const actions = useMemo<ServerActions>(() => {
         const context: ServerContext | undefined =
             root && projectId && folder
-                ? { root, projectId, place: workspace ? { folder, workspace } : { folder } }
+                ? { root, projectId, place: workspace ? { folder, workspace } : { folder }, transport }
                 : undefined;
         const without = (message: string): Promise<{ ok: false; message: string }> =>
             Promise.resolve({ ok: false, message });
@@ -98,11 +98,11 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
             start: (server, options) => (context ? startServer(context, server, options) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
             open: (server, mode) => (root ? openServer(root, projectId, server, mode) : without(NO_PROJECT)),
-            whyNotOpen: server => whyNotOpen(projectId, server, root?.browserSettings.enabled ?? false),
+            whyNotOpen: server => whyNotOpen(projectId, server, root?.browserSettings.enabled ?? false, transport),
             showOutput: server => (context ? showServerOutput(context, server) : without(NO_PROJECT)),
             addServer: failure => (context ? addServer(context, failure) : without(NO_PROJECT)),
         };
-    }, [root, projectId, folder, workspace]);
+    }, [root, projectId, folder, workspace, transport]);
 
     return {
         explanation: remote ? SERVERS_REMOTE_NOTE : undefined,

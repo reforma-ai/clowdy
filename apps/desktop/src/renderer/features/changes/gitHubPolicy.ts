@@ -1,33 +1,46 @@
 import { makeObservable, observable, runInAction } from 'mobx';
 
 import { chatPlace } from '../sidePanel/currentPlace';
-import { gitHubIdentityOf } from './gitHubIdentity';
+import { type ChatGitHubTarget, gitHubIdentityOf } from './gitHubIdentity';
 import { CHECKING_IDENTITY, IDENTITY_UNREADABLE } from './gitHubIdentityRules';
 
-import type { Chat, ProjectFolder, ProjectId, WorkerBackendChatLink } from '@clowdy/protocol';
-import type { PlaceRef } from '../../daemon/transport';
+import type { Chat, ProjectFolder, ProjectId } from '@clowdy/protocol';
+import type { PlaceRef, Transport } from '../../daemon/transport';
 import type { Backends } from '../backends/backendsStore';
 import type { GitHubGate, GitHubPolicy } from './gitHubIdentityGate';
+
+/** Where a project's Space link and owning machine come from for GitHub identity enforcement. */
+export interface PolicySpaceBinding {
+    backendId: string;
+    spaceId: string;
+    machineId: string;
+    transport?: Transport;
+}
 
 /** What the policy reads of the window's projects. */
 export interface PolicyProjects {
     /** The ids of every project the window holds. */
     projectIds(): string[];
-    project(projectId: ProjectId): { folders: readonly ProjectFolder[]; chats: ReadonlyMap<string, Chat> } | undefined;
+    project(projectId: ProjectId):
+        | {
+              folders: readonly ProjectFolder[];
+              chats: ReadonlyMap<string, Chat>;
+              /** Present when a chat or project is explicitly bound to a Space & machine (including enrolled machines). */
+              space?: PolicySpaceBinding;
+              transport?: Transport;
+              spaceForChat?: (chatId: string) => PolicySpaceBinding | undefined;
+          }
+        | undefined;
 }
 
-/** How long an automatic check of a chat or a project not known yet waits after the last one. */
+/** How long an automatic check waits after the last one. */
 const VERIFY_EVERY_MS = 5_000;
 
 /**
- * The window's GitHub policy: which chats are routed chats of a Space, with what identity, and which chats and projects are known to be local. A project
- * or a chat is known to be local only when a read of this computer's routed chats that began after it existed answered without it; until then its moves
- * to GitHub wait, and it is checked again (now and then, and on Retry).
+ * The window's GitHub policy: which projects are linked to a backend Space and which identity (`team` vs `personal`) each chat uses.
+ * Until `/v1/backend-worker` answers once, local GitHub actions wait so a linked project never uses this computer's credentials by mistake.
  */
 export class WindowGitHubPolicy implements GitHubPolicy {
-    /** Projects with no Space link, and chats of linked projects with no chat link, as a read that began after them answered. */
-    readonly verifiedProjects = observable.set<string>();
-    readonly verifiedChats = observable.set<string>();
     /** The last check failed: what waits says why, and Retry asks again. */
     checkFailed = false;
     #checking: Promise<void> | undefined;
@@ -40,23 +53,15 @@ export class WindowGitHubPolicy implements GitHubPolicy {
         makeObservable(this, { checkFailed: observable });
     }
 
-    /** Reads the routed chats again, and takes every project and chat that existed when the read began and is not routed as local. */
+    /** Reads `/v1/backend-worker` again so Space links become known. */
     check = (): Promise<void> => {
         if (this.#checking) return this.#checking;
         this.#lastCheck = Date.now();
-        const projectIds = this.projects.projectIds();
-        const chatIds = projectIds.flatMap(projectId => [...(this.projects.project(projectId)?.chats.keys() ?? [])]);
         this.#checking = this.backends
             .refreshWorker()
             .then(applied => {
                 runInAction(() => {
                     this.checkFailed = !applied;
-                    if (!applied || this.backends.workerChats !== 'ready') return;
-                    const routed = new Set((this.backends.worker.chats ?? []).map(chat => chat.localChatId));
-                    for (const projectId of projectIds) {
-                        if (!this.backends.linkOf(projectId)) this.verifiedProjects.add(projectId);
-                    }
-                    for (const chatId of chatIds) if (!routed.has(chatId)) this.verifiedChats.add(chatId);
                 });
             })
             .finally(() => {
@@ -65,7 +70,7 @@ export class WindowGitHubPolicy implements GitHubPolicy {
         return this.#checking;
     };
 
-    /** What a project or chat not known yet answers, starting a check when none ran lately. */
+    /** What a project not known yet answers, starting a check when none ran lately. */
     #waiting(): GitHubGate {
         if (!this.#checking && Date.now() - this.#lastCheck >= VERIFY_EVERY_MS) queueMicrotask(() => void this.check());
         return {
@@ -76,7 +81,7 @@ export class WindowGitHubPolicy implements GitHubPolicy {
     }
 
     unknown(): GitHubGate | undefined {
-        const state = this.backends.workerChats;
+        const state = this.backends.workerStatus;
         if (state === 'ready') return undefined;
         return {
             kind: 'blocked',
@@ -85,26 +90,53 @@ export class WindowGitHubPolicy implements GitHubPolicy {
         };
     }
 
+    #binding(projectId: ProjectId, chatId?: string): PolicySpaceBinding | undefined {
+        const project = this.projects.project(projectId);
+        const explicit = chatId ? project?.spaceForChat?.(chatId) : project?.space;
+        if (explicit) return explicit;
+        const link = this.backends.linkOf(projectId);
+        if (!link) return undefined;
+        const machineId =
+            this.backends.worker.memberships.find(membership => membership.backendId === link.backendId)?.machineId ??
+            '';
+        return {
+            backendId: link.backendId,
+            spaceId: link.spaceId,
+            machineId,
+            ...(project?.transport && { transport: project.transport }),
+        };
+    }
+
     projectGate(projectId: ProjectId): GitHubGate | undefined {
-        if (this.backends.linkOf(projectId) || this.verifiedProjects.has(projectId)) return undefined;
+        if (this.#binding(projectId)) return undefined;
+        if (this.backends.workerStatus === 'ready') return undefined;
         return this.#waiting();
     }
 
-    #link(projectId: ProjectId, chatId: string): WorkerBackendChatLink | undefined {
-        return this.backends.worker.chats?.find(chat => chat.localChatId === chatId && chat.projectId === projectId);
+    #target(projectId: ProjectId, chatId: string): ChatGitHubTarget | undefined {
+        const binding = this.#binding(projectId, chatId);
+        if (!binding) return undefined;
+        const place = this.#placeOf(projectId, chatId);
+        if (!place) return undefined;
+        return {
+            chatId,
+            projectId,
+            backendId: binding.backendId,
+            spaceId: binding.spaceId,
+            machineId: binding.machineId,
+            folderId: place.folder.id,
+            ...(binding.transport && { transport: binding.transport }),
+        };
     }
 
     gateForChat(projectId: ProjectId, chatId: string): GitHubGate | undefined {
-        const unknown = this.unknown() ?? this.projectGate(projectId);
-        if (unknown) return unknown;
-        const link = this.#link(projectId, chatId);
-        if (link) {
-            const identity = gitHubIdentityOf(link, this.backends);
-            identity.start();
-            return identity.gate;
-        }
-        if (!this.backends.linkOf(projectId) || this.verifiedChats.has(chatId)) return undefined;
-        return this.#waiting();
+        const binding = this.#binding(projectId, chatId);
+        if (!binding) return this.unknown() ?? this.projectGate(projectId);
+        const target = this.#target(projectId, chatId);
+        if (!target) return undefined;
+        const identity = gitHubIdentityOf(target, this.backends);
+        identity.start();
+        return identity.gate;
     }
 
     #placeOf(projectId: ProjectId, chatId: string) {

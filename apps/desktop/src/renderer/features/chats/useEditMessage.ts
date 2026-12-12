@@ -9,8 +9,11 @@ import type { Attachment, Chat, Command, ProjectId } from '@clowdy/protocol';
 import type { RootStore, RunStream } from '../../stores';
 
 /** What lets go of a file uploaded for an edit that did not go through: nobody will send it, so the daemon need not keep it. */
-const deleteUnsent = (root: RootStore, projectId: ProjectId) => (attachment: Attachment) =>
-    void root.transport.deleteAttachment(projectId, attachment.id).catch(() => undefined);
+const deleteUnsent = (root: RootStore, projectId: ProjectId, chatId: string) => (attachment: Attachment) =>
+    void root
+        .transportFor({ projectId, chatId })
+        .deleteAttachment(projectId, attachment.id)
+        .catch(() => undefined);
 
 export interface EditMessageOptions {
     chat: Chat;
@@ -47,11 +50,11 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
         (keepFiles = false) => {
             if (open.current === undefined) return;
 
-            endEditSession(open.current, keepFiles ? undefined : deleteUnsent(root, projectId));
+            endEditSession(open.current, keepFiles ? undefined : deleteUnsent(root, projectId, chat.id));
             open.current = undefined;
             setItemId(undefined);
         },
-        [root, projectId]
+        [root, projectId, chat.id]
     );
 
     // Leaving the chat takes the session with it, and nobody is left to send the files uploaded for it, unless an edit is on its way.

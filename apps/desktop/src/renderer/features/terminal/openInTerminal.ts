@@ -23,7 +23,7 @@ export async function openInTerminal(
     const version = isCurrent ? undefined : ui.beginSidePanelNavigation();
     const navigation = ui.navigationVersion;
     const current = isCurrent ?? (() => ui.sidePanelPlaceVersion === version && ui.navigationVersion === navigation);
-    const store = terminalsStoreOf(root.transport);
+    const store = terminalsStoreOf(root.transportFor({ projectId, workspaceId: place.workspace?.id }));
 
     if (!isPlaceReady(place)) {
         toast.error({ title: 'Couldn’t start a terminal', message: 'The worktree is not made yet' });

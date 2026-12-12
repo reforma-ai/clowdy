@@ -26,8 +26,9 @@ export async function findChipFiles(
 
     const tail = `/${relative.replaceAll('\\', '/').toLowerCase()}`;
     const matchesTail = (path: string) => path.toLowerCase().endsWith(tail);
+    const transport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
     try {
-        const changes = await root.transport.getGitChanges(
+        const changes = await transport.getGitChanges(
             projectId,
             { folderId: place.folder.id, workspaceId: place.workspace?.id },
             'all'
@@ -40,7 +41,7 @@ export async function findChipFiles(
         // A folder without a readable Git comparison can still have searchable files.
     }
 
-    const matches = await root.transport.getProjectFiles(
+    const matches = await transport.getProjectFiles(
         projectId,
         relative.replaceAll('\\', '/'),
         SEARCH_LIMIT,

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -216,5 +216,23 @@ describe('looking at a host key', () => {
 
         expect(best.fingerprint).toBe(fingerprintOf(blobOf('ssh-ed25519', 2)));
         expect(best.fingerprint).not.toBe(ED.fingerprint);
+    });
+
+    test('imports entries from a legacy file, deduplicates by host and key, and removes the legacy file', async () => {
+        const known = new KnownHosts(file());
+        await known.add('existing', ED, 'env_a');
+        const legacy = path.join(path.dirname(known.file), 'ssh_known_hosts');
+        writeFileSync(
+            legacy,
+            `existing ssh-ed25519 ${ED.key} clowdy:conn_1\nbackend-host ssh-ed25519 ${ED2.key} clowdy:conn_2\n`,
+            'utf8'
+        );
+
+        await known.importFile(legacy);
+
+        expect(await known.keysFor('existing')).toEqual([ED]);
+        expect(await known.keysFor('backend-host')).toEqual([ED2]);
+        expect(readFileSync(known.file, 'utf8')).toContain('clowdy:env_a,conn_1');
+        expect(existsSync(legacy)).toBe(false);
     });
 });

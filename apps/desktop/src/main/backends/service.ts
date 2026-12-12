@@ -6,6 +6,7 @@ import {
 } from '@clowdy/protocol';
 
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
+import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
@@ -27,6 +28,8 @@ import type {
     BackendSignInPending,
     BackendSsh,
     BackendsBridge,
+    BackendWorkspaceBinding,
+    BackendWorkspaceStatus,
 } from '../../shared/backends';
 import type { BackendCall } from './client';
 import type { DaemonCall, LocalBackendResult } from './localBackend';
@@ -186,6 +189,10 @@ export class BackendService implements BackendsBridge {
     readonly #workspaceStops = new Map<string, Set<Promise<void>>>();
     readonly #contextStops = new Map<string | symbol, Set<Promise<void>>>();
     readonly #workspaceMutations = new Map<string, number>();
+    readonly #workspaceStatusListeners = new Set<
+        (event: { daemonId: string; status: BackendWorkspaceStatus }) => void
+    >();
+    readonly #ensuringWorkspaces = new Map<string, Promise<BackendWorkspaceBinding>>();
     readonly #store: ConnectionStore;
     readonly #secrets: BackendSecrets;
     readonly #startLocal: () => Promise<LocalBackendResult>;
@@ -355,6 +362,90 @@ export class BackendService implements BackendsBridge {
         } satisfies WorkspaceContext);
     }
 
+    /** Returns the active loopback proxy address of an open enrolled daemon, or `undefined` if closed or revoked. */
+    workspaceAddress(daemonId: string): { url: string; token: string } | undefined {
+        if (!parseEnrolledDaemonId(daemonId)) return undefined;
+        const connection = this.#workspaces.get(daemonId);
+        if (!connection || connection.status === 'revoked') return undefined;
+        return connection.address;
+    }
+
+    onWorkspaceStatus(listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void): () => void {
+        this.#workspaceStatusListeners.add(listener);
+        return () => void this.#workspaceStatusListeners.delete(listener);
+    }
+
+    #emitWorkspaceStatus(daemonId: string, status: BackendWorkspaceStatus): void {
+        for (const listener of this.#workspaceStatusListeners) {
+            try {
+                listener({ daemonId, status });
+            } catch {
+                this.#log('A workspace status listener failed');
+            }
+        }
+    }
+
+    /** Idempotently opens or reuses a per-machine loopback proxy (`enrolled:<connectionId>:<machineId>`). */
+    async ensureWorkspace(input: { connectionId: string; machineId: string }): Promise<BackendWorkspaceBinding> {
+        this.#assertOpen();
+        if (
+            typeof input !== 'object' ||
+            input === null ||
+            typeof input.connectionId !== 'string' ||
+            typeof input.machineId !== 'string'
+        ) {
+            throw new BackendInputError('Select a saved connection and a machine');
+        }
+        const key = enrolledDaemonId(input.connectionId, input.machineId);
+        const existing = this.#workspaces.get(key);
+        if (existing?.address && existing.status !== 'revoked') {
+            if (existing.status === 'offline') void existing.reconnect();
+            return {
+                daemonId: key,
+                url: existing.address.url,
+                token: existing.address.token,
+                status: existing.status,
+            };
+        }
+        const inflight = this.#ensuringWorkspaces.get(key);
+        if (inflight) return inflight;
+
+        const opening = (async (): Promise<BackendWorkspaceBinding> => {
+            if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID && !this.#local.backendId) {
+                await this.prepareLocalWorkspace();
+            }
+            this.#assertOpen();
+            const local = input.connectionId === LOCAL_BACKEND_CONNECTION_ID;
+            const backendId = local ? this.#local.backendId : this.#remote(input.connectionId).backendId;
+            const userId = local ? this.#local.user?.id : this.#remote(input.connectionId).userId;
+            if (!backendId || !userId) {
+                throw new BackendInputError('The workspace backend is not connected');
+            }
+            const connection = await this.#openWorkspace(
+                key,
+                {
+                    connectionId: input.connectionId,
+                    backendId,
+                    userId,
+                    machineId: input.machineId,
+                },
+                status => this.#emitWorkspaceStatus(key, status)
+            );
+            const address = connection.address;
+            if (!address) throw new BackendInputError('The workspace proxy stopped before connecting');
+            return {
+                daemonId: key,
+                url: address.url,
+                token: address.token,
+                status: connection.status,
+            };
+        })().finally(() => {
+            if (this.#ensuringWorkspaces.get(key) === opening) this.#ensuringWorkspaces.delete(key);
+        });
+        this.#ensuringWorkspaces.set(key, opening);
+        return opening;
+    }
+
     /** Main-only composition seam; no bridge/IPC exposes this incomplete workspace transport. */
     async openWorkspace(
         selection: WorkspaceSelection,
@@ -522,6 +613,9 @@ export class BackendService implements BackendsBridge {
         this.#workspaceVersions.delete(key);
         const connection = this.#workspaces.get(key);
         this.#workspaces.delete(key);
+        if (typeof key === 'string' && parseEnrolledDaemonId(key) && connection) {
+            this.#emitWorkspaceStatus(key, 'revoked');
+        }
         const contextStops = this.#contextStops.get(key) ?? new Set<Promise<void>>();
         if (!connectionId) return Promise.all(contextStops).then(() => undefined);
         const stops = this.#workspaceStops.get(connectionId) ?? new Set<Promise<void>>();

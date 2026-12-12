@@ -1,5 +1,7 @@
 import { createContext, use, useEffect } from 'react';
 
+import { usePlaceTransport } from '../daemon/usePlaceTransport';
+
 import type { AgentInfo, Chat, Project, RunId } from '@clowdy/protocol';
 import type { AgentModelList } from './ModelsStore';
 import type { ProjectState } from './ProjectState';
@@ -57,7 +59,9 @@ export function useProjectUi(): ProjectUi {
 
 /** A run's stream, fetched on first use and kept current by the event feed while the component shows it. */
 export function useRunStream(runId: RunId | undefined): RunStream | undefined {
-    const streams = useRootStore().streams;
+    const root = useRootStore();
+    const transport = usePlaceTransport();
+    const streams = root.streamsFor({ transport });
     const runStream = runId ? streams.of(runId) : undefined;
 
     useEffect(() => {
@@ -95,9 +99,11 @@ export function useAgents(): {
     };
 }
 
-/** The models an agent offers, read the first time a component asks. */
+/** The models an agent offers on the active place's daemon, read the first time a component asks. */
 export function useAgentModels(agentId: string | undefined): AgentModelList | undefined {
-    const models = useRootStore().models;
+    const root = useRootStore();
+    const transport = usePlaceTransport();
+    const models = root.modelsFor({ transport });
     const list = agentId ? models.of(agentId) : undefined;
 
     useEffect(() => {

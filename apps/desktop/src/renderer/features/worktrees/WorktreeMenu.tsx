@@ -4,6 +4,7 @@ import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { ChevronRight } from '@clowdy/icons/8';
 import { Follow, NewChat, Trash } from '@clowdy/icons/14';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { worktreeLabel } from '../agents/workspaceChoice';
 import {
     actionIcon,
@@ -42,8 +43,9 @@ export interface WorktreeMenuProps {
  * the folder's git, for the GitHub link, once it is open (a popover builds its content then), and not for every row on the list. A Remove that is off says why under its name.
  */
 export function WorktreeMenu({ projectId, group, folder, worktree, onNewChat, onRemove, onClose }: WorktreeMenuProps) {
+    const transport = useOptionalPlaceTransport();
     const apps = useOpenApps();
-    const { remote } = useRemoteMode();
+    const { remote } = useRemoteMode(transport);
     const folderGit = useFolderGit(projectId, folder.id);
     const git = folderGit && {
         remoteUrl: folderGit.remoteUrl,

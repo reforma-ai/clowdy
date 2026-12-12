@@ -99,6 +99,18 @@ function Outlet() {
 
     if (root.phase === 'loading') return <Loading />;
 
+    const pending = root.pendingRemoteSelection;
+    if (pending && !project) {
+        if (pending.status === 'connecting') return <Loading />;
+        return (
+            <Unreachable
+                message={pending.error ?? 'This remote Space is unavailable'}
+                onRetry={() => void root.retryPendingSelection()}
+                onUseLocal={() => root.clearPendingSelection()}
+            />
+        );
+    }
+
     // The desktop shell hands over the daemon's address once, while the page loads: only a reload finds a daemon that started or moved since.
     if (root.phase === 'unreachable')
         return (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { onFolderGitRefresh } from '../openWith';
 import { onTidyFinished } from './confirmTidyWorktrees';
@@ -17,7 +18,7 @@ export interface ProjectWorktrees extends WorktreesRead {
  */
 function useWorktreeReads(projectId: ProjectId, enabled: boolean, withSnapshot = false) {
     const root = useRootStore();
-    const cache = worktreeCache(root.transport);
+    const cache = worktreeCache(usePlaceTransport({ projectId }));
     const subscribe = useCallback(
         (listener: () => void) => cache.projects.subscribe(projectId, listener),
         [cache, projectId]

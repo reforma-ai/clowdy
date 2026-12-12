@@ -136,6 +136,8 @@ export interface HttpTransportOptions {
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
+    /** Whether this daemon runs on this computer (false for SSH/enrolled remote daemons); defaults to true. */
+    isLocal?: boolean;
     /** For tests. */
     fetch?: typeof fetch;
     /** For tests: how long a retry waits. */
@@ -290,6 +292,7 @@ export class HttpTransport implements Transport {
     #base: string;
     #token: string;
     #headers: Record<string, string>;
+    #isLocal: boolean;
     readonly #fetch: typeof fetch;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -309,6 +312,7 @@ export class HttpTransport implements Transport {
     constructor({
         url,
         token,
+        isLocal = true,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
@@ -316,6 +320,7 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        this.#isLocal = isLocal;
         const address = () => ({ url: this.#base, token: this.#token });
         const diagnose = async () => {
             const response = await fetchImpl(this.#base + INTERACTIVE_SOCKET_PATH, {
@@ -554,10 +559,15 @@ export class HttpTransport implements Transport {
      * The daemon was replaced and listens elsewhere now. Requests made from here on go there. The sockets close (what they carried ends
      * `unknown`) and open again to the new address; the event feed resumes from its cursor.
      */
-    setAddress({ url, token }: { url: string; token: string }): void {
+    get isLocal(): boolean {
+        return this.#isLocal;
+    }
+
+    setAddress({ url, token, isLocal }: { url: string; token: string; isLocal?: boolean }): void {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        if (isLocal !== undefined) this.#isLocal = isLocal;
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
         this.#foreground.reset();

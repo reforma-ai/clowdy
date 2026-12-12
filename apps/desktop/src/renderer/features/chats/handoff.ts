@@ -98,7 +98,7 @@ export async function startHandoff({
     handingOff.add(chat.id);
 
     try {
-        const stream = root.streams.of(chat.orchestratorRunId);
+        const stream = root.streamsFor({ projectId: chat.projectId, chatId: chat.id }).of(chat.orchestratorRunId);
 
         await stream.load();
 

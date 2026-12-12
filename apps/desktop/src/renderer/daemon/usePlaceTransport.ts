@@ -1,8 +1,51 @@
-import { useRootStore } from '../stores';
+import { createContext, use } from 'react';
 
+import { useOptionalProjectState, useOptionalRootStore } from '../stores/hooks';
+
+import type { ChatId, ProjectId, WorkspaceId } from '@clowdy/protocol';
 import type { Transport } from './transport';
 
-/** Returns the daemon transport for the active place (rebound per worktree in Stage D). */
-export function usePlaceTransport(): Transport {
-    return useRootStore().transport;
+const PlaceTransportContext = createContext<Transport | null>(null);
+
+/** Binds an explicit daemon transport to a subtree (e.g., a chat card, worktree row, or side-panel place). */
+export const PlaceTransportProvider = PlaceTransportContext.Provider;
+
+export interface PlaceTransportTarget {
+    projectId?: ProjectId | null;
+    chatId?: ChatId | null;
+    workspaceId?: WorkspaceId | null;
+    daemonId?: string | null;
+}
+
+/** Returns the daemon transport if any `PlaceTransportProvider`, `RootStoreProvider`, or `ProjectProvider` is mounted. */
+export function useOptionalPlaceTransport(target?: PlaceTransportTarget): Transport | undefined {
+    const root = useOptionalRootStore();
+    const bound = use(PlaceTransportContext);
+    const project = useOptionalProjectState();
+
+    if (root && target) return root.transportFor(target);
+    if (bound) return bound;
+    if (root) {
+        if (project) {
+            const ui = root.ui.forProject(project.id);
+            return root.transportFor({
+                projectId: project.id,
+                chatId: ui.chatId,
+                workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+            });
+        }
+        return root.transportFor();
+    }
+    return project?.transport;
+}
+
+/**
+ * Returns the daemon transport bound to the explicit target, the enclosing `PlaceTransportProvider`,
+ * the active chat/worktree of the current project, or the root primary transport when unmounted.
+ */
+export function usePlaceTransport(target?: PlaceTransportTarget): Transport {
+    const transport = useOptionalPlaceTransport(target);
+    if (!transport)
+        throw new Error('usePlaceTransport needs a RootStoreProvider, PlaceTransportProvider, or ProjectProvider');
+    return transport;
 }

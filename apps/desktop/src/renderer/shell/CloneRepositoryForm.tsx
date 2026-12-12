@@ -94,7 +94,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
     const asked = useRef<string>(undefined);
     const starting = useRef(false);
     const chooseButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
-    const choose = nativeFolderDialog();
+    const choose = nativeFolderDialog(transport);
     const address = url.trim();
     const chosen = folder.trim();
     const inputs = `${address}\n${chosen}`;

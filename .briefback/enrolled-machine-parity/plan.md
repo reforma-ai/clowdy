@@ -135,16 +135,16 @@
 - **D2b (Store keying):** Key feed cursors, `StreamStore`, `FilesStore`, `TerminalsStore`, `gitFacts`, `servers`, `models`, `homeFolder`, and `branchPrefix` per daemon connection. Group sidebar Spaces by `(backendId, spaceId)` aggregating project states across local + enrolled machines; persist `clowdy:selected-project` & notification targets with their daemon key, failing closed when unknown.
 - **D3 (Per-daemon status):** Surface per-machine offline, connecting, and revoked status cleanly inside chat/worktree views without falling back to local or replacing the whole window.
 
-- [ ] Complete
-  - [ ] D1: Keyed main-process proxy & connection resolver (`local`, SSH, enrolled `/v1/machines/:id/daemon/v1/*`), keyed `taskAttachment` & `browserControl`, no window reload on daemon switch
-  - [ ] D2a: `DaemonRegistry` + `root.transportFor` + `usePlaceTransport()` sweep across renderer call sites
-  - [ ] C3: Unified `KnownHosts` store + per-transport capabilities replacing ~20 `remoteEnvironments.remote` readers & stale `GitHubIdentityGate`
-  - [ ] D2b: Per-daemon store keying (`StreamStore`, `FilesStore`, `TerminalsStore`, `gitFacts`, `servers`, `models`, `homeFolder`, `branchPrefix`, cursors), Space aggregation, daemon-keyed persistence
-  - [ ] D3: Per-machine offline/revoked status & zero-fallback verification
+- [x] Complete
+  - [x] D1: Keyed main-process proxy & connection resolver (`local`, SSH, enrolled `/v1/machines/:id/daemon/v1/*`), keyed `taskAttachment` & `browserControl`, no window reload on daemon switch
+  - [x] D2a: `DaemonRegistry` + `root.transportFor` + `usePlaceTransport()` sweep across renderer call sites
+  - [x] C3: Unified `KnownHosts` store + per-transport capabilities replacing ~20 `remoteEnvironments.remote` readers & stale `GitHubIdentityGate`
+  - [x] D2b: Per-daemon store keying (`StreamStore`, `FilesStore`, `TerminalsStore`, `gitFacts`, `servers`, `models`, `homeFolder`, `branchPrefix`, cursors), Space aggregation, daemon-keyed persistence
+  - [x] D3: Per-machine offline/revoked status & zero-fallback verification
 
 **Done when:** One Electron window holds live local and multiple enrolled daemon `Transport`s concurrently; switching chats rebinds all stores cleanly without reload or fallback, and `remoteEnvironments.remote` / duplicate `KnownHosts` are gone.
-**Verify:** `bunx turbo run typecheck test --filter=@clowdy/desktop` + `cd apps/daemon && bun test test/backend-real-adapter.test.ts` + Biome lint.
-**Commits:** None yet.
+**Verify:** `bunx turbo run typecheck test --filter=@clowdy/desktop` + `cd apps/daemon && bun test test/backend-real-adapter.test.ts` + Biome lint (Verified: `apps/desktop` typecheck + 15 test files / 351 tests, `apps/daemon/test/backend-real-adapter.test.ts` 2/2, `@clowdy/protocol` 14 files / 415 tests, `bun run lint` clean).
+**Commits:** Committed on `clowdy/dev`.
 
 ---
 

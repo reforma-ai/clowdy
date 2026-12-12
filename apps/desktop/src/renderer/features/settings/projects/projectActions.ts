@@ -238,7 +238,7 @@ export async function locateFolder(
  * to whether it was moved: false when the person closed the dialog, the window has none (a page outside the desktop app), or the daemon refused.
  */
 export async function locateFolderByDialog(root: RootStore, project: Project, folder: ProjectFolder): Promise<boolean> {
-    const choose = nativeFolderDialog();
+    const choose = nativeFolderDialog(root.transportFor?.({ projectId: project.id }) ?? root.transport);
 
     if (!choose) return false;
 

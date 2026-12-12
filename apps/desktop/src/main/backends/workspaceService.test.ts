@@ -498,3 +498,28 @@ it('keeps sibling operations independent across repeated context stops', async (
     expect(await readMachine(workspace)).toEqual({ machine: 'machine' });
     await sibling.stop();
 });
+
+it('ensureWorkspace idempotently reuses an active enrolled proxy per machine and exposes workspaceAddress without local fallback', async () => {
+    const f = await fixture({ multipleMachines: true });
+    const statuses: { daemonId: string; status: string }[] = [];
+    const off = f.service.onWorkspaceStatus(event => statuses.push(event));
+    try {
+        const first = await f.service.ensureWorkspace({ connectionId: f.selection.connectionId, machineId: 'machine' });
+        const second = await f.service.ensureWorkspace({
+            connectionId: f.selection.connectionId,
+            machineId: 'machine',
+        });
+        const other = await f.service.ensureWorkspace({ connectionId: f.selection.connectionId, machineId: 'second' });
+        expect(first.daemonId).toBe(`enrolled:${f.selection.connectionId}:machine`);
+        expect(second).toEqual(first);
+        expect(other.daemonId).toBe(`enrolled:${f.selection.connectionId}:second`);
+        expect(other.url).not.toBe(first.url);
+        expect(f.service.workspaceAddress(first.daemonId)).toEqual({ url: first.url, token: first.token });
+        expect(f.service.workspaceAddress('enrolled:missing:machine')).toBeUndefined();
+        await f.service.signOut(f.selection.connectionId);
+        expect(f.service.workspaceAddress(first.daemonId)).toBeUndefined();
+        expect(statuses.some(s => s.daemonId === first.daemonId && s.status === 'revoked')).toBe(true);
+    } finally {
+        off();
+    }
+});

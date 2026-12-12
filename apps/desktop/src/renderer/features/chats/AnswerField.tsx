@@ -4,6 +4,7 @@ import { type ComposerDoc, RichInput, type RichInputHandle } from '@clowdy/compo
 import { Clip } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import styles from './AnswerField.module.css';
 import { draftOf, saveDraft } from './composerDrafts';
 import { serializeMention } from './composerMentions';
@@ -36,6 +37,7 @@ export interface AnswerFieldProps {
  * question asks for what is in it (`useOwnAnswer`).
  */
 export function AnswerField({ draftKey, chatId, folders, place, field, attach, controls }: AnswerFieldProps) {
+    const transport = usePlaceTransport();
     const box = useRef<HTMLDivElement>(null);
     const picker = useRef<HTMLInputElement>(null);
     const triggers = useMentionTriggers(box, place, chatId);
@@ -95,6 +97,7 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                     void pasteFiles(files, {
                         folders,
                         place,
+                        transport,
                         mention: chips => field.current?.insertMentions(chips),
                         attach: attach.add,
                     })

@@ -14,8 +14,9 @@ import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { CardRow } from '../../shared/CardRow';
+import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
-import { remoteEnvironments } from '../remote/remoteStore';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
 import { MachineWorkspaceAccess } from './MachineWorkspaceAccess';
@@ -39,6 +40,7 @@ export interface MachineRowProps {
 
 /** One machine: its name, platform and presence, and for its owner the team it is shared with and Unpair. */
 export function MachineRow({ store, connection, machine, teams, isThisComputer, now }: MachineRowProps) {
+    const root = useOptionalRootStore();
     const isOwner = connection.user !== null && machine.ownerUserId === connection.user.id;
     const PlatformIcon = PLATFORM_ICONS[machine.platform];
 
@@ -55,7 +57,7 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
                     <Chip size="xs" shape="pill" tone={machine.online ? 'success' : 'neutral'}>
                         {machine.online ? 'Online' : 'Offline'}
                     </Chip>
-                    {isThisComputer && !remoteEnvironments.remote && (
+                    {isThisComputer && !isRemoteDaemon(root?.transport) && (
                         <Chip size="xs" shape="pill" tone="accent">
                             This computer
                         </Chip>

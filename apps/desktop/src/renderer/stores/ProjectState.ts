@@ -128,7 +128,7 @@ export class ProjectState implements TaskHost {
     readonly #unresolvedKeys = new Set<string>();
 
     constructor(
-        private readonly transport: Transport,
+        readonly transport: Transport,
         project: Project
     ) {
         this.id = project.id;

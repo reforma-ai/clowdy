@@ -1,10 +1,11 @@
 import { errorMessage } from '@clowdy/lib';
 
 import { absolutePath } from '../openWith';
-import { remoteEnvironments } from '../remote/remoteStore';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 
 import type { ClipboardEntry, FileClipboard } from '@clowdy/file-manager';
 import type { DesktopBridge } from '../../../shared/bridge';
+import type { Transport } from '../../daemon/transport';
 
 type ClipboardBridge = Pick<DesktopBridge, 'readClipboardFiles' | 'writeClipboardFiles' | 'pasteClipboardFiles'>;
 
@@ -64,11 +65,14 @@ export function systemFileClipboard(bridge: ClipboardBridge, root: string): File
  * and none while the window works on a remote environment: the place is on the server, and the system's clipboard holds files of this computer. With none the manager copies and pastes
  * within the tree, through the daemon.
  */
-export function clipboardOf(root: string | undefined): FileClipboard | undefined {
+export function clipboardOf(
+    root: string | undefined,
+    transport?: Pick<Transport, 'isLocal'>
+): FileClipboard | undefined {
     const bridge = window.desktop;
 
     // A shell older than this renderer lacks the three methods together.
-    return root !== undefined && !remoteEnvironments.remote && bridge?.readClipboardFiles !== undefined
+    return root !== undefined && !isRemoteDaemon(transport) && bridge?.readClipboardFiles !== undefined
         ? systemFileClipboard(bridge, root)
         : undefined;
 }
