@@ -101,21 +101,15 @@ export const McpSection = observer(function McpSection() {
             const { path } = await root.transport.createMcpProviderConfig({ providerId: 'clowdy' });
             openPath(path);
         } catch (error) {
-            toast.error({ message: error instanceof Error ? error.message : 'Could not open mcp.json' });
+            toast.error({ message: error instanceof Error ? error.message : 'Could not open .mcp.json' });
         } finally {
             setOpeningKey(current => (current === key ? undefined : current));
         }
     };
 
     const warnings = active.status === 'ready' ? active.catalog.warnings : [];
-    const inheritedCount = active.status === 'ready' ? active.catalog.inheritedCount : 0;
     const configGroups = active.status === 'ready' ? groupProviderConfigs(active.catalog.providerConfigs, project) : [];
     const groupByFolder = Boolean(project && project.folders.length > 1) || configGroups.length > 1;
-    const serversDescription = project
-        ? inheritedCount > 0
-            ? `Available to sessions in ${project.name} alongside ${inheritedCount} global ${inheritedCount === 1 ? 'server' : 'servers'}`
-            : `Available to sessions in ${project.name}`
-        : 'Available to all agent sessions';
 
     const confirmRemove = (server: McpServerEntry) => {
         openConfirmModal({
@@ -179,18 +173,13 @@ export const McpSection = observer(function McpSection() {
                 }
                 description={
                     active.status === 'ready' && active.catalog.configPath ? (
-                        <span className={styles.sectionDescription}>
-                            <span>{serversDescription}</span>
-                            <ConfigPathLink
-                                path={active.catalog.configPath}
-                                label={canOpen ? 'Open mcp.json' : 'Copy mcp.json path'}
-                                isPending={openingKey === 'clowdy:global'}
-                                onPress={() => void openClowdyConfig()}
-                            />
-                        </span>
-                    ) : (
-                        serversDescription
-                    )
+                        <ConfigPathLink
+                            path={active.catalog.configPath}
+                            label={canOpen ? 'Open .mcp.json' : 'Copy .mcp.json path'}
+                            isPending={openingKey === 'clowdy:global'}
+                            onPress={() => void openClowdyConfig()}
+                        />
+                    ) : undefined
                 }
             >
                 {active.status === 'loading' ? (

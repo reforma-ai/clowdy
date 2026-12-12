@@ -229,6 +229,7 @@ describe('check', () => {
             current: 101,
             previous: null,
             unconfirmed: true,
+            announceOnLaunch: true,
             rejected: [],
             proven: [],
             shell: null,
@@ -548,15 +549,23 @@ describe('shell upgrade with a cached bundle', () => {
 });
 
 describe('trial', () => {
-    test('a bundle that is ready stays', async () => {
+    test('confirms a background update once when its first window is ready', async () => {
         const app = machine();
+        app.publish(101);
+        await (await app.launch()).ota.check();
+        const { ota } = await app.launch();
+        ota.watchReady();
 
-        await installAndConfirm(app, 101);
+        await expect(ota.ready()).resolves.toBe(true);
+        await expect(ota.ready()).resolves.toBe(false);
+        await ota.check();
         await wait(40);
 
         expect(app.relaunch).not.toHaveBeenCalled();
         expect(await app.state()).toMatchObject({ current: 101, unconfirmed: false });
-        expect((await app.launch()).bundle.version).toBe(101);
+        const next = await app.launch();
+        expect(next.bundle.version).toBe(101);
+        await expect(next.ota.ready()).resolves.toBe(false);
     });
 
     test('a bundle that is not ready in time is rejected, and the previous one runs', async () => {
@@ -576,6 +585,7 @@ describe('trial', () => {
             current: 101,
             previous: null,
             unconfirmed: true,
+            announceOnLaunch: false,
             rejected: [102],
             proven: [],
             shell: null,
@@ -586,7 +596,7 @@ describe('trial', () => {
         expect(back.bundle.version).toBe(101);
 
         // Still published, the rejected bundle is not installed again.
-        await back.ota.ready();
+        await expect(back.ota.ready()).resolves.toBe(false);
         await expect(back.ota.check()).resolves.toBeNull();
         expect(await app.installed()).toEqual(['101', '102']);
     });
@@ -603,6 +613,7 @@ describe('trial', () => {
             current: null,
             previous: null,
             unconfirmed: false,
+            announceOnLaunch: false,
             rejected: [101],
             proven: [],
             shell: null,
@@ -790,6 +801,8 @@ describe('bootstrap', () => {
         await ota.bootstrap(progress);
         expect((await ota.choose()).version).toBe(102);
         expect(progress).toHaveBeenCalledWith(1);
+        await expect(ota.ready()).resolves.toBe(false);
+        await ota.check();
         app.fetch.mockRejectedValue(new Error('offline'));
         expect((await app.launch()).bundle.version).toBe(102);
     });

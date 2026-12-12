@@ -359,8 +359,8 @@ export interface DesktopBridge {
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
     saveMarkdown?: (filename: string, content: string) => Promise<boolean>;
-    /** Says the page has rendered. An update on its first launch that never says so within 30 seconds is rolled back. */
-    ready: () => Promise<void>;
+    /** Says the page has rendered. True when this page should announce a background update that just took effect. */
+    ready: () => Promise<boolean | undefined>;
     /** What the app knows about its updates now. */
     getUpdateStatus: () => Promise<UpdateStatus>;
     /** Called with the status each time it changes. Returns a function that stops listening. */

@@ -59,6 +59,19 @@ describe('config', () => {
                 expect(loadConfig(env, platform).configDir).toBe(join(homedir(), '.clowdy'));
             }
         }
+        expect(
+            loadConfig(
+                {
+                    CLOWDY_PROFILE: 'dev',
+                    CLOWDY_DATA_DIR: daemonDataDir({
+                        platform: 'darwin',
+                        home: homedir(),
+                        env: { CLOWDY_PROFILE: 'dev' },
+                    }),
+                },
+                'darwin'
+            ).configDir
+        ).toBe(join(homedir(), '.clowdy'));
         expect(loadConfig({ CLOWDY_DATA_DIR: '/tmp/d' }, 'linux').configDir).toBe('/tmp/d');
         expect(loadConfig({ CLOWDY_DATA_DIR: '/tmp/d', CLOWDY_CONFIG_DIR: '/tmp/c' }, 'linux').configDir).toBe(
             '/tmp/c'

@@ -32,6 +32,8 @@ export type ToastOptions = {
     cancel?: { label: string; onPress: () => void };
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
+    /** Opens a link in a new window and keeps the toast open. */
+    actionLink?: { label: string; href: string };
     /** Makes the toast pressable without adding a visible action button. */
     press?: { label: string; onPress: () => void };
     /** Dark on a light page, light on a dark page. On unless set to false. */
@@ -215,20 +217,37 @@ export function ToastRegion({
                             </div>
                         </div>
 
-                        <Show when={t.content.action != null}>
-                            <Button
-                                variant="filled"
-                                color="secondary"
-                                size="xs"
-                                className={styles.action}
-                                onPress={() => {
-                                    t.content.action?.onPress();
-                                    queue.close(t.key);
-                                }}
-                            >
-                                {t.content.action?.label}
-                            </Button>
-                        </Show>
+                        {(t.content.actionLink || t.content.action) && (
+                            <div className={styles.actions}>
+                                {t.content.actionLink && (
+                                    <Button
+                                        variant="filled"
+                                        color="secondary"
+                                        size="xs"
+                                        className={styles.action}
+                                        href={t.content.actionLink.href}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        {t.content.actionLink.label}
+                                    </Button>
+                                )}
+                                {t.content.action && (
+                                    <Button
+                                        variant="filled"
+                                        color="secondary"
+                                        size="xs"
+                                        className={styles.action}
+                                        onPress={() => {
+                                            t.content.action?.onPress();
+                                            queue.close(t.key);
+                                        }}
+                                    >
+                                        {t.content.action.label}
+                                    </Button>
+                                )}
+                            </div>
+                        )}
 
                         {t.content.cancel ? (
                             <Button
