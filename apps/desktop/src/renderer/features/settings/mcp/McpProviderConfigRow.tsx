@@ -50,7 +50,7 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                 </Text>
             </div>
 
-            {config.serverNames && config.serverNames.length > 0 && (
+            {config.serverNames && config.serverNames.length > 0 ? (
                 <div className={styles.servers}>
                     {config.serverNames.map(name => (
                         <Chip key={name} size="xs" tone="neutral">
@@ -58,6 +58,10 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                         </Chip>
                     ))}
                 </div>
+            ) : (
+                <Text variant="xs" color="secondary" whitespace="nowrap">
+                    No MCPs
+                </Text>
             )}
         </SettingsLayout.Block>
     );
