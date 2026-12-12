@@ -235,6 +235,10 @@ describe('the queue in the composer', () => {
         expect(container.querySelector('[role="status"]')?.textContent).toBe(
             'Queue paused: the reply failed. Use the up arrow on a message to resume.'
         );
+
+        await mount(chatWith([queued('q-1', 'Later')]), 'running');
+
+        expect(container.querySelector('[aria-label="Queued messages"] [role="status"]')).toBeNull();
     });
 
     it('steers with a queued message and removes one with its files', async () => {

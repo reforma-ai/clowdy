@@ -4153,6 +4153,7 @@ export class FixtureTransport implements Transport {
             chat.orchestratorRunId = id;
         }
 
+        if (chat.queuePaused === 'stopped') delete chat.queuePaused;
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
         this.#startTurn(chat, run, {
             kind: 'user',

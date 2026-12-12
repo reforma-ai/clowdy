@@ -503,6 +503,27 @@ describe('FixtureTransport', () => {
             expect((await chatOf(transport, 'c-1')).queue).toBeUndefined();
         });
 
+        it('unpauses a held queue when a fresh message is sent at rest', async () => {
+            const { transport } = await connected();
+
+            await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'First' });
+            await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'Second' });
+            await transport.command({ type: 'run.cancel', runId: 'r-orch-1' });
+
+            const stopped = await chatOf(transport, 'c-1');
+            expect(stopped.queuePaused).toBe('stopped');
+
+            await transport.command({ type: 'chat.removeQueued', chatId: 'c-1', itemId: stopped.queue![0].id });
+            await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'Edited first' });
+
+            expect((await chatOf(transport, 'c-1')).queuePaused).toBeUndefined();
+            expect((await people(transport, 'c-1')).at(-1)).toBe('Edited first');
+
+            await vi.advanceTimersByTimeAsync(1500);
+            expect((await people(transport, 'c-1')).at(-1)).toBe('Second');
+            expect((await chatOf(transport, 'c-1')).queue).toBeUndefined();
+        });
+
         it('moves a message among its own kind and removes one', async () => {
             const { transport } = await connected();
 
