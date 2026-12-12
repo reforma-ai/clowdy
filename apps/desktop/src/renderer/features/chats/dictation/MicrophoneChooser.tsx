@@ -4,6 +4,7 @@ import { ListBox, ListBoxItem } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
+import { ChevronDown } from '@clowdy/icons/10';
 import { reaction } from 'mobx';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Dialog } from 'react-aria-components';
@@ -169,13 +170,16 @@ export function MicrophoneSettings({ microphones }: { microphones?: MicrophoneSo
             <Button
                 ref={anchor}
                 size="sm"
-                variant="filling"
+                variant="filled"
+                color="secondary"
+                contentClassName={styles.microphoneTrigger}
                 aria-label="Input device"
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 onPress={() => setOpen(true)}
             >
-                {microphoneChoice.chosen?.label ?? 'System default'}
+                <span className={styles.microphoneValue}>{microphoneChoice.chosen?.label ?? 'System default'}</span>
+                <ChevronDown aria-hidden="true" className={styles.microphoneChevron} />
             </Button>
             <MicrophonePopover anchor={anchor} open={open} onOpenChange={setOpen} microphones={microphones} />
         </>
