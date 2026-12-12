@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData } from '../../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider, SETTINGS_PAGES } from '../../stores';
 import { SourceControlPreferences, sourceControlPreferences } from '../changes/sourceControlPreferences';
@@ -142,6 +142,31 @@ describe('Settings', () => {
         await press(option('Source Control'));
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
         expect(named(container, 'button', 'Start from')).toBeNull();
+    });
+
+    it('shows space favicons in the Worktrees section picker and its menu', async () => {
+        const project = store.projectById(FIXTURE_PROJECT_ID)!;
+        await store.projectIcons.load(project.id, project.folders[0]!.path);
+        store.ui.openWorktreeSettings(project.id);
+        await draw();
+
+        const picker = container.querySelector<HTMLButtonElement>('button[aria-label="Space"]')!;
+        expect(picker.textContent).toBe('Car Rental');
+        expect(picker.closest('section')?.querySelector('h2')?.textContent).toBe('Spaces and folders');
+        expect(picker.closest('[data-divided]')).toBeNull();
+        const favicon = picker.querySelector('img')?.src;
+        expect(favicon).toMatch(/^blob:/);
+
+        await press(picker);
+        const options = [...document.body.querySelectorAll('[role="listbox"] [role="option"]')];
+        const carRental = options.find(item => item.textContent === 'Car Rental');
+        expect(carRental?.querySelector('img')?.src).toBe(favicon);
+
+        const clowdy = options.find(item => item.textContent === 'Clowdy');
+        expect(clowdy?.querySelector('[data-initial="C"]')).not.toBeNull();
+        await press(clowdy);
+        expect(store.ui.settingsWorktreeTarget?.projectId).toBe(FIXTURE_EMPTY_PROJECT_ID);
+        expect(picker.textContent).toBe('Clowdy');
     });
 
     it('remembers the default diff layout chosen in Source Control', async () => {

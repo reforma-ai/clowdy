@@ -244,7 +244,7 @@ describe('Enrolled machines in one Space', () => {
                 )
             );
 
-            expect(named(container, 'button', 'Space')?.textContent).toContain('Remote Site (Build box)');
+            expect(container.querySelector('button[aria-label="Space"]')?.textContent).toBe('Remote Site (Build box)');
             expect(named(container, 'button', 'Folder')?.textContent).toContain('site');
             const edit = [...container.querySelectorAll('button')].find(
                 button => button.textContent === 'Edit setup…'

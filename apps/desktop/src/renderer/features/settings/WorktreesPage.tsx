@@ -5,6 +5,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
+import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { openManageWorktrees } from '../worktrees';
@@ -36,6 +37,7 @@ export const WorktreesPage = observer(function WorktreesPage() {
         return {
             id: project.id,
             label: showMachine ? `${project.name} (${root.daemonLabel(daemonId)})` : project.name,
+            project,
         };
     });
     const project =
@@ -73,26 +75,34 @@ export const WorktreesPage = observer(function WorktreesPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Spaces and folders">
+            <SettingsLayout.Section
+                title="Spaces and folders"
+                action={
+                    project && (
+                        <Select
+                            aria-label="Space"
+                            size="sm"
+                            icon={<ProjectIcon project={project} />}
+                            items={choices}
+                            selectedKey={project.id}
+                            onSelectionChange={(key: unknown) => {
+                                const next = choices.find(candidate => candidate.id === key);
+                                if (next) ui.setSettingsWorktreeTarget(next.id);
+                            }}
+                        >
+                            {item => (
+                                <ListBoxItem
+                                    id={item.id}
+                                    text={item.label}
+                                    icon={<ProjectIcon project={item.project} />}
+                                />
+                            )}
+                        </Select>
+                    )
+                }
+            >
                 {project ? (
                     <SettingsLayout.Card>
-                        <SettingsLayout.Row
-                            title="Space"
-                            description="Select a space to manage worktrees and configure folder setup"
-                        >
-                            <Select
-                                aria-label="Space"
-                                size="sm"
-                                items={choices}
-                                selectedKey={project.id}
-                                onSelectionChange={(key: unknown) => {
-                                    const next = choices.find(candidate => candidate.id === key);
-                                    if (next) ui.setSettingsWorktreeTarget(next.id);
-                                }}
-                            >
-                                {item => <ListBoxItem id={item.id} text={item.label} />}
-                            </Select>
-                        </SettingsLayout.Row>
                         <SettingsLayout.Row
                             title="Checkouts"
                             description="Create, remove or tidy up worktrees across this space"
