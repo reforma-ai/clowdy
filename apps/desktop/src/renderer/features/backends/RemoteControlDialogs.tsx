@@ -21,24 +21,23 @@ import { useSignInPending } from './useSignInPending';
 import type { BackendControllerPairing } from '@clowdy/protocol';
 import type { Backends } from './backendsStore';
 
-type Step = 'signin' | 'confirm' | 'code';
+type Step = 'signin' | 'code';
 
 export interface RemoteControlDialogProps {
     store: Backends;
-    /** When already enabled, opens directly on the pairing code view. */
+    /** Pairing code created by the caller (e.g. when remote access is enabled or reopened). */
     initialPairing?: { machineId: string; pairing: BackendControllerPairing };
 }
 
 /**
- * Opens the "Connect another device" flow:
+ * Opens the pairing flow:
  * 1) Sign in to Clowdy Cloud (skipped if already connected)
- * 2) Confirm allowing remote devices to control this computer
- * 3) Display the XXXX-XXXX approval code (with phone QR placeholder)
+ * 2) Display the XXXX-XXXX approval code (with phone QR placeholder)
  */
 export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
     openFormDialog({
         width: 440,
-        ariaLabel: props.initialPairing ? 'Approve on your device' : 'Connect another device',
+        ariaLabel: props.initialPairing ? 'Approve on your device' : 'Sign in to Clowdy Cloud',
         component: <RemoteControlFlow {...props} />,
     });
 }
@@ -47,14 +46,12 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
     const { modal } = useModalContext();
     const titleId = useModalTitleId();
     const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
-    const connected = Boolean(cloud && isConnected(cloud));
 
-    const [step, setStep] = useState<Step>(() => (initialPairing ? 'code' : connected ? 'confirm' : 'signin'));
+    const [step, setStep] = useState<Step>(() => (initialPairing ? 'code' : 'signin'));
     const [machineId, setMachineId] = useState<string | undefined>(initialPairing?.machineId);
     const [pairing, setPairing] = useState<BackendControllerPairing | undefined>(initialPairing?.pairing);
     const [deviceTab, setDeviceTab] = useState<'computer' | 'phone'>('computer');
     const [signingIn, setSigningIn] = useState(false);
-    const [enabling, setEnabling] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [failure, setFailure] = useState('');
 
@@ -82,14 +79,21 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
         try {
             const result = await bridge.signIn({ connectionId: CLOUD_BACKEND_CONNECTION_ID });
             waitingRef.current = false;
-            setSigningIn(false);
-            if (!cancelledRef.current && result.status === 'connected') {
-                setStep('confirm');
+            if (cancelledRef.current || result.status !== 'connected') {
+                setSigningIn(false);
+                return;
+            }
+            const enabled = await enableRemoteControl(store, result);
+            if (!cancelledRef.current) {
+                setMachineId(enabled.machineId);
+                setPairing(enabled.pairing);
+                setStep('code');
             }
         } catch (error) {
             waitingRef.current = false;
-            setSigningIn(false);
             if (!cancelledRef.current) setFailure(reasonOf(error));
+        } finally {
+            setSigningIn(false);
         }
     };
 
@@ -100,23 +104,6 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
             await bridge.cancelSignIn();
         } catch (error) {
             setFailure(reasonOf(error));
-        }
-    };
-
-    const confirmAllow = async () => {
-        if (!cloud || !isConnected(cloud) || enabling) return;
-        setEnabling(true);
-        setFailure('');
-
-        try {
-            const enabled = await enableRemoteControl(store, cloud);
-            setMachineId(enabled.machineId);
-            setPairing(enabled.pairing);
-            setStep('code');
-        } catch (error) {
-            setFailure(reasonOf(error));
-        } finally {
-            setEnabling(false);
         }
     };
 
@@ -152,42 +139,6 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
                 onSignIn={() => void startSignIn()}
                 onCancelSignIn={() => void cancelSignIn()}
             />
-        );
-    }
-
-    if (step === 'confirm') {
-        return (
-            <DialogLayout
-                className={styles.form}
-                title={`Allow devices to control ${computerPhrase}?`}
-                description={`Authorized devices will be able to open Spaces, run agents, and access files on ${computerPhrase}`}
-                actions={
-                    <div className={styles.actions}>
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            isDisabled={enabling}
-                            onPress={() => modal.cancel()}
-                        >
-                            Cancel
-                        </Button>
-                        <Button
-                            color="contrast"
-                            isPending={enabling}
-                            isDisabled={!connected}
-                            onPress={() => void confirmAllow()}
-                        >
-                            Allow
-                        </Button>
-                    </div>
-                }
-            >
-                {failure && (
-                    <Text variant="sm" color="danger" role="alert">
-                        {failure}
-                    </Text>
-                )}
-            </DialogLayout>
         );
     }
 

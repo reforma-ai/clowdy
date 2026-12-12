@@ -40,6 +40,54 @@
     --clowdy-button-padding-inline: var(--spacing-20);
 }
 
+.cloudAccountTop {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.cloudAccountHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.cloudAccountUser {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    flex: 1;
+    min-width: 0;
+}
+
+.cloudAvatar {
+    --clowdy-avatar-size: var(--spacing-40);
+}
+
+.cloudAccountIdentity {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.cloudAccountBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.cloudAccountLeft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
 .selfHostedLink {
     display: flex;
     justify-content: center;
@@ -133,4 +181,49 @@
     flex-direction: column;
     gap: var(--spacing-xxs);
     min-width: 0;
+}
+
+.remoteBlock {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.devicesPanel {
+    overflow: hidden;
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+}
+
+.devicesHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    padding: var(--spacing-sm) var(--spacing-lg);
+    border-bottom: 1px solid var(--color-secondary-muted-border);
+}
+
+.devicesEmpty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-xl);
+    text-align: center;
+}
+
+.devicesList {
+    display: flex;
+    flex-direction: column;
+}
+
+.devicesRow {
+    padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.devicesRow + .devicesRow {
+    border-top: 1px solid var(--color-secondary-muted-border);
 }

@@ -192,7 +192,7 @@ describe('Machines page', () => {
         expect(text(container)).not.toContain('Studio Mac');
     });
 
-    it('guides through Clowdy Cloud sign-in, confirmation, and pairing code generation when signed out', async () => {
+    it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {
         await draw([LOCAL, CLOUD_OUT]);
 
         bridge.signIn.mockImplementation(async () => {
@@ -206,10 +206,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).toContain('Allow devices to control this Mac?');
-
-        await press(buttonNamed(document.body, 'Allow'));
-        await settle();
+        expect(text(document.body)).not.toContain('Allow devices to control this Mac?');
         expect(daemon.transport.pairBackendWorker).toHaveBeenCalledTimes(1);
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
 
@@ -222,19 +219,16 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('QR pairing will appear here');
     });
 
-    it('skips sign-in when already connected to Clowdy Cloud', async () => {
+    it('opens the pairing code modal directly when already connected to Clowdy Cloud', async () => {
         await draw([LOCAL, CLOUD_IN]);
 
         await press(remoteSwitch());
         await settle();
-        expect(text(document.body)).toContain('Allow devices to control this Mac?');
-
-        await press(buttonNamed(document.body, 'Allow'));
-        await settle();
+        expect(text(document.body)).not.toContain('Allow devices to control this Mac?');
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
     });
 
-    it('lists controlling devices, supports adding and removing devices, and turns off with confirmation', async () => {
+    it('lists controlling devices inside the card, supports Get a pairing code and removal, and turns off with confirmation', async () => {
         const now = Date.now();
         const enrolledMine = machine({
             id: 'machine_me',
@@ -260,23 +254,30 @@ describe('Machines page', () => {
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
+        const card = container.querySelector('section[aria-label="Studio Mac"]');
         expect(remoteSwitch().checked).toBe(true);
-        expect(text(container)).toContain('Remote access on');
-        expect(text(container)).toContain('Devices that can control this Mac');
-        expect(text(container)).toContain('Travel MacBook');
-        expect(text(container)).toContain('macOS, Bob');
-        expect(text(container)).not.toContain('Build box');
+        expect(text(card)).toContain('Remote access on');
+        expect(text(card)).toContain('Devices that can control this Mac');
+        expect(text(card)).toContain('Travel MacBook');
+        expect(text(card)).toContain('macOS, Bob');
+        expect(text(card)).not.toContain('Build box');
+
+        await press(buttonNamed(container, 'Get a pairing code'));
+        await settle();
+        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
+        await press(buttonNamed(document.body, 'Done'));
+        await settle();
 
         await press(buttonNamed(container, 'Remove Travel MacBook'));
         const revokeModal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
         expect(revokeModal.title).toBe('Remove Travel MacBook?');
         await act(async () => revokeModal.onConfirm?.());
         await settle();
-        expect(text(container)).toContain('Add a device to control this Mac remotely');
+        expect(text(card)).toContain('Add a device to control this Mac remotely');
 
         await press(buttonNamed(container, 'Add device'));
         await settle();
-        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
+        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
 
         await press(remoteSwitch());
         const turnOffModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;

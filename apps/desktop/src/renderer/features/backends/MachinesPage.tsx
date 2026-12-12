@@ -15,7 +15,12 @@ import { reasonOf } from '../remote/remoteActions';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { formatAgo } from '../tasks/taskView';
 import styles from './Backends.module.css';
-import { createControllerPairing, disableRemoteControl, revokeControllerDevice } from './backendActions';
+import {
+    createControllerPairing,
+    disableRemoteControl,
+    enableRemoteControl,
+    revokeControllerDevice,
+} from './backendActions';
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, platformLabel } from './backendsView';
 import { openRemoteControlDialog } from './RemoteControlDialogs';
@@ -177,12 +182,25 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
-    const onToggleRemoteControl = (next: boolean) => {
-        if (next) {
+    const onToggleRemoteControl = async (next: boolean) => {
+        if (!next) {
+            confirmTurnOffRemoteControl();
+            return;
+        }
+        if (!cloud || !isConnected(cloud)) {
             openRemoteControlDialog({ store: backends });
             return;
         }
-        confirmTurnOffRemoteControl();
+        if (openingPairing) return;
+        setOpeningPairing(true);
+        try {
+            const enabled = await enableRemoteControl(backends, cloud);
+            openRemoteControlDialog({ store: backends, initialPairing: enabled });
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setOpeningPairing(false);
+        }
     };
 
     const confirmRevokeController = (controller: BackendMachineController) => {
@@ -202,18 +220,6 @@ export const MachinesPage = observer(function MachinesPage() {
             },
         });
     };
-
-    const addDeviceButton = (
-        <Button
-            variant="bordered"
-            color="secondary"
-            size="sm"
-            isPending={openingPairing}
-            onPress={() => void openPairingCode()}
-        >
-            Add device
-        </Button>
-    );
 
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
@@ -241,76 +247,105 @@ export const MachinesPage = observer(function MachinesPage() {
                         </div>
                     </SettingsLayout.Block>
                     {backends.bridge && cloud && (
-                        <SettingsLayout.Row
-                            title={`Allow remote connections to ${computerPhrase}`}
-                            description={
-                                remoteControlOn
-                                    ? `Approved devices can connect through Clowdy Cloud and control ${computerPhrase}`
-                                    : `Turn on to attach another device and control ${computerPhrase} remotely`
-                            }
-                        >
-                            <Switch size="sm" isSelected={remoteControlOn} onChange={onToggleRemoteControl} />
-                        </SettingsLayout.Row>
-                    )}
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+                        <SettingsLayout.Block className={styles.remoteBlock}>
+                            <SettingsLayout.Row
+                                inset={false}
+                                title={`Allow remote connections to ${computerPhrase}`}
+                                description={
+                                    remoteControlOn
+                                        ? `Approved devices can connect through Clowdy Cloud and control ${computerPhrase}`
+                                        : `Turn on to attach another device and control ${computerPhrase} remotely`
+                                }
+                            >
+                                {remoteControlOn && (
+                                    <Button
+                                        variant="bordered"
+                                        color="secondary"
+                                        size="sm"
+                                        isPending={openingPairing}
+                                        onPress={() => void openPairingCode()}
+                                    >
+                                        Get a pairing code
+                                    </Button>
+                                )}
+                                <Switch
+                                    size="sm"
+                                    isDisabled={openingPairing}
+                                    isSelected={remoteControlOn}
+                                    onChange={next => void onToggleRemoteControl(next)}
+                                />
+                            </SettingsLayout.Row>
 
-            {remoteControlOn && (
-                <SettingsLayout.Section
-                    title={`Devices that can control ${computerPhrase}`}
-                    description="Only devices paired with a code can connect"
-                    action={
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            iconOnly
-                            aria-label="Refresh devices"
-                            isPending={refreshing}
-                            onPress={() => void refreshDevices()}
-                        >
-                            <Refresh size={14} aria-hidden />
-                        </Button>
-                    }
-                >
-                    {controllers.length === 0 ? (
-                        <SettingsLayout.EmptyCard
-                            label={`Add a device to control ${computerPhrase} remotely`}
-                            action={addDeviceButton}
-                        />
-                    ) : (
-                        <>
-                            <SettingsLayout.Card divided>
-                                {controllers.map(controller => {
-                                    const ControllerIcon = PLATFORM_ICONS[controller.platform];
-                                    return (
-                                        <SettingsLayout.Row
-                                            key={controller.id}
-                                            title={
-                                                <RowTitle
-                                                    icon={<ControllerIcon size={14} aria-hidden />}
-                                                    name={controller.name}
-                                                />
-                                            }
-                                            description={controllerDetails(controller, backends.now)}
+                            {remoteControlOn && (
+                                <div className={styles.devicesPanel}>
+                                    <div className={styles.devicesHeader}>
+                                        <Text variant="xs" weight="medium" color="secondary">
+                                            {`Devices that can control ${computerPhrase}`}
+                                        </Text>
+                                        <Button
+                                            variant="ghost"
+                                            size="xs"
+                                            iconOnly
+                                            aria-label="Refresh devices"
+                                            isPending={refreshing}
+                                            onPress={() => void refreshDevices()}
                                         >
+                                            <Refresh size={14} aria-hidden />
+                                        </Button>
+                                    </div>
+
+                                    {controllers.length === 0 ? (
+                                        <div className={styles.devicesEmpty}>
+                                            <Text variant="xs" color="secondary">
+                                                {`Add a device to control ${computerPhrase} remotely`}
+                                            </Text>
                                             <Button
                                                 variant="bordered"
                                                 color="secondary"
                                                 size="sm"
-                                                aria-label={`Remove ${controller.name}`}
-                                                onPress={() => confirmRevokeController(controller)}
+                                                isPending={openingPairing}
+                                                onPress={() => void openPairingCode()}
                                             >
-                                                Remove
+                                                Add device
                                             </Button>
-                                        </SettingsLayout.Row>
-                                    );
-                                })}
-                            </SettingsLayout.Card>
-                            <SettingsLayout.ListActions>{addDeviceButton}</SettingsLayout.ListActions>
-                        </>
+                                        </div>
+                                    ) : (
+                                        <div className={styles.devicesList}>
+                                            {controllers.map(controller => {
+                                                const ControllerIcon = PLATFORM_ICONS[controller.platform];
+                                                return (
+                                                    <SettingsLayout.Row
+                                                        key={controller.id}
+                                                        inset={false}
+                                                        className={styles.devicesRow}
+                                                        title={
+                                                            <RowTitle
+                                                                icon={<ControllerIcon size={14} aria-hidden />}
+                                                                name={controller.name}
+                                                            />
+                                                        }
+                                                        description={controllerDetails(controller, backends.now)}
+                                                    >
+                                                        <Button
+                                                            variant="bordered"
+                                                            color="secondary"
+                                                            size="sm"
+                                                            aria-label={`Remove ${controller.name}`}
+                                                            onPress={() => confirmRevokeController(controller)}
+                                                        >
+                                                            Remove
+                                                        </Button>
+                                                    </SettingsLayout.Row>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </SettingsLayout.Block>
                     )}
-                </SettingsLayout.Section>
-            )}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
         </SettingsLayout.Page>
     );
 });
