@@ -17,17 +17,19 @@ describe('next step for a connection', () => {
 
     it('sends an SSH connection without a usable credential to Enter credential, not to a browser sign-in', () => {
         expect(connectionNextStep({ ...ssh, status: 'signedOut' })).toBe(
-            'Enter a member credential in Settings > Backends'
+            'Enter a member credential in Settings > Clowdy Cloud'
         );
         expect(connectionNextStep({ ...ssh, status: 'unauthorized' })).toBe(
-            'Enter a member credential in Settings > Backends'
+            'Enter a member credential in Settings > Clowdy Cloud'
         );
         expect(connectionStatus({ ...ssh, status: 'signedOut' }).detail).toBe('Enter a member credential to connect');
     });
 
     it('offers sign-in or retry for other connections, and nothing when there is nothing to do', () => {
-        expect(connectionNextStep({ ...TEAM_BACKEND, status: 'signedOut' })).toBe('Sign in from Settings > Backends');
-        expect(connectionNextStep(DOWN)).toBe('Retry from Settings > Backends');
+        expect(connectionNextStep({ ...TEAM_BACKEND, status: 'signedOut' })).toBe(
+            'Sign in from Settings > Clowdy Cloud'
+        );
+        expect(connectionNextStep(DOWN)).toBe('Retry from Settings > Clowdy Cloud');
         expect(connectionNextStep({ ...TEAM_BACKEND, status: 'unavailable' })).toBeUndefined();
         expect(connectionStatus({ ...TEAM_BACKEND, status: 'signedOut' }).detail).toBeUndefined();
     });

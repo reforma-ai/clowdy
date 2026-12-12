@@ -76,7 +76,7 @@ describe('Settings', () => {
             'Source Control',
             'Shortcuts',
             'Spaces',
-            'Backends',
+            'Clowdy Cloud',
             'Machines',
             'Providers',
             'Delegation',
@@ -96,8 +96,8 @@ describe('Settings', () => {
         expect(text.indexOf('Workspace')).toBeLessThan(text.indexOf('Spaces'));
         expect(text.indexOf('Agents')).toBeLessThan(text.indexOf('Providers'));
         // Clowdy follows Agents and contains System Access before About.
-        expect(text.indexOf('MCPs')).toBeLessThan(text.indexOf('Clowdy'));
-        expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
+        expect(text.indexOf('MCPs')).toBeLessThan(text.lastIndexOf('Clowdy'));
+        expect(text.lastIndexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
         expect(text.indexOf('System Access')).toBeLessThan(text.indexOf('About'));
     });
 

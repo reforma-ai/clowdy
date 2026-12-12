@@ -18,7 +18,7 @@ import type { BackendConnection, BackendsBridge } from '../../../shared/backends
 
 /** Opens the form that adds a self-hosted backend: by signing in with the browser, or with a member credential. */
 export function openAddBackendDialog(bridge: BackendsBridge): void {
-    openFormDialog({ width: 480, ariaLabel: 'Add backend', component: <AddBackendForm bridge={bridge} /> });
+    openFormDialog({ width: 480, ariaLabel: 'Add server', component: <AddBackendForm bridge={bridge} /> });
 }
 
 /**
@@ -50,8 +50,8 @@ export function backendFieldProblems(
     const url = normalizeBackendUrl(fields.url);
     const problems: { url?: string; token?: string } = {};
 
-    if (!url) problems.url = 'Enter the backend address';
-    else if (!/^https?:\/\/[^\s/]+/i.test(url)) problems.url = 'Enter an address such as https://backend.example';
+    if (!url) problems.url = 'Enter the server address';
+    else if (!/^https?:\/\/[^\s/]+/i.test(url)) problems.url = 'Enter an address such as https://server.example';
 
     if (withToken && !fields.token.trim()) problems.token = 'Enter the member credential';
 
@@ -196,9 +196,9 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
     return (
         <DialogLayout
             className={styles.form}
-            title="Add backend"
+            title="Add server"
             description={
-                browser ? 'Sign in to a self-hosted backend in your browser' : 'Connect to a self-hosted backend'
+                browser ? 'Sign in to a self-hosted server in your browser' : 'Connect to a self-hosted server'
             }
             onSubmit={() => void submit()}
             actions={
@@ -209,7 +209,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                         </Button>
                     )}
                     <Button type="submit" color="contrast" fullWidth isPending={isPending}>
-                        {browser ? 'Sign in with browser' : 'Add backend'}
+                        {browser ? 'Sign in with browser' : 'Add server'}
                     </Button>
                 </>
             }
@@ -252,15 +252,15 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             <Field
                 label="Name"
                 description={ssh ? 'Defaults to the SSH host' : 'Defaults to the address'}
-                placeholder="Team backend"
+                placeholder="Team server"
                 autoFocus
                 value={name}
                 onChange={setName}
             />
             <Field
-                label={ssh ? 'Backend address on the SSH host' : 'URL'}
-                description={ssh ? 'The loopback address the backend listens on, on that host' : undefined}
-                placeholder={ssh ? 'http://127.0.0.1:8443' : 'https://backend.example:8443'}
+                label={ssh ? 'Server address on the SSH host' : 'URL'}
+                description={ssh ? 'The loopback address the server listens on, on that host' : undefined}
+                placeholder={ssh ? 'http://127.0.0.1:8443' : 'https://server.example:8443'}
                 error={problems.url}
                 value={url}
                 onChange={edited(setUrl)}
@@ -330,7 +330,7 @@ export function sshCredentialNeed(
 
 const CREDENTIAL_HELP = {
     changed: 'Required when the host or address changes',
-    refused: 'Required: the backend refused the saved credential',
+    refused: 'Required: the server refused the saved credential',
     missing: 'Required: no credential is saved on this computer',
 } as const;
 
@@ -406,7 +406,7 @@ function RenameBackendForm({
     return (
         <DialogLayout
             className={styles.form}
-            title={connection.ssh ? 'Edit SSH backend' : 'Rename backend'}
+            title={connection.ssh ? 'Edit SSH server' : 'Rename server'}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="contrast" fullWidth isPending={isPending}>
@@ -418,7 +418,7 @@ function RenameBackendForm({
             {connection.ssh && (
                 <>
                     <Field label="SSH host" value={host} onChange={setHost} />
-                    <Field label="Backend address on the SSH host" value={url} onChange={setUrl} />
+                    <Field label="Server address on the SSH host" value={url} onChange={setUrl} />
                     <Field
                         label="Member credential"
                         type="password"

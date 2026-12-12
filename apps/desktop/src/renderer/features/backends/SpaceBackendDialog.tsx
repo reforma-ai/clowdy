@@ -112,7 +112,7 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
         >
             {connections.length === 0 ? (
                 <Text variant="sm" color="secondary">
-                    Connect a backend in Settings &gt; Backends first
+                    Sign in or connect in Settings &gt; Clowdy Cloud first
                 </Text>
             ) : (
                 <>

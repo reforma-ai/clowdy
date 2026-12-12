@@ -74,7 +74,7 @@ describe('the Settings window', () => {
             'Source Control',
             'Shortcuts',
             'Spaces',
-            'Backends',
+            'Clowdy Cloud',
             'Machines',
             'Providers',
             'Delegation',

@@ -3,10 +3,15 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
+import { Cloud, EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
-import { type BackendConnection, type BackendsBridge, isBuiltinConnection } from '../../../shared/backends';
+import {
+    type BackendConnection,
+    type BackendsBridge,
+    CLOUD_BACKEND_CONNECTION_ID,
+    isBuiltinConnection,
+} from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
 import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
@@ -18,28 +23,30 @@ import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
 
-const DESCRIPTION = 'Connect to backends and manage sign-in on this computer';
+const DESCRIPTION = 'Sign in to Clowdy Cloud to sync Spaces and connect your machines';
 
-/** Add backend, the main action of the Backends page: the window puts it at the end of the title's line. Nothing where the app has no backends. */
-export function AddBackendButton() {
-    const { bridge } = backends;
-
-    if (!bridge) return null;
-
+/** Opens the dialog to add a self-hosted collaboration server. */
+function AddServerButton({ bridge }: { bridge: BackendsBridge }) {
     return (
-        <Button variant="filled" color="contrast" size="sm" onPress={() => openAddBackendDialog(bridge)}>
+        <Button
+            variant="bordered"
+            color="secondary"
+            size="sm"
+            className={styles.sectionAction}
+            onPress={() => openAddBackendDialog(bridge)}
+        >
             <Plus />
-            Add backend
+            Add server
         </Button>
     );
 }
 
-/** Asks, then forgets the connection and its credential on this computer; the backend and its data stay. */
+/** Asks, then forgets the connection and its credential on this computer; the server and its data stay. */
 function removeBackend(bridge: BackendsBridge, connection: BackendConnection): void {
     openConfirmModal({
         title: `Remove ${connection.name}?`,
-        message: 'Clowdy forgets this backend and its credential on this computer. Its data stays on the backend.',
-        confirmLabel: 'Remove backend',
+        message: 'Clowdy forgets this server and its credential on this computer. Its data stays on the server.',
+        confirmLabel: 'Remove server',
         destructive: true,
         errorIn: 'dialog',
         onConfirm: async () => {
@@ -54,10 +61,13 @@ function removeBackend(bridge: BackendsBridge, connection: BackendConnection): v
 
 /** Asks, then forgets the credential on this computer; the connection stays, and this computer's enrollment is not touched. */
 function signOut(bridge: BackendsBridge, connection: BackendConnection): void {
+    const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
+
     openConfirmModal({
         title: `Sign out of ${connection.name}?`,
-        message:
-            'Clowdy revokes this sign-in on the backend and removes its credential from this computer. Machine enrollment is kept.',
+        message: isCloud
+            ? 'Clowdy revokes this sign-in on Clowdy Cloud and removes its credential from this computer. Machine enrollment is kept.'
+            : 'Clowdy revokes this sign-in on the server and removes its credential from this computer. Machine enrollment is kept.',
         confirmLabel: 'Sign out',
         confirmColor: 'contrast',
         errorIn: 'dialog',
@@ -78,6 +88,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
     const pending = useSignInPending(bridge);
     const status = connectionStatus(connection);
     const local = connection.kind === 'local';
+    const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
     const builtin = isBuiltinConnection(connection);
     const name = connectionName(connection);
     const summary = builtin
@@ -126,7 +137,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
             <SettingsLayout.Row
                 title={
                     <RowTitle
-                        icon={local ? <Laptop /> : <Server />}
+                        icon={isCloud ? <Cloud /> : local ? <Laptop /> : <Server />}
                         name={name}
                         chips={[{ label: status.label, tone: status.tone }]}
                     />
@@ -149,20 +160,20 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     )
                 }
             >
-                <SettingsLayout.RowActions className={styles.actions}>
+                <div className={styles.actions}>
                     {/* The backend on this computer has no web pages: its settings are the ones in this window. */}
                     {!local && (
                         <ManageAdministration
                             bridge={bridge}
                             connectionId={connection.id}
-                            label="Manage backend"
+                            label={isCloud ? 'Manage account' : 'Manage server'}
                             disabled={ssh || connection.status !== 'connected'}
                             disabledReason={
                                 ssh
                                     ? 'Browser administration is unavailable over SSH'
                                     : needsSignIn
                                       ? 'Sign in first'
-                                      : 'Available when the backend is connected'
+                                      : 'Available when connected'
                             }
                         />
                     )}
@@ -179,8 +190,8 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                                 </Button>
                             )}
                             <Button
-                                variant="bordered"
-                                color="secondary"
+                                variant={isCloud && !signingIn ? 'filled' : 'bordered'}
+                                color={isCloud && !signingIn ? 'contrast' : 'secondary'}
                                 size="sm"
                                 isPending={signingIn}
                                 onPress={() => void signIn()}
@@ -221,7 +232,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                         </Button>
                     )}
                     {!builtin && (
-                        <>
+                        <SettingsLayout.RowActions className={styles.actions}>
                             <Button
                                 variant="filling"
                                 color="secondary"
@@ -244,17 +255,17 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             >
                                 <Trash />
                             </Button>
-                        </>
+                        </SettingsLayout.RowActions>
                     )}
-                </SettingsLayout.RowActions>
+                </div>
             </SettingsLayout.Row>
         </SettingsLayout.Card>
     );
 }
 
 /**
- * Settings > Backends: every collaboration backend this app is connected to. Built-in backends (`This computer` and `Clowdy Cloud`)
- * are always listed and cannot be removed; the others are self-hosted ones the person signed in to with the browser or added with a member credential.
+ * Settings > Clowdy Cloud: Clowdy Cloud sign-in at the top and any self-hosted collaboration servers in a secondary section below.
+ * The local computer's internal daemon backend is intentionally omitted here.
  */
 export function BackendsPage() {
     const { bridge, loaded, readFailed, connections } = backends;
@@ -264,8 +275,8 @@ export function BackendsPage() {
             <SettingsLayout.Page description={DESCRIPTION}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Backends are unavailable"
-                        description="This version of Clowdy can't connect to a backend"
+                        title="Clowdy Cloud is unavailable"
+                        description="This version of Clowdy can't connect to Clowdy Cloud or self-hosted servers"
                     />
                 </SettingsLayout.Card>
             </SettingsLayout.Page>
@@ -277,7 +288,7 @@ export function BackendsPage() {
             <SettingsLayout.Page description={DESCRIPTION}>
                 {readFailed ? (
                     <Text variant="sm" color="danger" role="alert">
-                        Couldn't read the backends
+                        Couldn't read your connections
                     </Text>
                 ) : (
                     <Waiting />
@@ -286,13 +297,28 @@ export function BackendsPage() {
         );
     }
 
+    const visible = connections.filter(connection => connection.kind !== 'local');
+    const cloud = visible.find(connection => connection.id === CLOUD_BACKEND_CONNECTION_ID);
+    const selfHosted = visible.filter(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
+
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
-            <div className={styles.list}>
-                {connections.map(connection => (
-                    <BackendRow key={connection.id} bridge={bridge} connection={connection} />
-                ))}
-            </div>
+            {cloud && <BackendRow key={cloud.id} bridge={bridge} connection={cloud} />}
+            <SettingsLayout.Section
+                title="Self-hosted"
+                description="Connect your own collaboration servers over HTTPS or SSH"
+                action={<AddServerButton bridge={bridge} />}
+            >
+                {selfHosted.length === 0 ? (
+                    <SettingsLayout.EmptyCard label="No self-hosted servers" />
+                ) : (
+                    <div className={styles.list}>
+                        {selfHosted.map(connection => (
+                            <BackendRow key={connection.id} bridge={bridge} connection={connection} />
+                        ))}
+                    </div>
+                )}
+            </SettingsLayout.Section>
         </SettingsLayout.Page>
     );
 }
