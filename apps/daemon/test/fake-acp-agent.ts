@@ -300,6 +300,12 @@ const app = agent({ name: 'fake-acp-agent' })
             agentCapabilities: {
                 loadSession: resumeMode === 'load',
                 ...(process.env.FAKE_ACP_IMAGES === '1' && { promptCapabilities: { image: true } }),
+                ...((process.env.FAKE_ACP_MCP_HTTP === '1' || process.env.FAKE_ACP_MCP_SSE === '1') && {
+                    mcpCapabilities: {
+                        ...(process.env.FAKE_ACP_MCP_HTTP === '1' && { http: true }),
+                        ...(process.env.FAKE_ACP_MCP_SSE === '1' && { sse: true }),
+                    },
+                }),
                 sessionCapabilities: {
                     ...(resumeMode === 'resume' && { resume: {} }),
                     ...(process.env.FAKE_ACP_FORK && { fork: {} }),
@@ -959,6 +965,7 @@ const app = agent({ name: 'fake-acp-agent' })
                                     cwd: session.cwd,
                                     directories: session.directories,
                                     servers: session.mcpServers.map(server => server.name),
+                                    mcpServers: session.mcpServers,
                                     systemPrompt: session.systemPrompt,
                                     meta: session.meta,
                                     promptFile: process.env.FAKE_ACP_PROMPT_FILE,

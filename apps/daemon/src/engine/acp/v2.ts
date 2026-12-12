@@ -14,6 +14,7 @@ import {
 
 import { EngineFailure, errorMessage } from '../../errors';
 import { stderrOf } from '../process';
+import { BRIDGE_SERVER_NAME } from './bridge';
 import { answeredInTime, Channel, ProcessEnded, toWebReadable, watchEnd } from './connection';
 import {
     advertisesSteering,
@@ -40,10 +41,13 @@ import type {
     BackgroundWork,
     ClientCapabilities,
     ClientConnection,
+    McpCapabilities,
+    McpServer,
+    McpServerStdio,
     NewSessionRequest,
     SessionCapabilities,
 } from '@agentclientprotocol/sdk/experimental/v2/unstable';
-import type { BackgroundItem } from '@clowdy/protocol';
+import type { BackgroundItem, McpServerConfig } from '@clowdy/protocol';
 import type { AgentFile } from '../../attachments/message';
 import type { EngineEvent, EngineFork } from '../types';
 import type { AgentProtocol } from './catalog';
@@ -64,6 +68,41 @@ const clientCapabilities = (
     ...(agent.clientMeta && { _meta: agent.clientMeta }),
 });
 
+function acpMcpServers(
+    bridgeServer: McpServerStdio | undefined,
+    configured: readonly McpServerConfig[] | undefined,
+    mcpCapabilities: McpCapabilities | null | undefined
+): McpServer[] {
+    const servers: McpServer[] = bridgeServer ? [{ type: 'stdio', ...bridgeServer }] : [];
+
+    for (const server of configured ?? []) {
+        if (!server.enabled || server.name.toLowerCase() === BRIDGE_SERVER_NAME) continue;
+
+        if (server.transport === 'stdio') {
+            if (!server.command) continue;
+            servers.push({
+                type: 'stdio',
+                name: server.name,
+                command: server.command,
+                args: server.args ?? [],
+                env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+            });
+            continue;
+        }
+
+        if (server.transport === 'http' && server.url && mcpCapabilities?.http) {
+            servers.push({
+                type: 'http',
+                name: server.name,
+                url: server.url,
+                headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
+            });
+        }
+    }
+
+    return servers;
+}
+
 /**
  * What a session of this run is opened with, as the agent's capabilities allow: the working folder, the MCP server of the runtime's tools, the project's other
  * folders, the options its adapter reads, and the system prompt. A resume and a fork send the same.
@@ -78,7 +117,7 @@ function sessionRequest(
 
     return {
         cwd: options.cwd,
-        mcpServers: access?.server ? [{ type: 'stdio', ...access.server }] : [],
+        mcpServers: acpMcpServers(access?.server, options.mcpServers, capabilities.mcp),
         ...(directories.length > 0 && { additionalDirectories: directories }),
         ...(agent.sessionMeta && { _meta: agent.sessionMeta }),
         ...(capabilities.systemPrompt &&

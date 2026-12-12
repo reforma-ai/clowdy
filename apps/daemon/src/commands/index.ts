@@ -4,6 +4,7 @@ import { writeWorkflowConcurrency } from '../db/workflowSettings';
 import { CommandError, errorMessage } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
+import { mcpHandlers } from './mcp';
 import { projectHandlers } from './project';
 import { runHandlers } from './run';
 import { skillsHandlers } from './skills';
@@ -32,6 +33,7 @@ const handlers: Handlers = {
     ...chatHandlers,
     ...taskHandlers,
     ...runHandlers,
+    ...mcpHandlers,
     ...skillsHandlers,
     ...agentsHandlers,
     ...workspaceHandlers,

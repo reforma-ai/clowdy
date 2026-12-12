@@ -1459,6 +1459,7 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                             cwd: session.cwd,
                             directories: session.directories,
                             servers: session.mcpServers.map(server => server.name),
+                            mcpServers: session.mcpServers,
                             systemPrompt: session.systemPrompt,
                             meta: session.meta,
                             promptFile: process.env.FAKE_ACP_PROMPT_FILE,
@@ -1619,7 +1620,10 @@ const app = agent({ name: 'fake-acp-agent-v2' })
             info: { name: 'fake-acp-agent-v2', version: '1.0.0' },
             capabilities: {
                 session: {
-                    mcp: { stdio: {} },
+                    mcp: {
+                        stdio: {},
+                        ...(process.env.FAKE_ACP_MCP_HTTP === '1' && { http: {} }),
+                    },
                     ...(process.env.FAKE_ACP_IMAGES === '1' && { prompt: { image: {} } }),
                     ...(process.env.FAKE_ACP_SYSTEM_PROMPT !== '0' && { systemPrompt: {} }),
                     ...(process.env.FAKE_ACP_DIRECTORIES === '1' && { additionalDirectories: {} }),

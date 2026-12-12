@@ -42,6 +42,7 @@ import type {
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { WorkspaceUse } from '../db/workspaces';
+import type { McpService } from '../mcp/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
 import type { FolderSettingsPatch } from './folderSettings';
@@ -317,6 +318,7 @@ export interface ProjectPatch {
 /** What a project's removal or move must tell the services that watch its folder. */
 export interface ProjectWatchers {
     skills: SkillsService;
+    mcp?: McpService;
 }
 
 function mergeSettings(current: ProjectSettings, patch: SettingsPatch = {}): ProjectSettings {
@@ -464,6 +466,7 @@ export function updateProject(
 
             // The project's skills come from its folders, so a catalog read before is out of date.
             store.emit(projectId, { type: 'skills.changed' });
+            store.emit(projectId, { type: 'mcp.changed' });
             // The skills watchers hold the old folders; the next request for skills watches the new ones.
             store.afterCommit(() => skills.forgetProject(current));
         }
@@ -523,7 +526,7 @@ export function updateProjectFolder(
 export function deleteProject(
     store: Store,
     projectId: string,
-    { attachments, skills }: ProjectWatchers & { attachments: AttachmentsService }
+    { attachments, skills, mcp }: ProjectWatchers & { attachments: AttachmentsService }
 ): void {
     store.tx(() => {
         const project = requireProject(store, projectId);
@@ -541,7 +544,10 @@ export function deleteProject(
         attachments.removeOfProject(projectId);
         deleteProjectRow(store.db, projectId);
         store.emit(projectId, { type: 'project.deleted' });
-        store.afterCommit(() => skills.forgetProject(project));
+        store.afterCommit(() => {
+            skills.forgetProject(project);
+            mcp?.forgetProject(project);
+        });
     });
 }
 

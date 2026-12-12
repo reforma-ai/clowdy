@@ -85,6 +85,7 @@ import type {
     ToolDefinition,
 } from '../engine/types';
 import type { GitNetwork } from '../github/gitTransport';
+import type { McpService } from '../mcp/service';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
@@ -103,6 +104,7 @@ export interface DriverDeps {
     agents: AgentRegistry;
     /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
     attachments: AttachmentsService;
+    mcp?: Pick<McpService, 'serversForProject'>;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
     /** The message that makes the engine's agent compact its conversation, or `undefined` for an agent with no such command. */
@@ -794,11 +796,14 @@ export class RunDriver {
         // are, as the role's settings say. The engine refuses a session it cannot remove them from.
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
         const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
+        const omitOptionalMcp = snapshot?.contextPolicy?.mcpServers === false;
+        const mcpServers = !omitOptionalMcp ? this.deps.mcp?.serversForProject(project.id) : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
             ...(roleContext && { roleContext }),
+            ...(mcpServers?.length && { mcpServers }),
             additionalDirectories: additionalFolders(project, cwd, ownChat?.workspace, gitDir, terminalsDir),
             systemPrompt: [
                 systemPrompt(

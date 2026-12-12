@@ -3,6 +3,7 @@ import { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@
 
 import { EngineFailure, errorMessage } from '../../errors';
 import { stderrOf } from '../process';
+import { BRIDGE_SERVER_NAME } from './bridge';
 import { answeredInTime, Channel, ProcessEnded, toWebReadable, watchEnd } from './connection';
 import {
     advertisesSteering,
@@ -27,6 +28,8 @@ import type {
     ClientCapabilities,
     ClientConnection,
     ContentBlock,
+    McpCapabilities,
+    McpServer,
     NewSessionRequest,
     PromptResponse,
     SessionCapabilities,
@@ -34,6 +37,7 @@ import type {
     SessionModeState,
     SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
+import type { McpServerConfig } from '@clowdy/protocol';
 import type { AgentFile } from '../../attachments/message';
 import type { EngineEvent, EngineFork } from '../types';
 import type { SelectOption, SteerRequest, SteerResponse } from './conversation';
@@ -46,6 +50,40 @@ const INVALID_PARAMS = -32602;
 /** How long a fork may take once `initialize` returns (`host.deps.forkTimeoutMs` overrides). */
 const FORK_TIMEOUT_MS = 120_000;
 
+function acpMcpServers(
+    bridgeServer: McpServer | undefined,
+    configured: readonly McpServerConfig[] | undefined,
+    mcpCapabilities: McpCapabilities | undefined
+): McpServer[] {
+    const servers: McpServer[] = bridgeServer ? [bridgeServer] : [];
+
+    for (const server of configured ?? []) {
+        if (!server.enabled || server.name.toLowerCase() === BRIDGE_SERVER_NAME) continue;
+
+        if (server.transport === 'stdio') {
+            if (!server.command) continue;
+            servers.push({
+                name: server.name,
+                command: server.command,
+                args: server.args ?? [],
+                env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+            });
+            continue;
+        }
+
+        if (!server.url) continue;
+        const headers = Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value }));
+
+        if (server.transport === 'http' && mcpCapabilities?.http) {
+            servers.push({ type: 'http', name: server.name, url: server.url, headers });
+        } else if (server.transport === 'sse' && mcpCapabilities?.sse) {
+            servers.push({ type: 'sse', name: server.name, url: server.url, headers });
+        }
+    }
+
+    return servers;
+}
+
 /** What a session of this run is opened or forked with, as the agent's capabilities allow. */
 function sessionRequest(
     {
@@ -54,7 +92,8 @@ function sessionRequest(
         openBridge,
         systemPromptInEnv,
     }: Pick<LayerHost, 'agent' | 'options' | 'openBridge' | 'systemPromptInEnv'>,
-    capabilities: SessionCapabilities | undefined
+    capabilities: SessionCapabilities | undefined,
+    mcpCapabilities?: McpCapabilities
 ): { shared: NewSessionRequest; supportsSystemPrompt: boolean } {
     const access = openBridge();
     const supportsSystemPrompt =
@@ -72,7 +111,7 @@ function sessionRequest(
         supportsSystemPrompt,
         shared: {
             cwd: options.cwd,
-            mcpServers: access?.server ? [access.server] : [],
+            mcpServers: acpMcpServers(access?.server, options.mcpServers, mcpCapabilities),
             ...(directories.length > 0 && { additionalDirectories: directories }),
             ...((agent.sessionMeta || Object.keys(meta).length > 0) && { _meta: meta }),
             ...(capabilities?.systemPrompt &&
@@ -293,7 +332,7 @@ export class V1Layer implements ProtocolLayer {
 
             slow.catch(() => undefined);
 
-            const { shared } = sessionRequest(host, capabilities);
+            const { shared } = sessionRequest(host, capabilities, init.agentCapabilities?.mcpCapabilities);
             const forked = await Promise.race([
                 request(
                     connection.agent.request(methods.agent.session.fork, {
@@ -464,7 +503,11 @@ export class V1Layer implements ProtocolLayer {
             this.promptSteer = !extensionSteering && agent.promptSteer === true;
             this.steerable = extensionSteering || this.promptSteer;
 
-            const { shared, supportsSystemPrompt } = sessionRequest(host, capabilities.sessionCapabilities);
+            const { shared, supportsSystemPrompt } = sessionRequest(
+                host,
+                capabilities.sessionCapabilities,
+                capabilities.mcpCapabilities
+            );
 
             let configOptions: SessionConfigOption[] | null | undefined;
             let modes: SessionModeState | null | undefined;

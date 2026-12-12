@@ -290,7 +290,7 @@ function integerParam(raw: string | null, name: string, fallback: number): numbe
 
 export function createRoutes(context: RouteContext): Route[] {
     const { services } = context;
-    const { store, files, skills, attachments } = services;
+    const { store, files, skills, mcp, attachments } = services;
     let gitOperations = 0;
     let gitFinishedAt = -Infinity;
     let shuttingDown = false;
@@ -1850,6 +1850,37 @@ export function createRoutes(context: RouteContext): Route[] {
                 const projectId = url.searchParams.get('projectId');
 
                 return json(skills.catalog(projectId === null ? undefined : requireProject(store, projectId)));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/mcp$/,
+            handle: async (_request, url) => {
+                const projectId = url.searchParams.get('projectId');
+
+                return json(await mcp.catalog(projectId === null ? undefined : requireProject(store, projectId)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/mcp\/provider-config$/,
+            handle: async request => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        providerId: z.string().min(1).max(64),
+                        projectId: z.string().min(1).optional(),
+                        folderId: z.string().min(1).optional(),
+                    })
+                );
+                const project = body.projectId ? requireProject(store, body.projectId) : undefined;
+                return json(
+                    await mcp.ensureProviderConfig({
+                        providerId: body.providerId,
+                        project,
+                        folderId: body.folderId,
+                    })
+                );
             },
         },
     ];

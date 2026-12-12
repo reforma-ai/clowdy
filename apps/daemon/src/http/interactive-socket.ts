@@ -98,6 +98,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/skills'),
     read('/v1/skills/briefback(?:/update)?'),
     write('POST', '/v1/skills/briefback'),
+    read('/v1/mcp'),
+    write('POST', '/v1/mcp/provider-config'),
     read('/v1/servers'),
     write('POST', '/v1/servers/(?:start|stop)'),
     read('/v1/terminals'),
