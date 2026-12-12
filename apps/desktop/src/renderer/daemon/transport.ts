@@ -60,6 +60,7 @@ import type {
     GitSyncTarget,
     GitViewedMark,
     Health,
+    McpCatalog,
     PowerSettings,
     ProjectFileMatch,
     ProjectId,
@@ -656,6 +657,14 @@ export interface Transport {
     getProjectIcon: (projectId: ProjectId) => Promise<Blob | undefined>;
     /** The skills agents get: system and user ones, and with a project also that project's. */
     getSkills: (projectId?: ProjectId) => Promise<SkillCatalog>;
+    /** Clowdy-managed MCP servers and provider config file paths for global scope or one Space. */
+    getMcp: (projectId?: ProjectId) => Promise<McpCatalog>;
+    /** Ensures a provider's MCP config file exists so the desktop app can open it. */
+    createMcpProviderConfig: (input: {
+        providerId: string;
+        projectId?: ProjectId;
+        folderId?: string;
+    }) => Promise<{ path: string }>;
     getBriefbackStatus: () => Promise<import('@clowdy/protocol').BriefbackStatus>;
     checkBriefbackUpdate: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackUpdateStatus>;
     installBriefback: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackStatus>;

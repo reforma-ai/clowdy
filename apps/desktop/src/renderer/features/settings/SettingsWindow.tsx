@@ -6,6 +6,7 @@ import {
     Globe,
     Info,
     Lock,
+    Mcp,
     Message,
     Page,
     PaintBucket,
@@ -26,6 +27,7 @@ import { ChatPage } from './ChatPage';
 import { DelegationPage } from './DelegationPage';
 import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
+import { McpSection } from './mcp';
 import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
@@ -100,6 +102,7 @@ const PAGES: readonly PageView[] = [
         render: () => <DelegationPage />,
     },
     { id: 'skills', label: 'Skills', group: 'Agents', icon: <Book />, render: () => <SkillsSection /> },
+    { id: 'mcp', label: 'MCPs', group: 'Agents', icon: <Mcp />, render: () => <McpSection /> },
     {
         id: 'system-access',
         label: 'System Access',

@@ -103,6 +103,7 @@ import type {
     Health,
     InteractiveLane,
     InteractiveMethod,
+    McpCatalog,
     PowerSettings,
     ProjectFileMatch,
     ProjectId,
@@ -1580,6 +1581,20 @@ export class HttpTransport implements Transport {
         return this.#get(
             projectId === undefined ? ROUTES.skills : `${ROUTES.skills}?projectId=${encodeURIComponent(projectId)}`
         );
+    }
+
+    getMcp(projectId?: ProjectId): Promise<McpCatalog> {
+        return this.#get(
+            projectId === undefined ? ROUTES.mcp : `${ROUTES.mcp}?projectId=${encodeURIComponent(projectId)}`
+        );
+    }
+
+    createMcpProviderConfig(input: {
+        providerId: string;
+        projectId?: ProjectId;
+        folderId?: string;
+    }): Promise<{ path: string }> {
+        return this.#write(ROUTES.mcpProviderConfig, input);
     }
 
     getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {

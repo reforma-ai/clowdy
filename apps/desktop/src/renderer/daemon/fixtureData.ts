@@ -45,6 +45,8 @@ import type {
     GitScope,
     GitStatus,
     GitUpstream,
+    McpProviderConfig,
+    McpServerEntry,
     PermissionPresetId,
     Project,
     ProjectFolder,
@@ -114,6 +116,10 @@ export interface FixtureData {
     /** What the skills catalog lists; `projectId` marks a project's own skill. */
     skills: FixtureSkill[];
     skillWarnings: string[];
+    /** Clowdy-configured MCP servers across global and Space scopes. */
+    mcpServers: McpServerEntry[];
+    /** Provider config file locations for global and Space scopes. */
+    mcpProviderConfigs: McpProviderConfig[];
     /** The agents the daemon knows, as `GET /v1/agents` lists them. */
     agents: AgentInfo[];
     /** What `GET /v1/agents/:id/models` answers, by agent id. */
@@ -3647,6 +3653,66 @@ export function createFixtureData(now = Date.now()): FixtureData {
         attachments: structuredClone(FIXTURE_ATTACHMENTS),
         skills: fixtureSkills(projectId),
         skillWarnings: ['~/.claude/skills: Skipped "old-notes": it has no description'],
+        mcpServers: [
+            {
+                id: 'mcp_global_fs',
+                name: 'filesystem',
+                transport: 'stdio',
+                enabled: true,
+                command: 'npx',
+                args: ['-y', '@modelcontextprotocol/server-filesystem', '/Users/dev'],
+                scope: 'global',
+            },
+            {
+                id: 'mcp_car_postgres',
+                name: 'postgres',
+                transport: 'stdio',
+                enabled: true,
+                command: 'npx',
+                args: ['-y', '@modelcontextprotocol/server-postgres'],
+                env: { DATABASE_URL: 'postgres://localhost/car_rental' },
+                scope: 'project',
+                projectId,
+            },
+        ],
+        mcpProviderConfigs: [
+            {
+                providerId: 'claude',
+                providerName: 'Claude Code',
+                installed: true,
+                path: '/Users/dev/.claude.json',
+                exists: true,
+                description: 'Global MCP servers (mcpServers)',
+            },
+            {
+                providerId: 'codex',
+                providerName: 'Codex',
+                installed: true,
+                path: '/Users/dev/.codex/config.toml',
+                exists: true,
+                description: 'Global config and [mcp_servers]',
+            },
+            {
+                providerId: 'claude',
+                providerName: 'Claude Code',
+                installed: true,
+                path: '/Users/dev/car-rental/.mcp.json',
+                exists: true,
+                folderId: 'fld_car_rental',
+                folderPath: '/Users/dev/car-rental',
+                description: 'Project MCP servers',
+            },
+            {
+                providerId: 'codex',
+                providerName: 'Codex',
+                installed: true,
+                path: '/Users/dev/car-rental/.codex/config.toml',
+                exists: false,
+                folderId: 'fld_car_rental',
+                folderPath: '/Users/dev/car-rental',
+                description: 'Project config and [mcp_servers]',
+            },
+        ],
         agents: fixtureAgents(now),
         agentModels: fixtureAgentModels(now),
     };

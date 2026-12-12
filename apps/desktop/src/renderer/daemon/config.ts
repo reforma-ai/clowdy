@@ -132,6 +132,8 @@ const unconfigured: Transport = {
     getAnnotationImage: noDaemon,
     getProjectIcon: noDaemon,
     getSkills: noDaemon,
+    getMcp: noDaemon,
+    createMcpProviderConfig: noDaemon,
     getBriefbackStatus: noDaemon,
     checkBriefbackUpdate: noDaemon,
     installBriefback: noDaemon,
