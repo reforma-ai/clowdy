@@ -433,10 +433,12 @@ export function QuestionPanel({
     const [sendRefused, setSendRefused] = useState(false);
     const [isPending, setIsPending] = useState(false);
     const [activeIndex, setActiveIndex] = useState(0);
+    const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
     const answered = useRef(false);
     const flowRef = useRef<HTMLDivElement>(null);
     const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
     const programmaticUntil = useRef(0);
+    const highlightTimer = useRef<number | null>(null);
     const fieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
     const selection = useMemo(() => preferredSelection(questions, selectedByQuestion), [questions, selectedByQuestion]);
@@ -446,6 +448,12 @@ export function QuestionPanel({
     useEffect(() => {
         setActiveIndex(current => Math.min(current, Math.max(0, questions.length - 1)));
     }, [questions.length]);
+
+    useEffect(() => {
+        return () => {
+            if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
+        };
+    }, []);
 
     useEffect(() => {
         if (questions.length <= 1) return;
@@ -484,6 +492,9 @@ export function QuestionPanel({
         const clamped = Math.max(0, Math.min(questions.length - 1, index));
         setActiveIndex(clamped);
         programmaticUntil.current = Date.now() + 450;
+        if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
+        setHighlightedIndex(clamped);
+        highlightTimer.current = window.setTimeout(() => setHighlightedIndex(null), 1100);
         questionRefs.current[clamped]?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     };
 
@@ -624,7 +635,8 @@ export function QuestionPanel({
             <For each={questions}>
                 {(q, index) => {
                     const copy = askQuestionCopy(q.prompt, q.multiSelect);
-                    const isOpen = sendRefused && unanswered.includes(q);
+                    const isAnswered = Boolean(resolvedByQuestion[q.id]);
+                    const isOpen = sendRefused && !isAnswered;
                     const own = ownFor(q);
                     const wrappedOwn: OwnAnswer = {
                         ...own,
@@ -643,6 +655,7 @@ export function QuestionPanel({
                             }}
                             className={styles.question}
                             data-invalid={isOpen ? '' : undefined}
+                            data-highlighted={highlightedIndex === index ? '' : undefined}
                             onFocusCapture={() => {
                                 programmaticUntil.current = Date.now() + 150;
                                 setActiveIndex(index);
@@ -653,7 +666,7 @@ export function QuestionPanel({
                                 description={q.description}
                                 note={copy.note}
                                 itemId={index === 0 ? itemId : undefined}
-                                active
+                                active={!isAnswered}
                                 number={questions.length > 1 ? index + 1 : undefined}
                             />
                             <QuestionOptionsCard
@@ -687,7 +700,7 @@ export function QuestionPanel({
                         <div className={styles.navButtons}>
                             <Button
                                 type="button"
-                                size="xs"
+                                size="sm"
                                 variant="filling"
                                 iconOnly
                                 aria-label="Previous question"
@@ -700,7 +713,7 @@ export function QuestionPanel({
                             </Button>
                             <Button
                                 type="button"
-                                size="xs"
+                                size="sm"
                                 variant="filling"
                                 iconOnly
                                 aria-label="Next question"

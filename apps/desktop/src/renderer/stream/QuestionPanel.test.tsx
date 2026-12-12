@@ -408,6 +408,8 @@ describe('QuestionPanel', () => {
                 'Cancel',
                 'Next',
             ]);
+            expect(prevBtn()?.dataset.size).toBe('sm');
+            expect(nextBtn()?.dataset.size).toBe('sm');
             expect(prevBtn()?.disabled).toBe(true);
             expect(nextBtn()?.disabled).toBe(false);
 
@@ -421,11 +423,14 @@ describe('QuestionPanel', () => {
 
             await act(async () => nextBtn()!.click());
             expect(scrolledTo).toEqual([questionBlocks[1]]);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(true);
             expect(prevBtn()?.disabled).toBe(false);
             expect(nextBtn()?.disabled).toBe(true);
 
             await act(async () => prevBtn()!.click());
             expect(scrolledTo).toEqual([questionBlocks[1], questionBlocks[0]]);
+            expect(questionBlocks[0]?.hasAttribute('data-highlighted')).toBe(true);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(false);
             expect(prevBtn()?.disabled).toBe(true);
 
             // Clicking Send before answering refuses and flags both unanswered cards.
@@ -436,9 +441,13 @@ describe('QuestionPanel', () => {
 
             await act(async () => row('Browser')!.click());
             expect(container.textContent).toContain('1 of 2 answered');
+            const badges = () => [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')];
+            expect(badges()[0]?.hasAttribute('data-active')).toBe(false);
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(true);
 
             await act(async () => row('Auth')!.click());
             expect(container.textContent).toContain('2 of 2 answered');
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(false);
 
             await act(async () => row('Billing')!.click());
             await act(async () => send()!.click());
