@@ -22,7 +22,6 @@ import { useState } from 'react';
 import { type SettingsPage, useRootStore } from '../../stores';
 import { BackendsPage, MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
-import { AddEnvironmentButton } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
@@ -131,7 +130,7 @@ function NotificationsSettings() {
 function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'projects' && showAddSpace) return <AddProjectButton />;
 
-    return page === 'machines' ? <AddEnvironmentButton /> : undefined;
+    return undefined;
 }
 
 /**
@@ -160,7 +159,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsLayout.Sidebar aria-label="Settings pages" />
-            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Machines has Add machine. */}
+            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={
                     page.id === 'worktrees' ? (
