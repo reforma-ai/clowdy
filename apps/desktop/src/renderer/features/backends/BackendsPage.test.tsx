@@ -129,7 +129,7 @@ describe('Clowdy Cloud page', () => {
         await draw(bridge);
 
         expect(text(row('Clowdy Cloud'))).toContain('Connect to Clowdy Cloud');
-        expect(text(row('Clowdy Cloud'))).toContain('Keep your Spaces in sync across your devices');
+        expect(text(row('Clowdy Cloud'))).toContain('Connect your devices and keep your Spaces and tasks in sync');
         expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();

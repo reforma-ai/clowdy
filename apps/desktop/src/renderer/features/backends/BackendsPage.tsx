@@ -120,7 +120,7 @@ function CloudSignInCard({ bridge, connection }: { bridge: BackendsBridge; conne
                         Connect to Clowdy Cloud
                     </Text>
                     <Text variant="sm" color="secondary" align="center">
-                        Keep your Spaces in sync across your devices
+                        Connect your devices and keep your Spaces and tasks in sync
                     </Text>
                 </div>
                 <div className={styles.cloudActions}>
