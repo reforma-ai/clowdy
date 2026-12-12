@@ -5,7 +5,7 @@ import { ModalContext } from '@clowdy/components/Modal';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
-import { runInAction } from 'mobx';
+import { reaction, runInAction } from 'mobx';
 import { use, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -23,7 +23,7 @@ import { WorktreeGroup, type WorktreeRowActions } from './WorktreeRow';
 import { WorktreesSkeleton } from './WorktreesSkeleton';
 import { repositoryGroups } from './worktreeView';
 
-import type { FolderId, FolderWorktrees, Project, WorktreeChat, WorktreeInfo } from '@clowdy/protocol';
+import type { FolderId, FolderWorktrees, Project, WorktreeInfo } from '@clowdy/protocol';
 
 export function FolderWorktreesList({
     project,
@@ -47,6 +47,27 @@ export function FolderWorktreesList({
     // Hold the preview the person selected from. A background refresh must not replace a selected checkout.
     const { folders, snapshot, failed } = cleanupRead ?? read;
     const { reload } = read;
+    const listedFolders = read.folders;
+    useEffect(() => {
+        const ids = new Set(
+            listedFolders?.flatMap(folder => folder.worktrees.flatMap(row => row.chats.map(chat => chat.id)))
+        );
+        if (ids.size === 0) return;
+        // Archive actions can restore or delete a linked chat without changing Git or window focus.
+        return reaction(
+            () => {
+                const state = root.projectState(projectId);
+                if (state?.status !== 'ready') return undefined;
+                return Array.from(ids, id => {
+                    const chat = state.chats.get(id);
+                    return chat ? (chat.archivedAt !== undefined ? 'archived' : 'active') : 'deleted';
+                }).join(',');
+            },
+            (current, previous) => {
+                if (current && previous) void reload();
+            }
+        );
+    }, [listedFolders, projectId, reload, root]);
     useEffect(
         () =>
             onTidyFinished((owner, id) => {
@@ -115,13 +136,13 @@ export function FolderWorktreesList({
                 draftDaemon
             );
         },
-        onOpenChat: (chat: WorktreeChat) => {
+        onOpenChat: chatId => {
             leaveSettings();
 
             const state = root.projectState(projectId);
 
-            if (state) void openChat(root, state, root.projectUi(projectId), chat.id);
-            else root.projectUi(projectId).openChat(chat.id);
+            if (state) void openChat(root, state, root.projectUi(projectId), chatId);
+            else root.projectUi(projectId).openChat(chatId);
         },
         onRemove: (group: FolderWorktrees, worktree: WorktreeInfo) =>
             void openRemoveWorktree({

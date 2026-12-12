@@ -148,6 +148,14 @@
     text-align: start;
 }
 
+.archiveNotice {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
+}
+
 .trailing {
     display: flex;
     flex-shrink: 0;
