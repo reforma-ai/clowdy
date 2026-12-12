@@ -58,6 +58,7 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
                         title={askQuestionCopy(q.prompt, false).title}
                         description={q.description}
                         itemId={index === 0 ? itemId : undefined}
+                        number={questions.length > 1 ? index + 1 : undefined}
                     />
                 ))}
                 <Text variant="sm" color="secondary" className={styles.note}>

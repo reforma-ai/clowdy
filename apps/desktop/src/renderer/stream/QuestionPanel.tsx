@@ -1,6 +1,7 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { For } from '@clowdy/components/For';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Show } from '@clowdy/components/Show';
@@ -9,7 +10,7 @@ import { Textarea } from '@clowdy/components/Textarea';
 import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
-import { CircleCheck } from '@clowdy/icons/14';
+import { CircleCheck, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Focusable } from 'react-aria-components';
@@ -62,19 +63,32 @@ export function QuestionProse({
     note,
     itemId,
     answered = false,
+    number,
 }: {
     title: string;
     description?: string;
     note?: string;
     itemId?: string;
     answered?: boolean;
+    number?: number;
 }) {
     const heading = `${answered ? '######' : '####'} ${title.replace(/^#+\s*/, '')}`;
-    const body = description ? `${heading}\n\n${description}` : heading;
 
     return (
         <div className={styles.prose} data-message="" data-message-id={itemId} data-scroll-anchor={itemId}>
-            <Markdown text={body} />
+            {number !== undefined ? (
+                <>
+                    <div className={styles.proseHeader} data-answered={answered || undefined}>
+                        <Chip size="xs" className={styles.proseNumber}>
+                            {`Q${number}`}
+                        </Chip>
+                        <Markdown text={heading} />
+                    </div>
+                    <Show when={description}>{text => <Markdown text={text} />}</Show>
+                </>
+            ) : (
+                <Markdown text={description ? `${heading}\n\n${description}` : heading} />
+            )}
             <Show when={note}>
                 {text => (
                     <Text variant="sm" color="secondary">
@@ -392,8 +406,8 @@ function QuestionOptionsCard({
 
 /**
  * The form for one or more questions the run waits on (default mode): each question has its heading, Markdown description and bordered options card
- * (with numbered single-select rows or checkboxes for multi-select, plus an inline Other row with rich text & attachments), and a sticky footer outside
- * with Cancel on the left and Send on the right.
+ * (with numbered single-select rows or checkboxes for multi-select, plus an inline Other row with rich text & attachments), and a sticky bordered
+ * footer with question navigation + progress on the left and Cancel + Send on the right.
  */
 export function QuestionPanel({
     question,
@@ -416,13 +430,60 @@ export function QuestionPanel({
     );
     const [sendRefused, setSendRefused] = useState(false);
     const [isPending, setIsPending] = useState(false);
+    const [activeIndex, setActiveIndex] = useState(0);
     const answered = useRef(false);
     const flowRef = useRef<HTMLDivElement>(null);
+    const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const programmaticUntil = useRef(0);
     const fieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
     const selection = useMemo(() => preferredSelection(questions, selectedByQuestion), [questions, selectedByQuestion]);
     const baseline = useMemo(() => preferredSelection(questions, {}), [questions]);
     const canSubmit = questions.length > 1 ? Boolean(onAnswerQuestions) : Boolean(onAnswer);
+
+    useEffect(() => {
+        setActiveIndex(current => Math.min(current, Math.max(0, questions.length - 1)));
+    }, [questions.length]);
+
+    useEffect(() => {
+        if (questions.length <= 1) return;
+        const scroller = findScrollContainer(flowRef.current);
+        if (!scroller) return;
+
+        let raf = 0;
+        const syncFromScroll = () => {
+            if (Date.now() < programmaticUntil.current) return;
+            if (scroller.clientHeight === 0) return;
+
+            const topEdge = scroller.getBoundingClientRect().top + 48;
+            let current = 0;
+            for (let i = 0; i < questions.length; i++) {
+                const node = questionRefs.current[i];
+                if (!node) continue;
+                if (node.getBoundingClientRect().top <= topEdge) current = i;
+                else break;
+            }
+            setActiveIndex(current);
+        };
+
+        const onScroll = () => {
+            cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(syncFromScroll);
+        };
+
+        scroller.addEventListener('scroll', onScroll, { passive: true });
+        return () => {
+            cancelAnimationFrame(raf);
+            scroller.removeEventListener('scroll', onScroll);
+        };
+    }, [questions.length]);
+
+    const jumpToQuestion = (index: number) => {
+        const clamped = Math.max(0, Math.min(questions.length - 1, index));
+        setActiveIndex(clamped);
+        programmaticUntil.current = Date.now() + 450;
+        questionRefs.current[clamped]?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    };
 
     const plainFor = (q: NormalizedQuestion): OwnAnswer => {
         const value = customByQuestion[q.id] ?? '';
@@ -501,6 +562,7 @@ export function QuestionPanel({
     }
 
     const unanswered = questions.filter(q => !resolvedByQuestion[q.id]);
+    const answeredCount = questions.length - unanswered.length;
     const blockedReasons = questions.flatMap(q => {
         const selected = selection[q.id] ?? [];
         const own = ownFor(q);
@@ -516,7 +578,10 @@ export function QuestionPanel({
         const [firstMissing] = unanswered;
         if (firstMissing) {
             setSendRefused(true);
-            const block = flowRef.current?.children[questions.indexOf(firstMissing)] as HTMLElement | undefined;
+            const missingIndex = questions.indexOf(firstMissing);
+            setActiveIndex(missingIndex);
+            programmaticUntil.current = Date.now() + 450;
+            const block = questionRefs.current[missingIndex];
             block?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
             const target =
                 block?.querySelector<HTMLElement>('[role="row"]') ??
@@ -569,12 +634,24 @@ export function QuestionPanel({
                     };
 
                     return (
-                        <div key={q.id} className={styles.question} data-invalid={isOpen ? '' : undefined}>
+                        <div
+                            key={q.id}
+                            ref={element => {
+                                questionRefs.current[index] = element;
+                            }}
+                            className={styles.question}
+                            data-invalid={isOpen ? '' : undefined}
+                            onFocusCapture={() => {
+                                programmaticUntil.current = Date.now() + 150;
+                                setActiveIndex(index);
+                            }}
+                        >
                             <QuestionProse
                                 title={copy.title}
                                 description={q.description}
                                 note={copy.note}
                                 itemId={index === 0 ? itemId : undefined}
+                                number={questions.length > 1 ? index + 1 : undefined}
                             />
                             <QuestionOptionsCard
                                 question={q}
@@ -602,32 +679,69 @@ export function QuestionPanel({
             </Show>
 
             <div className={styles.footer}>
-                <Button
-                    size="sm"
-                    variant="filling"
-                    isDisabled={!onCancel || isPending || cancelBlocked}
-                    tooltip={cancelBlocked ? 'Wait until the files are uploaded' : undefined}
-                    onPress={() => {
-                        if (!onCancel) return;
-                        setIsPending(true);
-                        void onCancel().finally(() => setIsPending(false));
-                    }}
-                >
-                    Cancel
-                </Button>
-                <Button
-                    type="submit"
-                    color="primary"
-                    size="sm"
-                    iconOnly
-                    rounded
-                    isDisabled={!canSubmit || anyUploading}
-                    isPending={isPending}
-                    aria-label="Next"
-                    tooltip={anyUploading ? 'Wait until the files are uploaded' : (failedMessage ?? 'Send')}
-                >
-                    <SendBold className={styles.sendIcon} />
-                </Button>
+                <Show when={questions.length > 1}>
+                    <div className={styles.footerNav}>
+                        <div className={styles.navButtons}>
+                            <Button
+                                type="button"
+                                size="xs"
+                                variant="filling"
+                                iconOnly
+                                aria-label="Previous question"
+                                tooltip="Previous question"
+                                isDisabled={activeIndex <= 0}
+                                preventFocusOnPress
+                                onPress={() => jumpToQuestion(activeIndex - 1)}
+                            >
+                                <StepChevronUp />
+                            </Button>
+                            <Button
+                                type="button"
+                                size="xs"
+                                variant="filling"
+                                iconOnly
+                                aria-label="Next question"
+                                tooltip="Next question"
+                                isDisabled={activeIndex >= questions.length - 1}
+                                preventFocusOnPress
+                                onPress={() => jumpToQuestion(activeIndex + 1)}
+                            >
+                                <StepChevronDown />
+                            </Button>
+                        </div>
+                        <Text variant="xs" color="secondary" className={styles.progressCount} aria-live="polite">
+                            {`${answeredCount} of ${questions.length} answered`}
+                        </Text>
+                    </div>
+                </Show>
+                <div className={styles.footerActions}>
+                    <Button
+                        size="sm"
+                        variant="filling"
+                        isDisabled={!onCancel || isPending || cancelBlocked}
+                        tooltip={cancelBlocked ? 'Wait until the files are uploaded' : undefined}
+                        onPress={() => {
+                            if (!onCancel) return;
+                            setIsPending(true);
+                            void onCancel().finally(() => setIsPending(false));
+                        }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        type="submit"
+                        color="primary"
+                        size="sm"
+                        iconOnly
+                        rounded
+                        isDisabled={!canSubmit || anyUploading}
+                        isPending={isPending}
+                        aria-label="Next"
+                        tooltip={anyUploading ? 'Wait until the files are uploaded' : (failedMessage ?? 'Send')}
+                    >
+                        <SendBold className={styles.sendIcon} />
+                    </Button>
+                </div>
             </div>
         </form>
     );
@@ -656,6 +770,7 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                                 description={q.description}
                                 itemId={index === 0 ? itemId : undefined}
                                 answered
+                                number={questions.length > 1 ? index + 1 : undefined}
                             />
                             <QuestionOptionsCard
                                 question={q}
@@ -690,6 +805,7 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
                                 title={copy.title}
                                 description={q.description}
                                 itemId={index === 0 ? itemId : undefined}
+                                number={questions.length > 1 ? index + 1 : undefined}
                             />
                             {index === 0 && (
                                 <Text variant="sm" color="secondary" className={styles.prose}>
@@ -732,3 +848,13 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
 }
 
 function noop() {}
+
+function findScrollContainer(element: HTMLElement | null): HTMLElement | null {
+    let current = element?.parentElement ?? null;
+    while (current) {
+        const { overflowY } = getComputedStyle(current);
+        if (overflowY === 'auto' || overflowY === 'scroll') return current;
+        current = current.parentElement;
+    }
+    return null;
+}

@@ -368,11 +368,43 @@ describe('QuestionPanel', () => {
             };
 
             await act(async () =>
-                root.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={onAnswerQuestions} />)
+                root.render(
+                    <QuestionPanel question={multiQuestion} onAnswerQuestions={onAnswerQuestions} onCancel={vi.fn()} />
+                )
             );
 
             expect(container.querySelectorAll('h4').length).toBe(2);
+            expect(container.textContent).toContain('Q1');
+            expect(container.textContent).toContain('Q2');
+            expect(container.textContent).toContain('0 of 2 answered');
             expect(container.textContent).toContain('Select all that apply');
+
+            const prevBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]');
+            const nextBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next question"]');
+            const footerButtons = [...container.querySelectorAll<HTMLButtonElement>('[class*="footer"] button')];
+            expect(footerButtons.slice(-2).map(b => b.getAttribute('aria-label') || b.textContent)).toEqual([
+                'Cancel',
+                'Next',
+            ]);
+            expect(prevBtn()?.disabled).toBe(true);
+            expect(nextBtn()?.disabled).toBe(false);
+
+            const questionBlocks = [...container.querySelectorAll<HTMLElement>('[class*="question"]')];
+            const scrolledTo: Element[] = [];
+            for (const block of questionBlocks) {
+                block.scrollIntoView = () => {
+                    scrolledTo.push(block);
+                };
+            }
+
+            await act(async () => nextBtn()!.click());
+            expect(scrolledTo).toEqual([questionBlocks[1]]);
+            expect(prevBtn()?.disabled).toBe(false);
+            expect(nextBtn()?.disabled).toBe(true);
+
+            await act(async () => prevBtn()!.click());
+            expect(scrolledTo).toEqual([questionBlocks[1], questionBlocks[0]]);
+            expect(prevBtn()?.disabled).toBe(true);
 
             // Clicking Send before answering refuses and flags both unanswered cards.
             await act(async () => send()!.click());
@@ -381,7 +413,11 @@ describe('QuestionPanel', () => {
             expect(container.textContent).toContain('Answer this to continue');
 
             await act(async () => row('Browser')!.click());
+            expect(container.textContent).toContain('1 of 2 answered');
+
             await act(async () => row('Auth')!.click());
+            expect(container.textContent).toContain('2 of 2 answered');
+
             await act(async () => row('Billing')!.click());
             await act(async () => send()!.click());
 

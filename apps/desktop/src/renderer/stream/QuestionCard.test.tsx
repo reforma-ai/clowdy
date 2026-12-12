@@ -148,6 +148,8 @@ describe('QuestionCard', () => {
         });
 
         expect(container.querySelectorAll('h6')).toHaveLength(2);
+        expect(container.textContent).toContain('Q1');
+        expect(container.textContent).toContain('Q2');
         const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
         expect(
             rows()

@@ -14,6 +14,7 @@
     flex-direction: column;
     gap: var(--spacing-lg);
     min-width: 0;
+    scroll-margin-top: var(--spacing-xxl);
 }
 
 .prose {
@@ -22,6 +23,23 @@
     gap: var(--spacing-sm);
     padding-inline: var(--spacing-sm);
     min-width: 0;
+}
+
+.proseHeader {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.proseNumber {
+    flex-shrink: 0;
+    padding-inline: var(--spacing-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+.proseHeader[data-answered] .proseNumber {
+    height: 1.125rem;
 }
 
 .card {
@@ -224,16 +242,47 @@
     margin-inline-start: var(--spacing-sm);
 }
 
-/* Action row below the last question card, with equal breathing room above and below it. */
+/* Sticks to the bottom of the visible stream while the form scrolls, with top border and balanced padding. */
 .footer {
-    margin-top: calc(var(--spacing-xs) * -1);
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--spacing-md);
+    padding-block: var(--spacing-lg);
+    border-top: 1px solid var(--color-secondary-muted-border);
+    background-color: var(--color-surface);
 }
 
 .footer > :only-child {
     margin-inline-start: auto;
+}
+
+.footerNav,
+.navButtons,
+.footerActions {
+    display: flex;
+    align-items: center;
+}
+
+.footerNav {
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.navButtons {
+    gap: var(--spacing-xs);
+}
+
+.progressCount {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.footerActions {
+    gap: var(--spacing-sm);
 }
 
 .sendIcon {
