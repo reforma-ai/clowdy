@@ -211,7 +211,22 @@ describe('describeTool', () => {
             icon: 'mcp',
             verb: 'Call',
             target: 'codegraph explore',
-            shownKeys: ['server', 'tool'],
+            shownKeys: ['server', 'tool', 'ServerName', 'ToolName'],
+        });
+        expect(
+            describeTool('call_mcp_tool', {
+                ServerName: 'codegraph',
+                ToolName: 'codegraph_explore',
+                Arguments: { query: 'describeTool' },
+            })
+        ).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'codegraph explore',
+            shownKeys: ['server', 'tool', 'ServerName', 'ToolName'],
+        });
+        expect(classifyTool('call_mcp_tool', { ServerName: 'codegraph', ToolName: 'codegraph_explore' })).toEqual({
+            activity: 'other',
         });
         expect(classifyTool('Bash', { server: 'codegraph', tool: 'codegraph_explore' })).toEqual({
             activity: 'other',

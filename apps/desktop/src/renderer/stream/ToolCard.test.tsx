@@ -655,7 +655,9 @@ describe('ToolCard', () => {
         );
         expect(container.textContent).toContain('Reading file');
         expect(container.querySelector('code')?.textContent).toBe('src/a.ts');
+    });
 
+    it('renders Codex MCP calls with MCP icon and formatted tool name', async () => {
         await draw({
             name: 'Bash',
             input: { server: 'codegraph', tool: 'codegraph_explore', arguments: { query: 'RichInput' } },
@@ -666,6 +668,19 @@ describe('ToolCard', () => {
         await act(async () => header().click());
         expect(container.textContent).not.toContain('"server"');
         expect(container.textContent).toContain('"query": "RichInput"');
+    });
+
+    it('renders Antigravity call_mcp_tool calls with MCP icon and formatted tool name', async () => {
+        await draw({
+            name: 'call_mcp_tool',
+            input: { ServerName: 'codegraph', ToolName: 'codegraph_explore', Arguments: { query: 'describeTool' } },
+            output: '[]',
+        });
+        expect(header().textContent).toContain('Call');
+        expect(header().querySelector('code')?.textContent).toBe('codegraph explore');
+        await act(async () => header().click());
+        expect(container.textContent).not.toContain('"ServerName"');
+        expect(container.textContent).toContain('"query": "describeTool"');
     });
 
     it('shows the command in the header when the description is missing or blank', async () => {

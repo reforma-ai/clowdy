@@ -150,6 +150,15 @@ test('browser provider failures remain visible when success rows are suppressed'
     ).toMatchObject({ name: 'mcp__codegraph__codegraph_explore', state: 'running' });
     expect(
         ledger.apply({
+            toolCallId: 'agy-mcp',
+            name: 'call_mcp_tool',
+            kind: 'execute',
+            rawInput: { ServerName: 'codegraph', ToolName: 'codegraph_explore', Arguments: { query: 'test' } },
+            status: 'pending',
+        })
+    ).toMatchObject({ name: 'mcp__codegraph__codegraph_explore', state: 'running' });
+    expect(
+        ledger.apply({
             toolCallId: 'conflicting',
             title: 'mcp.clowdy.browser',
             rawInput: { server: 'other', tool: 'browser' },
