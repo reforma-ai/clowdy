@@ -334,3 +334,99 @@ it('refuses a mixed peer missing the required core capabilities', async () => {
     });
     expect([f.connection.status, (await f.request('/v1/health')).status]).toEqual(['revoked', 503]);
 });
+
+it('admits SSE preflight for git sync and git clone routes', async () => {
+    const f = await fixture();
+    for (const path of ['/v1/projects/project/git/sync', '/v1/git/clone']) {
+        const preflight = await f.request(path, {
+            method: 'OPTIONS',
+            headers: {
+                authorization: '',
+                'access-control-request-method': 'POST',
+                'access-control-request-headers': 'authorization, content-type',
+            },
+        });
+        expect([preflight.status, preflight.headers.get('access-control-allow-origin')]).toEqual([204, 'app://clowdy']);
+    }
+});
+
+it('accepts http://localhost loopback backend targets alongside 127.0.0.1', async () => {
+    const server: Server = createServer((req, res) => {
+        if (req.headers.authorization !== 'Bearer local-tok') {
+            res.writeHead(401).end();
+            return;
+        }
+        res.end('{"ok":true}');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(async () => {
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+    });
+    const { port } = server.address() as { port: number };
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' },
+        resolve: async () => ({ url: `http://localhost:${port}`, token: 'local-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    expect(connection.status).toBe('connected');
+});
+
+it('migrates cleanly across loopback port changes instead of latching revoked', async () => {
+    const startMockBackend = async (label: string) => {
+        let hitHealth = 0;
+        let hitOther = 0;
+        const srv: Server = createServer((req, res) => {
+            if (req.headers.authorization !== 'Bearer ssh-tok') {
+                res.writeHead(401).end();
+                return;
+            }
+            if (req.url?.endsWith('/health')) {
+                hitHealth++;
+                res.end(JSON.stringify({ ok: true, label }));
+            } else {
+                hitOther++;
+                if (req.url?.includes('/fs/file')) {
+                    res.writeHead(403, { 'content-type': 'application/json' }).end('{"error":"trigger"}');
+                } else {
+                    res.end(label);
+                }
+            }
+        });
+        await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            srv.closeAllConnections();
+            await new Promise<void>(resolve => srv.close(() => resolve()));
+        });
+        return {
+            port: (srv.address() as { port: number }).port,
+            hits: () => ({ hitHealth, hitOther }),
+        };
+    };
+
+    const first = await startMockBackend('first');
+    const second = await startMockBackend('second');
+    let activePort = first.port;
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'ssh', backendId: 'backend', userId: 'user', machineId: 'machine' },
+        resolve: async () => ({ url: `http://127.0.0.1:${activePort}`, token: 'ssh-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    expect(connection.status).toBe('connected');
+
+    // Simulate SSH tunnel reconnect moving the forwarded loopback port, then trigger #revalidate via a 403 native response.
+    activePort = second.port;
+    const local = connection.address!;
+    await fetch(`${local.url}/v1/projects/project/fs/file?folderId=folder&path=a.txt`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    await vi.waitFor(() => expect(second.hits().hitHealth).toBeGreaterThan(0));
+    expect(connection.status).toBe('connected');
+    const health = await fetch(`${local.url}/v1/health`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(await health.json()).toEqual({ ok: true, label: 'second' });
+});

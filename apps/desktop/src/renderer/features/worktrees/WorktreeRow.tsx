@@ -10,6 +10,7 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { Folder, Merge, MergeCancel, More, NewChat, Plus, Version } from '@clowdy/icons/14';
 import { useId, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { worktreeLabel } from '../agents/workspaceChoice';
@@ -91,8 +92,9 @@ function WorktreeRowSummary({
     worktree: WorktreeInfo;
     onOpenChat: (chat: WorktreeChat) => void;
 }) {
+    const transport = useOptionalPlaceTransport();
     const label = worktreeLabel(worktree);
-    const path = tildePath(worktree.path, homeFolder.path);
+    const path = tildePath(worktree.path, homeFolder.forTransport(transport));
     return (
         <span className={styles.text}>
             <span className={styles.title}>

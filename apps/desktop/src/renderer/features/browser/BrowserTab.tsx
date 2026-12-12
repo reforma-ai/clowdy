@@ -94,17 +94,21 @@ export default function BrowserTab() {
     // Match the chat actually shown by Agents, including a remembered chat that
     // has disappeared and the first chat shown in its place. A sub-agent has no composer.
     const project = useOptionalProjectState();
-    const selection =
-        project && project.id === projectUi.projectId
-            ? resolveSelection(
-                  project.chats,
-                  visibleChats([...project.chats.values()], projectUi.chatOrder),
-                  project.runs,
-                  projectUi.chatId,
-                  projectUi.runId,
-                  projectUi.draft
-              )
-            : undefined;
+    const projectMatchesUi =
+        project !== undefined &&
+        (project.id === projectUi.projectId ||
+            (typeof root.uiProjectIdFor === 'function' && root.uiProjectIdFor(project.id) === projectUi.projectId));
+    const selection = projectMatchesUi
+        ? resolveSelection(
+              project.chats,
+              visibleChats([...project.chats.values()], projectUi.chatOrder),
+              project.runs,
+              projectUi.chatId,
+              projectUi.runId,
+              projectUi.draft
+          )
+        : undefined;
+    const daemonProjectId = projectMatchesUi ? project.id : projectUi.projectId;
     const owner = !selection?.run
         ? annotationOwner(
               projectUi.projectId,
@@ -117,7 +121,7 @@ export default function BrowserTab() {
         bridge?.annotation,
         transport,
         owner && current && shownUrl && !current.control && !current.error && !current.loading
-            ? { owner, projectId: projectUi.projectId, tabId: current.id }
+            ? { owner, projectId: daemonProjectId, tabId: current.id }
             : undefined,
         !owner &&
             projectUi.projectId &&

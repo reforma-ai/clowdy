@@ -188,19 +188,34 @@ export function Screen() {
 
     const autoEnsureAttemptedRef = useRef<string | null>(null);
     useEffect(() => {
-        if (autoEnsureAttemptedRef.current !== spaceProject.id && bindings.length === 0 && machineChoices.length > 0) {
-            if (spaceProject.backendOnly && !ui.draftDaemonId && !ensuringMachine && !machineError) {
-                const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
-                if (ready) {
-                    autoEnsureAttemptedRef.current = spaceProject.id;
-                    void handlePickMachine(ready);
-                }
+        if (ensuringMachine || machineError) return;
+        const attemptKey = `${spaceProject.id}:${ui.draftDaemonId ?? ''}`;
+        if (autoEnsureAttemptedRef.current === attemptKey) return;
+        if (ui.draft && ui.draftDaemonId && !activeBinding) {
+            const targetChoice = machineChoices.find(
+                choice => choice.daemonId === ui.draftDaemonId && choice.online && choice.status !== 'revoked'
+            );
+            const entry = root.daemons.entryOf(ui.draftDaemonId);
+            if (targetChoice && entry?.status !== 'offline' && entry?.status !== 'revoked') {
+                autoEnsureAttemptedRef.current = attemptKey;
+                void handlePickMachine(targetChoice);
+                return;
+            }
+        }
+        if (bindings.length === 0 && machineChoices.length > 0 && spaceProject.backendOnly && !ui.draftDaemonId) {
+            const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
+            if (ready) {
+                autoEnsureAttemptedRef.current = attemptKey;
+                void handlePickMachine(ready);
             }
         }
     }, [
+        root,
         spaceProject.id,
         spaceProject.backendOnly,
         bindings.length,
+        activeBinding,
+        ui.draft,
         ui.draftDaemonId,
         ensuringMachine,
         machineError,
@@ -266,20 +281,16 @@ export function Screen() {
                 {unavailableBinding ? (
                     <Unreachable
                         message={
-                            unavailableBinding.error ??
-                            (unavailableBinding.status === 'revoked'
-                                ? 'Workspace access was revoked'
-                                : 'This remote machine is offline')
+                            ensuringMachine === unavailableBinding.daemonId ||
+                            unavailableBinding.status === 'connecting'
+                                ? `Preparing Space on ${root.daemonLabel(unavailableBinding.daemonId)}…`
+                                : (unavailableBinding.error ??
+                                  (unavailableBinding.status === 'revoked'
+                                      ? 'Workspace access was revoked'
+                                      : 'This remote machine is offline'))
                         }
                         onRetry={() => {
-                            const session = root.enrolled.get(unavailableBinding.daemonId);
-                            if (session) {
-                                void root.openEnrolledDaemon({
-                                    connectionId: session.connectionId,
-                                    machineId: session.machineId,
-                                    backendId: session.backendId,
-                                });
-                            }
+                            void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
                         }}
                     />
                 ) : run ? (

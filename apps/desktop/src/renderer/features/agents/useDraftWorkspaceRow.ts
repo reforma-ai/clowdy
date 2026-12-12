@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useProjectState, useProjectUi } from '../../stores';
+import { useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
 import { samePath } from './workspaceChoice';
 
 import type { ChatWorkspace, ChatWorkspaceChoice, FolderId, ProjectId } from '@clowdy/protocol';
@@ -19,6 +19,7 @@ export function useDraftWorkspaceRow(
     folderId: FolderId,
     choice: ChatWorkspaceChoice | undefined
 ): void {
+    const root = useOptionalRootStore();
     const transport = usePlaceTransport({ projectId });
     const ui = useProjectUi();
     const { chats } = useProjectState();
@@ -56,12 +57,17 @@ export function useDraftWorkspaceRow(
             .then(result => {
                 const { workspace } = (result.ok ? result.data : {}) as { workspace?: ChatWorkspace };
 
-                if (!stale && workspace) ui.setDraftWorkspaceRow(workspace);
+                if (!stale && workspace) {
+                    if (root && typeof root.rememberWorkspaceDaemon === 'function') {
+                        root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId }));
+                    }
+                    ui.setDraftWorkspaceRow(workspace);
+                }
             })
             .catch(() => undefined);
 
         return () => {
             stale = true;
         };
-    }, [transport, ui, projectId, folderId, path, asked]);
+    }, [root, transport, ui, projectId, folderId, path, asked]);
 }

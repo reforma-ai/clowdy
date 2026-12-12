@@ -1,6 +1,6 @@
 import { createContext, use, useEffect } from 'react';
 
-import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
+import { useBoundPlaceTransport, useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
 
 import type { AgentInfo, Chat, Project, RunId } from '@clowdy/protocol';
 import type { AgentModelList } from './ModelsStore';
@@ -94,6 +94,8 @@ export function useAgents(): {
     refresh: () => Promise<void>;
 } {
     const root = useRootStore();
+    const transport = useBoundPlaceTransport();
+    if (transport && typeof root.agentsFor === 'function') return root.agentsFor({ transport });
 
     return {
         agents: root.agents,

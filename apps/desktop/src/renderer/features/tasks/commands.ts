@@ -67,7 +67,8 @@ export function startTask(
     project: ProjectState,
     ui: ProjectUi,
     taskId: TaskId,
-    root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'>
+    root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'> &
+        Partial<Pick<RootStore, 'ensureEnrolledSpace' | 'openEnrolledDaemon'>>
 ): boolean {
     const task = project.tasks.get(taskId);
 
@@ -87,12 +88,36 @@ export function startTask(
             return false;
         }
         if (project.backendOnly) {
-            const ready = root?.spaceMachineChoices(project.id).find(c => c.online && c.status !== 'revoked');
+            const choices = root?.spaceMachineChoices(project.id) ?? [];
+            const ready =
+                choices.find(c => c.online && c.status !== 'revoked' && Boolean(c.binding?.state)) ??
+                choices.find(c => c.online && c.status !== 'revoked');
             if (!ready) {
                 toast.error({ message: 'No machine is available for this Space yet' });
                 return false;
             }
             ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
+            if (!ready.isLocal && !ready.binding?.state && ready.connectionId && ready.machineId) {
+                const spaceId = ready.spaceId ?? project.source.target?.spaceId;
+                if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
+                    void root
+                        .ensureEnrolledSpace({
+                            connectionId: ready.connectionId,
+                            machineId: ready.machineId,
+                            backendId: ready.backendId ?? project.source.target?.backendId,
+                            spaceId,
+                        })
+                        .catch(() => undefined);
+                } else if (typeof root?.openEnrolledDaemon === 'function') {
+                    void root
+                        .openEnrolledDaemon({
+                            connectionId: ready.connectionId,
+                            machineId: ready.machineId,
+                            backendId: ready.backendId ?? project.source.target?.backendId,
+                        })
+                        .catch(() => undefined);
+                }
+            }
             return true;
         }
     } else if (project.backendOnly) {

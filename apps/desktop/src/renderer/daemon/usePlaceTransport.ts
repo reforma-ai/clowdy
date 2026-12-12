@@ -18,6 +18,11 @@ export interface PlaceTransportTarget {
     daemonId?: string | null;
 }
 
+/** Returns the explicit `PlaceTransportProvider` transport when inside a bound chat/draft/panel place, or `null` outside one. */
+export function useBoundPlaceTransport(): Transport | null {
+    return use(PlaceTransportContext);
+}
+
 /** Returns the daemon transport if any `PlaceTransportProvider`, `RootStoreProvider`, or `ProjectProvider` is mounted. */
 export function useOptionalPlaceTransport(target?: PlaceTransportTarget): Transport | undefined {
     const root = useOptionalRootStore();
@@ -30,14 +35,26 @@ export function useOptionalPlaceTransport(target?: PlaceTransportTarget): Transp
     if (bound) return bound;
     if (root) {
         if (project) {
-            const ui = typeof root.ui?.forProject === 'function' ? root.ui.forProject(project.id) : undefined;
-            const resolvedTarget = {
-                projectId: project.id,
-                ...(ui && {
-                    chatId: ui.chatId,
-                    workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
-                }),
-            };
+            const ui =
+                typeof root.projectUi === 'function'
+                    ? root.projectUi(project.id)
+                    : typeof root.ui?.forProject === 'function'
+                      ? root.ui.forProject(project.id)
+                      : undefined;
+            const resolvedTarget: PlaceTransportTarget = ui?.draft
+                ? {
+                      projectId: project.id,
+                      ...(ui.draftDaemonId && { daemonId: ui.draftDaemonId }),
+                      workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+                  }
+                : {
+                      projectId: project.id,
+                      ...(ui && {
+                          chatId: ui.chatId,
+                          runId: ui.runId,
+                          workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+                      }),
+                  };
             return typeof root.transportFor === 'function' ? root.transportFor(resolvedTarget) : root.transport;
         }
         return typeof root.transportFor === 'function' ? root.transportFor() : root.transport;

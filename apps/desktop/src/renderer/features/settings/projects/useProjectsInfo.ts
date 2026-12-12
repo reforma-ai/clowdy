@@ -45,38 +45,68 @@ export function useProjectsInfo({
     const previousProject = useRef(refreshProjectId);
     // A changed list (a project added, removed or renamed) makes what was read out of date.
     const { projects } = root;
+    const enrolledKey =
+        root.enrolled && root.enrolled.size > 0
+            ? [...root.enrolled.values()]
+                  .map(peer => `${peer.daemonId}:${peer.phase}:${peer.projects.length}`)
+                  .join(',')
+            : '';
 
     const reload = useCallback(() => {
         const request = ++sequence.current;
         latest.current = request;
 
-        const transport = refreshProjectId ? root.transportFor({ projectId: refreshProjectId }) : root.transportFor();
-        transport.getProjectsInfo().then(
-            entries => {
-                if (request !== latest.current) return;
-
-                setInfo(known => {
-                    const next = new Map(
-                        entries.map(entry => [
-                            entry.projectId,
-                            (projectAnswers.current.get(entry.projectId) ?? 0) > request
-                                ? (known.get(entry.projectId) ?? entry)
-                                : keepKnown(known.get(entry.projectId), entry),
-                        ])
-                    );
-
-                    // The same answer in new objects keeps the very Map, so what reads it is not drawn again.
-                    return next.size === known.size && [...next].every(([id, value]) => known.get(id) === value)
-                        ? known
-                        : next;
-                });
-                setFailed(false);
-            },
-            () => {
-                if (request === latest.current) setFailed(true);
+        const transports = new Set<typeof root.transport>();
+        if (refreshProjectId) {
+            transports.add(root.transportFor({ projectId: refreshProjectId }));
+        } else {
+            transports.add(root.transportFor());
+            if (root.enrolled) {
+                for (const peer of root.enrolled.values()) {
+                    if (peer.phase !== 'ready') continue;
+                    if (root.daemons.entryOf(peer.daemonId)?.status === 'connected') {
+                        transports.add(root.daemons.transportOf(peer.daemonId));
+                    }
+                }
             }
-        );
-    }, [root]);
+        }
+
+        const list = [...transports];
+        void Promise.allSettled(list.map(t => t.getProjectsInfo())).then(results => {
+            if (request !== latest.current) return;
+
+            const entries: ProjectInfo[] = [];
+            let anySucceeded = false;
+            for (const result of results) {
+                if (result.status === 'fulfilled') {
+                    anySucceeded = true;
+                    entries.push(...result.value);
+                }
+            }
+
+            if (!anySucceeded) {
+                setFailed(true);
+                return;
+            }
+
+            setInfo(known => {
+                const next = new Map(
+                    entries.map(entry => [
+                        entry.projectId,
+                        (projectAnswers.current.get(entry.projectId) ?? 0) > request
+                            ? (known.get(entry.projectId) ?? entry)
+                            : keepKnown(known.get(entry.projectId), entry),
+                    ])
+                );
+
+                // The same answer in new objects keeps the very Map, so what reads it is not drawn again.
+                return next.size === known.size && [...next].every(([id, value]) => known.get(id) === value)
+                    ? known
+                    : next;
+            });
+            setFailed(false);
+        });
+    }, [root, refreshProjectId]);
 
     const reloadProject = useCallback(
         (projectId: ProjectId) => {
@@ -104,7 +134,7 @@ export function useProjectsInfo({
 
     useEffect(() => {
         if (enabled) reload();
-    }, [enabled, reload, projects, reloadKey]);
+    }, [enabled, reload, projects, enrolledKey, reloadKey]);
 
     useEffect(() => {
         if (!enabled || !refreshOnFocus) return undefined;

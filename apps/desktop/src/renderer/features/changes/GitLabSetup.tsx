@@ -4,7 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
 
-import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import styles from './GitHubSetup.module.css';
@@ -31,19 +31,20 @@ export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): s
  */
 export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
-    const transport = usePlaceTransport();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
+    const gitlab = typeof root.gitlabFor === 'function' ? root.gitlabFor(transport) : root.gitlab;
     const statusId = useId();
     const { key } = facts;
 
     useEffect(
         () =>
             reaction(
-                () => readiness(root.gitlab.setup),
+                () => readiness(gitlab.setup),
                 (_, before) => {
                     if (before !== undefined) gitFactsOf(transport).refresh(key);
                 }
             ),
-        [root, transport, key]
+        [gitlab, transport, key]
     );
 
     return (

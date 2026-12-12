@@ -77,12 +77,16 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
 
     if (!eligible) return;
 
+    const uiProjectId =
+        typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(event.projectId) : event.projectId;
     const ui = root.selectedProjectUi;
-    const project = root.selectedProject;
-    const side = sideChatsOf(event.projectId);
+    const project =
+        (typeof root.projectState === 'function' ? root.projectState(event.projectId) : undefined) ??
+        root.selectedProject;
+    const side = sideChatsOf(uiProjectId);
     const sideChat = project?.chats.get(chatId)?.sideChat;
     const visible =
-        root.selectedProjectId === event.projectId &&
+        root.selectedProjectId === uiProjectId &&
         !!ui &&
         !!project &&
         root.showsProjectScreen &&

@@ -107,6 +107,9 @@ export function WorktreeCardHeader({
             return;
         }
         const { workspace } = result.data as { workspace: ChatWorkspace };
+        if (workspace?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+            root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId: project.id }));
+        }
         if (!workspace?.ready) {
             toast.error({ message: 'Worktree not prepared yet' });
             return;
@@ -370,6 +373,9 @@ function WorktreeCardMenu({
                 return;
             }
             selected = (result.data as { workspace: ChatWorkspace }).workspace;
+            if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+                root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
+            }
         }
         if (
             !isCurrent() ||

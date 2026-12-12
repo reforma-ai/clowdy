@@ -20,7 +20,7 @@ import {
     useState,
 } from 'react';
 
-import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
@@ -326,7 +326,7 @@ export function Composer({
 }: ComposerProps) {
     const root = useRootStore();
     const project = useProjectState();
-    const transport = usePlaceTransport();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -1165,6 +1165,27 @@ export function Composer({
                     throw new Error('Could not save the new chat');
                 setMade({ chat: fresh.chat, where, key });
                 chatId = fresh.chat.id;
+                if (typeof root.rememberChatDaemon === 'function' && typeof root.resolveDaemonId === 'function') {
+                    const ownerDaemonId = root.resolveDaemonId({
+                        projectId: fresh.chat.projectId ?? start.projectId,
+                    });
+                    root.rememberChatDaemon(chatId, ownerDaemonId);
+                    if (fresh.chat.workspace?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+                        root.rememberWorkspaceDaemon(fresh.chat.workspace.id, ownerDaemonId);
+                    }
+                }
+            }
+
+            if (
+                chatId &&
+                !chat &&
+                typeof root.rememberChatDaemon === 'function' &&
+                typeof root.resolveDaemonId === 'function'
+            ) {
+                const createdProjectId = previous?.createdChat?.projectId ?? start?.projectId;
+                if (createdProjectId) {
+                    root.rememberChatDaemon(chatId, root.resolveDaemonId({ projectId: createdProjectId }));
+                }
             }
 
             if (firstMessage.annotations?.length) {

@@ -50,13 +50,14 @@ await remote.loaded;
 // routed chats are read, nothing runs with the person's account; a chat known to be local passes straight through.
 let windowRoot: RootStore | undefined;
 const gitHubPolicy = new WindowGitHubPolicy(backends, {
-    projectIds: () => windowRoot?.projects.map(project => project.id) ?? [],
+    projectIds: () => windowRoot?.allProjectIds() ?? [],
     project: projectId => {
         const state = windowRoot?.projectState(projectId);
         return (
             state && {
                 folders: state.project.folders,
                 chats: state.chats,
+                space: windowRoot?.spaceTargetFor({ projectId }),
                 transport: windowRoot?.transportFor({ projectId }),
                 spaceForChat: chatId => windowRoot?.spaceTargetFor({ projectId, chatId }),
             }
@@ -94,10 +95,25 @@ export const root = new RootStore(transport, {
 const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
 const stopWatchingLinks = root.watchLinks();
 windowRoot = root;
-// What may be read of GitHub changes when the worker links or status become known: the places read again.
+// What may be read of GitHub changes when the worker links or status become known: the places read again across all daemons.
 const stopGitHubPolicy = reaction(
-    () => [backends.workerStatus, backends.worker],
-    () => gitFactsOf(transport).refreshAll()
+    () => [
+        backends.workerStatus,
+        backends.worker,
+        ...[...root.enrolled.values()].map(peer => [peer.daemonId, peer.phase, peer.spaceLinks]),
+    ],
+    () => {
+        const seen = new Set<object>();
+        const refresh = (t: typeof transport) => {
+            if (seen.has(t)) return;
+            seen.add(t);
+            gitFactsOf(t).refreshAll();
+        };
+        refresh(transport);
+        for (const entry of root.daemons.entries.values()) {
+            if (entry.status === 'connected') refresh(entry.transport);
+        }
+    }
 );
 
 // The collaboration backends, from the desktop's bridge (or in memory on a development page with fixtures). Their lists are read in the background.

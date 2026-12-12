@@ -10,6 +10,7 @@ import { ChevronDown } from '@clowdy/icons/8';
 import { Copy, Plus, Trash } from '@clowdy/icons/14';
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { homeFolder } from '../../shared/homeFolder';
 import { PickerList } from '../../shared/PickerPopover';
 import styles from './BranchPicker.module.css';
@@ -43,8 +44,10 @@ export function BranchList({
     onCreate: () => void;
     onDelete: (branch: string, remote: boolean) => void;
 }) {
+    const transport = useOptionalPlaceTransport();
+    const home = homeFolder.forTransport(transport);
     const { listing } = model;
-    const options = useMemo(() => (listing ? branchOptions(listing, homeFolder.path) : []), [listing]);
+    const options = useMemo(() => (listing ? branchOptions(listing, home) : []), [listing, home]);
     const [showUnavailable, setShowUnavailable] = useState(false);
     const [query, setQuery] = useState('');
     const hasUnavailable = options.some(option => option.group === UNAVAILABLE_BRANCH_GROUP);

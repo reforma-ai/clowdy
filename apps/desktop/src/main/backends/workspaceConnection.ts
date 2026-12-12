@@ -43,6 +43,46 @@ export interface WorkspaceConnectionOptions {
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
 const FS_WATCH_SUBPROTOCOL = 'clowdy.fs-watch.v1';
 const RECHECK_MS = 10_000;
+const OFFLINE_RETRY_BASE_MS = 1_000;
+const OFFLINE_RETRY_MAX_MS = 30_000;
+
+const isLoopbackHost = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
+
+function parseValidBackendUrl(rawUrl: string): URL | undefined {
+    try {
+        const url = new URL(rawUrl);
+        if (
+            url.username ||
+            url.password ||
+            url.pathname !== '/' ||
+            url.search ||
+            url.hash ||
+            (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHost(url.hostname)))
+        ) {
+            return undefined;
+        }
+        return url;
+    } catch {
+        return undefined;
+    }
+}
+
+function isSsePath(basePath: string): boolean {
+    return (
+        basePath === '/v1/events' ||
+        basePath.endsWith('/fs/watch') ||
+        basePath.endsWith('/git/sync') ||
+        basePath === '/v1/git/clone'
+    );
+}
+
+function isWebsocketPath(basePath: string): boolean {
+    return (
+        basePath === '/v1/interactive' ||
+        basePath.endsWith('/fs/watch-socket') ||
+        /^\/v1\/terminals\/[^/]+\/stream$/.test(basePath)
+    );
+}
 const RESPONSE_HEADERS = new Set([
     'content-type',
     'content-disposition',
@@ -80,6 +120,7 @@ export class WorkspaceConnection {
     #address?: DaemonAddress;
     #target?: BackendTarget;
     #timer?: ReturnType<typeof setTimeout>;
+    #offlineAttempts = 0;
     #stopped = false;
     #opening?: Promise<void>;
     #starting?: Promise<void>;
@@ -141,6 +182,7 @@ export class WorkspaceConnection {
 
     reconnect(): Promise<void> {
         if (this.#stopped || this.#status === 'revoked' || this.#target) return Promise.resolve();
+        this.#offlineAttempts = 0;
         this.#opening ??= this.#open().finally(() => {
             this.#opening = undefined;
         });
@@ -160,15 +202,7 @@ export class WorkspaceConnection {
                 this.#lose('revoked');
                 return;
             }
-            const url = new URL(target.url);
-            if (
-                url.username ||
-                url.password ||
-                url.pathname !== '/' ||
-                url.search ||
-                url.hash ||
-                (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1'))
-            ) {
+            if (!parseValidBackendUrl(target.url)) {
                 this.#lose('revoked');
                 return;
             }
@@ -191,6 +225,7 @@ export class WorkspaceConnection {
             }
             this.#target = { ...target };
             this.#operations = new Set(BACKEND_WORKSPACE_LIVE_OPERATIONS);
+            this.#offlineAttempts = 0;
             this.#set('connected');
             this.#schedule();
         } catch {
@@ -208,36 +243,58 @@ export class WorkspaceConnection {
     #schedule(): void {
         clearTimeout(this.#timer);
         if (this.#stopped || this.#status === 'revoked') return;
-        this.#timer = setTimeout(
-            () => {
-                void this.#revalidate();
-            },
-            this.#target ? RECHECK_MS : 1000
-        );
+        const delay = this.#target
+            ? RECHECK_MS
+            : Math.min(OFFLINE_RETRY_MAX_MS, OFFLINE_RETRY_BASE_MS * 2 ** Math.min(this.#offlineAttempts, 5));
+        if (!this.#target) this.#offlineAttempts++;
+        this.#timer = setTimeout(() => {
+            void this.#revalidate();
+        }, delay);
         this.#timer.unref();
     }
 
     async #maintain(): Promise<void> {
         const target = this.#target;
         if (!target) {
-            await this.reconnect();
+            await this.#open();
             return;
         }
         try {
             const current = await this.options.resolve(this.#selection);
             if (this.#stopped || this.#target !== target) return;
-            if (!current || current.token !== target.token || current.url !== target.url || current.ca !== target.ca) {
+            if (!current || current.token !== target.token || current.ca !== target.ca) {
                 this.#lose('revoked');
                 return;
             }
+            let active = target;
+            if (current.url !== target.url) {
+                const prevUrl = parseValidBackendUrl(target.url);
+                const nextUrl = parseValidBackendUrl(current.url);
+                const loopbackPortChange =
+                    prevUrl !== undefined &&
+                    nextUrl !== undefined &&
+                    prevUrl.protocol === 'http:' &&
+                    nextUrl.protocol === 'http:' &&
+                    isLoopbackHost(prevUrl.hostname) &&
+                    isLoopbackHost(nextUrl.hostname);
+                if (!loopbackPortChange) {
+                    this.#lose('revoked');
+                    return;
+                }
+                active = { ...current };
+            }
             const result = await callBackend(
-                { ...target, signal: this.#abort.signal },
+                { ...active, signal: this.#abort.signal },
                 { method: 'GET', path: this.#tunnelPath('health') }
             );
             if (this.#stopped || this.#target !== target) return;
             if (!result.ok) {
                 this.#lose([401, 403, 404].includes(result.status) ? 'revoked' : 'offline');
                 return;
+            }
+            if (active !== target) {
+                this.#target = active;
+                for (const stream of this.#streams) stream.abort();
             }
             this.#schedule();
         } catch {
@@ -262,12 +319,7 @@ export class WorkspaceConnection {
             const method = req.headers['access-control-request-method'];
             const path = req.url ?? '';
             const basePath = path.split('?')[0] ?? '';
-            const kind =
-                basePath === '/v1/interactive'
-                    ? 'websocket'
-                    : basePath === '/v1/events' || basePath.endsWith('/fs/watch')
-                      ? 'sse'
-                      : 'http';
+            const kind = isWebsocketPath(basePath) ? 'websocket' : isSsePath(basePath) ? 'sse' : 'http';
             const route = classifyWorkspaceAdapterRoute(method, path, kind);
             const requested = String(req.headers['access-control-request-headers'] ?? '')
                 .toLowerCase()
@@ -328,13 +380,7 @@ export class WorkspaceConnection {
             }
             return;
         }
-        const transport =
-            basePath === '/v1/events' ||
-            basePath.endsWith('/fs/watch') ||
-            basePath.endsWith('/git/sync') ||
-            basePath === '/v1/git/clone'
-                ? 'sse'
-                : 'http';
+        const transport = isSsePath(basePath) ? 'sse' : 'http';
         const route = classifyWorkspaceAdapterRoute(req.method, raw, transport);
         if (!route || !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(route.operation)) {
             res.writeHead(400).end();
@@ -491,6 +537,7 @@ export class WorkspaceConnection {
             socket.destroy();
         };
         abort.signal.addEventListener('abort', close, { once: true });
+        socket.on('error', close);
         socket.once('close', close);
         upstream.on('error', close);
         upstream.on('close', close);

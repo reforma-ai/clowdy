@@ -92,7 +92,7 @@ export class WindowGitHubPolicy implements GitHubPolicy {
 
     #binding(projectId: ProjectId, chatId?: string): PolicySpaceBinding | undefined {
         const project = this.projects.project(projectId);
-        const explicit = chatId ? project?.spaceForChat?.(chatId) : project?.space;
+        const explicit = chatId ? (project?.spaceForChat?.(chatId) ?? project?.space) : project?.space;
         if (explicit) return explicit;
         const link = this.backends.linkOf(projectId);
         if (!link) return undefined;

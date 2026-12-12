@@ -21,7 +21,10 @@ class HomeFolder {
     }
 
     forTransport(transport?: object): string | undefined {
-        if (transport && this.#byTransport.has(transport)) return this.#byTransport.get(transport);
+        if (transport) {
+            if (this.#byTransport.has(transport)) return this.#byTransport.get(transport);
+            if ('isLocal' in transport && (transport as { isLocal?: boolean }).isLocal === false) return undefined;
+        }
         return this.path;
     }
 }

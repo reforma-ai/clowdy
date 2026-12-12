@@ -16,9 +16,9 @@ export interface ProjectWorktrees extends WorktreesRead {
  * Subscribes to a project's listing and reads it again on access, focus, a finished tidy and a Git change of the project; `withSnapshot` for a view that uses the
  * project's chats the listing reads with it.
  */
-function useWorktreeReads(projectId: ProjectId, enabled: boolean, withSnapshot = false) {
+function useWorktreeReads(projectId: ProjectId, enabled: boolean, withSnapshot = false, daemonId?: string) {
     const root = useRootStore();
-    const cache = worktreeCache(usePlaceTransport({ projectId }));
+    const cache = worktreeCache(usePlaceTransport({ projectId, ...(daemonId && { daemonId }) }));
     const subscribe = useCallback(
         (listener: () => void) => cache.projects.subscribe(projectId, listener),
         [cache, projectId]
@@ -49,8 +49,8 @@ function useWorktreeReads(projectId: ProjectId, enabled: boolean, withSnapshot =
 }
 
 /** Share the last project listing across consumers, refreshing on access and changes. */
-export function useProjectWorktrees(projectId: ProjectId, enabled = true): ProjectWorktrees {
-    const { cache, subscribe, reload } = useWorktreeReads(projectId, enabled, true);
+export function useProjectWorktrees(projectId: ProjectId, enabled = true, daemonId?: string): ProjectWorktrees {
+    const { cache, subscribe, reload } = useWorktreeReads(projectId, enabled, true, daemonId);
     const snapshot = useCallback(() => cache.projects.entry(projectId).value, [cache, projectId]);
     const current = useSyncExternalStore(subscribe, snapshot);
 

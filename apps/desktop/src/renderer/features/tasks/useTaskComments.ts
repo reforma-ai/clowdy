@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { FETCH_DELAY_MS } from './useTaskArtifacts';
 
@@ -61,8 +62,9 @@ async function readComments(
  * the new ones are there, and after a read that fails (`refreshError` says so). An answer for a task that is no longer the one shown is dropped.
  */
 export function useTaskComments(taskId: TaskId): { state: TaskComments; retry: () => void } {
-    const { transport } = useRootStore();
+    const root = useRootStore();
     const project = useProjectState();
+    const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
     const revision = project.commentsRevision(taskId);
     const [result, setResult] = useState<{ taskId: TaskId; state: TaskComments }>();
     const [attempt, setAttempt] = useState(0);

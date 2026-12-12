@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 
 import type { Artifact, TaskId } from '@clowdy/protocol';
@@ -20,8 +21,10 @@ export const FETCH_DELAY_MS = 120;
  * A refetch keeps showing the old ones.
  */
 export function useTaskArtifacts(taskId: TaskId): { state: TaskArtifacts; retry: () => void } {
-    const { transport } = useRootStore();
-    const { artifactsRevision } = useProjectState();
+    const root = useRootStore();
+    const project = useProjectState();
+    const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
+    const { artifactsRevision } = project;
     const [state, setState] = useState<TaskArtifacts>({ status: 'loading' });
     const [attempt, setAttempt] = useState(0);
 

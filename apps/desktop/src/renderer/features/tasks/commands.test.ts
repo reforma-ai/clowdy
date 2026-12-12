@@ -151,11 +151,22 @@ describe('startTask', () => {
             source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
         } as unknown as ProjectState;
         const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ensureEnrolledSpace = vi.fn().mockResolvedValue(undefined);
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
             spaceMachineChoices: () => [
-                { daemonId: 'enrolled:team:m1', isLocal: false, online: true, status: 'connected' },
+                {
+                    daemonId: 'enrolled:team:m1',
+                    isLocal: false,
+                    online: true,
+                    status: 'connected',
+                    connectionId: 'team',
+                    machineId: 'm1',
+                    backendId: 'backend_team',
+                    spaceId: 'space_site',
+                },
             ],
+            ensureEnrolledSpace,
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(remoteOnly, ui, 't-1', mockRoot)).toBe(true);
@@ -165,6 +176,12 @@ describe('startTask', () => {
             { mode: 'new' },
             'enrolled:team:m1'
         );
+        expect(ensureEnrolledSpace).toHaveBeenCalledWith({
+            connectionId: 'team',
+            machineId: 'm1',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+        });
     });
 
     it('opens nothing for a task the project does not have', () => {

@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
-import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
 import { DraftChat } from './DraftChat';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
@@ -313,6 +314,113 @@ describe('Enrolled machines in one Space', () => {
             'Build box'
         );
         expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
+
+        root.dispose();
+    });
+
+    it('useOptionalPlaceTransport respects active draftDaemonId even while ui.chatId retains a local chat', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        // Remember a local chat first, then open a draft targeting the enrolled peer (UiStore retains ui.chatId).
+        const localChatId = [...root.selectedProject!.chats.keys()][0]!;
+        ui.openChat(localChatId);
+        ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+        expect(ui.chatId).toBe(localChatId);
+        expect(ui.draft).toBe(true);
+        expect(ui.draftDaemonId).toBe('enrolled:team:machine_build');
+
+        let observed: unknown;
+        function Probe() {
+            observed = useOptionalPlaceTransport();
+            return null;
+        }
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={root.selectedProject!}>
+                        <Probe />
+                    </ProjectProvider>
+                </RootStoreProvider>
+            )
+        );
+        expect(observed).toBe(remoteWrapped);
+
+        // Switching the draft back to local resolves localTransport (not stale remote/local chatId).
+        await act(async () => {
+            ui.setDraftDaemon(null);
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={root.selectedProject!}>
+                        <Probe />
+                    </ProjectProvider>
+                </RootStoreProvider>
+            );
+        });
+        expect(observed).toBe(localTransport);
+
+        root.dispose();
+    });
+
+    it('WindowGitHubPolicy gates enrolled peer projects using allProjectIds and spaceTargetFor', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.projectState('prj_remote')?.status).toBe('ready'));
+
+        expect(root.allProjectIds()).toContain('prj_remote');
+        expect(root.spaceTargetFor({ projectId: 'prj_remote' })).toMatchObject({
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            machineId: 'machine_build',
+        });
+
+        const policy = new WindowGitHubPolicy(backends, {
+            projectIds: () => root.allProjectIds(),
+            project: projectId => {
+                const state = root.projectState(projectId);
+                return (
+                    state && {
+                        folders: state.project.folders,
+                        chats: state.chats,
+                        space: root.spaceTargetFor({ projectId }),
+                        transport: root.transportFor({ projectId }),
+                        spaceForChat: chatId => root.spaceTargetFor({ projectId, chatId }),
+                    }
+                );
+            },
+        });
+
+        // Enrolled peer project is explicitly bound to its Space + peer machineId, so gateForChat produces a real gate (not un-gated undefined).
+        const gate = policy.gateForChat('prj_remote', 'cht_remote_1');
+        expect(gate).toBeDefined();
+        expect(gate?.kind).toBe('blocked');
 
         root.dispose();
     });

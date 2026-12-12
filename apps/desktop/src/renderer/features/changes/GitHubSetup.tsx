@@ -27,15 +27,17 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
     const status = facts.access === 'no_gh' ? 'GitHub CLI is not installed' : 'GitHub CLI is not signed in';
     const { key } = facts;
 
+    const github = typeof root.githubFor === 'function' ? root.githubFor(transport) : root.github;
+
     useEffect(
         () =>
             reaction(
-                () => readiness(root.github.setup),
+                () => readiness(github.setup),
                 (_, before) => {
                     if (before !== undefined) gitFactsOf(transport).refresh(key);
                 }
             ),
-        [root, transport, key]
+        [github, transport, key]
     );
 
     return (

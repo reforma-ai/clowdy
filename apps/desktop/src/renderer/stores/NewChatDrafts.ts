@@ -313,7 +313,13 @@ export class NewChatDrafts {
     /** The draft of the chat for a task: the one that is open for it already, with what was written in it, else a new one that starts with `doc`. */
     forTask(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null, daemonId?: string): NewChatDraft {
         const existing = this.drafts.find(draft => draft.taskId === taskId);
-        if (existing) return existing;
+        if (existing) {
+            if (!existing.daemonId && daemonId) {
+                this.updatePlace(existing.id, existing.folderId, existing.workspace, daemonId);
+                return this.get(existing.id) ?? existing;
+            }
+            return existing;
+        }
         const draft: NewChatDraft = {
             id: crypto.randomUUID(),
             ...(daemonId && { daemonId }),

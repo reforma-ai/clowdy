@@ -238,4 +238,225 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         await expect(root.daemons.transportOf(peer.daemonId).getRootSnapshot()).rejects.toThrow('revoked');
         root.dispose();
     });
+
+    it('gates peer states, streams, and models on offline/revoked status and resets phase on resync recovery', async () => {
+        const local = new FixtureTransport();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_gated',
+                name: 'Gated Remote',
+                folders: [{ id: 'fld_g', path: '/srv/gated' }],
+                taskPrefix: 'GAT',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), { isLocal: false as const });
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4701',
+                token: 'tok-gated',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_g', machineId: 'mach_g' });
+        const state = root.prepareProject('prj_gated')!;
+        await state.load();
+        expect(peer.phase).toBe('ready');
+
+        // Going offline must fail closed on peer.states / peer.streams / peer.models too (not bypass via raw peer.transport).
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'Peer offline' });
+        expect(peer.phase).toBe('unreachable');
+        expect(peer.loadError).toBe('Peer offline');
+        await expect(state.transport.getRootSnapshot()).rejects.toThrow('Peer offline');
+        const offlineStream = peer.streams.of('run_offline_check');
+        await offlineStream.load();
+        expect(offlineStream.error).toContain('Peer offline');
+        const offlineModels = peer.models.of('claude');
+        await offlineModels.load();
+        expect(offlineModels.error).toContain('Peer offline');
+
+        // Coming back connected triggers #resyncPeer which must reset peer.phase = 'ready' and clear loadError.
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+        await vi.waitFor(() => {
+            expect(peer.phase).toBe('ready');
+            expect(peer.loadError).toBe('');
+        });
+
+        // Revoked must also fail closed on peer.states / peer.streams / peer.models.
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'revoked' });
+        await expect(state.transport.getRootSnapshot()).rejects.toThrow('revoked');
+        root.dispose();
+    });
+
+    it('records chat and workspace daemon ownership synchronously on command success and cleans up on project.deleted', async () => {
+        const local = new FixtureTransport();
+        const localCmd = vi.spyOn(local, 'command');
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_sync_rem',
+                name: 'Remote Sync',
+                folders: [{ id: 'fld_sr', path: '/srv/sync' }],
+                taskPrefix: 'SR',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        let emitPeerEvent: ((event: import('@clowdy/protocol').ClowdyEvent) => void) | undefined;
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), {
+            isLocal: false as const,
+            subscribe: vi.fn((_cursor, onEvent) => {
+                emitPeerEvent = onEvent;
+                return () => undefined;
+            }),
+        });
+        const remoteCmd = vi.spyOn(remote, 'command').mockImplementation(async input => {
+            if (input.type === 'chat.create') {
+                return {
+                    ok: true,
+                    requestId: 'req-create',
+                    data: {
+                        chat: {
+                            id: 'cht_brand_new_remote',
+                            projectId: 'prj_sync_rem',
+                            folderId: 'fld_sr',
+                            title: 'New remote chat',
+                            mode: 'default',
+                            createdAt: 1,
+                            updatedAt: 1,
+                        },
+                    },
+                };
+            }
+            if (input.type === 'workspace.open') {
+                return {
+                    ok: true,
+                    requestId: 'req-ws',
+                    data: {
+                        workspace: {
+                            id: 'ws_remote_open_1',
+                            folderId: 'fld_sr',
+                            path: '/srv/sync-wt',
+                            branch: 'feat/x',
+                            ready: true,
+                        },
+                    },
+                };
+            }
+            return { ok: true, requestId: 'req-ok', data: { runId: 'run_1' } };
+        });
+
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4702',
+                token: 'tok-sync',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_s', machineId: 'mach_s' });
+        await root.prepareProject('prj_sync_rem')?.load();
+
+        // chat.create followed IMMEDIATELY by chat.send (no projectId, before SSE chat.upserted arrives) must route to remote!
+        const created = await root.command({ type: 'chat.create', projectId: 'prj_sync_rem', mode: 'default' });
+        expect(created.ok).toBe(true);
+        await root.command({ type: 'chat.send', chatId: 'cht_brand_new_remote', text: 'hello remote' });
+        expect(remoteCmd).toHaveBeenCalledWith(
+            expect.objectContaining({ type: 'chat.send', chatId: 'cht_brand_new_remote' })
+        );
+        expect(localCmd).not.toHaveBeenCalled();
+
+        // workspace.open must record #workspaceDaemons synchronously so workspace commands route to remote.
+        await root.command({
+            type: 'workspace.open',
+            projectId: 'prj_sync_rem',
+            folderId: 'fld_sr',
+            path: '/srv/sync-wt',
+        });
+        expect(root.resolveDaemonId({ workspaceId: 'ws_remote_open_1' })).toBe(peer.daemonId);
+
+        // project.deleted must clean up #projectDaemons, #chatDaemons, #workspaceDaemons, and #runDaemons.
+        const state = peer.states.get('prj_sync_rem')!;
+        state.chats.set('cht_brand_new_remote', {
+            id: 'cht_brand_new_remote',
+            projectId: 'prj_sync_rem',
+            folderId: 'fld_sr',
+            title: 'New remote chat',
+            mode: 'default',
+            workspace: {
+                id: 'ws_remote_open_1',
+                folderId: 'fld_sr',
+                path: '/srv/sync-wt',
+                branch: 'feat/x',
+                managed: true,
+                ready: true,
+            },
+            createdAt: 1,
+            updatedAt: 1,
+        });
+        emitPeerEvent?.({
+            cursor: 99,
+            projectId: 'prj_sync_rem',
+            at: Date.now(),
+            data: { type: 'project.deleted' },
+        });
+        expect(root.resolveDaemonId({ projectId: 'prj_sync_rem' })).toBe(LOCAL_DAEMON_ID);
+        expect(root.resolveDaemonId({ chatId: 'cht_brand_new_remote' })).toBe(LOCAL_DAEMON_ID);
+        expect(root.resolveDaemonId({ workspaceId: 'ws_remote_open_1' })).toBe(LOCAL_DAEMON_ID);
+
+        // homeFolder.forTransport never falls back to local home for an unknown remote transport.
+        homeFolder.set('/Users/local-alice');
+        expect(homeFolder.forTransport({ isLocal: false })).toBeUndefined();
+
+        root.dispose();
+    });
+
+    it('retryEnrolledDaemon opens a peer even from a cold offline start with no prior enrolled session', async () => {
+        const local = new FixtureTransport();
+        const remote = Object.assign(new FixtureTransport(), { isLocal: false as const });
+        let online = false;
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => {
+                if (!online) throw new Error('Machine is offline');
+                return {
+                    daemonId: enrolledDaemonId(connectionId, machineId),
+                    url: 'http://127.0.0.1:4709',
+                    token: 'tok-cold',
+                    status: 'connected',
+                };
+            },
+            createEnrolledTransport: () => remote,
+        });
+
+        await root.load();
+        const daemonId = enrolledDaemonId('conn_cold', 'mach_cold');
+        root.daemons.applyWorkspaceStatus({ daemonId, status: 'offline', error: 'Offline at boot' });
+        expect(root.enrolled.has(daemonId)).toBe(false);
+
+        // Retry while still offline keeps offline status with error.
+        await root.retryEnrolledDaemon(daemonId);
+        expect(root.daemons.entryOf(daemonId)?.status).toBe('offline');
+
+        // Once online, retry opens and connects the session without any prior root.enrolled entry.
+        online = true;
+        await root.retryEnrolledDaemon(daemonId);
+        expect(root.enrolled.get(daemonId)?.phase).toBe('ready');
+        expect(root.daemons.entryOf(daemonId)?.status).toBe('connected');
+        root.dispose();
+    });
 });

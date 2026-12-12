@@ -58,20 +58,15 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             return (
                 <Unreachable
                     message={
-                        entry?.error ??
-                        (entry?.status === 'revoked'
-                            ? 'Workspace access was revoked'
-                            : 'This remote machine is offline')
+                        entry?.status === 'connecting'
+                            ? `Connecting to ${root?.daemonLabel(requestedUnavailableDaemonId) ?? 'this machine'}…`
+                            : (entry?.error ??
+                              (entry?.status === 'revoked'
+                                  ? 'Workspace access was revoked'
+                                  : 'This remote machine is offline'))
                     }
                     onRetry={() => {
-                        const session = root?.enrolled.get(requestedUnavailableDaemonId);
-                        if (session) {
-                            void root?.openEnrolledDaemon({
-                                connectionId: session.connectionId,
-                                machineId: session.machineId,
-                                backendId: session.backendId,
-                            });
-                        }
+                        void root?.retryEnrolledDaemon(requestedUnavailableDaemonId, spaceProject?.id);
                     }}
                 />
             );

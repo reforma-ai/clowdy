@@ -36,7 +36,8 @@ export async function changeComparisonBase(
         const input: CommandInput = workspaceId
             ? { type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch }
             : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch } };
-        const result = root ? await root.command(input) : await transport.command(input);
+        const result =
+            root && transport === root.transport ? await root.command(input) : await transport.command(input);
         if (!result.ok) throw new Error(result.error.message);
         gitFacts.refresh(facts.key);
         await facts.status.refresh();
