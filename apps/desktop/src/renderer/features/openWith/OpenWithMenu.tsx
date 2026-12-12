@@ -100,7 +100,7 @@ export function LocalProgramsItem() {
     );
 }
 
-/** `Open in…`, after a separator: the submenu of what leaves the app (the actions of the `outside` group). Nothing when there are none. */
+/** `Open in…`, optionally in its own group, for actions that leave the app. */
 export function OpenInSubmenu({
     actions,
     onAction,
@@ -114,31 +114,36 @@ export function OpenInSubmenu({
 
     if (actions.length === 0 && !remote) return null;
 
-    return (
+    const items = (
         <>
-            {separate && <MenuSeparator />}
-            <MenuSection aria-label="Other programs">
-                {remote && <LocalProgramsItem />}
-                {actions.length > 0 && (
-                    <SubmenuTrigger>
-                        <MenuItem
-                            id="outside"
-                            icon={<Follow aria-hidden="true" />}
-                            textValue="Open in…"
-                            isDisabled={actions.every(action => action.isDisabled)}
-                            endAffix={<ChevronRight />}
-                        >
-                            Open in…
-                        </MenuItem>
-                        <Popover spacing="xs">
-                            <Menu aria-label="Open in" size="sm" onAction={key => onAction(String(key))}>
-                                <For each={actions}>{actionItem}</For>
-                            </Menu>
-                        </Popover>
-                    </SubmenuTrigger>
-                )}
-            </MenuSection>
+            {remote && <LocalProgramsItem />}
+            {actions.length > 0 && (
+                <SubmenuTrigger>
+                    <MenuItem
+                        id="outside"
+                        icon={<Follow aria-hidden="true" />}
+                        textValue="Open in…"
+                        isDisabled={actions.every(action => action.isDisabled)}
+                        endAffix={<ChevronRight />}
+                    >
+                        Open in…
+                    </MenuItem>
+                    <Popover spacing="xs">
+                        <Menu aria-label="Open in" size="sm" onAction={key => onAction(String(key))}>
+                            <For each={actions}>{actionItem}</For>
+                        </Menu>
+                    </Popover>
+                </SubmenuTrigger>
+            )}
         </>
+    );
+    return separate ? (
+        <>
+            <MenuSeparator />
+            <MenuSection aria-label="Other programs">{items}</MenuSection>
+        </>
+    ) : (
+        items
     );
 }
 
@@ -263,16 +268,18 @@ export function OpenWithMenu({
                         <For each={here}>{actionItem}</For>
                     )}
                 </MenuSection>
-                {onArchive && (
+                {onArchive ? (
                     <>
                         <MenuSeparator />
                         <MenuSection aria-label="Open">
                             <For each={here.filter(action => action.id === 'copyPath')}>{actionItem}</For>
                             <For each={here.filter(action => action.id !== 'copyPath')}>{actionItem}</For>
+                            <OpenInSubmenu actions={outside} onAction={run} separate={false} />
                         </MenuSection>
                     </>
+                ) : (
+                    <OpenInSubmenu actions={outside} onAction={run} />
                 )}
-                <OpenInSubmenu actions={outside} onAction={run} separate={!onArchive} />
                 <ExtraMenuSection extra={extra} />
             </Menu>
         </PopoverScroll>
