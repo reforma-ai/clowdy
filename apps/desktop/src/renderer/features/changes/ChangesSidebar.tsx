@@ -8,8 +8,8 @@ import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
-import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
 import { BranchPicker } from './BranchPicker';
@@ -75,7 +75,7 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
 }: ChangesSidebarProps) {
     const { facts } = model;
     const git = useFolderGit(projectId, place.folder.id, place.workspace);
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const histories = branchPullRequestsOf(transport);
     const status = facts.status.value;
     const currentBranch =

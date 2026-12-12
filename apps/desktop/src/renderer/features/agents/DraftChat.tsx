@@ -64,7 +64,6 @@ export function DraftChat({
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    usePlaceTransport({ projectId: project.id, ...(selectedDaemonId && { daemonId: selectedDaemonId }) });
     // What Settings > Chat asks a new chat to start with; what it leaves out starts where the last chat left off. A page opened for an
     // agent (a hand-off to another one, `ui.draftEngine`) starts on it, whatever those say; the person's own pick in the box comes before all of them.
     const defaults = {
@@ -156,8 +155,14 @@ export function DraftChat({
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
     useEffect(() => {
         if (!ui.draft && !ui.chatId && !ui.runId)
-            ui.openDraft([], null, newChatDefaults.worktree === 'new' ? { mode: 'new' } : null);
-    }, [ui]);
+            ui.openDraft(
+                [],
+                null,
+                newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
+                null,
+                selectedDaemonId ?? null
+            );
+    }, [ui, selectedDaemonId]);
 
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
     // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.

@@ -92,7 +92,8 @@ export function useChatListOrder(
     chats: readonly Chat[],
     visibleChatId?: ChatId,
     cards: readonly WorktreeCard[] = [],
-    shownCards: readonly WorktreeCard[] = cards
+    shownCards: readonly WorktreeCard[] = cards,
+    knownChats?: ReadonlyMap<ChatId, Chat>
 ) {
     const ui = useProjectUi();
     const project = useProjectState();
@@ -116,12 +117,18 @@ export function useChatListOrder(
                         cards.find(card => card.main && card.roots.includes(candidate))?.key) === workspace
             );
 
-        const folderId = folderById(folders, chat.folderId).id;
-        return chats.filter(
-            candidate =>
-                (!ui.groupByFolder || folderById(folders, candidate.folderId).id === folderId) &&
+        const cardFolders = cards.find(card => card.roots.includes(chat) || card.linkedChats?.includes(chat))
+            ?.projectState?.project.folders;
+        const folderId = folderById(cardFolders ?? folders, chat.folderId).id;
+        return chats.filter(candidate => {
+            const candidateFolders =
+                cards.find(card => card.roots.includes(candidate) || card.linkedChats?.includes(candidate))
+                    ?.projectState?.project.folders ?? folders;
+            return (
+                (!ui.groupByFolder || folderById(candidateFolders, candidate.folderId).id === folderId) &&
                 (!ui.groupByWorktree || candidate.workspace === undefined)
-        );
+            );
+        });
     };
 
     const move = (id: ChatId, targetId: ChatId, position: Position) => {
@@ -146,8 +153,11 @@ export function useChatListOrder(
         const visible = chats.map(chat => (inGroup.has(chat.id) ? siblings[index++] : chat.id));
         const current = new Set(visible);
         const saved = new Set(ui.chatOrder);
-        // Keep the slots of archived chats so restoring one recovers its place.
-        const slots = [...visible.filter(id => !saved.has(id)), ...ui.chatOrder.filter(id => project.chats.has(id))];
+        // Keep the slots of archived chats (across all loaded bindings) so restoring one recovers its place.
+        const slots = [
+            ...visible.filter(id => !saved.has(id)),
+            ...ui.chatOrder.filter(id => project.chats.has(id) || (knownChats?.has(id) ?? false)),
+        ];
         let next = 0;
 
         ui.setChatOrder(

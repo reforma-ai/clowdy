@@ -2,7 +2,7 @@ import { Lightbox } from '@clowdy/components/Lightbox';
 import { Gallery } from '@clowdy/icons/14';
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { useRootStore } from '../stores';
+import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { requestPreview } from './previewRequests';
 import { ImageAttachmentsContext, StreamLinksContext } from './StreamLinks';
 import { firstString } from './toolView';
@@ -25,7 +25,7 @@ function PreviewLoader({
     onChange: (key: string, value?: Preview) => void;
 }) {
     const { attachmentBlob, imagePathBlob } = use(StreamLinksContext);
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     useEffect(() => {
         let disposed = false;
         let url: string | undefined;

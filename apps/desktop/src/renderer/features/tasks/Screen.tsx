@@ -280,7 +280,18 @@ export function Screen() {
                     return source.whyNot('start') ?? 'Chat creation is unavailable';
                 if (source && project.backendOnly) {
                     const choices = root.spaceMachineChoices(project.id);
-                    if (choices.length > 0 && !choices.some(c => c.online && c.status !== 'revoked')) {
+                    const directoryLoaded = Boolean(
+                        source.target &&
+                            root.backends?.directories?.has(
+                                source.target.connectionId ??
+                                    root.backends.connectionOfBackend?.(source.target.backendId)?.id ??
+                                    ''
+                            )
+                    );
+                    if (
+                        (directoryLoaded || choices.length > 0) &&
+                        !choices.some(c => c.online && c.status !== 'revoked')
+                    ) {
                         return 'No machine is available for this Space yet';
                     }
                 }

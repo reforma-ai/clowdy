@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, type ReactNode, Suspense } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { Unreachable } from '../../shell/Unreachable';
 import {
     ProjectProvider,
     ProjectUiProvider,
@@ -41,9 +42,40 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     const spaceProject = useOptionalProjectState();
     const ui = useProjectUi();
     const binding = root && spaceProject ? root.panelPlaceBinding(spaceProject.id) : undefined;
-    const activeProject = binding?.state ?? spaceProject;
-    const activeTransport = binding?.transport;
+    const requestedUnavailableDaemonId =
+        root && ui.draft && ui.draftDaemonId && !binding
+            ? ui.draftDaemonId
+            : binding && !binding.isLocal && binding.status !== 'connected'
+              ? binding.daemonId
+              : undefined;
+    const activeProject = binding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
+    const activeTransport =
+        binding?.transport ??
+        (requestedUnavailableDaemonId && root ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);
     const withPlace = (content: ReactNode) => {
+        if (requestedUnavailableDaemonId) {
+            const entry = root?.daemons.entryOf(requestedUnavailableDaemonId);
+            return (
+                <Unreachable
+                    message={
+                        entry?.error ??
+                        (entry?.status === 'revoked'
+                            ? 'Workspace access was revoked'
+                            : 'This remote machine is offline')
+                    }
+                    onRetry={() => {
+                        const session = root?.enrolled.get(requestedUnavailableDaemonId);
+                        if (session) {
+                            void root?.openEnrolledDaemon({
+                                connectionId: session.connectionId,
+                                machineId: session.machineId,
+                                backendId: session.backendId,
+                            });
+                        }
+                    }}
+                />
+            );
+        }
         if (!activeProject) return content;
         return (
             <ProjectUiProvider value={ui}>

@@ -788,7 +788,11 @@ export function Composer({
             if (result.ok) {
                 if (animateFirst && activeKey.current === chatKey) {
                     const { runId } = result.data as { runId?: string };
-                    if (runId) root.streamsFor({ transport }).of(runId).markFirstEntrance();
+                    if (runId) {
+                        const targetStreams =
+                            typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+                        targetStreams.of(runId).markFirstEntrance();
+                    }
                 }
                 releaseFiles(pending.files);
             }
@@ -900,7 +904,10 @@ export function Composer({
             if (changedMeanwhile()) return;
         }
 
-        const ui = root.ui?.forProject(project.project.id);
+        const ui =
+            typeof root.projectUi === 'function'
+                ? root.projectUi(project.project.id)
+                : root.ui?.forProject(project.project.id);
         const editorContext = ui && visibleEditorContext(root, project, ui);
         const browserContext = ui && visibleBrowserContext(ui);
         if (!pending && held.length) {
@@ -962,11 +969,19 @@ export function Composer({
 
         const journal = start?.journal ?? start?.ensureJournal?.();
         const sendKey = journal?.key ?? key;
+        const scopeProjectId =
+            start && typeof root.uiProjectIdFor === 'function'
+                ? root.uiProjectIdFor(start.projectId)
+                : start?.projectId;
         const draftPrefix =
             start &&
-            [`@new-chat:${start.projectId}:`, `@new-chat:ask-${start.projectId}:`].find(prefix =>
-                sendKey.startsWith(prefix)
-            );
+            [
+                `@new-chat:${start.projectId}:`,
+                `@new-chat:ask-${start.projectId}:`,
+                ...(scopeProjectId && scopeProjectId !== start.projectId
+                    ? [`@new-chat:${scopeProjectId}:`, `@new-chat:ask-${scopeProjectId}:`]
+                    : []),
+            ].find(prefix => sendKey.startsWith(prefix));
         const annotationDraftKey =
             journal &&
             draftPrefix &&
@@ -1196,7 +1211,8 @@ export function Composer({
             if (!chat) {
                 // Keep the send indicator until the new conversation is ready to show its first message.
                 const { runId } = result.data as { runId?: string };
-                const targetStreams = root.streamsFor({ transport });
+                const targetStreams =
+                    typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
                 if (runId) {
                     const stream = targetStreams.of(runId);
                     const release = targetStreams.hold(stream);

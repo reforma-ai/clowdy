@@ -45,6 +45,14 @@ test.each(['owner', 'granted member'])(
                     })
                 ).status
             ).toBe(200);
+            expect(
+                (
+                    await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                        body: JSON.stringify({ spaceId, granted: true }),
+                        headers: { 'content-type': 'application/json' },
+                    })
+                ).status
+            ).toBe(200);
             token = member.credential.token;
             userId = member.user.id;
         }

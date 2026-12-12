@@ -57,7 +57,7 @@ test('pair, state, link, unlink and leave', async () => {
     const { store, url, harness, code, call } = await setup();
     const project = harness.personal;
 
-    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [], chats: [] });
+    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [] });
 
     const paired = await call('POST', '/pair', { url, code: await code(), name: 'Test box' });
     expect(paired.status).toBe(200);
@@ -84,7 +84,7 @@ test('pair, state, link, unlink and leave', async () => {
 
     await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'space-1' });
     expect((await call('DELETE', `/memberships/${encodeURIComponent(store.backendId)}`)).status).toBe(200);
-    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [], chats: [] });
+    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [] });
 });
 
 test('validation errors are 400 and a bad token is refused', async () => {
@@ -153,12 +153,12 @@ test('a pairing answer beyond the cap is refused without being read whole', asyn
     expect(((await (await call('GET', '')).json()) as WorkerBackendState).memberships).toEqual([]);
 });
 
-test('the state names each routed chat with its folder and creation identity, never a credential', async () => {
-    const { store, url, harness, code, call } = await setup();
+test('the state keeps memberships without legacy routed chats or credentials', async () => {
+    const { url, code, call } = await setup();
     await call('POST', '/pair', { url, code: await code() });
-    const worker = workerStoreFor(harness.config.dataDir);
     const state = (await (await call('GET', '')).json()) as WorkerBackendState;
-    expect(state.chats ?? []).toEqual([]);
+    expect(state.memberships).toHaveLength(1);
+    expect('chats' in state).toBe(false);
     expect(JSON.stringify(state)).not.toContain('token');
 });
 

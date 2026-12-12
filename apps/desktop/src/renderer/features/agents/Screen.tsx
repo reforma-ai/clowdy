@@ -44,28 +44,41 @@ export function Screen() {
             if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
             return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
         }
-        if (ui.runId !== null) {
-            const owner = bindings.find(binding => binding.state?.runs.has(ui.runId!));
-            if (owner) return owner;
-        }
-        if (ui.chatId !== null) {
-            const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
-            if (owner) return owner;
-        }
         return root.activePlaceBinding(spaceProject.id);
     })();
-    const activeProject = activeBinding?.state ?? spaceProject;
-    const activeTransport = activeBinding?.transport;
+    const requestedUnavailableDaemonId = (() => {
+        if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') {
+            return activeBinding.daemonId;
+        }
+        if (!activeBinding) {
+            if (ui.draft && ui.draftDaemonId) return ui.draftDaemonId;
+            if (!ui.draft && (ui.chatId || ui.runId)) {
+                const resolved = root.resolveDaemonId({
+                    projectId: spaceProject.id,
+                    chatId: ui.chatId,
+                    runId: ui.runId,
+                });
+                if (resolved !== root.daemons.primaryId) return resolved;
+            }
+        }
+        return undefined;
+    })();
+    const activeProject = activeBinding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
+    const activeTransport =
+        activeBinding?.transport ??
+        (requestedUnavailableDaemonId ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);
     const activeDaemonId =
         ui.draft && ui.draftDaemonId ? ui.draftDaemonId : (activeBinding?.daemonId ?? machineChoices[0]?.daemonId);
 
     const panel = useSidePanel();
     const expanded = panel.expanded;
 
-    const chats = visibleChats([...activeProject.chats.values()], ui.chatOrder);
-    const selection = resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft);
+    const chats = activeProject ? visibleChats([...activeProject.chats.values()], ui.chatOrder) : [];
+    const selection = activeProject
+        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft)
+        : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
-    const chatRun = chat && orchestratorOf(chat, activeProject.runs);
+    const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
 
     useEffect(() => {
         if (expanded || settingsOpen || run || !chat) return;
@@ -117,7 +130,8 @@ export function Screen() {
         : localSidebarWorktrees;
 
     // The sidebar names the folder when its chats are grouped by folder.
-    const where = chat ? chatFolder(activeProject.chats, activeProject.project.folders, chat.id) : undefined;
+    const where =
+        chat && activeProject ? chatFolder(activeProject.chats, activeProject.project.folders, chat.id) : undefined;
 
     // An agent may have pushed, opened a pull request, or switched its worktree without using the panel.
     // Refresh the affected folders once when a turn finishes, even if its chat was not the selected one.
@@ -146,7 +160,10 @@ export function Screen() {
         async (choice: DaemonMachineChoice) => {
             setMachineError(null);
             if (choice.binding?.state) {
-                ui.setDraftDaemon(choice.isLocal ? null : choice.daemonId);
+                if (ui.draft) ui.setDraftDaemon(choice.isLocal ? null : choice.daemonId);
+                else if (!ui.chatId && !ui.runId) {
+                    ui.openDraft([], null, null, null, choice.isLocal ? null : choice.daemonId);
+                }
                 return;
             }
             if (!choice.connectionId || !choice.machineId || !choice.spaceId) return;
@@ -158,7 +175,8 @@ export function Screen() {
                     backendId: choice.backendId,
                     spaceId: choice.spaceId,
                 });
-                ui.setDraftDaemon(choice.daemonId);
+                if (ui.draft) ui.setDraftDaemon(choice.daemonId);
+                else if (!ui.chatId && !ui.runId) ui.openDraft([], null, null, null, choice.daemonId);
             } catch (error) {
                 setMachineError(error instanceof Error ? error.message : 'Couldn’t prepare this machine');
             } finally {
@@ -168,29 +186,31 @@ export function Screen() {
         [root, ui]
     );
 
+    const autoEnsureAttemptedRef = useRef<string | null>(null);
     useEffect(() => {
-        if (
-            spaceProject.backendOnly &&
-            bindings.length === 0 &&
-            !ui.draftDaemonId &&
-            !ensuringMachine &&
-            machineChoices.length > 0
-        ) {
-            const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
-            if (ready) void handlePickMachine(ready);
+        if (autoEnsureAttemptedRef.current !== spaceProject.id && bindings.length === 0 && machineChoices.length > 0) {
+            if (spaceProject.backendOnly && !ui.draftDaemonId && !ensuringMachine && !machineError) {
+                const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
+                if (ready) {
+                    autoEnsureAttemptedRef.current = spaceProject.id;
+                    void handlePickMachine(ready);
+                }
+            }
         }
     }, [
+        spaceProject.id,
         spaceProject.backendOnly,
         bindings.length,
         ui.draftDaemonId,
         ensuringMachine,
+        machineError,
         machineChoices,
         handlePickMachine,
     ]);
 
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
-            <ProjectProvider value={activeProject}>
+            <ProjectProvider value={activeProject ?? spaceProject}>
                 {activeTransport ? (
                     <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
                 ) : (
@@ -200,12 +220,20 @@ export function Screen() {
         </ProjectUiProvider>
     );
 
+    const unavailableEntry = requestedUnavailableDaemonId
+        ? root.daemons.entryOf(requestedUnavailableDaemonId)
+        : undefined;
     const unavailableBinding =
-        activeBinding &&
-        !activeBinding.isLocal &&
-        (activeBinding.status === 'offline' || activeBinding.status === 'revoked')
+        activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected'
             ? activeBinding
-            : undefined;
+            : requestedUnavailableDaemonId
+              ? ({
+                    daemonId: requestedUnavailableDaemonId,
+                    isLocal: false,
+                    status: unavailableEntry?.status ?? 'offline',
+                    error: unavailableEntry?.error,
+                } as const)
+              : undefined;
 
     return (
         <SidebarLayout
@@ -274,7 +302,7 @@ export function Screen() {
                             }
                         />
                     )
-                ) : activeProject.backendOnly || activeProject.project.folders.length === 0 ? (
+                ) : !activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0 ? (
                     <Unreachable
                         message={
                             ensuringMachine

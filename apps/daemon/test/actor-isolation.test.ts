@@ -48,19 +48,11 @@ function routeActorMap(defaultActor: ActorContext = LOCAL_OWNER_ACTOR) {
 }
 
 function fakePty(): Pty {
-    const exit = Promise.withResolvers<number>();
-    let killed = false;
     return {
         pid: 4242,
         write() {},
         resize() {},
-        kill() {
-            if (!killed) {
-                killed = true;
-                exit.resolve(0);
-            }
-        },
-        exited: exit.promise,
+        kill() {},
     };
 }
 
@@ -112,8 +104,8 @@ describe('daemon actor isolation (Stage B1)', () => {
         expect(store.commandResult('req_1', 'owner')).toEqual({ ok: true, requestId: 'req_1', data: 1 });
         expect(store.commandResult('req_1', 'bnd_1\0usr_bob')).toBeUndefined();
         store.tx(() => store.saveCommandResult({ ok: true, requestId: 'req_1', data: 2 }, 'bnd_1\0usr_bob'));
-        expect(store.commandResult('req_1', 'owner')?.data).toBe(1);
-        expect(store.commandResult('req_1', 'bnd_1\0usr_bob')?.data).toBe(2);
+        expect(store.commandResult('req_1', 'owner')).toEqual({ ok: true, requestId: 'req_1', data: 1 });
+        expect(store.commandResult('req_1', 'bnd_1\0usr_bob')).toEqual({ ok: true, requestId: 'req_1', data: 2 });
         upgraded.close();
     });
 
@@ -182,7 +174,7 @@ describe('daemon actor isolation (Stage B1)', () => {
         await waitFor(() => {
             const run = h.daemon.services.runs.require(bobStartedRunId);
             return run.status === 'succeeded';
-        });
+        }, 'Bob started run succeeds');
 
         // Thread creation inherits parent's owner even when invoked internally by the agent runtime.
         const parentBobChat = h.daemon.services.store.read(() =>
@@ -253,12 +245,12 @@ describe('daemon actor isolation (Stage B1)', () => {
         expect(bobRoot.home).toBeUndefined();
         expect(aliceRoot.projects.some(p => p.id === priv.id)).toBe(true);
         expect(bobRoot.projects.map(p => p.id)).toEqual([shared.id]);
-        expect(aliceRoot.activity.chats.map(c => c.id)).toContain(aliceChatId);
-        expect(aliceRoot.activity.chats.map(c => c.id)).not.toContain(bobChatId);
-        expect(aliceRoot.activity.chats.map(c => c.id)).not.toContain(bobStartedChatId);
-        expect(bobRoot.activity.chats.map(c => c.id)).toContain(bobChatId);
-        expect(bobRoot.activity.chats.map(c => c.id)).not.toContain(aliceChatId);
-        expect(bobRoot.activity.chats.map(c => c.id)).not.toContain(carolChatId);
+        expect(aliceRoot.activity?.chats.map(c => c.id)).toContain(aliceChatId);
+        expect(aliceRoot.activity?.chats.map(c => c.id)).not.toContain(bobChatId);
+        expect(aliceRoot.activity?.chats.map(c => c.id)).not.toContain(bobStartedChatId);
+        expect(bobRoot.activity?.chats.map(c => c.id)).toContain(bobChatId);
+        expect(bobRoot.activity?.chats.map(c => c.id)).not.toContain(aliceChatId);
+        expect(bobRoot.activity?.chats.map(c => c.id)).not.toContain(carolChatId);
 
         // Task detail filters chatIds, runIds, and run-linked artifacts while keeping shared task & general artifacts.
         const aliceRun = h.store.tx(() =>
@@ -272,7 +264,7 @@ describe('daemon actor isolation (Stage B1)', () => {
         );
         h.store.tx(() => {
             linkChatTask(h.store, shared.id, { chatId: aliceChatId, taskId: sharedTask.id });
-            linkRunTask(h.store, shared.id, { runId: aliceRun.id, taskId: sharedTask.id, relation: 'referenced' });
+            linkRunTask(h.store, shared.id, { runId: aliceRun.id, taskId: sharedTask.id, relation: 'assigned' });
             h.store.db
                 .query(
                     'INSERT INTO artifacts (id, project_id, run_id, task_id, kind, title, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'

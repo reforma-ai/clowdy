@@ -68,7 +68,6 @@ describe('FixtureTransport backend worker', () => {
         expect((await transport.getBackendWorker()).links).toHaveLength(1);
 
         await transport.leaveBackendWorker(paired.backendId);
-        // The daemon's state carries the routed chats too (`apps/daemon/src/http/backendWorker.ts`); none remain after leaving.
-        expect(await transport.getBackendWorker()).toEqual({ memberships: [], links: [], chats: [] });
+        expect(await transport.getBackendWorker()).toEqual({ memberships: [], links: [] });
     });
 });

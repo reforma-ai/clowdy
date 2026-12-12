@@ -29,13 +29,13 @@ import {
     useState,
 } from 'react';
 
-import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { foldFinishedWork } from '../../stream/turns';
 import {
     type BranchPullRequestKey,
@@ -360,14 +360,18 @@ export function AgentList({
     const grouped = ui.groupByFolder;
     const groupedByWorktree = ui.groupByWorktree;
     const draftItems = ui.newChatDrafts.drafts;
+    const latestBindingsRef = useRef({ loadedBindings, defaultBinding });
+    latestBindingsRef.current = { loadedBindings, defaultBinding };
+    const bindingKey = loadedBindings.map(b => b.daemonId).join(',');
     useEffect(() => {
         const reconcile = () => {
+            const current = latestBindingsRef.current;
             for (const draft of ui.newChatDrafts.drafts) {
                 if (draft.annotationCaptures?.length && !draft.deleting) {
-                    const draftDaemonId = draft.daemonId ?? defaultBinding.daemonId;
+                    const draftDaemonId = draft.daemonId ?? current.defaultBinding.daemonId;
                     const draftState =
-                        loadedBindings.find(b => b.daemonId === draftDaemonId)?.state ??
-                        defaultBinding.state ??
+                        current.loadedBindings.find(b => b.daemonId === draftDaemonId)?.state ??
+                        current.defaultBinding.state ??
                         project;
                     void reconcileAnnotationCaptures(
                         root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId }),
@@ -380,11 +384,12 @@ export function AgentList({
         reconcile();
         window.addEventListener('focus', reconcile);
         return () => window.removeEventListener('focus', reconcile);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [project.id, root, ui]);
+    }, [project, root, ui, bindingKey]);
 
     const bindingOfDraft = (draft: NewChatDraft) =>
-        (draft.daemonId && loadedBindings.find(b => b.daemonId === draft.daemonId)) || loadedBindings[0];
+        draft.daemonId
+            ? loadedBindings.find(b => b.daemonId === draft.daemonId)
+            : (loadedBindings.find(b => b.isLocal) ?? loadedBindings[0]);
     const draftFolder = (draft: NewChatDraft) => {
         const targetFolders = bindingOfDraft(draft)?.project.folders ?? project.project.folders;
         return (targetFolders.find(folder => folder.id === draft.folderId) ?? mainFolder({ folders: targetFolders }))
@@ -555,7 +560,9 @@ export function AgentList({
             ? mainCards.find(card => card.folder.id === draftFolder(draft))?.key
             : undefined);
     const shownCards = cards.filter(card => card.main || shownAdditional.includes(card));
-    const order = useChatListOrder(chats, openChatId, cards, shownCards);
+    const orderedChats =
+        bindings !== undefined && allChats.size > 0 ? visibleChats([...allChats.values()], ui.chatOrder) : chats;
+    const order = useChatListOrder(orderedChats, openChatId, cards, shownCards, allChats);
     const archiveSubagent = useRef<(run: Run) => void>(() => {});
     archiveSubagent.current = run => {
         const ownerState = loadedBindings.find(b => b.state.runs.has(run.id))?.state ?? project;
@@ -918,8 +925,10 @@ export function AgentList({
     const renderDraft = (draft: NewChatDraft) => {
         const draftKey = `@new-chat:${project.id}:${draft.id}`;
         const draftBinding = bindingOfDraft(draft);
+        const draftDaemonId = draft.daemonId ?? draftBinding?.daemonId ?? defaultBinding.daemonId;
         const draftState = draftBinding?.state ?? project;
-        const draftTransport = draftBinding?.transport ?? root.transportFor({ projectId: draftState.id });
+        const draftTransport =
+            draftBinding?.transport ?? root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId });
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
@@ -1039,7 +1048,7 @@ export function AgentList({
         if (archiveOpenKey && !navigationIds.includes(`${ARCHIVE_PREFIX}${archiveOpenKey}`)) setArchiveOpenKey(null);
     });
 
-    const renderArchive = (key: string, archived: (Chat & { archivedAt: number })[]) => {
+    const renderArchive = (key: string, archived: (Chat & { archivedAt: number })[], card?: WorktreeCard) => {
         const chatCount = archived.filter(chat => !chat.parentChatId).length;
         const threadCount = archived.length - chatCount;
         const label = [
@@ -1048,6 +1057,8 @@ export function AgentList({
         ]
             .filter(Boolean)
             .join(', ');
+        const archiveState = card?.projectState ?? loadedBindings[0]?.state ?? project;
+        const archiveTransport = card?.transport ?? transport;
         return (
             <GridListItem
                 key={`${ARCHIVE_PREFIX}${key}`}
@@ -1057,12 +1068,16 @@ export function AgentList({
                 className={styles.empty}
                 data-open={archiveOpenKey === key || undefined}
             >
-                <WorktreeArchiveButton
-                    chats={archived}
-                    label={label}
-                    isOpen={archiveOpenKey === key}
-                    onOpenChange={open => setArchiveOpenKey(open ? key : null)}
-                />
+                <ProjectProvider value={archiveState}>
+                    <PlaceTransportProvider value={archiveTransport}>
+                        <WorktreeArchiveButton
+                            chats={archived}
+                            label={label}
+                            isOpen={archiveOpenKey === key}
+                            onOpenChange={open => setArchiveOpenKey(open ? key : null)}
+                        />
+                    </PlaceTransportProvider>
+                </ProjectProvider>
             </GridListItem>
         );
     };
@@ -1133,7 +1148,7 @@ export function AgentList({
                             !entry.drafts.length &&
                             !entry.linkedThreads.length &&
                             (archived.length ? (
-                                renderArchive(entry.card.key, archived)
+                                renderArchive(entry.card.key, archived, entry.card)
                             ) : (
                                 <GridListItem
                                     id={`${EMPTY_PREFIX}${entry.card.key}`}

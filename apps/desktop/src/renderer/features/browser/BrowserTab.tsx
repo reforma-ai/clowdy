@@ -9,7 +9,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { fitViewport } from '../../../shared/browserDevices';
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi, useRootStore } from '../../stores';
+import { useOptionalProjectState } from '../../stores/hooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
@@ -47,7 +49,8 @@ interface Draft {
 
 export default function BrowserTab() {
     const root = useRootStore();
-    const { ui, transport } = root;
+    const { ui } = root;
+    const transport = useOptionalPlaceTransport() ?? root.transport;
     const projectUi = useProjectUi();
     const bridge = window.desktop?.browser;
     const [state, setState] = useState<BrowserState>(empty);
@@ -90,7 +93,7 @@ export default function BrowserTab() {
     const shownTitle = current?.title ?? '';
     // Match the chat actually shown by Agents, including a remembered chat that
     // has disappeared and the first chat shown in its place. A sub-agent has no composer.
-    const project = root.selectedProject;
+    const project = useOptionalProjectState();
     const selection =
         project && project.id === projectUi.projectId
             ? resolveSelection(

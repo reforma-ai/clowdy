@@ -62,6 +62,6 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             },
             onOpenRun: (runId: string) => void openRun(root, project, ui, runId),
         }),
-        [project, ui, root, skillOfName, chat]
+        [project, ui, root, transport, skillOfName, chat]
     );
 }

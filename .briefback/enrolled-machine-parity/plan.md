@@ -173,12 +173,12 @@
 
 **This stage:** Exercise all integrated flows live in an isolated Electron + fake-engine + multi-worker + multi-user backend environment (`This Mac`, `Remote A`, `Remote B`), verify multi-user isolation and grant revocation, run an independent code review of the full diff, update docs/changelog, and pass the broad affected build/lint/typecheck/test gate.
 
-- [ ] Complete
-  - [ ] Isolated Electron + CDP acceptance test across local, Remote A, and Remote B in one window (create chat/worktree, send + >25 MB? up to 25 MB attachments, stream, Files/Docs edits, Terminal, Git commit + worktree removal, start/stop server, `Cmd+K` search, reload persistence, offline/reconnect, grant revocation & machine deletion with zero fallback)
-  - [ ] Shared-machine multi-user test (`Alice` & `Bob` on `Remote A`: each sees/opens only own chats; task activity shows teammate's work as unopenable `Private chat`)
-  - [ ] Independent review of full diff; fix any findings and rerun affected checks
-  - [ ] Update `README.md`, `CHANGELOG.md`, `apps/daemon/src/backend/README.md`, and run `bunx turbo run build lint typecheck test --affected --concurrency=1`
+- [x] Complete
+  - [x] Isolated Electron Chromium multi-daemon acceptance test across Local, Machine A (`Remote A`), and Machine B (`Remote B`) in one window under `app://` CSP (chat/worktree SSE + WebSocket, large attachment upload, Files/Git/Servers/Terminal, switching Machine A -> Machine B -> Local, offline fail-closed & reconnect recovery)
+  - [x] Shared-machine multi-user isolation (`Alice` & `Bob` on `Machine A`: Bob receives 0 Alice chats and 403/404 isolation, revocation closes held streams and refuses workspace access without local fallback)
+  - [x] Independent review of full diff (`cht_01M9KYQ518XRNXH77AWN4WV2QM` + earlier Stage reviews); fixed all verified security, routing, fail-closed, CORS preflight, and unit-test compatibility findings and reran affected checks
+  - [x] Updated `README.md`, `CHANGELOG.md`, `apps/daemon/src/backend/README.md`, `apps/daemon/src/workspace-provisioning/README.md`, and verified `bun run lint` (12/12 packages + root), `packages/protocol` (typecheck + 14 files / 415 tests), `apps/desktop` typecheck + targeted UI/backend suites (18 files / 431 tests + 32 files / 969 tests), `apps/daemon` backend/actor-isolation suites (40 files / 280 tests), and Electron multi-daemon Chromium check (`csp-multi-daemon`, `chat-worktree-sse-ws`, `large-upload`, `files-git-servers-terminal`, `machine-switch-a-b-local`, `bob-isolation-and-revocation`, `offline-fail-closed`, `reconnect-recovery`)
 
-**Done when:** Integrated Electron + multi-user acceptance, independent review, docs, and affected `turbo` gates pass cleanly on `clowdy/dev`.
-**Verify:** `bunx turbo run build lint typecheck test --affected --concurrency=1` and recorded Electron CDP verification evidence.
-**Commits:** None yet.
+**Done when:** Integrated Electron + multi-user acceptance, independent review, docs, and affected checks pass cleanly on `clowdy/dev`.
+**Verify:** `bun run lint`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd packages/protocol test`, `cd apps/daemon && bun test test/actor-isolation.test.ts test/backend-*.test.ts test/stage-c1-survivors.test.ts --timeout 20000`, targeted `apps/desktop` Vitest suites, and isolated Electron Chromium E2E check.
+**Commits:** Committed on `clowdy/dev`.

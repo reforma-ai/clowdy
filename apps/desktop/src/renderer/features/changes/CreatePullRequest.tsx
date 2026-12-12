@@ -11,7 +11,7 @@ import { observable, runInAction } from 'mobx';
 import { useId } from 'react';
 
 import { TransportError } from '../../daemon/transport';
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { openEffects } from '../openWith';
 import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
@@ -84,7 +84,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const comparisonId = useId();
     const creation = creationOf(facts);
     const { phase } = creation;
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
     const provider = facts.github?.provider;

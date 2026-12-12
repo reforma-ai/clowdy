@@ -2,8 +2,8 @@ import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { TransportError } from '../../daemon/transport';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { isPicture } from '../../shared/pictures';
-import { useRootStore } from '../../stores';
 import { requestPreview } from '../../stream/previewRequests';
 import {
     admitFiles,
@@ -32,7 +32,7 @@ export function useComposerFiles(
     setHasFiles?: (value: boolean) => void,
     resolveKey?: () => string
 ) {
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const files = useDraftFiles(key);
     const checked = useRef(new Set<string>());
     const [previewFailures, setPreviewFailures] = useState<ReadonlySet<string>>(new Set());

@@ -337,7 +337,10 @@ export class BackendDaemonTunnel {
                 }
                 if (!this.requests.has(requestId)) return;
                 this.validateContext(token, machineId, access.ownerUserId, epochs, peer);
-                const spaceIds = this.store.access.spacesOf(access.userId).map(space => space.id);
+                const spaceIds =
+                    access.access === 'owner'
+                        ? this.store.access.spacesOf(access.userId).map(space => space.id)
+                        : this.spaceIdsFor(machineId, access.userId, access.ownerUserId);
                 if (
                     !this.send(peer, {
                         type: 'request',
@@ -444,6 +447,18 @@ export class BackendDaemonTunnel {
         if (!p.hasBody) this.finish(requestId);
     }
 
+    private spaceIdsFor(machineId: string, userId: string, ownerUserId: string): string[] {
+        const granted = (
+            this.store.db
+                .query('SELECT spaceId FROM machine_grants WHERE machineId=? ORDER BY spaceId')
+                .all(machineId) as { spaceId: string }[]
+        ).map(row => row.spaceId);
+        return granted.filter(
+            spaceId =>
+                this.store.access.canUseSpace(spaceId, userId) && this.store.access.canUseSpace(spaceId, ownerUserId)
+        );
+    }
+
     private epochs(machineId: string, userId: string, ownerUserId: string): string {
         const db = this.store.db;
         const grant = db
@@ -451,7 +466,8 @@ export class BackendDaemonTunnel {
             .get(machineId, userId);
         const member = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(userId);
         const owner = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(ownerUserId);
-        return JSON.stringify([grant, member, owner]);
+        const machineSpaces = userId === ownerUserId ? undefined : this.spaceIdsFor(machineId, userId, ownerUserId);
+        return JSON.stringify([grant, member, owner, machineSpaces]);
     }
 
     private validateContext(token: string, machineId: string, ownerUserId: string, epochs: string, peer: Peer): void {

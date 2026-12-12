@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgentModels, useAgents, useRootStore } from '../../stores';
 import { isUsableProvider, providerAgents } from '../settings/providers/providerView';
 import { perform } from './commands';
@@ -75,6 +76,7 @@ export function useModelChoice({
     onModelPick,
 }: ModelChoiceArgs): ModelChoiceState {
     const root = useRootStore();
+    const transport = usePlaceTransport();
     const { agents, status } = useAgents();
     const [remembered] = useState(readRemembered);
     const [picked, setPicked] = useState<ModelChoice>();
@@ -129,14 +131,15 @@ export function useModelChoice({
     const offered = started ? (choice ? [choice.engine] : []) : usable.map(agent => agent.id);
     const offeredKey = offered.join('\n');
     // The same array until the agents change, so the picker's effects do not run on every render.
+    const modelsStore = typeof root.modelsFor === 'function' ? root.modelsFor({ transport }) : root.models;
     const providers = useMemo<PickerProvider[]>(
         () =>
             (offeredKey === '' ? [] : offeredKey.split('\n')).map(id => ({
                 id,
                 name: agents.find(agent => agent.id === id)?.name ?? id,
-                list: root.models.of(id),
+                list: modelsStore.of(id),
             })),
-        [offeredKey, agents, root]
+        [offeredKey, agents, modelsStore]
     );
 
     const pick = (next: ModelChoice) => {

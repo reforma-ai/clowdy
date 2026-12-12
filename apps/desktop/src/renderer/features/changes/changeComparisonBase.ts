@@ -16,7 +16,11 @@ export async function changeComparisonBase(
     baseBranch: string
 ): Promise<void> {
     const root = 'transport' in source ? (source as RootStore) : undefined;
-    const transport = root?.transport ?? (source as Transport);
+    const transport = root
+        ? typeof root.transportFor === 'function'
+            ? root.transportFor({ projectId: facts.key.projectId, workspaceId: facts.key.workspaceId })
+            : root.transport
+        : (source as Transport);
     const gitFacts = gitFactsOf(transport);
     const remote = root ? remoteActionsOf(facts, transport, () => gitFacts.refresh(facts.key)) : undefined;
     if (remote?.busy || facts.switching || facts.changingBase) {

@@ -801,7 +801,12 @@ export class ProjectUi {
 
     /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
     setDraftDaemon(daemonId: string | null): void {
-        if (!this.draft || this.draftPlaceLocked()) return;
+        if (this.draftPlaceLocked()) return;
+        if (!this.draft) {
+            if (this.chatId !== null || this.runId !== null) return;
+            this.draftDaemonId = daemonId;
+            return;
+        }
         if (daemonId !== this.draftDaemonId) {
             this.sidePanelPlaceVersion++;
             this.sidePanelPlace = null;

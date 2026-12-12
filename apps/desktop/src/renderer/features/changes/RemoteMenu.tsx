@@ -14,6 +14,7 @@ import {
 } from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
@@ -140,7 +141,7 @@ export function RemoteMenu({
     github?: GitHubAccessController;
 }) {
     const root = useRootStore();
-    const { transport } = root;
+    const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const repository = useCreateRepository(facts);
     const now = useNow();

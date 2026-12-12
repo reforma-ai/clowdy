@@ -261,8 +261,13 @@ export class WorkspaceConnection {
         if (req.method === 'OPTIONS') {
             const method = req.headers['access-control-request-method'];
             const path = req.url ?? '';
+            const basePath = path.split('?')[0] ?? '';
             const kind =
-                path.split('?')[0] === '/v1/events' || path.split('?')[0]?.endsWith('/fs/watch') ? 'sse' : 'http';
+                basePath === '/v1/interactive'
+                    ? 'websocket'
+                    : basePath === '/v1/events' || basePath.endsWith('/fs/watch')
+                      ? 'sse'
+                      : 'http';
             const route = classifyWorkspaceAdapterRoute(method, path, kind);
             const requested = String(req.headers['access-control-request-headers'] ?? '')
                 .toLowerCase()
@@ -312,6 +317,17 @@ export class WorkspaceConnection {
         }
         const raw = req.url ?? '';
         const basePath = raw.split('?')[0] ?? '';
+        // `HttpTransport` probes `GET /v1/interactive` (without WS upgrade) to classify `403` revoked vs `503` offline.
+        if (basePath === '/v1/interactive' && req.method === 'GET') {
+            if (this.#status === 'revoked') {
+                res.writeHead(403).end();
+            } else if (!this.#target) {
+                res.writeHead(503).end();
+            } else {
+                res.writeHead(426).end();
+            }
+            return;
+        }
         const transport =
             basePath === '/v1/events' ||
             basePath.endsWith('/fs/watch') ||

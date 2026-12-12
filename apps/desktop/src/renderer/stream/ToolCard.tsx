@@ -40,8 +40,8 @@ import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { use, useCallback, useEffect, useState } from 'react';
 
+import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { NativeSurface } from '../shared/NativeSurface';
-import { useRootStore } from '../stores';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
 import { parseOutput } from './clowdyActivity/output';
@@ -274,7 +274,7 @@ export function ToolImage({
     /** A picture with nothing to press, for a card that is pressed as a whole: no lightbox, no tooltip and no retry button (a picture that fails is the globe). Goes with `thumbnail`. */
     plain?: boolean;
 }) {
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const { machineContentUnavailable } = use(StreamLinksContext);
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);

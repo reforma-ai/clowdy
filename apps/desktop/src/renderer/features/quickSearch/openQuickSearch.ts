@@ -30,11 +30,12 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
 
     if (!projectId || !spaceProject) return;
 
+    const ui = root.ui.forProject(projectId);
     const binding = root.panelPlaceBinding(projectId);
+    if (ui.draft && ui.draftDaemonId && !binding) return;
+    if (binding && !binding.isLocal && binding.status !== 'connected') return;
     const project = binding?.state ?? spaceProject;
     if (project.backendOnly) return;
-
-    const ui = root.ui.forProject(projectId);
     const place = currentPlace(project, ui);
     const { folder } = place;
     const { folders } = project.project;

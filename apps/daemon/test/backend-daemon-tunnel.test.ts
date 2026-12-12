@@ -72,6 +72,14 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
             })
         ).status
     ).toBe(200);
+    expect(
+        (
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
+            })
+        ).status
+    ).toBe(200);
 
     // Owner and Bob run interactive WebSocket tunnels in parallel.
     const aliceWs = await openInteractive(f, f.client.token);
@@ -386,4 +394,46 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     const createdBody = (await created.json()) as { ok: boolean; data: { chat: { id: string; projectId: string } } };
     expect(createdBody.ok).toBe(true);
     expect(createdBody.data.chat.projectId).toBe(e3.projectId);
+});
+
+test('workspace tunnel intersects actor.spaceIds with machine_grants and drops held access when Space grant is revoked', async () => {
+    const f = await fixture();
+    const { bob } = await setupSharedMember(f);
+    const grantedProject = openFolder(f.h, { 'a.txt': 'ok' });
+    await f.h.fetch(`/v1/backend-worker/links/${grantedProject.project.id}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ backendId: f.backendId, spaceId: f.space.id }),
+    });
+    expect(
+        (
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
+            })
+        ).status
+    ).toBe(200);
+
+    const beforeSnap = (await (await f.remote(bob.credential.token, 'snapshot')).json()) as {
+        projects: { id: string }[];
+    };
+    expect(beforeSnap.projects.map(p => p.id)).toEqual([grantedProject.project.id]);
+
+    const held = await openInteractive(f, bob.credential.token);
+
+    // Revoking the machine's Space grant excludes the project from Bob's tunnel snapshot and closes held streams.
+    expect(
+        (
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ spaceId: f.space.id, granted: false }),
+            })
+        ).status
+    ).toBe(200);
+
+    await waitFor(() => held.socket.readyState === WebSocket.CLOSED, 'held socket closed on Space grant revocation');
+    const afterSnap = (await (await f.remote(bob.credential.token, 'snapshot')).json()) as {
+        projects: { id: string }[];
+    };
+    expect(afterSnap.projects).toEqual([]);
 });

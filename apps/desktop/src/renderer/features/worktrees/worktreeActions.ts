@@ -213,7 +213,8 @@ export async function refreshWorktreeTarget(target: Omit<WorktreeTarget, 'path'>
     if (!target.deferRefresh) {
         refreshFolderGit(projectId, folderId);
         if (reload) await reload();
-        else if (!root.ui.forProject(projectId).groupByWorktree)
+        const ui = root.projectUi(projectId);
+        if (!ui.groupByWorktree)
             await root
                 .transportFor({ projectId })
                 .getProjectWorktrees(projectId)
@@ -224,10 +225,10 @@ export async function refreshWorktreeTarget(target: Omit<WorktreeTarget, 'path'>
     if (!affected.length) return;
     try {
         const snapshot = await root.transportFor({ projectId }).getProjectSnapshot(projectId);
-        const ui = root.ui.forProject(projectId);
+        const ui = root.projectUi(projectId);
         const selected = ui.runId ? undefined : ui.chatId;
         if (
-            root.selectedProjectId === projectId &&
+            root.selectedProjectId === root.uiProjectIdFor(projectId) &&
             !ui.draft &&
             !ui.sidePanelCoversChat &&
             selected &&

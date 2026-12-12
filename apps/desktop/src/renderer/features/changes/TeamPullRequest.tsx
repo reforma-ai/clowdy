@@ -11,7 +11,7 @@ import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
 import { useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import styles from './CreatePullRequest.module.css';
 import { canCreatePullRequest, githubBaseName, pullRequestPushState } from './changesActions';
 import { showGitFailure } from './GitFailureDialog';
@@ -128,7 +128,7 @@ function PullRequestForm({
 
 /** Create pull request of a chat on the team's GitHub App: a title and a description, then the backend creates it. */
 export function TeamPullRequest({ facts }: { facts: PlaceFacts }) {
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const gate = useActionGate(facts);
     const { chatId, issue } = useIssuingChat();

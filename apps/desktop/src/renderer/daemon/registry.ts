@@ -56,7 +56,7 @@ export class DaemonRegistry {
     readonly #wrap: (transport: Transport) => Transport;
     readonly #createEnrolledTransport: (binding: BackendWorkspaceBinding) => Transport;
     readonly #pending = new Map<string, Promise<DaemonEntry>>();
-    readonly #unavailable = new Map<string, Transport>();
+    readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
     #disposed = false;
 
     constructor(primary: Transport, options: DaemonRegistryOptions = {}) {
@@ -87,7 +87,7 @@ export class DaemonRegistry {
         const key = daemonId ?? this.primaryId;
         const entry = this.entries.get(key);
         if (entry) {
-            if (entry.kind !== 'local' && (entry.status === 'revoked' || entry.status === 'offline')) {
+            if (entry.kind !== 'local' && entry.status !== 'connected') {
                 return this.#unavailableTransport(key, statusMessage(entry.status, entry.error));
             }
             return entry.transport;
@@ -117,7 +117,7 @@ export class DaemonRegistry {
     }): Promise<DaemonEntry> {
         const daemonId = enrolledDaemonId(connectionId, machineId);
         const existing = this.entries.get(daemonId);
-        if (existing && (existing.status === 'connected' || existing.status === 'connecting')) {
+        if (existing && existing.status === 'connected') {
             return Promise.resolve(existing);
         }
         const inflight = this.#pending.get(daemonId);
@@ -219,13 +219,13 @@ export class DaemonRegistry {
     }
 
     #unavailableTransport(key: string, message: string): Transport {
-        // Return a deterministic fail-closed non-local transport; refresh message only when absent so identity stays stable while blocked.
-        let transport = this.#unavailable.get(key);
-        if (!transport) {
-            transport = createUnavailableTransport(message, false);
-            this.#unavailable.set(key, transport);
+        // Return a deterministic fail-closed non-local transport; replace only when the failure reason changes.
+        let cached = this.#unavailable.get(key);
+        if (!cached || cached.message !== message) {
+            cached = { message, transport: createUnavailableTransport(message, false) };
+            this.#unavailable.set(key, cached);
         }
-        return transport;
+        return cached.transport;
     }
 
     dispose(): void {

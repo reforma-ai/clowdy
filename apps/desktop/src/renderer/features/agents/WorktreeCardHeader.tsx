@@ -121,7 +121,7 @@ export function WorktreeCardHeader({
                 card.folder.id === mainFolder(project.project).id ? null : card.folder.id,
                 card.main ? null : { mode: 'existing', path: card.path },
                 null,
-                card.daemonId ?? null
+                card.isLocal === false ? card.daemonId : null
             ));
     const branch = card.main
         ? undefined
@@ -355,7 +355,7 @@ function WorktreeCardMenu({
             placeRequests.get(root) === request &&
             ui.navigationVersion === navigation &&
             ui.sidePanelPlaceVersion === placeVersion &&
-            root.selectedProject?.id === project.id;
+            root.selectedProject?.id === root.uiProjectIdFor(project.id);
         let selected = card.main ? undefined : card.workspace;
         if (!card.main && !selected) {
             const result = await cardTransport.command({

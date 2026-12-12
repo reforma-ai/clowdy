@@ -24,7 +24,8 @@ export function openManageWorktrees({
     initialTab = 'worktrees',
     initialTidy = false,
 }: ManageWorktreesProps): void {
-    const project = root.projects.find(candidate => candidate.id === projectId);
+    const project =
+        root.navigationProjects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project;
     const index = folderId ? project?.folders.findIndex(folder => folder.id === folderId) : 0;
     const folder = index === undefined || index < 0 ? undefined : project?.folders[index];
     if (!folder || !project) return;

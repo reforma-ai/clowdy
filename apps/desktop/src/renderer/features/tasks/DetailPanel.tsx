@@ -100,11 +100,17 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
 
     const { source } = project;
     const machineChoices = source && project.backendOnly ? root.spaceMachineChoices(project.id) : [];
+    const directoryLoaded = Boolean(
+        source?.target &&
+            root.backends?.directories?.has(
+                source.target.connectionId ?? root.backends.connectionOfBackend?.(source.target.backendId)?.id ?? ''
+            )
+    );
     const whyNotStart = source
         ? !source.supports('start')
             ? source.whyNot('start')
             : project.backendOnly &&
-                machineChoices.length > 0 &&
+                (directoryLoaded || machineChoices.length > 0) &&
                 !machineChoices.some(c => c.online && c.status !== 'revoked')
               ? 'No machine is available for this Space yet'
               : undefined
@@ -260,10 +266,16 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                             const binding = root
                                 .projectBindings(project.id)
                                 .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
-                            if (binding?.state) {
+                            if (binding?.state && binding.state.status === 'ready') {
                                 const chat = binding.state.chats.get(localChatId);
+                                if (!chat) return undefined;
                                 return {
-                                    ...(chat && { title: chat.title }),
+                                    title: chat.title,
+                                    canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
+                                };
+                            }
+                            if (binding?.state) {
+                                return {
                                     canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
                                 };
                             }

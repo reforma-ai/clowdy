@@ -158,4 +158,84 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         expect(root.selectedProjectId).not.toBe('prj_remote_99');
         root.dispose();
     });
+
+    it('routes run.* commands by runId to enrolled daemons and replaces stale transports on reconnect', async () => {
+        const local = new FixtureTransport();
+        const localCmd = vi.spyOn(local, 'command');
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_rem',
+                name: 'Remote Project',
+                folders: [{ id: 'fld_rem', path: '/srv/rem' }],
+                taskPrefix: 'REM',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [
+            {
+                id: 'cht_rem',
+                projectId: 'prj_rem',
+                title: 'Remote Chat',
+                mode: 'default',
+                orchestratorRunId: 'run_rem',
+                folderId: 'fld_rem',
+                createdAt: 10,
+                updatedAt: 10,
+            },
+        ];
+        remoteData.runs = [
+            {
+                id: 'run_rem',
+                chatId: 'cht_rem',
+                projectId: 'prj_rem',
+                rootRunId: 'run_rem',
+                role: 'orchestrator',
+                name: 'Orchestrator',
+                summary: 'Working',
+                status: 'running',
+                engine: 'claude',
+                createdAt: 10,
+            },
+        ];
+        let attempt = 0;
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), { isLocal: false as const });
+        const remoteCmd = vi.spyOn(remote, 'command');
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => {
+                attempt++;
+                return {
+                    daemonId: enrolledDaemonId(connectionId, machineId),
+                    url: `http://127.0.0.1:${4600 + attempt}`,
+                    token: `tok-${attempt}`,
+                    status: attempt === 1 ? 'offline' : 'connected',
+                };
+            },
+            createEnrolledTransport: binding =>
+                binding.status === 'offline'
+                    ? Object.assign(new FixtureTransport(), { isLocal: false as const })
+                    : remote,
+        });
+
+        await root.load();
+        // First connect is offline; applyWorkspaceStatus -> 'connecting' then retry must re-call ensureWorkspace and bind remote.
+        await root.openEnrolledDaemon({ connectionId: 'conn_1', machineId: 'mach_retry' });
+        root.daemons.applyWorkspaceStatus({ daemonId: 'enrolled:conn_1:mach_retry', status: 'connecting' });
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_1', machineId: 'mach_retry' });
+        expect(peer.phase).toBe('ready');
+        expect(peer.transport).toBe(remote);
+        await root.prepareProject('prj_rem')?.load();
+
+        await root.command({ type: 'run.cancel', runId: 'run_rem' });
+        expect(remoteCmd).toHaveBeenCalledWith(expect.objectContaining({ type: 'run.cancel', runId: 'run_rem' }));
+        expect(localCmd).not.toHaveBeenCalled();
+
+        root.daemons.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+        await expect(root.daemons.transportOf(peer.daemonId).getRootSnapshot()).rejects.toThrow('offline');
+        root.daemons.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'revoked' });
+        await expect(root.daemons.transportOf(peer.daemonId).getRootSnapshot()).rejects.toThrow('revoked');
+        root.dispose();
+    });
 });

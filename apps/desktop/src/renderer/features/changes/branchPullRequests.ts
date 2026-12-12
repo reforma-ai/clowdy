@@ -2,7 +2,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 import { useEffect } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { onFolderGitRefresh } from '../openWith/useFolderGit';
 import { keepEqual } from './keepEqual';
@@ -320,7 +320,7 @@ export function branchPullRequestsOf(transport: HistoryTransport): BranchPullReq
 }
 
 export function useBranchPullRequests(key: BranchPullRequestKey | undefined): BranchPullRequestFact | undefined {
-    const store = branchPullRequestsOf(useRootStore().transport);
+    const store = branchPullRequestsOf(usePlaceTransport());
     const fact = key && store.of(key);
     useEffect(() => (fact ? store.observe(fact.key) : undefined), [store, fact]);
     return fact;

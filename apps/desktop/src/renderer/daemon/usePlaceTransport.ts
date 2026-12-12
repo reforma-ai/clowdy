@@ -2,7 +2,7 @@ import { createContext, use } from 'react';
 
 import { useOptionalProjectState, useOptionalRootStore } from '../stores/hooks';
 
-import type { ChatId, ProjectId, WorkspaceId } from '@clowdy/protocol';
+import type { ChatId, ProjectId, RunId, WorkspaceId } from '@clowdy/protocol';
 import type { Transport } from './transport';
 
 const PlaceTransportContext = createContext<Transport | null>(null);
@@ -13,6 +13,7 @@ export const PlaceTransportProvider = PlaceTransportContext.Provider;
 export interface PlaceTransportTarget {
     projectId?: ProjectId | null;
     chatId?: ChatId | null;
+    runId?: RunId | null;
     workspaceId?: WorkspaceId | null;
     daemonId?: string | null;
 }
@@ -29,11 +30,13 @@ export function useOptionalPlaceTransport(target?: PlaceTransportTarget): Transp
     if (bound) return bound;
     if (root) {
         if (project) {
-            const ui = root.ui.forProject(project.id);
+            const ui = typeof root.ui?.forProject === 'function' ? root.ui.forProject(project.id) : undefined;
             const resolvedTarget = {
                 projectId: project.id,
-                chatId: ui.chatId,
-                workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+                ...(ui && {
+                    chatId: ui.chatId,
+                    workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+                }),
             };
             return typeof root.transportFor === 'function' ? root.transportFor(resolvedTarget) : root.transport;
         }
