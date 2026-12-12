@@ -1,4 +1,4 @@
-import { chainCommands, liftEmptyBlock, splitBlock } from '@tiptap/pm/commands';
+import { chainCommands, exitCode, liftEmptyBlock, newlineInCode, splitBlock } from '@tiptap/pm/commands';
 import { splitListItem } from '@tiptap/pm/schema-list';
 
 import type { EditorView } from '@tiptap/pm/view';
@@ -52,6 +52,37 @@ export function handleComposerKeyDown(
 
     const mod = event.metaKey || event.ctrlKey;
     const inList = selectionInList(view.state);
+    const { state, dispatch } = view;
+    const { $from, empty } = state.selection;
+    const { codeBlock, paragraph } = state.schema.nodes;
+
+    if (!mod && codeBlock) {
+        const atEnd = empty && $from.pos === $from.end();
+        if ($from.parent.type === codeBlock) {
+            if (atEnd && $from.parent.textContent.match(/(?:^|\n)```$/)) {
+                const fenceLength = $from.parent.textContent === '```' ? 3 : 4;
+                if (exitCode(state, tr => dispatch(tr.delete($from.pos - fenceLength, $from.pos)))) {
+                    return true;
+                }
+            }
+
+            // Keep Enter inside the code, including when Enter normally sends the message.
+            return newlineInCode(state, dispatch);
+        }
+
+        if (atEnd && $from.depth === 1 && $from.parent.type === paragraph && $from.parent.childCount === 1) {
+            const text = $from.parent.firstChild;
+            const fence = text?.isText && !text.marks.length && /^```([\w+-]*)$/.exec(text.text!);
+            if (fence) {
+                dispatch(
+                    state.tr
+                        .delete($from.start(), $from.end())
+                        .setBlockType($from.start(), $from.start(), codeBlock, { language: fence[1] || null })
+                );
+                return true;
+            }
+        }
+    }
 
     if (options.submitOnEnter && !event.shiftKey && !mod) {
         if (inList) {

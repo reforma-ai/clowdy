@@ -5,6 +5,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
 import { Markdown } from './Markdown';
 import { AttachmentReferences } from './markdown/AttachmentReferences';
+import { personMarkdown } from './personMarkdown';
 import { type StreamLinks, StreamLinksContext } from './StreamLinks';
 
 // A file chip knows the project's folders, so the text is drawn inside a window that has a project selected.
@@ -228,6 +229,17 @@ describe('Markdown', () => {
     });
 
     describe("a person's text", () => {
+        it('renders same-line triple backticks as a block and keeps spaced backticks literal', () => {
+            const message = '` ` ` and `inline`\n```this is a code block```\nAfter the block';
+            const out = html(personMarkdown(message), {}, { fromPerson: true });
+
+            expect(out).toContain('` ` ` and ');
+            expect(out.match(/data-streamdown="inline-code"/g)).toHaveLength(1);
+            expect(out.match(/data-streamdown="code-block"/g)).toHaveLength(1);
+            expect(out).toContain('this is a code block');
+            expect(out).toContain('After the block');
+        });
+
         it('keeps raw HTML as characters and single line breaks as they are', () => {
             const out = html('first\nsecond <b>x</b>', {}, { fromPerson: true });
 

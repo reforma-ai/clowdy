@@ -1,3 +1,4 @@
+import { codeBlockFromText, docToPlainText, singleBacktickCode } from '@clowdy/components/RichInput';
 import { isKnownFileExtension } from '@clowdy/lib';
 
 import { isDirectoryPath } from './markdown/chipPath';
@@ -15,7 +16,7 @@ const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
  * `$review` for Codex; not the start of `/review.md` or `/review/a`, and the dot that ends a sentence is not its own).
  */
 const TOKEN = new RegExp(
-    `(?<!\`)(\`+)(?!\`).+?(?<!\`)\\1(?!\`)|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
+    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`(?!\`)|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
     'g'
 );
 
@@ -29,14 +30,16 @@ type Lookups = Pick<StreamLinks, 'taskOfKey' | 'skillOfName'>;
 
 function chipText(
     match: string,
-    span: string | undefined,
+    multiBacktickSpan: string | undefined,
+    singleBacktickSpan: string | undefined,
     quoted: string | undefined,
     bare: string | undefined,
     key: string | undefined,
     skill: string | undefined,
     { taskOfKey, skillOfName }: Lookups
 ): string {
-    if (span !== undefined) return match;
+    if (multiBacktickSpan !== undefined || singleBacktickSpan !== undefined) return match;
+    if (match === '`') return '\\`';
 
     if (key !== undefined) {
         return taskOfKey?.(key) ? `\`${key}\`` : match;
@@ -60,7 +63,7 @@ function chipText(
 
 /**
  * What a person wrote, ready for Markdown: files they mentioned, tasks of the project they named and skills they have become
- * inline code, which the stream shows as chips. Everything else, code spans and fenced blocks included, is left as written.
+ * inline code, which the stream shows as chips. Match the composer's same-line fences and literal backticks.
  */
 export function personMarkdown(text: string, lookups: Lookups = {}): string {
     // The fence that is open: only the same character, at least as long, closes it.
@@ -86,8 +89,11 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
                 return line;
             }
 
-            return line.replace(TOKEN, (match, span, quoted, bare, key, skill) =>
-                chipText(match, span, quoted, bare, key, skill, lookups)
+            const block = marks === '```' && codeBlockFromText(line.trim());
+            if (block) return docToPlainText({ type: 'doc', content: [block] });
+
+            return line.replace(TOKEN, (match, multiSpan, singleSpan, quoted, bare, key, skill) =>
+                chipText(match, multiSpan, singleSpan, quoted, bare, key, skill, lookups)
             );
         })
         .join('\n');
