@@ -457,6 +457,8 @@ export class RunDriver {
         }
 
         if (accepted) {
+            live.prompt = text;
+            live.promptAttachments = attachmentIds.length > 0 ? [...attachmentIds] : undefined;
             this.deps.store.tx(() => {
                 writer.end();
                 taken();
