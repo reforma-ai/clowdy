@@ -253,6 +253,13 @@ describe('Markdown', () => {
             expect(out).toContain('After the block');
         });
 
+        it('shows single-line code sent before the closing backticks were typed', () => {
+            const out = html(personMarkdown('```if I start code block, I dont see it'), {}, { fromPerson: true });
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).toContain('if I start code block, I dont see it');
+        });
+
         it('keeps raw HTML as characters and single line breaks as they are', () => {
             const out = html('first\nsecond <b>x</b>', {}, { fromPerson: true });
 

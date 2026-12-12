@@ -47,7 +47,13 @@ describe('RichInput', () => {
         act(() => {
             type('` ` ` and `inline`');
             enter(true);
-            type('```**bold** and `literal` characters```');
+            type('```**bold** and `literal` characters');
+        });
+
+        expect(editable.querySelector('[data-pending-code]')?.textContent).toBe('```**bold** and `literal` characters');
+
+        act(() => {
+            type('```');
             type('```js');
             enter();
             type('  first()');
@@ -60,6 +66,7 @@ describe('RichInput', () => {
         });
 
         expect(onSubmit).not.toHaveBeenCalled();
+        expect(editable.querySelector('[data-pending-code]')).toBeNull();
         expect(editable.querySelector('p')?.textContent).toBe('` ` ` and inline');
         expect(editable.querySelector('p > code')?.textContent).toBe('inline');
         expect([...editable.querySelectorAll('pre > code')].map(node => node.textContent)).toEqual([

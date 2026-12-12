@@ -3,7 +3,8 @@ import Bold from '@tiptap/extension-bold';
 import Code from '@tiptap/extension-code';
 import CodeBlock from '@tiptap/extension-code-block';
 import Italic from '@tiptap/extension-italic';
-import { TextSelection } from '@tiptap/pm/state';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 import { singleBacktickCode, singleLineFence } from './composerDoc';
 
@@ -46,8 +47,23 @@ export const ComposerCode = Code.extend({
 
 export const ComposerCodeBlock = CodeBlock.extend({
     addProseMirrorPlugins() {
-        // The composer handles clipboard text without relying on editor-specific metadata.
-        return [];
+        return [
+            new Plugin({
+                props: {
+                    decorations(state) {
+                        const pending: Decoration[] = [];
+                        state.doc.forEach((node, offset) => {
+                            if (node.type.name === 'paragraph' && /^```(?!`)/.test(node.textContent)) {
+                                pending.push(
+                                    Decoration.node(offset, offset + node.nodeSize, { 'data-pending-code': '' })
+                                );
+                            }
+                        });
+                        return DecorationSet.create(state.doc, pending);
+                    },
+                },
+            }),
+        ];
     },
     addInputRules() {
         return [

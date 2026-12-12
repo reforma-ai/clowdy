@@ -97,10 +97,11 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
     // The fence that is open: only the same character, at least as long, closes it.
     let fence: string | undefined;
     let jsonEnd = -1;
+    const lines = text.split('\n');
+    const lastContentLine = lines.findLastIndex(line => line.trim() !== '');
 
-    return text
-        .split('\n')
-        .flatMap((line, index, lines) => {
+    return lines
+        .flatMap((line, index) => {
             if (index <= jsonEnd) return [];
             const [, marks = '', rest = ''] = FENCE.exec(line) ?? [];
             // A backtick fence has no backtick in its info, or the line is a code span (```code```).
@@ -114,6 +115,10 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
             }
 
             if (isFence) {
+                // With no body, the Markdown parser would hide the whole line as fence metadata.
+                if (marks === '```' && index === lastContentLine) {
+                    return rest.trim() ? `\`\`\`\n${rest}\n\`\`\`` : '\\`\\`\\`';
+                }
                 fence = marks;
 
                 return line;

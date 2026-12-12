@@ -47,7 +47,8 @@
         font-weight: 600;
     }
 
-    .editor :global(code) {
+    .editor :global(code),
+    .editor :global(p[data-pending-code]) {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 0.9em;
     }
@@ -62,7 +63,8 @@
         box-decoration-break: clone;
     }
 
-    .editor :global(pre) {
+    .editor :global(pre),
+    .editor :global(p[data-pending-code]) {
         margin: var(--spacing-xs) 0;
         padding: var(--spacing-sm);
         border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
