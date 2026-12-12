@@ -228,11 +228,33 @@
     object-fit: contain;
 }
 
+.hoverOverlay {
+    max-width: none;
+    padding: 0;
+    background: transparent;
+    pointer-events: none;
+}
+
+.hoverCard {
+    padding: var(--spacing-4);
+    border: 1px solid var(--color-surface-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-surface-float);
+}
+
 .hoverImage {
     display: block;
-    width: min(28rem, 75vw);
+    max-width: min(18rem, 75vw);
     max-height: 55vh;
-    object-fit: contain;
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+/* The native popup already matches the measured card, so use that width instead of its viewport. */
+:global([data-native-surface-content]) .hoverImage {
+    max-width: 100%;
+    max-height: none;
 }
 
 .imageCard {

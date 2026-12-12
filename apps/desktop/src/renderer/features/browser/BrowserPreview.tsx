@@ -24,9 +24,7 @@ export { PREVIEW_HEIGHT, PREVIEW_WIDTH };
 /** The app's own find bar opens in the corner the preview takes: where they meet, the page is hidden as it is under a menu. */
 const PREVIEW_OVERLAYS = '[role="search"]';
 
-/** A word that fits beside the buttons under a 144 px page, and the sentence that its tooltip and screen readers give. */
-const STATUS: Record<Control['phase'], { label: string; detail: string }> = {
-    active: { label: 'Working', detail: 'The agent is working in this tab' },
+const STATUS: Record<Exclude<Control['phase'], 'active'>, { label: string; detail: string }> = {
     paused: { label: 'Paused', detail: 'The agent is paused' },
     handed_off: { label: 'Your turn', detail: 'The agent handed the tab to you' },
     isolated: { label: 'Isolated', detail: 'The tab is isolated' },
@@ -149,8 +147,8 @@ function PreviewCard({
     }, [bridge, docked]);
 
     const phase = control.phase;
-    const status = STATUS[phase];
-    const statusTip = `${status.detail}. Show in the browser panel`;
+    const status = phase === 'active' ? undefined : STATUS[phase];
+    const statusTipPlacement = docked ? 'top' : 'left';
     const expandLabel = docked ? 'Expand preview' : 'Show in the browser panel';
     const collapseLabel = docked ? 'Collapse preview' : 'Minimize preview';
     const actionTipPlacement = docked ? 'top' : 'bottom';
@@ -182,45 +180,28 @@ function PreviewCard({
             data-docked={docked || undefined}
         >
             {!docked && stage}
-            <div className={styles.bar} style={docked ? undefined : { width: PREVIEW_WIDTH }}>
-                {docked ? (
-                    <div className={styles.heading}>
+            <div className={styles.bar}>
+                <div className={styles.heading}>
+                    {docked && (
                         <Text variant="xs" weight="medium" className={styles.title}>
                             Browser
                         </Text>
-                        {phase === 'active' ? (
-                            <BrowserWorkingChip onPress={onExpand} />
-                        ) : (
-                            <Chip
-                                tone={phase === 'isolated' ? 'neutral' : 'warning'}
-                                tooltip={statusTip}
-                                tooltipPlacement="top"
-                                onPress={onExpand}
-                            >
-                                <span role="status" aria-live="polite">
-                                    {status.label}
-                                </span>
-                            </Chip>
-                        )}
-                    </div>
-                ) : (
-                    <Button
-                        variant="transparent"
-                        color="secondary"
-                        size="xs"
-                        truncate
-                        className={styles.status}
-                        aria-label={statusTip}
-                        tooltip={statusTip}
-                        tooltipPlacement="bottom"
-                        onPress={onExpand}
-                    >
-                        <span className={styles.dot} data-phase={phase} aria-hidden="true" />
-                        <span role="status" aria-live="polite">
-                            {status.label}
-                        </span>
-                    </Button>
-                )}
+                    )}
+                    {status ? (
+                        <Chip
+                            tone={phase === 'isolated' ? 'neutral' : 'warning'}
+                            tooltip={`${status.detail}. Show in the browser panel`}
+                            tooltipPlacement={statusTipPlacement}
+                            onPress={onExpand}
+                        >
+                            <span role="status" aria-live="polite">
+                                {status.label}
+                            </span>
+                        </Chip>
+                    ) : (
+                        <BrowserWorkingChip onPress={onExpand} tooltipPlacement={statusTipPlacement} />
+                    )}
+                </div>
                 <Button
                     variant="filling"
                     color="secondary"

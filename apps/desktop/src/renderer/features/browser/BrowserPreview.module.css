@@ -63,6 +63,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    align-self: center;
 }
 
 /* The native page is drawn here, above the window, with the rounded corners of the browser panel's page. */
@@ -77,33 +78,6 @@
     gap: var(--spacing-2);
 }
 
-.bar > button:not(.status) {
+.bar > button {
     flex: none;
-}
-
-.status {
-    --clowdy-button-padding-inline: 0;
-    --clowdy-button-justify: flex-start;
-    flex: 1;
-    min-width: 0;
-    justify-content: flex-start;
-    gap: var(--spacing-4);
-}
-
-/* The state at a glance, beside its word: green while the agent works, amber while it waits on the person. */
-.dot {
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--color-secondary);
-}
-
-.dot[data-phase='active'] {
-    background: var(--color-success);
-}
-
-.dot[data-phase='paused'],
-.dot[data-phase='handed_off'] {
-    background: var(--color-warning);
 }

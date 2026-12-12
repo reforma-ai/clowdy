@@ -455,10 +455,13 @@ export function ToolImageThumbnail({
                     <Tooltip
                         content={
                             <NativeSurface clickThrough>
-                                <img className={styles.hoverImage} src={src} alt="" />
+                                <div className={styles.hoverCard}>
+                                    <img className={styles.hoverImage} src={src} alt="" />
+                                </div>
                             </NativeSurface>
                         }
-                        placement="top"
+                        className={styles.hoverOverlay}
+                        placement="left"
                         delay={250}
                     >
                         {button}

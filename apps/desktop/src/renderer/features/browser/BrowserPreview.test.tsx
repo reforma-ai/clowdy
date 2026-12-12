@@ -158,7 +158,8 @@ describe('the compact browser preview', () => {
         // With no panel seen yet, the page is drawn at 16 by 10 and fills the room.
         expect(pageFrame().style.width).toBe('144px');
         expect(pageFrame().style.height).toBe('90px');
-        expect(card()!.querySelector('[role="status"]')?.textContent).toBe('Working');
+        expect(card()!.querySelector('[role="status"]')?.textContent).toBe('Agent working');
+        expect(button('Agent working')?.querySelector('svg')).not.toBeNull();
         // The app's find bar opens in this corner, and hides the page where it meets it.
         expect(watcher.overlays).toBe('[role="search"]');
         await report({ x: 900, y: 60, width: 144, height: 90 });
@@ -239,7 +240,7 @@ describe('the compact browser preview', () => {
     });
 
     it('expands from its status too', async () => {
-        act(() => card()!.querySelector<HTMLButtonElement>('button[aria-label^="The agent is working"]')!.click());
+        act(() => button('Agent working')!.click());
         await settle();
         expect(ui().sidePanelTab).toBe('browser');
         expect(card()).toBeNull();
@@ -313,21 +314,18 @@ describe('the compact browser preview', () => {
         expect(sent().every(value => value.type === 'state' || value.type === 'bounds')).toBe(true);
     });
 
-    it('says its state in a word that fits, with the whole sentence for the tooltip and screen readers', async () => {
-        const status = () => card()!.querySelector<HTMLButtonElement>('button:has([role="status"])')!;
-        const words: Array<[NonNullable<BrowserTabState['control']>['phase'], string, string]> = [
-            ['active', 'Working', 'The agent is working in this tab'],
-            ['paused', 'Paused', 'The agent is paused'],
-            ['handed_off', 'Your turn', 'The agent handed the tab to you'],
-            ['isolated', 'Isolated', 'The tab is isolated'],
+    it('shows the appropriate status chip as control changes', async () => {
+        const statuses: Array<[NonNullable<BrowserTabState['control']>['phase'], string, string]> = [
+            ['active', 'Agent working', 'neutral'],
+            ['paused', 'Paused', 'warning'],
+            ['handed_off', 'Your turn', 'warning'],
+            ['isolated', 'Isolated', 'neutral'],
         ];
-        for (const [phase, word, sentence] of words) {
+        for (const [phase, label, tone] of statuses) {
             await update({ selectedId: 'agent-tab', tabs: [page({ phase })] });
-            expect(status().querySelector('[role="status"]')?.textContent).toBe(word);
-            // About 80 px are left beside the buttons under a 144 px page: a short word, not a clipped sentence.
-            expect(word.length).toBeLessThanOrEqual(9);
-            expect(status().getAttribute('aria-label')).toBe(`${sentence}. Show in the browser panel`);
-            expect(status().querySelector(`[data-phase="${phase}"]`)).not.toBeNull();
+            const status = card()!.querySelector<HTMLButtonElement>('button:has([role="status"])');
+            expect(status?.querySelector('[role="status"]')?.textContent).toBe(label);
+            expect(status?.getAttribute('data-tone')).toBe(tone);
         }
     });
 
