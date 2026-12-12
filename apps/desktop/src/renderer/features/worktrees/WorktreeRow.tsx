@@ -247,15 +247,9 @@ export function WorktreeGroup({
         [scrollToFolder]
     );
     const setupAction = onSetup && (
-        <Button
-            variant="filling"
-            size="xs"
-            iconOnly
-            aria-label={`Folder setup for ${group.name}`}
-            tooltip="Folder setup"
-            onPress={onSetup}
-        >
-            <Settings />
+        <Button variant="filling" size="xs" aria-label={`Folder setup for ${group.name}`} onPress={onSetup}>
+            <Settings aria-hidden="true" />
+            Folder setup…
         </Button>
     );
 

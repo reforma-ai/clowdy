@@ -4,3 +4,13 @@
 .code {
     @ruleset typography-text-code-sm;
 }
+
+.configNote {
+    margin: var(--spacing-xs) 0 0;
+}
+
+.configNote a {
+    color: var(--color-interactive-text);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
