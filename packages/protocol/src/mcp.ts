@@ -29,6 +29,10 @@ export type McpServerScope = 'global' | 'project';
 export interface McpServerEntry extends McpServerConfig {
     scope: McpServerScope;
     projectId?: string;
+    /** Path to the folder `.clowdy/.mcp.json` file when defined inside a Space folder. */
+    sourceFile?: string;
+    /** Short folder name when defined in a Space folder `.clowdy/.mcp.json`. */
+    folderName?: string;
 }
 
 /** Input payload when creating or updating a Clowdy-managed MCP server. */
@@ -63,4 +67,6 @@ export interface McpCatalog {
     inheritedCount: number;
     providerConfigs: McpProviderConfig[];
     warnings: string[];
+    /** Path to Clowdy's user `mcp.json` config file (`~/.clowdy/mcp.json`). */
+    configPath?: string;
 }

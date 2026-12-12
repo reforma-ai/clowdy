@@ -14,9 +14,11 @@ import type { McpServerEntry } from '@clowdy/protocol';
 export interface McpServerRowProps {
     server: McpServerEntry;
     isPending: boolean;
+    canOpen?: boolean;
     onToggle: (enabled: boolean) => void;
     onEdit: () => void;
     onRemove: () => void;
+    onOpenSource?: () => void;
 }
 
 function serverSummary(server: McpServerEntry): string {
@@ -26,11 +28,24 @@ function serverSummary(server: McpServerEntry): string {
     return server.url ?? '';
 }
 
-/** One Clowdy-managed MCP server row with edit, remove, and enable switch. */
-export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: McpServerRowProps) {
+/** One Clowdy-managed MCP server row with edit, remove, and enable switch (or Open for `.clowdy/.mcp.json`). */
+export function McpServerRow({
+    server,
+    isPending,
+    canOpen = true,
+    onToggle,
+    onEdit,
+    onRemove,
+    onOpenSource,
+}: McpServerRowProps) {
     const isLocal = server.transport === 'stdio';
     const envCount = isLocal ? Object.keys(server.env ?? {}).length : 0;
     const hasBearerToken = !isLocal && Boolean(bearerAuthorization(server.headers));
+    const sourceLabel = server.sourceFile
+        ? server.folderName
+            ? `${server.folderName}/.clowdy/.mcp.json`
+            : '.clowdy/.mcp.json'
+        : undefined;
 
     return (
         <SettingsLayout.Block as="li" className={styles.row} data-off={!server.enabled || undefined}>
@@ -47,6 +62,11 @@ export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: 
                             {envCount} {envCount === 1 ? 'env variable' : 'env variables'}
                         </Text>
                     )}
+                    {sourceLabel && (
+                        <Text variant="xs" color="secondary" whitespace="nowrap">
+                            {sourceLabel}
+                        </Text>
+                    )}
                 </div>
                 <Text variant="sm" color="secondary" className={styles.summary}>
                     {serverSummary(server)}
@@ -54,32 +74,45 @@ export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: 
             </div>
 
             <div className={styles.side}>
-                <Button
-                    variant="ghost"
-                    size="xs"
-                    isDisabled={isPending}
-                    onPress={onEdit}
-                    aria-label={`Edit ${server.name}`}
-                >
-                    Edit
-                </Button>
-                <ConfirmButton
-                    variant="ghost"
-                    color="danger"
-                    size="xs"
-                    isDisabled={isPending}
-                    onConfirm={onRemove}
-                    aria-label={`Remove ${server.name}`}
-                >
-                    Remove
-                </ConfirmButton>
-                <Switch
-                    size="sm"
-                    isSelected={server.enabled}
-                    isPending={isPending}
-                    aria-label={`Use ${server.name}`}
-                    onChange={onToggle}
-                />
+                {server.sourceFile ? (
+                    <Button
+                        variant="bordered"
+                        size="xs"
+                        onPress={onOpenSource}
+                        aria-label={`${canOpen ? 'Open' : 'Copy'} ${sourceLabel}`}
+                    >
+                        {canOpen ? 'Open' : 'Copy path'}
+                    </Button>
+                ) : (
+                    <>
+                        <Button
+                            variant="ghost"
+                            size="xs"
+                            isDisabled={isPending}
+                            onPress={onEdit}
+                            aria-label={`Edit ${server.name}`}
+                        >
+                            Edit
+                        </Button>
+                        <ConfirmButton
+                            variant="ghost"
+                            color="danger"
+                            size="xs"
+                            isDisabled={isPending}
+                            onConfirm={onRemove}
+                            aria-label={`Remove ${server.name}`}
+                        >
+                            Remove
+                        </ConfirmButton>
+                        <Switch
+                            size="sm"
+                            isSelected={server.enabled}
+                            isPending={isPending}
+                            aria-label={`Use ${server.name}`}
+                            onChange={onToggle}
+                        />
+                    </>
+                )}
             </div>
         </SettingsLayout.Block>
     );

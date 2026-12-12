@@ -1,40 +1,50 @@
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import {
+    folderNames,
     MCP_SERVER_NAME,
     MCP_TRANSPORTS,
     type McpServerConfig,
     type McpServerEntry,
     type McpServerInput,
+    type McpTransport,
+    type Project,
     RESERVED_MCP_SERVER_NAME,
 } from '@clowdy/protocol';
-import { z } from 'zod';
 
-import { SecretBox } from '../engine/acp/secretBox';
 import { conflict, invalid, notFound } from '../errors';
 
-const stringMapSchema = z.record(z.string(), z.string());
+export const FOLDER_MCP_RELATIVE_PATH = join('.clowdy', '.mcp.json');
 
-const storedServerSchema = z.object({
-    id: z.string().min(1),
-    name: z.string().min(1),
-    transport: z.enum(MCP_TRANSPORTS),
-    enabled: z.boolean(),
-    command: z.string().optional(),
-    args: z.array(z.string()).optional(),
-    env: stringMapSchema.optional(),
-    url: z.string().optional(),
-    headers: stringMapSchema.optional(),
-});
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const fileSchema = z.object({
-    global: z.array(storedServerSchema).default([]),
-    projects: z.record(z.string(), z.array(storedServerSchema)).default({}),
-});
+const isTransport = (value: unknown): value is McpTransport =>
+    typeof value === 'string' && (MCP_TRANSPORTS as readonly string[]).includes(value);
 
-type StoredServer = z.infer<typeof storedServerSchema>;
-type StoredData = z.infer<typeof fileSchema>;
+function serverId(scope: 'global' | 'project', projectId: string | undefined, name: string): string {
+    const normalized = name.toLowerCase();
+    return scope === 'project' && projectId ? `mcp_prj_${projectId}_${normalized}` : `mcp_global_${normalized}`;
+}
+
+function cleanStringMap(raw: unknown): Record<string, string> | undefined {
+    if (!isRecord(raw)) return undefined;
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(raw)) {
+        const trimmed = key.trim();
+        if (trimmed && typeof value === 'string') out[trimmed] = value;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function cleanArgs(raw: unknown): string[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const args = raw
+        .filter((item): item is string => typeof item === 'string')
+        .map(arg => arg.trim())
+        .filter(Boolean);
+    return args.length > 0 ? args : undefined;
+}
 
 function normalizeServer(input: McpServerInput, id: string, enabled: boolean): McpServerConfig {
     const name = input.name.trim();
@@ -51,7 +61,7 @@ function normalizeServer(input: McpServerInput, id: string, enabled: boolean): M
             throw invalid('Command is required for stdio servers');
         }
         const args = (input.args ?? []).map(arg => arg.trim()).filter(Boolean);
-        const env = cleanMap(input.env);
+        const env = cleanStringMap(input.env);
         return {
             id,
             name,
@@ -59,7 +69,7 @@ function normalizeServer(input: McpServerInput, id: string, enabled: boolean): M
             enabled,
             command,
             ...(args.length > 0 && { args }),
-            ...(Object.keys(env).length > 0 && { env }),
+            ...(env && { env }),
         };
     }
 
@@ -67,101 +77,321 @@ function normalizeServer(input: McpServerInput, id: string, enabled: boolean): M
     if (!url) {
         throw invalid('URL is required for HTTP and SSE servers');
     }
-    const headers = cleanMap(input.headers);
+    const headers = cleanStringMap(input.headers);
     return {
         id,
         name,
         transport: input.transport,
         enabled,
         url,
-        ...(Object.keys(headers).length > 0 && { headers }),
+        ...(headers && { headers }),
     };
 }
 
-function cleanMap(record: Record<string, string> | undefined): Record<string, string> {
-    if (!record) return {};
-    const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(record)) {
-        const trimmed = key.trim();
-        if (trimmed) out[trimmed] = value;
-    }
-    return out;
-}
-
-function sealMap(record: Record<string, string> | undefined, box: SecretBox): Record<string, string> | undefined {
-    if (!record || Object.keys(record).length === 0) return undefined;
-    return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, box.seal(value)]));
-}
-
-function openMap(
-    record: Record<string, string> | undefined,
-    box: SecretBox,
-    serverName: string,
+function parseEntry(
+    name: string,
+    raw: unknown,
+    id: string,
+    sourceLabel: string,
     warnings: string[]
-): Record<string, string> | undefined {
-    if (!record || Object.keys(record).length === 0) return undefined;
-    const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(record)) {
-        const opened = box.open(value);
-        if (opened === undefined) {
-            warnings.push(`"${serverName}" has a value for ${key} that could not be unlocked; save it again`);
-        } else {
-            out[key] = opened;
-        }
+): McpServerConfig | undefined {
+    const trimmedName = name.trim();
+    if (!MCP_SERVER_NAME.test(trimmedName)) {
+        warnings.push(`Ignored invalid MCP server name "${name}" in ${sourceLabel}`);
+        return undefined;
     }
-    return Object.keys(out).length > 0 ? out : undefined;
+    if (trimmedName.toLowerCase() === RESERVED_MCP_SERVER_NAME) {
+        warnings.push(`Ignored reserved MCP server name "${trimmedName}" in ${sourceLabel}`);
+        return undefined;
+    }
+    if (!isRecord(raw)) {
+        warnings.push(`Ignored invalid configuration for "${trimmedName}" in ${sourceLabel}`);
+        return undefined;
+    }
+
+    const rawTransport = raw.type ?? raw.transport;
+    const transport: McpTransport = isTransport(rawTransport)
+        ? rawTransport
+        : typeof raw.url === 'string' && typeof raw.command !== 'string'
+          ? 'http'
+          : 'stdio';
+    const enabled = raw.disabled === true ? false : raw.enabled !== false;
+
+    if (transport === 'stdio') {
+        const command = typeof raw.command === 'string' ? raw.command.trim() : '';
+        if (!command) {
+            warnings.push(`Ignored "${trimmedName}" in ${sourceLabel}: stdio server is missing a command`);
+            return undefined;
+        }
+        const args = cleanArgs(raw.args);
+        const env = cleanStringMap(raw.env);
+        return {
+            id,
+            name: trimmedName,
+            transport: 'stdio',
+            enabled,
+            command,
+            ...(args && { args }),
+            ...(env && { env }),
+        };
+    }
+
+    const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+    if (!url) {
+        warnings.push(`Ignored "${trimmedName}" in ${sourceLabel}: ${transport} server is missing a URL`);
+        return undefined;
+    }
+    const headers = cleanStringMap(raw.headers);
+    return {
+        id,
+        name: trimmedName,
+        transport,
+        enabled,
+        url,
+        ...(headers && { headers }),
+    };
+}
+
+function parseServerMap(
+    record: Record<string, unknown>,
+    makeId: (name: string) => string,
+    sourceLabel: string,
+    warnings: string[]
+): McpServerConfig[] {
+    const list: McpServerConfig[] = [];
+    const seen = new Set<string>();
+    for (const [name, entry] of Object.entries(record)) {
+        const parsed = parseEntry(name, entry, makeId(name.trim()), sourceLabel, warnings);
+        if (!parsed) continue;
+        const lower = parsed.name.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        list.push(parsed);
+    }
+    return list;
+}
+
+function parseLegacyArray(
+    items: unknown[],
+    makeId: (name: string) => string,
+    sourceLabel: string,
+    warnings: string[]
+): McpServerConfig[] {
+    const list: McpServerConfig[] = [];
+    const seen = new Set<string>();
+    for (const entry of items) {
+        if (!isRecord(entry) || typeof entry.name !== 'string') continue;
+        const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : makeId(entry.name.trim());
+        const parsed = parseEntry(entry.name, entry, id, sourceLabel, warnings);
+        if (!parsed) continue;
+        const lower = parsed.name.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        list.push(parsed);
+    }
+    return list;
+}
+
+function serializeServerEntry(server: McpServerConfig): Record<string, unknown> {
+    const base: Record<string, unknown> =
+        server.transport === 'stdio'
+            ? {
+                  command: server.command,
+                  ...(server.args?.length && { args: server.args }),
+                  ...(server.env && Object.keys(server.env).length > 0 && { env: server.env }),
+              }
+            : {
+                  type: server.transport,
+                  url: server.url,
+                  ...(server.headers && Object.keys(server.headers).length > 0 && { headers: server.headers }),
+              };
+    return server.enabled ? base : { ...base, disabled: true };
+}
+
+function serializeServerMap(servers: readonly McpServerConfig[]): Record<string, Record<string, unknown>> {
+    return Object.fromEntries(servers.map(server => [server.name, serializeServerEntry(server)]));
+}
+
+function readSafeFileInside(root: string, relativePath: string): { text?: string; path: string; warning?: string } {
+    const candidate = join(root, relativePath);
+    if (!existsSync(candidate)) {
+        return { path: candidate };
+    }
+    try {
+        const realRoot = realpathSync(root);
+        const realTarget = realpathSync(candidate);
+        if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
+            return { path: candidate, warning: `${relativePath} points outside ${root} and was ignored` };
+        }
+        const stat = lstatSync(realTarget);
+        if (!stat.isFile()) {
+            return { path: candidate, warning: `${relativePath} is not a regular file and was ignored` };
+        }
+        return { path: candidate, text: readFileSync(realTarget, 'utf8') };
+    } catch {
+        return { path: candidate, warning: `${relativePath} could not be read` };
+    }
+}
+
+export interface FolderMcpResult {
+    entries: McpServerEntry[];
+    warnings: string[];
 }
 
 /**
- * Persists Global and per-Space Clowdy-managed MCP server configurations in `<dataDir>/mcp.json`,
- * sealing `env` and `headers` values with `SecretBox` (`<dataDir>/mcp.key`).
+ * Reads `<folder>/.clowdy/.mcp.json` across all folders in a Space (`project`).
+ * When a run executes in a worktree (`activeWorktree`), reads `.clowdy/.mcp.json` from that worktree first for its folder,
+ * falling back to the base checkout folder.
+ */
+export function readFolderMcpServers(
+    project: Project,
+    activeWorktree?: { folderId?: string; path: string }
+): FolderMcpResult {
+    const names = folderNames(project.folders);
+    const entries: McpServerEntry[] = [];
+    const warnings: string[] = [];
+
+    for (let index = 0; index < project.folders.length; index++) {
+        const folder = project.folders[index]!;
+        const folderName = names[index];
+        const useWorktree =
+            activeWorktree &&
+            activeWorktree.path !== folder.path &&
+            (activeWorktree.folderId === folder.id || (!activeWorktree.folderId && index === 0));
+
+        let read = useWorktree ? readSafeFileInside(activeWorktree.path, FOLDER_MCP_RELATIVE_PATH) : undefined;
+        if (!read || (read.text === undefined && !read.warning)) {
+            read = readSafeFileInside(folder.path, FOLDER_MCP_RELATIVE_PATH);
+        }
+
+        if (read.warning) {
+            warnings.push(read.warning);
+            continue;
+        }
+        if (read.text === undefined) continue;
+
+        try {
+            const parsed: unknown = JSON.parse(read.text);
+            if (!isRecord(parsed)) {
+                warnings.push(`${read.path} must contain a JSON object`);
+                continue;
+            }
+            const rawMap = isRecord(parsed.mcpServers) ? parsed.mcpServers : undefined;
+            if (!rawMap) continue;
+            const list = parseServerMap(
+                rawMap,
+                name => `mcp_file_${folder.id}_${name.toLowerCase()}`,
+                read.path,
+                warnings
+            );
+            for (const server of list) {
+                entries.push({
+                    ...server,
+                    scope: 'project',
+                    projectId: project.id,
+                    sourceFile: read.path,
+                    ...(folderName && { folderName }),
+                });
+            }
+        } catch {
+            warnings.push(`${read.path} is not valid JSON`);
+        }
+    }
+
+    return { entries, warnings };
+}
+
+/**
+ * Persists Global (`mcpServers`) and per-Space (`projects[projectId].mcpServers`) Clowdy-managed MCP server configurations
+ * as plaintext JSON in `<configDir>/mcp.json` (`~/.clowdy/mcp.json` by default).
  */
 export class McpSettings {
-    private readonly file: string;
-    private readonly box: SecretBox;
+    readonly file: string;
 
-    constructor(dataDir: string) {
-        this.file = join(dataDir, 'mcp.json');
-        this.box = new SecretBox(join(dataDir, 'mcp.key'));
+    constructor(configDir: string) {
+        this.file = join(configDir, 'mcp.json');
     }
 
     /** Reads Global and per-Space servers. Unreadable files start empty with a warning. */
     read(): {
         global: McpServerConfig[];
         projects: Record<string, McpServerConfig[]>;
+        extra: Record<string, unknown>;
         warnings: string[];
         damaged: boolean;
     } {
         if (!existsSync(this.file)) {
-            return { global: [], projects: {}, warnings: [], damaged: false };
+            return { global: [], projects: {}, extra: {}, warnings: [], damaged: false };
         }
 
         try {
-            const parsed = fileSchema.parse(JSON.parse(readFileSync(this.file, 'utf8')));
-            const warnings: string[] = [];
-            const openList = (items: StoredServer[]): McpServerConfig[] =>
-                items.map(item => ({
-                    ...item,
-                    ...(item.env && { env: openMap(item.env, this.box, item.name, warnings) }),
-                    ...(item.headers && { headers: openMap(item.headers, this.box, item.name, warnings) }),
-                }));
-
-            const projects: Record<string, McpServerConfig[]> = {};
-            for (const [projectId, items] of Object.entries(parsed.projects)) {
-                if (items.length > 0) projects[projectId] = openList(items);
+            const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
+            if (!isRecord(parsed)) {
+                throw new Error('Root must be a JSON object');
             }
 
-            return {
-                global: openList(parsed.global),
-                projects,
-                warnings,
-                damaged: false,
-            };
+            const warnings: string[] = [];
+            let global: McpServerConfig[] = [];
+            if (isRecord(parsed.mcpServers)) {
+                global = parseServerMap(
+                    parsed.mcpServers,
+                    name => serverId('global', undefined, name),
+                    this.file,
+                    warnings
+                );
+            } else if (Array.isArray(parsed.global)) {
+                global = parseLegacyArray(
+                    parsed.global,
+                    name => serverId('global', undefined, name),
+                    this.file,
+                    warnings
+                );
+            }
+
+            const projects: Record<string, McpServerConfig[]> = {};
+            if (isRecord(parsed.projects)) {
+                for (const [projectId, rawProject] of Object.entries(parsed.projects)) {
+                    let list: McpServerConfig[] = [];
+                    if (isRecord(rawProject) && isRecord(rawProject.mcpServers)) {
+                        list = parseServerMap(
+                            rawProject.mcpServers,
+                            name => serverId('project', projectId, name),
+                            this.file,
+                            warnings
+                        );
+                    } else if (Array.isArray(rawProject)) {
+                        list = parseLegacyArray(
+                            rawProject,
+                            name => serverId('project', projectId, name),
+                            this.file,
+                            warnings
+                        );
+                    } else if (isRecord(rawProject)) {
+                        list = parseServerMap(
+                            rawProject,
+                            name => serverId('project', projectId, name),
+                            this.file,
+                            warnings
+                        );
+                    }
+                    if (list.length > 0) projects[projectId] = list;
+                }
+            }
+
+            const extra: Record<string, unknown> = {};
+            for (const [key, value] of Object.entries(parsed)) {
+                if (key !== 'mcpServers' && key !== 'global' && key !== 'projects') {
+                    extra[key] = value;
+                }
+            }
+
+            return { global, projects, extra, warnings, damaged: false };
         } catch {
             return {
                 global: [],
                 projects: {},
-                warnings: ['mcp.json in the data folder cannot be read, so Clowdy MCP servers could not be loaded'],
+                extra: {},
+                warnings: ['mcp.json cannot be read, so Clowdy MCP servers could not be loaded'],
                 damaged: true,
             };
         }
@@ -183,12 +413,20 @@ export class McpSettings {
         };
     }
 
-    /** Enabled Global servers merged with enabled Space servers (Space overrides Global by name). */
-    enabledForProject(projectId: string): McpServerConfig[] {
+    /** Enabled Global servers merged with optional Space folder `.clowdy/.mcp.json` and Space UI servers. */
+    enabledForProject(projectId: string, folderServers: readonly McpServerConfig[] = []): McpServerConfig[] {
         const data = this.read();
         const byName = new Map<string, McpServerConfig>();
         for (const server of data.global) {
             if (!server.enabled || server.name.toLowerCase() === RESERVED_MCP_SERVER_NAME) continue;
+            byName.set(server.name.toLowerCase(), server);
+        }
+        for (const server of folderServers) {
+            if (server.name.toLowerCase() === RESERVED_MCP_SERVER_NAME) continue;
+            if (!server.enabled) {
+                byName.delete(server.name.toLowerCase());
+                continue;
+            }
             byName.set(server.name.toLowerCase(), server);
         }
         for (const server of data.projects[projectId] ?? []) {
@@ -213,7 +451,8 @@ export class McpSettings {
         }
 
         const existing = existingIndex >= 0 ? list[existingIndex] : undefined;
-        const id = existing?.id ?? `mcp_${randomUUID()}`;
+        const scope = projectId ? 'project' : 'global';
+        const id = serverId(scope, projectId, input.name.trim());
         const enabled = input.enabled ?? existing?.enabled ?? true;
         const normalized = normalizeServer(input, id, enabled);
 
@@ -233,7 +472,7 @@ export class McpSettings {
 
         return {
             ...normalized,
-            scope: projectId ? 'project' : 'global',
+            scope,
             ...(projectId && { projectId }),
         };
     }
@@ -293,31 +532,28 @@ export class McpSettings {
     private write(data: {
         global: McpServerConfig[];
         projects: Record<string, McpServerConfig[]>;
+        extra: Record<string, unknown>;
         damaged: boolean;
     }): void {
         if (data.damaged && existsSync(this.file)) {
             renameSync(this.file, `${this.file}.damaged`);
         }
 
-        const sealList = (items: McpServerConfig[]): StoredServer[] =>
-            items.map(item => ({
-                ...item,
-                ...(item.env && { env: sealMap(item.env, this.box) }),
-                ...(item.headers && { headers: sealMap(item.headers, this.box) }),
-            }));
+        const serializedProjects = Object.fromEntries(
+            Object.entries(data.projects)
+                .filter(([, items]) => items.length > 0)
+                .map(([projectId, items]) => [projectId, { mcpServers: serializeServerMap(items) }])
+        );
 
-        const sealed: StoredData = {
-            global: sealList(data.global),
-            projects: Object.fromEntries(
-                Object.entries(data.projects)
-                    .filter(([, items]) => items.length > 0)
-                    .map(([projectId, items]) => [projectId, sealList(items)])
-            ),
+        const next: Record<string, unknown> = {
+            ...data.extra,
+            mcpServers: serializeServerMap(data.global),
+            ...(Object.keys(serializedProjects).length > 0 && { projects: serializedProjects }),
         };
 
         mkdirSync(dirname(this.file), { recursive: true });
         const temp = `${this.file}.tmp`;
-        writeFileSync(temp, `${JSON.stringify(sealed, null, 2)}\n`, { mode: 0o600 });
+        writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
         renameSync(temp, this.file);
     }
 }

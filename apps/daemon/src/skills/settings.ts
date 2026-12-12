@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 
 const fileSchema = z.object({ disabled: z.array(z.string()), systemDisabled: z.array(z.string()).optional() });
@@ -53,6 +53,7 @@ export class SkillSettings {
             renameSync(this.file, `${this.file}.damaged`);
         }
 
+        mkdirSync(dirname(this.file), { recursive: true });
         const temp = `${this.file}.tmp`;
 
         writeFileSync(

@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { daemonDataDir, type EngineId } from '@clowdy/protocol';
+import { daemonDataDir, type EngineId, userConfigDir } from '@clowdy/protocol';
 
 export interface Config {
     dataDir: string;
+    /** User-facing config folder (`~/.clowdy` by default): `agents.json`, `skills.json`, `mcp.json`. Falls back to `dataDir` when omitted in tests. */
+    configDir?: string;
     /** Parent folder of the new folder `project.add` makes for a project without folders: `~/Clowdy/projects`. */
     projectsDir: string;
     /** The folder of the personal space: `~/Clowdy/Personal`. */
@@ -150,6 +152,7 @@ export function loadConfig(
 
     return {
         dataDir: daemonDataDir({ platform, home: homedir(), env }),
+        configDir: userConfigDir({ home: homedir(), env }),
         projectsDir: env.CLOWDY_PROJECTS_DIR || join(homedir(), 'Clowdy', 'projects'),
         personalDir: env.CLOWDY_PERSONAL_DIR || join(homedir(), 'Clowdy', 'Personal'),
         workspacesDir: env.CLOWDY_WORKSPACES_DIR || join(homedir(), 'Clowdy', 'workspaces'),

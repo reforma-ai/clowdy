@@ -349,4 +349,70 @@ describe('McpSection', () => {
         expect(reformaCard.textContent).not.toContain('Folder:');
         expect(pluginsCard.textContent).toContain('Claude Code');
     });
+
+    it('lets the user open ~/.clowdy/mcp.json and shows repo .clowdy/.mcp.json servers cleanly', async () => {
+        const openPath = vi.fn(async () => undefined);
+        (window as { desktop?: unknown }).desktop = {
+            getOpenApps: async () => ({
+                editors: [{ id: 'cursor', name: 'Cursor' }],
+                terminals: [],
+                fileManagers: [{ id: 'system', name: 'Finder' }],
+            }),
+            openPath,
+        };
+
+        await open({
+            getMcp: async projectId => {
+                if (projectId === FIXTURE_PROJECT_ID) {
+                    return {
+                        servers: [
+                            {
+                                id: 'mcp_file_repo',
+                                name: 'repo-mcp',
+                                transport: 'stdio',
+                                enabled: true,
+                                command: 'npx',
+                                args: ['repo-mcp'],
+                                scope: 'project',
+                                projectId: FIXTURE_PROJECT_ID,
+                                sourceFile: '/Users/dev/car-rental/.clowdy/.mcp.json',
+                                folderName: 'car-rental',
+                            },
+                        ],
+                        inheritedCount: 0,
+                        providerConfigs: [],
+                        warnings: [],
+                        configPath: '/Users/dev/.clowdy/mcp.json',
+                    };
+                }
+                return new FixtureTransport().getMcp(projectId);
+            },
+        });
+        await flush();
+
+        const openGlobalBtn = [...container.querySelectorAll('button')].find(btn =>
+            btn.textContent?.includes('Open mcp.json')
+        )!;
+        expect(openGlobalBtn).toBeDefined();
+        await act(async () => {
+            openGlobalBtn.click();
+        });
+        await flush();
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/.clowdy/mcp.json', { kind: 'editor', id: 'cursor' });
+
+        await select(FIXTURE_PROJECT_ID);
+        await flush();
+        expect(container.textContent).toContain('repo-mcp');
+        expect(container.textContent).toContain('car-rental/.clowdy/.mcp.json');
+        const openRepoBtn = container.querySelector<HTMLButtonElement>(
+            'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
+        )!;
+        await act(async () => {
+            openRepoBtn.click();
+        });
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/car-rental/.clowdy/.mcp.json', {
+            kind: 'editor',
+            id: 'cursor',
+        });
+    });
 });

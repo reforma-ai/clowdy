@@ -797,7 +797,12 @@ export class RunDriver {
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
         const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
         const omitOptionalMcp = snapshot?.contextPolicy?.mcpServers === false;
-        const mcpServers = !omitOptionalMcp ? this.deps.mcp?.serversForProject(project.id) : undefined;
+        const mcpServers = !omitOptionalMcp
+            ? this.deps.mcp?.serversForProject(
+                  project,
+                  workspace ? { folderId: ownChat?.workspace?.folderId, path: workspace.path } : undefined
+              )
+            : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,

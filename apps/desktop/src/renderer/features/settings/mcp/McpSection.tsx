@@ -67,24 +67,41 @@ export const McpSection = observer(function McpSection() {
         });
     };
 
+    const openPath = (path: string) => {
+        const target = chosen.editor
+            ? { kind: 'editor' as const, app: chosen.editor }
+            : chosen.fileManager
+              ? { kind: 'fileManager' as const, app: chosen.fileManager }
+              : undefined;
+        if (target) {
+            openEffects.openPath(path, target.kind, target.app);
+        } else {
+            openEffects.copy(path);
+        }
+    };
+
     const openProviderConfig = async (config: McpProviderConfig) => {
         const key = `${config.providerId}:${config.folderId ?? 'global'}`;
         if (openingKey === key) return;
         setOpeningKey(key);
         try {
-            const path = await ensureProviderConfig(config, project?.id);
-            const target = chosen.editor
-                ? { kind: 'editor' as const, app: chosen.editor }
-                : chosen.fileManager
-                  ? { kind: 'fileManager' as const, app: chosen.fileManager }
-                  : undefined;
-            if (target) {
-                openEffects.openPath(path, target.kind, target.app);
-            } else {
-                openEffects.copy(path);
-            }
+            openPath(await ensureProviderConfig(config, project?.id));
         } catch (error) {
             toast.error({ message: error instanceof Error ? error.message : 'Could not open provider config' });
+        } finally {
+            setOpeningKey(current => (current === key ? undefined : current));
+        }
+    };
+
+    const openClowdyConfig = async () => {
+        const key = 'clowdy:global';
+        if (openingKey === key) return;
+        setOpeningKey(key);
+        try {
+            const { path } = await root.transport.createMcpProviderConfig({ providerId: 'clowdy' });
+            openPath(path);
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Could not open mcp.json' });
         } finally {
             setOpeningKey(current => (current === key ? undefined : current));
         }
@@ -155,9 +172,11 @@ export const McpSection = observer(function McpSection() {
                                 key={server.id}
                                 server={server}
                                 isPending={pending.has(server.id)}
+                                canOpen={canOpen}
                                 onToggle={enabled => void toggle(server.id, project?.id, enabled)}
                                 onEdit={() => openServerDialog(server)}
                                 onRemove={() => void remove(server.id, project?.id)}
+                                onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
                             />
                         ))}
                     </SettingsLayout.Card>
@@ -174,10 +193,20 @@ export const McpSection = observer(function McpSection() {
                     </SettingsLayout.Card>
                 )}
                 {active.status === 'ready' && (
-                    <div>
+                    <div className={styles.serverActions}>
                         <Button variant="filled" color="contrast" size="sm" onPress={() => openServerDialog()}>
                             <Plus aria-hidden="true" /> Add MCP server
                         </Button>
+                        {!project && active.catalog.configPath && (
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                isPending={openingKey === 'clowdy:global'}
+                                onPress={() => void openClowdyConfig()}
+                            >
+                                {canOpen ? 'Open mcp.json' : 'Copy mcp.json path'}
+                            </Button>
+                        )}
                     </div>
                 )}
             </SettingsLayout.Section>

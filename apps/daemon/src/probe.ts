@@ -9,7 +9,8 @@ import { errorMessage } from './errors';
  * prompt, so no model is called. Without arguments it tries every agent found on this machine. For checking a new agent,
  * or why one fails. An adapter agent (Claude Code, Codex) is fetched with `bun x` the first time.
  */
-const registry = new AgentRegistry({ dataDir: loadConfig().dataDir });
+const config = loadConfig();
+const registry = new AgentRegistry({ dataDir: config.dataDir, configDir: config.configDir });
 const bridge = new ToolBridge();
 const wanted = process.argv.slice(2);
 const found = (await registry.list()).filter(info => info.status === 'ready').map(info => info.id);

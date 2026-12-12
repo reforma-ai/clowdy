@@ -2369,7 +2369,13 @@ export class FixtureTransport implements Transport {
                     ? config.folderId === undefined
                     : config.folderId !== undefined && folderIds.has(config.folderId))
         );
-        return structuredClone({ servers, inheritedCount, providerConfigs, warnings: [] });
+        return structuredClone({
+            servers,
+            inheritedCount,
+            providerConfigs,
+            warnings: [],
+            configPath: '/Users/dev/.clowdy/mcp.json',
+        });
     }
 
     async createMcpProviderConfig(input: {
@@ -2377,6 +2383,17 @@ export class FixtureTransport implements Transport {
         projectId?: ProjectId;
         folderId?: string;
     }): Promise<{ path: string }> {
+        if (input.providerId === 'clowdy') {
+            if (input.projectId !== undefined) {
+                const project = this.#project(input.projectId);
+                const folder =
+                    (input.folderId ? project.folders.find(candidate => candidate.id === input.folderId) : undefined) ??
+                    project.folders[0];
+                if (!folder) throw new TransportError('Folder not found', 404);
+                return { path: `${folder.path}/.clowdy/.mcp.json` };
+            }
+            return { path: '/Users/dev/.clowdy/mcp.json' };
+        }
         const project = input.projectId !== undefined ? this.#project(input.projectId) : undefined;
         const folderIds = new Set(project?.folders.map(folder => folder.id));
         const activeAgents = new Set(

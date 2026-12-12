@@ -56,8 +56,13 @@ describe('config', () => {
         for (const platform of ['darwin', 'win32', 'linux'] as const) {
             for (const env of [{}, { CLOWDY_PROFILE: 'dev' }, { LOCALAPPDATA: 'D:\\Local' }]) {
                 expect(loadConfig(env, platform).dataDir).toBe(daemonDataDir({ platform, home: homedir(), env }));
+                expect(loadConfig(env, platform).configDir).toBe(join(homedir(), '.clowdy'));
             }
         }
+        expect(loadConfig({ CLOWDY_DATA_DIR: '/tmp/d' }, 'linux').configDir).toBe('/tmp/d');
+        expect(loadConfig({ CLOWDY_DATA_DIR: '/tmp/d', CLOWDY_CONFIG_DIR: '/tmp/c' }, 'linux').configDir).toBe(
+            '/tmp/c'
+        );
     });
 
     test('threads: three levels, 30 at work and 300 over the life of a chat, unless the environment says otherwise', () => {

@@ -48,6 +48,20 @@ export function backendDataDir(input: DataDirInput): string {
     return `${daemon.slice(0, daemon.lastIndexOf(separator))}${separator}backend`;
 }
 
+/**
+ * Where Clowdy stores user-facing config files (`agents.json`, `skills.json`, `mcp.json`).
+ * Defaults to `~/.clowdy` (shared across dev and release builds); `CLOWDY_CONFIG_DIR` overrides it, and `CLOWDY_DATA_DIR` keeps isolated runs isolated unless `CLOWDY_CONFIG_DIR` is set.
+ */
+export function userConfigDir({ home, env }: Pick<DataDirInput, 'home' | 'env'>): string {
+    if (env.CLOWDY_CONFIG_DIR) return env.CLOWDY_CONFIG_DIR;
+    if (env.CLOWDY_DATA_DIR) return env.CLOWDY_DATA_DIR;
+
+    const base = trimTrailingSeparators(home);
+    const separator = base.includes('\\') && !base.includes('/') ? '\\' : '/';
+
+    return `${base}${separator}.clowdy`;
+}
+
 function trimTrailingSeparators(folder: string): string {
     return folder.replace(/[\\/]+$/, '');
 }

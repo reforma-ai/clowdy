@@ -7,7 +7,7 @@ import { upsertProject } from '../src/db/projects';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { ensureProviderConfigFile, listProviderConfigs } from '../src/mcp/providerConfigs';
 import { McpService } from '../src/mcp/service';
-import { McpSettings } from '../src/mcp/settings';
+import { McpSettings, readFolderMcpServers } from '../src/mcp/settings';
 import { Store } from '../src/store';
 import { quietDiscovery } from './acp-helpers';
 import { cleanTempDirs, tempDir, testConfig } from './helpers';
@@ -29,7 +29,7 @@ function project(id: string, folderPath: string): Project {
 }
 
 describe('McpSettings', () => {
-    test('persists global and Space servers, seals env/headers, and merges overrides on name', () => {
+    test('persists global and Space servers as plaintext mcpServers JSON, accepts external edits, and merges overrides on name', () => {
         const dir = tempDir();
         const settings = new McpSettings(dir);
 
@@ -59,13 +59,47 @@ describe('McpSettings', () => {
             url: 'https://mcp.linear.app/sse',
         });
 
-        // Secrets are sealed on disk in mcp.json.
-        const raw = readFileSync(join(dir, 'mcp.json'), 'utf8');
-        expect(raw).not.toContain('secret-global-token');
-        expect(raw).not.toContain('secret-header');
-        expect(raw).toContain('enc:v1:');
+        // Saved as readable plaintext `{ mcpServers }` JSON for external tools/scripts.
+        const rawText = readFileSync(join(dir, 'mcp.json'), 'utf8');
+        expect(rawText).toContain('secret-global-token');
+        expect(rawText).toContain('secret-header');
+        expect(rawText).not.toContain('enc:v1:');
+        const parsedRaw = JSON.parse(rawText);
+        expect(parsedRaw).toEqual({
+            mcpServers: {
+                filesystem: {
+                    command: 'npx',
+                    args: ['-y', '@modelcontextprotocol/server-filesystem'],
+                    env: { API_TOKEN: 'secret-global-token' },
+                },
+                notion: {
+                    type: 'http',
+                    url: 'https://mcp.notion.com/mcp',
+                    headers: { Authorization: 'Bearer secret-header' },
+                    disabled: true,
+                },
+            },
+            projects: {
+                prj_1: {
+                    mcpServers: {
+                        filesystem: {
+                            command: 'node',
+                            args: ['local-fs.js'],
+                        },
+                        linear: {
+                            type: 'sse',
+                            url: 'https://mcp.linear.app/sse',
+                        },
+                    },
+                },
+            },
+        });
 
-        // Reloading from disk opens the sealed values cleanly.
+        // External tools can append directly into `mcpServers` without id/type/enabled boilerplate.
+        parsedRaw.mcpServers.external = { command: 'uvx', args: ['mcp-external'] };
+        writeFileSync(join(dir, 'mcp.json'), JSON.stringify(parsedRaw, null, 2));
+
+        // Reloading from disk reads both UI and external entries cleanly.
         const reloaded = new McpSettings(dir);
         expect(reloaded.list(undefined).servers).toMatchObject([
             { id: globalFs.id, name: 'filesystem', env: { API_TOKEN: 'secret-global-token' }, scope: 'global' },
@@ -75,9 +109,10 @@ describe('McpSettings', () => {
                 headers: { Authorization: 'Bearer secret-header' },
                 enabled: false,
             },
+            { name: 'external', transport: 'stdio', command: 'uvx', args: ['mcp-external'], enabled: true },
         ]);
         expect(reloaded.list('prj_1')).toMatchObject({
-            inheritedCount: 1,
+            inheritedCount: 2,
             servers: [
                 { id: spaceOverride.id, name: 'filesystem', command: 'node', scope: 'project', projectId: 'prj_1' },
                 { name: 'linear', transport: 'sse', scope: 'project', projectId: 'prj_1' },
@@ -96,6 +131,14 @@ describe('McpSettings', () => {
             },
             {
                 id: expect.any(String),
+                name: 'external',
+                transport: 'stdio',
+                enabled: true,
+                command: 'uvx',
+                args: ['mcp-external'],
+            },
+            {
+                id: expect.any(String),
                 name: 'linear',
                 transport: 'sse',
                 enabled: true,
@@ -107,6 +150,7 @@ describe('McpSettings', () => {
         expect(reloaded.setEnabled(spaceOverride.id, 'prj_1', false)).toBe(true);
         expect(reloaded.enabledForProject('prj_1').map(s => [s.name, s.command])).toEqual([
             ['filesystem', 'npx'],
+            ['external', 'uvx'],
             ['linear', undefined],
         ]);
     });
@@ -264,5 +308,87 @@ describe('McpService and provider config files', () => {
         });
         expect(createdCodexSpace.path).toBe(join(spaceDir, '.codex', 'config.toml'));
         expect(existsSync(createdCodexSpace.path)).toBe(true);
+
+        // Clowdy's own global mcp.json and Space <folder>/.clowdy/.mcp.json can be created safely.
+        const clowdyGlobalPath = join(dataDir, 'mcp.json');
+        const createdClowdyGlobal = ensureProviderConfigFile(agents, {
+            providerId: 'clowdy',
+            configPath: clowdyGlobalPath,
+        });
+        expect(createdClowdyGlobal.path).toBe(clowdyGlobalPath);
+        expect(readFileSync(clowdyGlobalPath, 'utf8')).toBe('{\n  "mcpServers": {}\n}\n');
+
+        const createdClowdySpace = ensureProviderConfigFile(agents, {
+            providerId: 'clowdy',
+            project: prj,
+            folderId: prj.folders[0].id,
+        });
+        expect(createdClowdySpace.path).toBe(join(spaceDir, '.clowdy', '.mcp.json'));
+        expect(existsSync(createdClowdySpace.path)).toBe(true);
+    });
+
+    test('reads Space <folder>/.clowdy/.mcp.json, supports worktrees, and merges precedence cleanly', async () => {
+        const configDir = tempDir();
+        const config = testConfig({ configDir });
+        mkdirSync(config.dataDir, { recursive: true });
+        const store = new Store(openDatabase(join(config.dataDir, 'clowdy.db')));
+        const spaceDir = tempDir();
+        const worktreeDir = tempDir();
+        const prj = project('prj_repo', spaceDir);
+        upsertProject(store.db, prj);
+
+        mkdirSync(join(spaceDir, '.clowdy'), { recursive: true });
+        writeFileSync(
+            join(spaceDir, '.clowdy', '.mcp.json'),
+            JSON.stringify({
+                mcpServers: {
+                    repoTool: { command: 'node', args: ['repo.js'] },
+                    shared: { command: 'node', args: ['from-folder.js'] },
+                },
+            })
+        );
+        mkdirSync(join(worktreeDir, '.clowdy'), { recursive: true });
+        writeFileSync(
+            join(worktreeDir, '.clowdy', '.mcp.json'),
+            JSON.stringify({
+                mcpServers: {
+                    repoTool: { command: 'node', args: ['worktree.js'] },
+                },
+            })
+        );
+
+        const registry = new AgentRegistry({ discovery: quietDiscovery({}), dataDir: config.dataDir, configDir });
+        const service = new McpService(store, config, registry, { HOME: tempDir() }, 'darwin');
+        service.upsert(undefined, { name: 'shared', transport: 'stdio', command: 'global-cmd' });
+        service.upsert(undefined, { name: 'uiOverride', transport: 'stdio', command: 'global-ui' });
+        service.upsert(prj.id, { name: 'uiOverride', transport: 'stdio', command: 'space-ui' });
+
+        // Stored inside configDir (~/.clowdy), not dataDir.
+        expect(existsSync(join(configDir, 'mcp.json'))).toBe(true);
+        expect(existsSync(join(config.dataDir, 'mcp.json'))).toBe(false);
+
+        const catalog = await service.catalog(prj);
+        expect(catalog.configPath).toBe(join(configDir, 'mcp.json'));
+        expect(catalog.servers.find(s => s.name === 'repoTool')).toMatchObject({
+            command: 'node',
+            args: ['repo.js'],
+            sourceFile: join(spaceDir, '.clowdy', '.mcp.json'),
+        });
+
+        // For runs: Space UI > .clowdy/.mcp.json > Global; worktree overrides its checkout folder.
+        expect(service.serversForProject(prj).map(s => [s.name, s.command, s.args?.[0]])).toEqual([
+            ['shared', 'node', 'from-folder.js'],
+            ['uiOverride', 'space-ui', undefined],
+            ['repoTool', 'node', 'repo.js'],
+        ]);
+        expect(
+            service
+                .serversForProject(prj, { folderId: prj.folders[0].id, path: worktreeDir })
+                .find(s => s.name === 'repoTool')
+        ).toMatchObject({ args: ['worktree.js'] });
+
+        expect(readFolderMcpServers(prj).warnings).toEqual([]);
+        service.stop();
+        store.db.close();
     });
 });

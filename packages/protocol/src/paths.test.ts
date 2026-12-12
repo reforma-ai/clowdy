@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { backendDataDir, daemonDataDir } from './paths';
+import { backendDataDir, daemonDataDir, userConfigDir } from './paths';
 
 describe('daemonDataDir', () => {
     test('macOS keeps the daemon under Application Support', () => {
@@ -89,5 +89,23 @@ describe('backendDataDir', () => {
                 env: { CLOWDY_DATA_DIR: '/tmp/x', CLOWDY_BACKEND_DATA_DIR: '/tmp/b' },
             })
         ).toBe('/tmp/b');
+    });
+});
+
+describe('userConfigDir', () => {
+    test('uses ~/.clowdy for both prod and dev builds', () => {
+        expect(userConfigDir({ home: '/Users/a', env: {} })).toBe('/Users/a/.clowdy');
+        expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_PROFILE: 'dev' } })).toBe('/Users/a/.clowdy');
+        expect(userConfigDir({ home: 'C:\\Users\\a', env: {} })).toBe('C:\\Users\\a\\.clowdy');
+    });
+
+    test('falls back to CLOWDY_DATA_DIR for isolated runs and lets CLOWDY_CONFIG_DIR override everything', () => {
+        expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_DATA_DIR: '/tmp/isolated' } })).toBe('/tmp/isolated');
+        expect(
+            userConfigDir({
+                home: '/Users/a',
+                env: { CLOWDY_DATA_DIR: '/tmp/isolated', CLOWDY_CONFIG_DIR: '/tmp/cfg' },
+            })
+        ).toBe('/tmp/cfg');
     });
 });

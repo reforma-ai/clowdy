@@ -217,7 +217,7 @@ export function listProviderConfigs(
     return targets.map(({ stub: _stub, ...config }) => config);
 }
 
-/** Creates a minimal empty config file for a provider if it does not exist yet, and returns its path. */
+/** Creates a minimal empty config file for a provider (or Clowdy itself) if it does not exist yet, and returns its path. */
 export function ensureProviderConfigFile(
     agents: readonly AgentInfo[],
     options: {
@@ -225,10 +225,48 @@ export function ensureProviderConfigFile(
         project?: Project;
         folderId?: string;
         dataDir?: string;
+        configPath?: string;
         platform?: NodeJS.Platform;
         env?: Env;
     }
 ): { path: string } {
+    if (options.providerId === 'clowdy') {
+        if (options.project) {
+            const folder =
+                (options.folderId
+                    ? options.project.folders.find(candidate => candidate.id === options.folderId)
+                    : options.project.folders[0]) ?? undefined;
+            if (!folder) {
+                throw notFound('Folder', options.folderId ?? 'main');
+            }
+            if (!existsSync(folder.path)) {
+                throw conflict(`The folder ${folder.path} no longer exists`);
+            }
+            const path = join(folder.path, '.clowdy', '.mcp.json');
+            if (!existsSync(path)) {
+                mkdirSync(dirname(path), { recursive: true });
+                try {
+                    writeFileSync(path, JSON_MCP_SERVERS_STUB, { flag: 'wx' });
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+                }
+            }
+            return { path };
+        }
+        if (!options.configPath) {
+            throw notFound('Provider config', options.providerId);
+        }
+        if (!existsSync(options.configPath)) {
+            mkdirSync(dirname(options.configPath), { recursive: true });
+            try {
+                writeFileSync(options.configPath, JSON_MCP_SERVERS_STUB, { mode: 0o600, flag: 'wx' });
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+            }
+        }
+        return { path: options.configPath };
+    }
+
     const targets = options.project
         ? projectTargets(agents, options.project)
         : globalTargets(agents, options.dataDir, options.platform ?? process.platform, options.env ?? process.env);
