@@ -35,7 +35,7 @@ Methods (all async; optional arguments marked ?):
   tab.dialog.accept(text?), tab.dialog.dismiss(), tab.requestUserTakeover(reason, message?)
 Targets are ref numbers, {x,y}, or [x,y]; coordinates are viewport CSS pixels. Null for typeText or pressKey targets the focused element. Click buttons: left, middle, right; modifiers: alt, control, meta, shift. Scroll direction: up, down, left, right. Takeover reasons: authentication, captcha, user_requested, other. Wait accepts 0–10000 ms. Scripts are limited to 32 KiB, 200 actions and 45 seconds per call; text output is capped at 24000 characters. Up to ${MAX_ATTACHMENTS_PER_MESSAGE} requested screenshots per call are returned as images; use them when visual detail helps. Do not combine screenshot clip and fullPage.
 
-If an action fails, inspect the error and read the page again when available; reopening may be required. Respect a pause or denial. Ask the user before entering passwords, paying, or taking irreversible actions. For authentication or CAPTCHA, request user takeover and end the turn.`;
+Browser control is released after two minutes of browser inactivity. The tab stays open. Use tab.goto(url) or tab.attachSelected() to regain control if needed. If an action fails, inspect the error and read the page again when available; reopening may be required. Respect a pause or denial. Ask the user before entering passwords, paying, or taking irreversible actions. For authentication or CAPTCHA, request user takeover and end the turn.`;
 
 const RUNTIME = `(host) => {
 'use strict';${BRIDGE_SOURCE}
@@ -501,6 +501,7 @@ export class BrowserRepl {
             throw new Error('Browser call was cancelled');
         }
         let count = 0;
+        let browserActionCompleted = false;
         let acted = false;
         let observed = false;
         let suppressAutomaticCapture = false;
@@ -1003,7 +1004,9 @@ ${MANUAL.replace(
                         : raw;
             const parsed = browserActionSchema.safeParse(candidate);
             if (!parsed.success) throw new Error('Invalid browser action');
-            const request: BrowserAction = parsed.data;
+            let request: BrowserAction = parsed.data;
+            if (request.type !== 'open' && !this.leaseId)
+                throw new Error('Open a page or attach the selected page first');
             if (!resume && !attach && !blank) note(BROWSER_OPERATIONS[request.type]);
             if (
                 (request.type === 'open' &&
@@ -1025,8 +1028,19 @@ ${MANUAL.replace(
             }
             if (!goto && !this.locationUnknown && this.currentUrl && !attach)
                 await approve(this.currentUrl, actionSignal, this.currentGeneration);
-            if (attach && this.leaseId) releaseCurrentLease();
-            const hadLease = !!this.leaseId;
+            if (attach) releaseCurrentLease();
+            // A URL approval can outlast idle control. Open the approved URL through a fresh lease.
+            if (
+                goto &&
+                request.type === 'navigate' &&
+                request.url !== undefined &&
+                this.leaseId &&
+                !this.broker.valid(this.owner, this.leaseId)
+            ) {
+                this.leaseId = undefined;
+                request = { type: 'open', url: request.url };
+            }
+            const leaseId = this.leaseId;
             let response;
             try {
                 if (request.type === 'open') {
@@ -1035,16 +1049,15 @@ ${MANUAL.replace(
                         ...(resume && { resume: true }),
                         ...(create && { newTab: true }),
                         ...(blank && { blank: true }),
-                        ...(!create && !this.leaseId && blankId && { tabId: blankId, navigateSelected: true }),
+                        ...(!create && !attach && !leaseId && blankId && { tabId: blankId, navigateSelected: true }),
                         ...(select && request.tabId && { tabId: request.tabId }),
                         ...(callTitle && { callTitle }),
                     });
                     this.leaseId = response.leaseId;
                 } else {
-                    if (!this.leaseId) throw new Error('Open a page or attach the selected page first');
                     response = await this.broker.action(
                         this.owner,
-                        this.leaseId,
+                        leaseId!,
                         request,
                         actionSignal,
                         undefined,
@@ -1112,6 +1125,7 @@ ${MANUAL.replace(
                 } else await approve(result.url, actionSignal, result.generation);
                 if (!this.broker.publishApproved(this.owner, this.leaseId!, response.actionId))
                     throw new Error('Browser lease is unavailable');
+                if (!blank) browserActionCompleted = true;
                 if (session && attach && this.localAttachment && result.tabId)
                     session.entry.localAttachments.set(result.tabId, {
                         url: this.localAttachment.url,
@@ -1122,7 +1136,7 @@ ${MANUAL.replace(
             } catch (error) {
                 this.locationUnknown = true;
                 this.broker.discardResult(this.owner, this.leaseId!, response.actionId);
-                if (attach && !hadLease) {
+                if (attach) {
                     try {
                         releaseCurrentLease();
                     } catch {
@@ -1239,7 +1253,7 @@ ${MANUAL.replace(
             }
             if (
                 this.leaseId &&
-                count > 0 &&
+                browserActionCompleted &&
                 !handedOff &&
                 !uiImage &&
                 !suppressAutomaticCapture &&
