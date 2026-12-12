@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../../stores';
@@ -62,8 +62,7 @@ const deferred = <T,>() => {
     return { promise, resolve, reject };
 };
 
-async function open(overrides: Partial<Transport> = {}) {
-    const base = new FixtureTransport();
+async function open(overrides: Partial<Transport> = {}, base = new FixtureTransport()) {
     store = new RootStore(overrideTransport(base, overrides), { storage: { getItem: () => null, setItem: () => {} } });
     await store.load();
     await act(async () =>
@@ -212,5 +211,65 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('github');
         expect(container.textContent).toContain('npx -y @modelcontextprotocol/server-github');
         expect(container.textContent).toContain('1 env variable');
+    });
+
+    it('groups provider config files into separate cards by folder for multi-folder spaces', async () => {
+        const data = createFixtureData();
+        const space = data.projects.find(item => item.id === FIXTURE_PROJECT_ID)!;
+        space.folders = [
+            { id: 'fld_a', path: '/Users/dev/reforma' },
+            { id: 'fld_b', path: '/Users/dev/plugins' },
+        ];
+        const base = new FixtureTransport({ data });
+        await open(
+            {
+                getMcp: async projectId => {
+                    if (projectId === FIXTURE_PROJECT_ID) {
+                        return {
+                            servers: [],
+                            inheritedCount: 0,
+                            warnings: [],
+                            providerConfigs: [
+                                {
+                                    providerId: 'claude',
+                                    providerName: 'Claude Code',
+                                    installed: true,
+                                    path: '/Users/dev/reforma/.mcp.json',
+                                    exists: true,
+                                    folderId: 'fld_a',
+                                    folderPath: '/Users/dev/reforma',
+                                    description: 'Project MCP servers',
+                                },
+                                {
+                                    providerId: 'claude',
+                                    providerName: 'Claude Code',
+                                    installed: true,
+                                    path: '/Users/dev/plugins/.mcp.json',
+                                    exists: false,
+                                    folderId: 'fld_b',
+                                    folderPath: '/Users/dev/plugins',
+                                    description: 'Project MCP servers',
+                                },
+                            ],
+                        };
+                    }
+                    return base.getMcp(projectId);
+                },
+            },
+            base
+        );
+        await flush();
+
+        await select(FIXTURE_PROJECT_ID);
+        await flush();
+
+        const reformaCard = container.querySelector('ul[aria-label="reforma"]')!;
+        const pluginsCard = container.querySelector('ul[aria-label="plugins"]')!;
+        expect(reformaCard).not.toBeNull();
+        expect(pluginsCard).not.toBeNull();
+        expect(reformaCard.textContent).toContain('Claude Code');
+        expect(reformaCard.textContent).not.toContain('Project MCP servers');
+        expect(reformaCard.textContent).not.toContain('Folder:');
+        expect(pluginsCard.textContent).toContain('Claude Code');
     });
 });

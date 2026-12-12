@@ -32,10 +32,6 @@
     min-width: 0;
 }
 
-.folder {
-    overflow-wrap: anywhere;
-}
-
 .side {
     display: flex;
     flex-shrink: 0;

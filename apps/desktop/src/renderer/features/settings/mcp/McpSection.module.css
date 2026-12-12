@@ -12,6 +12,29 @@
     min-width: 0;
 }
 
+.folderHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xl);
+}
+
+.folderIcon {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    color: var(--color-secondary-text);
+}
+
+.folderText {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
 .skeletonRow {
     display: flex;
     align-items: center;

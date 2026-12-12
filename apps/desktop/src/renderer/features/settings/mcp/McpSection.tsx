@@ -6,11 +6,14 @@ import { PanelEmptyState } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { AttentionTriangle, Globe, Plus } from '@clowdy/icons/14';
+import { AttentionTriangle, Folder, Globe, Plus } from '@clowdy/icons/14';
+import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
+import { PathText } from '../../../shared/PathText';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
 import { canOpenPaths, chosenPrograms, openEffects, useOpenApps } from '../../openWith/openApps';
@@ -21,7 +24,7 @@ import { McpServerForm } from './McpServerDialog';
 import { McpServerRow } from './McpServerRow';
 import { useMcp } from './useMcp';
 
-import type { McpProviderConfig, McpServerEntry } from '@clowdy/protocol';
+import type { McpProviderConfig, McpServerEntry, Project } from '@clowdy/protocol';
 
 export const McpSection = observer(function McpSection() {
     const root = useRootStore();
@@ -51,12 +54,15 @@ export const McpSection = observer(function McpSection() {
         })),
     ];
 
-    const scopeLabel = project ? project.name : 'Global';
     const openServerDialog = (server?: McpServerEntry) => {
         openFormDialog({
             width: 480,
             component: (
-                <McpServerForm server={server} scopeLabel={scopeLabel} onSave={input => upsert(project?.id, input)} />
+                <McpServerForm
+                    server={server}
+                    projectName={project?.name}
+                    onSave={input => upsert(project?.id, input)}
+                />
             ),
         });
     };
@@ -86,11 +92,13 @@ export const McpSection = observer(function McpSection() {
 
     const warnings = active.status === 'ready' ? active.catalog.warnings : [];
     const inheritedCount = active.status === 'ready' ? active.catalog.inheritedCount : 0;
+    const configGroups = active.status === 'ready' ? groupProviderConfigs(active.catalog.providerConfigs, project) : [];
+    const groupByFolder = Boolean(project && project.folders.length > 1) || configGroups.length > 1;
     const serversDescription = project
         ? inheritedCount > 0
-            ? `Passed to ACP sessions in ${project.name} alongside ${inheritedCount} global ${inheritedCount === 1 ? 'server' : 'servers'}`
-            : `Passed to ACP sessions in ${project.name}`
-        : 'Configured in Clowdy and passed to every ACP agent session';
+            ? `Available to sessions in ${project.name} alongside ${inheritedCount} global ${inheritedCount === 1 ? 'server' : 'servers'}`
+            : `Available to sessions in ${project.name}`
+        : 'Available to all agent sessions';
 
     const error = (message: string) => (
         <ReadFailed message={`MCP configuration could not be loaded: ${message}`} onRetry={reload} />
@@ -189,23 +197,47 @@ export const McpSection = observer(function McpSection() {
                     <McpSkeleton />
                 ) : active.status === 'failed' ? (
                     error(active.message)
-                ) : active.catalog.providerConfigs.length > 0 ? (
-                    <SettingsLayout.Card as="ul" divided>
-                        {active.catalog.providerConfigs.map(config => {
-                            const key = `${config.providerId}:${config.folderId ?? 'global'}`;
-                            return (
+                ) : configGroups.length > 0 ? (
+                    groupByFolder ? (
+                        configGroups.map(group => (
+                            <SettingsLayout.Card as="ul" divided aria-label={group.name} key={group.key}>
+                                <SettingsLayout.Block as="li" className={styles.folderHeader}>
+                                    <span className={styles.folderIcon}>
+                                        <Folder aria-hidden="true" />
+                                    </span>
+                                    <div className={styles.folderText}>
+                                        <Text variant="sm" weight="medium" truncate>
+                                            {group.name}
+                                        </Text>
+                                        {group.path && <PathText path={group.path} variant="xs" color="secondary" />}
+                                    </div>
+                                </SettingsLayout.Block>
+                                {group.configs.map(config => (
+                                    <McpProviderConfigRow
+                                        key={config.providerId}
+                                        config={config}
+                                        canOpen={canOpen}
+                                        isPending={openingKey === `${config.providerId}:${config.folderId ?? 'global'}`}
+                                        onOpen={() => void openProviderConfig(config)}
+                                        onCopy={() => openEffects.copy(config.path)}
+                                    />
+                                ))}
+                            </SettingsLayout.Card>
+                        ))
+                    ) : (
+                        <SettingsLayout.Card as="ul" divided>
+                            {configGroups[0]!.configs.map(config => (
                                 <McpProviderConfigRow
-                                    key={key}
+                                    key={`${config.providerId}:${config.folderId ?? 'global'}`}
                                     config={config}
-                                    showFolder={Boolean(project && project.folders.length > 1)}
                                     canOpen={canOpen}
-                                    isPending={openingKey === key}
+                                    isPending={openingKey === `${config.providerId}:${config.folderId ?? 'global'}`}
                                     onOpen={() => void openProviderConfig(config)}
                                     onCopy={() => openEffects.copy(config.path)}
                                 />
-                            );
-                        })}
-                    </SettingsLayout.Card>
+                            ))}
+                        </SettingsLayout.Card>
+                    )
                 ) : (
                     <SettingsLayout.Card>
                         <PanelEmptyState
@@ -222,6 +254,30 @@ export const McpSection = observer(function McpSection() {
         </SettingsLayout.Page>
     );
 });
+
+function groupProviderConfigs(configs: readonly McpProviderConfig[], project?: Project) {
+    const names = project ? folderNames(project.folders) : [];
+    const nameById = new Map(project?.folders.map((folder, index) => [folder.id, names[index]]) ?? []);
+    const groups: Array<{ key: string; name: string; path?: string; configs: McpProviderConfig[] }> = [];
+    const indexByKey = new Map<string, number>();
+
+    for (const config of configs) {
+        const key = config.folderId ?? config.folderPath ?? '';
+        const existing = indexByKey.get(key);
+        if (existing !== undefined) {
+            groups[existing]!.configs.push(config);
+            continue;
+        }
+        const label =
+            (config.folderId ? nameById.get(config.folderId) : undefined) ??
+            config.folderPath?.split(/[\\/]/).filter(Boolean).pop() ??
+            'Folder';
+        indexByKey.set(key, groups.length);
+        groups.push({ key, name: label, path: config.folderPath, configs: [config] });
+    }
+
+    return groups;
+}
 
 function McpSkeleton() {
     return (

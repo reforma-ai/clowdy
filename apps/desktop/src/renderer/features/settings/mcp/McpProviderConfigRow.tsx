@@ -10,7 +10,6 @@ import type { McpProviderConfig } from '@clowdy/protocol';
 
 export interface McpProviderConfigRowProps {
     config: McpProviderConfig;
-    showFolder?: boolean;
     canOpen: boolean;
     isPending: boolean;
     onOpen: () => void;
@@ -18,14 +17,7 @@ export interface McpProviderConfigRowProps {
 }
 
 /** One provider's native MCP config file with an action to open or create it. */
-export function McpProviderConfigRow({
-    config,
-    showFolder,
-    canOpen,
-    isPending,
-    onOpen,
-    onCopy,
-}: McpProviderConfigRowProps) {
+export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCopy }: McpProviderConfigRowProps) {
     const label = canOpen ? (config.exists ? 'Open' : 'Create & open') : 'Copy path';
 
     return (
@@ -40,16 +32,6 @@ export function McpProviderConfigRow({
                         {config.providerName}
                     </Text>
                 </div>
-                {config.description && (
-                    <Text variant="xs" color="secondary">
-                        {config.description}
-                    </Text>
-                )}
-                {showFolder && config.folderPath && (
-                    <Text variant="xs" color="secondary" className={styles.folder}>
-                        Folder: {config.folderPath}
-                    </Text>
-                )}
                 <span className={styles.source}>
                     <PathText path={config.path} variant="xs" color="secondary" />
                 </span>
