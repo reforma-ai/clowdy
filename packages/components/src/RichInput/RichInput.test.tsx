@@ -44,16 +44,32 @@ describe('RichInput', () => {
             editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, shiftKey }));
         };
 
+        const longRun = '`'.repeat(32);
+        const literalLines = [`Prose \`\`\`dsf${longRun} continues`, '```arrow``` on the same line'];
+
         act(() => {
-            type('` ` ` and `inline`');
+            type(literalLines[0]!);
+            enter(true);
+            type(literalLines[1]!);
+        });
+        expect(ref.current?.getPlainText()).toBe(literalLines.join('\n\n'));
+        expect(editable.querySelector('[data-code-preview]')).toBeNull();
+
+        const inlineLine = '` ` ` and `inline **literal**` then **bold**';
+        act(() => {
+            enter(true);
+            type(inlineLine);
             enter(true);
             type('```**bold** and `literal` characters');
         });
 
-        expect(editable.querySelector('[data-pending-code]')?.textContent).toBe('```**bold** and `literal` characters');
+        expect(editable.querySelector('[data-code-preview="block"]')?.textContent).toBe(
+            '```**bold** and `literal` characters'
+        );
 
         act(() => {
             type('```');
+            enter(true);
             type('```js');
             enter();
             type('  first()');
@@ -66,18 +82,39 @@ describe('RichInput', () => {
         });
 
         expect(onSubmit).not.toHaveBeenCalled();
-        expect(editable.querySelector('[data-pending-code]')).toBeNull();
-        expect(editable.querySelector('p')?.textContent).toBe('` ` ` and inline');
-        expect(editable.querySelector('p > code')?.textContent).toBe('inline');
+        expect(editable.querySelector('[data-code-preview="block"]')?.textContent).toBe(
+            '```**bold** and `literal` characters```'
+        );
+        expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('inline **literal**');
+        expect(editable.querySelector('strong')?.textContent).toBe('bold');
         expect([...editable.querySelectorAll('pre > code')].map(node => node.textContent)).toEqual([
-            '**bold** and `literal` characters',
             '  first()\nsecond()',
         ]);
         expect(ref.current?.getPlainText()).toBe(
-            '` ` ` and `inline`\n\n```\n**bold** and `literal` characters\n```\n\n```js\n  first()\nsecond()\n```\n\nAfter the block'
+            [
+                ...literalLines,
+                inlineLine,
+                '```**bold** and `literal` characters```',
+                '```js\n  first()\nsecond()\n```',
+                'After the block',
+            ].join('\n\n')
         );
     });
 
+    it('keeps pasted emphasis markers literal inside inline code', async () => {
+        await act(async () => root.render(<RichInput />));
+        const editable = host.querySelector('[contenteditable="true"]') as HTMLElement & { editor: Editor };
+        const text = 'Use `inline **literal**` then **bold**';
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+
+        await act(async () => {
+            editable.editor.view.pasteText(text, new ClipboardEvent('paste', { clipboardData }));
+        });
+
+        expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('inline **literal**');
+        expect(editable.querySelector('strong')?.textContent).toBe('bold');
+    });
     it('keeps pasted mention-like text literal within a code block', async () => {
         const onSearch = vi.fn(() => []);
         await act(async () =>

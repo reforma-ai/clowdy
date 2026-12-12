@@ -668,7 +668,7 @@ export function RichInput({
                     if (view.state.selection.$from.parent.type.spec.code) return false;
 
                     const html = event.clipboardData?.getData('text/html');
-                    if (markdown && !html) {
+                    if (markdown && !html && /[\r\n]/.test(text.trimEnd())) {
                         const code = codeBlockFromText(text);
                         if (code) {
                             event.preventDefault();

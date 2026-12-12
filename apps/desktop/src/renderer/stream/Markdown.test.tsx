@@ -260,6 +260,30 @@ describe('Markdown', () => {
             expect(out).toContain('if I start code block, I dont see it');
         });
 
+        it('keeps unmatched runs of backticks visible in prose and on their own line', () => {
+            const run = '`'.repeat(32);
+            const prose = `Prose \`\`\`dsf${run} continues`;
+            const out = html(
+                personMarkdown(`${prose}\n\n${run}\n\nMore **prose**\n\n${run.slice(1)}`),
+                {},
+                { fromPerson: true }
+            );
+
+            expect(out).toContain(prose);
+            expect(out).toContain(`>${run}<`);
+            expect(out).toContain(`>${run.slice(1)}<`);
+            expect(out).toContain('data-streamdown="strong">prose<');
+            expect(out).not.toContain('data-streamdown="code-block"');
+            expect(out).not.toContain('data-streamdown="inline-code"');
+        });
+
+        it('keeps longer matching fences as code blocks', () => {
+            const out = html(personMarkdown('````md\n```text\nexample\n```\n````'), {}, { fromPerson: true });
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).toContain('```text');
+        });
+
         it('keeps raw HTML as characters and single line breaks as they are', () => {
             const out = html('first\nsecond <b>x</b>', {}, { fromPerson: true });
 

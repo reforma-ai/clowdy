@@ -16,7 +16,7 @@ const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
  * `$review` for Codex; not the start of `/review.md` or `/review/a`, and the dot that ends a sentence is not its own).
  */
 const TOKEN = new RegExp(
-    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`(?!\`)|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
+    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
     'g'
 );
 
@@ -67,7 +67,7 @@ function chipText(
     { taskOfKey, skillOfName }: Lookups
 ): string {
     if (multiBacktickSpan !== undefined || singleBacktickSpan !== undefined) return match;
-    if (match === '`') return '\\`';
+    if (match.startsWith('`')) return '\\`'.repeat(match.length);
 
     if (key !== undefined) {
         return taskOfKey?.(key) ? `\`${key}\`` : match;
@@ -99,6 +99,13 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
     let jsonEnd = -1;
     const lines = text.split('\n');
     const lastContentLine = lines.findLastIndex(line => line.trim() !== '');
+    const longestBacktickCloseAfter: number[] = [];
+    let longestBacktickClose = 0;
+    for (let index = lines.length - 1; index >= 0; index--) {
+        longestBacktickCloseAfter[index] = longestBacktickClose;
+        const candidate = lines[index]!.trim();
+        if (/^`{4,}$/.test(candidate)) longestBacktickClose = Math.max(longestBacktickClose, candidate.length);
+    }
 
     return lines
         .flatMap((line, index) => {
@@ -114,11 +121,15 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
                 return line;
             }
 
-            if (isFence) {
+            const trailingBackticks = marks.startsWith('`') && index === lastContentLine;
+            if (isFence && trailingBackticks && marks === '```' && rest.trim()) {
                 // With no body, the Markdown parser would hide the whole line as fence metadata.
-                if (marks === '```' && index === lastContentLine) {
-                    return rest.trim() ? `\`\`\`\n${rest}\n\`\`\`` : '\\`\\`\\`';
-                }
+                return `\`\`\`\n${rest}\n\`\`\``;
+            }
+
+            const unmatchedLongFence =
+                marks.startsWith('`') && marks.length > 3 && marks.length > longestBacktickCloseAfter[index]!;
+            if (isFence && !trailingBackticks && !unmatchedLongFence) {
                 fence = marks;
 
                 return line;
