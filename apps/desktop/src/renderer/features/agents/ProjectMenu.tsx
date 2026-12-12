@@ -62,12 +62,6 @@ export function ProjectMenu() {
                             icon={<Settings />}
                             onAction={() => root.ui.openProjectSettings(project.id)}
                         />
-                        <MenuItem
-                            id="archive"
-                            text="Archived chats"
-                            icon={<Archive />}
-                            onAction={() => setArchiveOpen(true)}
-                        />
                         {!!project.folders.length && (
                             <MenuItem
                                 id="manage-worktrees"
@@ -76,6 +70,12 @@ export function ProjectMenu() {
                                 onAction={() => root.ui.openWorktreeSettings(project.id)}
                             />
                         )}
+                        <MenuItem
+                            id="archive"
+                            text="Archived chats"
+                            icon={<Archive />}
+                            onAction={() => setArchiveOpen(true)}
+                        />
                         <MenuSeparator />
                         <SubmenuTrigger>
                             <MenuItem
