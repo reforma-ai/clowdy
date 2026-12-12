@@ -59,20 +59,20 @@
 
 **Done when:** Multiple SSH Linux hosts can connect concurrently without switching the window, auto-pair into the local backend, and run chats/worktrees/Files/Terminal/Changes inside Spaces via `DraftMachineSelect`.
 **Verify:** `apps/desktop` main `remote` & `backends` unit tests + `typecheck` + `lint`.
-**Commits:** Pending Stage 2 commit (423 tests across 16 `main/remote` + `main/backends` files passed; `typecheck` & `lint` passed).
+**Commits:** `0eab2bc3b` (`feat(desktop): auto-pair SSH with local backend`; 423 tests across 16 `main/remote` + `main/backends` files passed; `typecheck` & `lint` passed).
 
 ---
 
-## Stage 3 — Remote folder browsing & mapping (`folder_links`) across Spaces
+## Stage 3 — Remote folder browsing & mapping across Spaces
 
 **Depends on:** Stage 2.
 
-**This stage:** Ensure users can browse or enter existing folder paths on connected remote machines (SSH or Clowdy Cloud) when adding/configuring Spaces, mapping them via `folder_links` so agents work directly in existing remote repositories as well as auto-cloned ones.
+**This stage:** Allow users to browse or enter existing folder paths on connected remote machines (SSH or Clowdy Cloud) when adding/configuring Spaces so agents work directly in existing remote repositories as well as cloned ones.
 
-- [ ] Complete
-  - [ ] Add daemon/worker support (`backendWorker` / `spaceEnsure` or directory listing helper) to list/validate remote paths and record `folder_links` from Desktop without CLI steps
-  - [ ] Wire remote folder selection into Space creation/folder configuration (`AddProjectForm` / `FolderList` / `ProjectFolders`) when targeting a remote machine
+- [x] Complete
+  - [x] Add owner-only `GET /v1/fs/directories` endpoint (`packages/protocol`, `apps/daemon/src/http/{routes,interactive-socket}.ts`) and `Transport.listDirectories` to browse remote directories safely through workspace tunnels
+  - [x] Wire remote folder browsing (`BrowseFolderDialog`, `FolderList`), Space machine selection (`AddProjectForm`, `RootStore.availableCreateMachines` / `addProject`, `prepareSpaceForMachine`), and remote Space folder configuration (`projectActions`, `ProjectsPage`)
 
-**Done when:** Adding a folder on a connected SSH or enrolled machine creates or maps the remote folder cleanly inside a Space.
-**Verify:** `apps/daemon` + `apps/desktop` tests, `typecheck`, `lint`.
-**Commits:** None yet.
+**Done when:** Creating a Space or adding/browsing folders on a connected SSH or enrolled machine targets its remote folders cleanly through one UI.
+**Verify:** `packages/protocol` (`backendWorkspace.test.ts` 200/200), `apps/daemon` (`backend-workspace-actions.test.ts` 7/7), `apps/desktop` (`AddFolderDialog.test.tsx`, `projectDialogs.test.tsx`, `remoteGuards.test.tsx`, `ProjectsPage.test.tsx` 94/94 + `EnrolledSpace.test.tsx` new remote Space test), `typecheck`, `lint`.
+**Commits:** Pending Stage 3 commit (`feat(desktop): support remote Space folders`).

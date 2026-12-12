@@ -88,7 +88,7 @@ function folderEntries(folders: readonly ProjectFolder[], added: readonly string
  */
 export async function addFolders(root: RootStore, project: Project, picked: readonly string[]): Promise<void> {
     // The picker stays open as long as the person likes: the list may have changed meanwhile, in this window or another one.
-    const current = root.projects.find(candidate => candidate.id === project.id);
+    const current = root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id);
 
     if (!current) return;
 
@@ -124,7 +124,10 @@ function confirmNewMain(
                 ...dialog,
                 confirmColor: 'contrast',
                 onConfirm: async () => {
-                    const { folders } = root.projects.find(candidate => candidate.id === project.id) ?? project;
+                    const { folders } =
+                        root.projectById?.(project.id) ??
+                        root.projects.find(candidate => candidate.id === project.id) ??
+                        project;
                     const result = await root.command({
                         type: 'project.update',
                         projectId: project.id,
@@ -228,7 +231,8 @@ export async function locateFolder(
     path: string
 ): Promise<boolean> {
     // The list as it is now, since `project.update` replaces the whole of it and another window may have changed it.
-    const current = root.projects.find(candidate => candidate.id === project.id) ?? project;
+    const current =
+        root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id) ?? project;
     const folders = current.folders.map(other => (other.id === folder.id ? { id: other.id, path } : { id: other.id }));
 
     return (await perform(root, { type: 'project.update', projectId: project.id, folders })).ok;

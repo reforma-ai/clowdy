@@ -3,11 +3,12 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
-import { Plus, Version } from '@clowdy/icons/14';
+import { Folder, Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
 import { openAddFolderDialog } from './AddFolderDialog';
+import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
@@ -271,6 +272,12 @@ function FolderAdder({
                     Add folder
                 </Button>
             </div>
+            {remote && transport?.listDirectories && (
+                <button type="button" className={styles.add} onClick={() => openBrowseFolderDialog(transport, onAdd)}>
+                    <Folder />
+                    Browse remote folders…
+                </button>
+            )}
             {clone}
         </div>
     );

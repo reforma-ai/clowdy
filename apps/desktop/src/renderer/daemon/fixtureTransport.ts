@@ -95,6 +95,7 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DirectoryListing,
     DocsTree,
     EventData,
     FolderGit,
@@ -743,6 +744,27 @@ export class FixtureTransport implements Transport {
         signal?.throwIfAborted();
 
         return structuredClone(this.#gitClone.target(url, folder));
+    }
+
+    async listDirectories(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
+        signal?.throwIfAborted();
+        const home = '/Users/dev';
+        const target = !path || path === '~' ? home : path.startsWith('~/') ? `${home}/${path.slice(2)}` : path;
+        const normalized = target.replace(/\/+$/, '') || '/';
+        const parent = normalized === '/' ? null : normalized.slice(0, normalized.lastIndexOf('/')) || '/';
+        const knownDirs: Record<string, string[]> = {
+            '/': ['Users', 'srv', 'tmp'],
+            '/Users': ['dev'],
+            '/Users/dev': ['car-rental', 'code', 'projects'],
+            '/Users/dev/code': ['api', 'web'],
+            '/Users/dev/projects': ['clowdy'],
+            '/srv': ['apps', 'repos'],
+        };
+        const entries = (knownDirs[normalized] ?? []).map(name => ({
+            name,
+            path: normalized === '/' ? `/${name}` : `${normalized}/${name}`,
+        }));
+        return { path: normalized, parent, home, entries };
     }
 
     cloneGit(
