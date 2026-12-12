@@ -1,10 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import {
+    type AgentInfo,
+    MCP_TRANSPORTS,
+    type McpProviderConfig,
+    type McpProviderServer,
+    type McpTransport,
+    type Project,
+} from '@clowdy/protocol';
 
 import { conflict, notFound } from '../errors';
-
-import type { AgentInfo, McpProviderConfig, Project } from '@clowdy/protocol';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type ConfigFormat = 'mcpServers' | 'mcp' | 'toml' | 'yaml';
@@ -17,42 +23,89 @@ interface ResolvedProviderTarget extends McpProviderConfig {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function serverObjectKeys(table: unknown): string[] {
+const isTransport = (value: unknown): value is McpTransport =>
+    typeof value === 'string' && (MCP_TRANSPORTS as readonly string[]).includes(value);
+
+function summarizeEntry(name: string, raw: Record<string, unknown>, format: ConfigFormat): McpProviderServer {
+    const rawType = raw.type ?? raw.transport;
+    let transport: McpTransport | undefined;
+    if (isTransport(rawType)) {
+        transport = rawType;
+    } else if (format === 'mcp' && rawType === 'local') {
+        transport = 'stdio';
+    } else if (format === 'mcp' && rawType === 'remote') {
+        transport = 'http';
+    } else if (typeof raw.command === 'string' || Array.isArray(raw.command)) {
+        transport = 'stdio';
+    } else if (typeof raw.url === 'string') {
+        transport = 'http';
+    }
+
+    let detail: string | undefined;
+    if (typeof raw.url === 'string' && raw.url.trim()) {
+        detail = raw.url.trim();
+    } else if (Array.isArray(raw.command)) {
+        const cmd = raw.command
+            .filter((part): part is string => typeof part === 'string')
+            .join(' ')
+            .trim();
+        if (cmd) detail = cmd;
+    } else if (typeof raw.command === 'string' && raw.command.trim()) {
+        const args = Array.isArray(raw.args) ? raw.args.filter((part): part is string => typeof part === 'string') : [];
+        detail = [raw.command.trim(), ...args].join(' ');
+    }
+
+    return {
+        name,
+        ...(transport && { transport }),
+        ...(detail && { detail }),
+    };
+}
+
+function serverEntriesFromTable(table: unknown, format: ConfigFormat): McpProviderServer[] {
     if (!isRecord(table)) return [];
     return Object.entries(table)
         .filter(([, entry]) => isRecord(entry))
-        .map(([name]) => name);
+        .map(([name, entry]) => summarizeEntry(name, entry as Record<string, unknown>, format));
 }
 
-function readTomlServerNames(parsed: Record<string, unknown>): string[] {
-    const names = new Set<string>();
-    for (const key of serverObjectKeys(parsed.mcp_servers)) names.add(key);
-    for (const key of serverObjectKeys(parsed.mcpServers)) names.add(key);
+function readTomlServers(parsed: Record<string, unknown>): McpProviderServer[] {
+    const merged: Record<string, Record<string, unknown>> = {};
+    for (const table of [parsed.mcp_servers, parsed.mcpServers]) {
+        if (!isRecord(table)) continue;
+        for (const [name, entry] of Object.entries(table)) {
+            if (isRecord(entry)) merged[name] = { ...entry };
+        }
+    }
     for (const [key, value] of Object.entries(parsed)) {
         if (!key.startsWith('mcp_servers.')) continue;
-        const serverName = key.slice('mcp_servers.'.length).split('.')[0]?.trim();
-        if (serverName && value !== undefined) names.add(serverName);
+        const rest = key.slice('mcp_servers.'.length).split('.');
+        const name = rest[0]?.trim();
+        const field = rest[1]?.trim();
+        if (!name || !field) continue;
+        merged[name] ??= {};
+        merged[name]![field] = value;
     }
-    return [...names];
+    return Object.entries(merged).map(([name, entry]) => summarizeEntry(name, entry, 'toml'));
 }
 
-function readServerNames(path: string, format: ConfigFormat): string[] {
+function readServers(path: string, format: ConfigFormat): McpProviderServer[] {
     try {
         const text = readFileSync(path, 'utf8');
         if (!text.trim()) return [];
         if (format === 'toml') {
             const parsed = Bun.TOML.parse(text);
-            return isRecord(parsed) ? readTomlServerNames(parsed) : [];
+            return isRecord(parsed) ? readTomlServers(parsed) : [];
         }
         if (format === 'yaml') {
             const parsed = Bun.YAML.parse(text);
             if (!isRecord(parsed)) return [];
-            const fromSnake = serverObjectKeys(parsed.mcp_servers);
-            return fromSnake.length > 0 ? fromSnake : serverObjectKeys(parsed.mcpServers);
+            const fromSnake = serverEntriesFromTable(parsed.mcp_servers, 'yaml');
+            return fromSnake.length > 0 ? fromSnake : serverEntriesFromTable(parsed.mcpServers, 'yaml');
         }
         const parsed: unknown = JSON.parse(text);
         if (!isRecord(parsed)) return [];
-        return serverObjectKeys(format === 'mcp' ? parsed.mcp : parsed.mcpServers);
+        return serverEntriesFromTable(format === 'mcp' ? parsed.mcp : parsed.mcpServers, format);
     } catch {
         return [];
     }
@@ -277,10 +330,10 @@ export function listProviderConfigs(
         : globalTargets(agents, options.dataDir, options.platform ?? process.platform, options.env ?? process.env);
 
     return targets.map(({ stub: _stub, format, ...config }) => {
-        const serverNames = config.exists ? readServerNames(config.path, format) : [];
+        const servers = config.exists ? readServers(config.path, format) : [];
         return {
             ...config,
-            ...(serverNames.length > 0 && { serverNames }),
+            ...(servers.length > 0 && { servers }),
         };
     });
 }

@@ -1,13 +1,12 @@
-import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 
-import { PathText } from '../../../shared/PathText';
 import { ProviderIcon } from '../providers/ProviderIcon';
+import { ConfigPathLink } from './ConfigPathLink';
 import styles from './McpProviderConfigRow.module.css';
 
-import type { McpProviderConfig } from '@clowdy/protocol';
+import type { McpProviderConfig, McpProviderServer } from '@clowdy/protocol';
 
 export interface McpProviderConfigRowProps {
     config: McpProviderConfig;
@@ -17,7 +16,19 @@ export interface McpProviderConfigRowProps {
     onCopy: () => void;
 }
 
-/** One provider's native MCP config file with an action to open or create it. */
+function shortServerMeta(server: McpProviderServer): string | undefined {
+    if (server.transport === 'stdio' && server.detail) {
+        return server.detail.split(/\s+/)[0]?.split(/[\\/]/).pop();
+    }
+    return server.transport;
+}
+
+function serverTooltip(server: McpProviderServer): string | undefined {
+    if (server.transport && server.detail) return `${server.transport}: ${server.detail}`;
+    return server.detail ?? server.transport;
+}
+
+/** One provider's native MCP config file with its clickable path link and configured servers. */
 export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCopy }: McpProviderConfigRowProps) {
     const label = canOpen ? (config.exists ? 'Open' : 'Create & open') : 'Copy path';
 
@@ -33,30 +44,25 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                         {config.providerName}
                     </Text>
                 </div>
-                <Text as="span" variant="xs" className={styles.source}>
-                    <Button
-                        variant="inline"
-                        color="secondary"
-                        truncate
-                        isPending={isPending}
-                        spinnerPlacement="end"
-                        className={styles.pathButton}
-                        contentClassName={styles.pathContent}
-                        aria-label={`${label} ${config.providerName} config`}
-                        onPress={canOpen ? onOpen : onCopy}
-                    >
-                        <PathText path={config.path} variant="xs" color="inherit" className={styles.pathText} />
-                    </Button>
-                </Text>
+                <ConfigPathLink
+                    path={config.path}
+                    label={`${label} ${config.providerName} config`}
+                    isPending={isPending}
+                    onPress={canOpen ? onOpen : onCopy}
+                />
             </div>
 
-            {config.serverNames && config.serverNames.length > 0 ? (
+            {config.servers && config.servers.length > 0 ? (
                 <div className={styles.servers}>
-                    {config.serverNames.map(name => (
-                        <Chip key={name} size="xs" tone="neutral">
-                            {name}
-                        </Chip>
-                    ))}
+                    {config.servers.map(server => {
+                        const meta = shortServerMeta(server);
+                        return (
+                            <Chip key={server.name} size="xs" tone="neutral" tooltip={serverTooltip(server)}>
+                                {server.name}
+                                {meta && <span className={styles.serverMeta}>{` ${meta}`}</span>}
+                            </Chip>
+                        );
+                    })}
                 </div>
             ) : (
                 <Text variant="xs" color="secondary" whitespace="nowrap">

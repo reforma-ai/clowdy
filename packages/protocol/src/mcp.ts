@@ -48,6 +48,14 @@ export interface McpServerInput {
     headers?: Record<string, string>;
 }
 
+/** Summary of one MCP server declared in a provider's native config file. */
+export interface McpProviderServer {
+    name: string;
+    transport?: McpTransport;
+    /** Command line for stdio servers or URL for http/sse servers. */
+    detail?: string;
+}
+
 /** A provider's own MCP config file for the selected scope (global or Space folder). */
 export interface McpProviderConfig {
     providerId: string;
@@ -58,8 +66,8 @@ export interface McpProviderConfig {
     folderId?: string;
     folderPath?: string;
     description?: string;
-    /** Names of MCP servers currently declared in this config file. */
-    serverNames?: string[];
+    /** MCP servers currently declared in this config file. */
+    servers?: McpProviderServer[];
 }
 
 /** What `GET /v1/mcp` returns for global scope or a Space (`projectId`). */

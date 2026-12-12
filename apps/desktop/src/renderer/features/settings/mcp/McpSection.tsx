@@ -1,7 +1,7 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
-import { openFormDialog } from '@clowdy/components/modals';
+import { openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
@@ -17,6 +17,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
 import { canOpenPaths, chosenPrograms, openEffects, useOpenApps } from '../../openWith/openApps';
 import { ReadFailed } from '../ReadFailed';
+import { ConfigPathLink } from './ConfigPathLink';
 import { McpProviderConfigRow } from './McpProviderConfigRow';
 import styles from './McpSection.module.css';
 import { McpServerForm } from './McpServerDialog';
@@ -116,6 +117,19 @@ export const McpSection = observer(function McpSection() {
             : `Available to sessions in ${project.name}`
         : 'Available to all agent sessions';
 
+    const confirmRemove = (server: McpServerEntry) => {
+        openConfirmModal({
+            title: `Remove "${server.name}"?`,
+            message: project
+                ? `Sessions in ${project.name} will stop receiving this MCP server`
+                : 'Agent sessions will stop receiving this MCP server',
+            confirmLabel: 'Remove',
+            destructive: true,
+            initialFocus: 'cancel',
+            onConfirm: () => remove(server.id, project?.id),
+        });
+    };
+
     const error = (message: string) => (
         <ReadFailed message={`MCP configuration could not be loaded: ${message}`} onRetry={reload} />
     );
@@ -123,16 +137,6 @@ export const McpSection = observer(function McpSection() {
     const addServer = (
         <Button color="contrast" size="sm" onPress={() => openServerDialog()}>
             <Plus aria-hidden="true" /> Add MCP server
-        </Button>
-    );
-    const openConfig = active.status === 'ready' && !project && active.catalog.configPath && (
-        <Button
-            variant="bordered"
-            size="sm"
-            isPending={openingKey === 'clowdy:global'}
-            onPress={() => void openClowdyConfig()}
-        >
-            {canOpen ? 'Open mcp.json' : 'Copy mcp.json path'}
         </Button>
     );
 
@@ -173,7 +177,21 @@ export const McpSection = observer(function McpSection() {
                         )}
                     </Select>
                 }
-                description={serversDescription}
+                description={
+                    active.status === 'ready' && active.catalog.configPath ? (
+                        <span className={styles.sectionDescription}>
+                            <span>{serversDescription}</span>
+                            <ConfigPathLink
+                                path={active.catalog.configPath}
+                                label={canOpen ? 'Open mcp.json' : 'Copy mcp.json path'}
+                                isPending={openingKey === 'clowdy:global'}
+                                onPress={() => void openClowdyConfig()}
+                            />
+                        </span>
+                    ) : (
+                        serversDescription
+                    )
+                }
             >
                 {active.status === 'loading' ? (
                     <McpSkeleton />
@@ -190,28 +208,22 @@ export const McpSection = observer(function McpSection() {
                                     canOpen={canOpen}
                                     onToggle={enabled => void toggle(server.id, project?.id, enabled)}
                                     onEdit={() => openServerDialog(server)}
-                                    onRemove={() => void remove(server.id, project?.id)}
+                                    onRemove={() => confirmRemove(server)}
                                     onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
                                 />
                             ))}
                         </SettingsLayout.Card>
-                        <SettingsLayout.ListActions>
-                            {addServer}
-                            {openConfig}
-                        </SettingsLayout.ListActions>
+                        <SettingsLayout.ListActions>{addServer}</SettingsLayout.ListActions>
                     </>
                 ) : (
-                    <>
-                        <SettingsLayout.EmptyCard
-                            label={
-                                project
-                                    ? `No MCP servers configured in ${project.name}`
-                                    : 'No global MCP servers configured'
-                            }
-                            action={addServer}
-                        />
-                        {openConfig && <SettingsLayout.ListActions>{openConfig}</SettingsLayout.ListActions>}
-                    </>
+                    <SettingsLayout.EmptyCard
+                        label={
+                            project
+                                ? `No MCP servers configured in ${project.name}`
+                                : 'No global MCP servers configured'
+                        }
+                        action={addServer}
+                    />
                 )}
             </SettingsLayout.Section>
 
