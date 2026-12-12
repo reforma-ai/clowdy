@@ -17,14 +17,7 @@ Sub-agents and threads work inside the copy with disjoint ownership; put its pat
 
 ## Handing over
 
-The user switches, not you. Say it plainly:
-
-```text
-Done: <what changed for users>
-Checked: <what ran on the candidate>
-Ready to try: <path of the copy>. Close the app and start it from there.
-Careful: <stored data changes, anything that cannot be undone>, or "nothing"
-```
+The user switches to the candidate. Tell them what changed, what you checked, and where to find the copy. Explain how to start it and mention any stored data changes or irreversible steps if they apply.
 
 ## Example
 

@@ -136,17 +136,7 @@ For progress across several stages, write one checklist row per stage. Use `[x]`
 
 ## Report to the user
 
-Short, plain, with links to tasks and documents:
-
-```text
-Done: <what is different now, in product terms, 1-3 lines>
-Checked: <what was run and what was seen, 1-2 lines>
-Open: <risks, decisions needed, blocked items, or "nothing">
-Tasks: `CLW-21`, `CLW-22`
-Files: <anything you produced for the user, such as a screenshot or an export, by path; omit if none>
-```
-
-When asking is disabled the report adds a `Decided for you` line. When decisions were made with the user, add a `Decided with you` line. Blocked or failed work goes under `Open` with exactly what is needed.
+Close in plain language. Lead with the outcome and mention checks that matter to the result. Include links to relevant tasks, documents, or deliverables. Mention consequential decisions, including any you made on the user's behalf. If work is blocked or failed, explain what remains and what would let it continue. Use headings only when they help the reader navigate a longer reply. Use a [recap](#message-recaps) when it would help the reader see the status or next action at a glance.
 
 ## Example
 
