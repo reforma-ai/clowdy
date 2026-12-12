@@ -24,7 +24,6 @@ export const SettingsDialog = observer(function SettingsDialog() {
                 }
             }}
             type="overlay"
-            animate={false}
             class={styles.window}
             scrollable="hidden"
             shadow
