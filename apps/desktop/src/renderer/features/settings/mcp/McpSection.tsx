@@ -226,13 +226,19 @@ export const McpSection = observer(function McpSection() {
                 ) : configGroups.length > 0 ? (
                     groupByFolder ? (
                         configGroups.map(group => (
-                            <SettingsLayout.Card as="ul" divided aria-label={group.name} key={group.key}>
+                            <SettingsLayout.Card
+                                as="ul"
+                                divided
+                                aria-label={group.name}
+                                className={styles.folderCard}
+                                key={group.key}
+                            >
                                 <SettingsLayout.Block as="li" className={styles.folderHeader}>
                                     <span className={styles.folderIcon}>
                                         <Folder aria-hidden="true" />
                                     </span>
                                     <div className={styles.folderText}>
-                                        <Text variant="sm" weight="medium" truncate>
+                                        <Text variant="sm" weight="medium" className={styles.folderName}>
                                             {group.name}
                                         </Text>
                                         {group.path && <PathText path={group.path} variant="xs" color="secondary" />}
