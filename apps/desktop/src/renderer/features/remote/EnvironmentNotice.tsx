@@ -53,7 +53,7 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                     <div className={styles.buttons}>
                         <Button
                             variant="filled"
-                            color="primary"
+                            color="contrast"
                             size="sm"
                             isPending={isBusy}
                             onPress={() => onTrust(status.fingerprint)}

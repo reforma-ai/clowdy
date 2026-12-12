@@ -233,7 +233,7 @@
         outline: none;
     }
 
-    .item:is([data-plateless='always'], [data-selected])[data-focus-visible] {
+    .item:is([data-plateless='always'], [data-selected])[data-focus-visible]:focus-visible {
         @ruleset focus-ring;
 
         z-index: 2;

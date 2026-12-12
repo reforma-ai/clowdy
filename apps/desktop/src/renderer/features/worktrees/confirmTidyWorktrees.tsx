@@ -359,6 +359,7 @@ export function confirmTidyWorktrees({
                                                 </Card>
                                             ),
                                             confirmLabel: 'OK',
+                                            confirmColor: 'contrast',
                                             showCancel: false,
                                             onConfirm: () => {},
                                         }),

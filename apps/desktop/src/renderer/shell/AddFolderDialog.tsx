@@ -83,7 +83,7 @@ function AddFolderForm({
             </div>
 
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
-            <Button type="submit" color="primary" fullWidth isDisabled={draft.folders.length === 0}>
+            <Button type="submit" color="contrast" fullWidth isDisabled={draft.folders.length === 0}>
                 Add to space
             </Button>
         </form>

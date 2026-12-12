@@ -47,6 +47,8 @@ export interface ToolCardProps {
     actions?: ReactNode;
     /** Plates and notices under the first row, each spanning the card's width (`providerStyles.signIn`). */
     children?: ReactNode;
+    /** Optional settings rows below the tool identity, separated by the card's dividers. */
+    rows?: ReactNode;
 }
 
 /** The class a plate or a notice under the first row takes, so it spans the card as a provider's does. */
@@ -117,6 +119,7 @@ export const ToolCard = observer(function ToolCard({
     watch,
     actions,
     children,
+    rows,
 }: ToolCardProps) {
     const { github } = useRootStore();
     const operation = useOperation(
@@ -140,7 +143,7 @@ export const ToolCard = observer(function ToolCard({
             <SettingsLayout.Block className={providerStyles.identity}>
                 <ToolIdentity tool={tool} versionLabel={tool.version && `v${tool.version}`} line={line} />
 
-                <SettingsLayout.RowActions className={providerStyles.actions}>
+                <div className={providerStyles.actions}>
                     {!tool.installed && (
                         <InstallActions
                             canInstall={!!tool.canInstall}
@@ -156,8 +159,8 @@ export const ToolCard = observer(function ToolCard({
                             onCheckAgain={() => void commands.check()}
                         />
                     )}
-                    {actions}
-                </SettingsLayout.RowActions>
+                    {actions && <SettingsLayout.RowActions>{actions}</SettingsLayout.RowActions>}
+                </div>
 
                 {!tool.installed && installing && (
                     <Text as="div" variant="xs" color="secondary" className={providerStyles.signIn} role="status">
@@ -188,6 +191,7 @@ export const ToolCard = observer(function ToolCard({
                 )}
                 {children}
             </SettingsLayout.Block>
+            {rows}
             <OperationDialog
                 name={`${tool.id === 'glab' ? 'gitlab' : 'github'}-install-${tool.id}`}
                 title={`Install ${tool.name}`}

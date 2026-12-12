@@ -272,7 +272,7 @@ export function FolderWorktreesList({
                     ) : (
                         <Button
                             ref={tidyButton}
-                            color="primary"
+                            color="contrast"
                             fullWidth
                             isDisabled={!groups || !snapshot || failed || read.refreshing}
                             onPress={() => {

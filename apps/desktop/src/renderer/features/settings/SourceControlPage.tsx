@@ -119,7 +119,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                                     {!writesCommitMessages(selected) && (
                                         <Button
                                             variant="inline"
-                                            color="primary"
+                                            color="secondary"
                                             size="sm"
                                             onPress={() => root.ui.openSettings('providers')}
                                         >

@@ -1,10 +1,9 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { inlineLink, Text } from '@clowdy/components/Text';
-import { Check, Trash } from '@clowdy/icons/14';
+import { Trash } from '@clowdy/icons/14';
 
 import { formatCommandLine } from '../providers/commandLine';
 import { bearerAuthorization } from './bearerAuthorization';
@@ -94,21 +93,18 @@ export function McpServerRow({
                         >
                             Edit
                         </Button>
-                        <ConfirmButton
+                        <Button
                             variant="filling"
                             color="danger"
-                            confirmVariant="filled"
-                            confirmColor="danger"
-                            confirmLabel={<Check aria-hidden="true" />}
                             size="sm"
                             iconOnly
                             tooltip="Remove"
                             isDisabled={isPending}
-                            onConfirm={onRemove}
+                            onPress={onRemove}
                             aria-label={`Remove ${server.name}`}
                         >
                             <Trash aria-hidden="true" />
-                        </ConfirmButton>
+                        </Button>
                     </SettingsLayout.RowActions>
                     <Switch
                         size="sm"

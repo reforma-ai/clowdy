@@ -386,7 +386,10 @@ describe('McpSection', () => {
                                 exists: true,
                                 folderId: 'fld_car_rental',
                                 folderPath: '/Users/dev/car-rental',
-                                serverNames: ['playwright', 'supabase'],
+                                servers: [
+                                    { name: 'playwright', transport: 'stdio', detail: 'npx -y @playwright/mcp' },
+                                    { name: 'supabase', transport: 'http', detail: 'https://mcp.supabase.com' },
+                                ],
                             },
                         ],
                         warnings: [],
@@ -398,22 +401,24 @@ describe('McpSection', () => {
         });
         await flush();
 
-        const openGlobalBtn = [...container.querySelectorAll('button')].find(btn =>
-            btn.textContent?.includes('Open mcp.json')
-        )!;
-        expect(openGlobalBtn).toBeDefined();
+        const openGlobalLink = container.querySelector<HTMLButtonElement>('button[aria-label="Open mcp.json"]')!;
+        expect(openGlobalLink).not.toBeNull();
         await act(async () => {
-            openGlobalBtn.click();
+            openGlobalLink.click();
         });
         await flush();
         expect(openPath).toHaveBeenCalledWith('/Users/dev/.clowdy/mcp.json', { kind: 'editor', id: 'cursor' });
 
         await select(FIXTURE_PROJECT_ID);
         await flush();
+        // The mcp.json link stays available on Space tabs too.
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open mcp.json"]')).not.toBeNull();
         expect(container.textContent).toContain('repo-mcp');
         expect(container.textContent).toContain('car-rental/.clowdy/.mcp.json');
         expect(container.textContent).toContain('playwright');
+        expect(container.textContent).toContain('npx');
         expect(container.textContent).toContain('supabase');
+        expect(container.textContent).toContain('http');
         const openRepoBtn = container.querySelector<HTMLButtonElement>(
             'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
         )!;
@@ -424,5 +429,30 @@ describe('McpSection', () => {
             kind: 'editor',
             id: 'cursor',
         });
+    });
+
+    it('confirms removal in a modal dialog before deleting an MCP server', async () => {
+        await open();
+        await flush();
+        expect(container.textContent).toContain('filesystem');
+
+        const removeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove filesystem"]')!;
+        await act(async () => {
+            removeBtn.click();
+        });
+        await flush();
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
+        expect(dialog).not.toBeNull();
+        expect(dialog.textContent).toContain('Remove "filesystem"?');
+        expect(container.textContent).toContain('filesystem');
+
+        const confirmBtn = [...dialog.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Remove')!;
+        await act(async () => {
+            confirmBtn.click();
+        });
+        await flush();
+
+        expect(container.textContent).not.toContain('filesystem');
     });
 });

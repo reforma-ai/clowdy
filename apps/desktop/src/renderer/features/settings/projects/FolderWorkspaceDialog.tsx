@@ -168,7 +168,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
             actions={
                 // No Cancel: the window's close button, Escape and a click outside already close it.
                 !project?.personal && (
-                    <Button type="submit" color="primary" fullWidth isDisabled={!canSubmit} isPending={isPending}>
+                    <Button type="submit" color="contrast" fullWidth isDisabled={!canSubmit} isPending={isPending}>
                         Save
                     </Button>
                 )

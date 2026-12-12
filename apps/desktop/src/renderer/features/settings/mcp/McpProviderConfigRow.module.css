@@ -27,35 +27,6 @@
     min-width: 0;
 }
 
-.source {
-    display: flex;
-    min-width: 0;
-    max-width: 100%;
-}
-
-.pathButton {
-    max-width: 100%;
-    min-width: 0;
-    text-decoration-line: none;
-}
-
-.pathContent {
-    display: block;
-    max-width: 100%;
-    min-width: 0;
-}
-
-.pathText {
-    text-decoration-line: underline;
-    text-decoration-color: currentColor;
-    text-underline-offset: 0.12em;
-    transition: text-decoration-color var(--transition-duration-fast) var(--ease);
-}
-
-.pathButton:is(:hover, :focus-visible, [data-hovered='true']) .pathText {
-    text-decoration-color: var(--color-primary);
-}
-
 .servers {
     display: flex;
     flex: 0 1 50%;
@@ -64,4 +35,9 @@
     justify-content: flex-end;
     gap: var(--spacing-xs);
     min-width: 0;
+}
+
+.serverMeta {
+    color: var(--color-secondary-muted-text);
+    font-weight: 400;
 }

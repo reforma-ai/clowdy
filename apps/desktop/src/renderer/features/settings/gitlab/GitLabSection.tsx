@@ -1,22 +1,25 @@
 import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
+import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
+import { RowActionButton } from '@clowdy/components/List';
+import { useModalContext } from '@clowdy/components/Modal';
+import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle } from '@clowdy/icons/14';
+import { AttentionCircle, Plus, Trash } from '@clowdy/icons/14';
 import { gitLabHostOf } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
-import sectionStyles from '../github/GitHubSection.module.css';
 import { GitHubToolLoadingCard, ToolCard } from '../github/ToolCard';
 import { SignInPlate } from '../providers/Account';
 import { OperationDialog } from '../providers/OperationDialog';
 import { isSignInRunning } from '../providers/providerView';
 import { ReadFailed } from '../ReadFailed';
 import styles from './GitLabSection.module.css';
-import { gitLabHostLine, gitLabHostName, glabLine, isGitLabHostSignedIn } from './gitLabView';
+import { gitLabHostLine, gitLabHostName, isGitLabHostSignedIn } from './gitLabView';
 import { useGitLabCommands } from './useGitLabCommands';
 
 import type { GitLabHost, GitLabSetup } from '@clowdy/protocol';
@@ -49,10 +52,14 @@ export const GitLabSection = observer(function GitLabSection() {
             )}
             {!setup && status !== 'failed' && <GitHubToolLoadingCard tool={{ id: 'glab', name: 'GitLab CLI' }} />}
             {setup && (
-                <div className={sectionStyles.cards}>
+                <>
                     <ToolCard
                         tool={setup.glab}
-                        line={glabLine(setup)}
+                        line={
+                            setup.glab.installed
+                                ? { text: 'Installed', tone: 'muted' }
+                                : { text: 'Not installed', tone: 'warning' }
+                        }
                         commands={commands}
                         watch={{
                             id: 'gitlab:glab',
@@ -61,14 +68,23 @@ export const GitLabSection = observer(function GitLabSection() {
                                 ready: gitlab.status === 'ready' && !!gitlab.setup,
                             }),
                         }}
-                    />
-                    <SettingsLayout.Card as="section" divided aria-label="GitLab hosts">
-                        {setup.hosts.map(host => (
+                        rows={setup.hosts.map(host => (
                             <GitLabHostRow key={host.host} setup={setup} host={host} commands={commands} />
                         ))}
-                    </SettingsLayout.Card>
-                    <AddHostRow commands={commands} />
-                </div>
+                    />
+                    <SettingsLayout.ListActions>
+                        <Button
+                            color="contrast"
+                            size="sm"
+                            isDisabled={commands.pending.has('addHost')}
+                            onPress={() =>
+                                openFormDialog({ width: 440, component: <AddHostForm addHost={commands.addHost} /> })
+                            }
+                        >
+                            <Plus aria-hidden="true" /> Add host
+                        </Button>
+                    </SettingsLayout.ListActions>
+                </>
             )}
         </SettingsLayout.Section>
     );
@@ -83,28 +99,45 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
     const running = isSignInRunning(session) || terminal?.state === 'running';
     const failure = session?.step === 'failed' ? (session.message ?? 'Sign-in failed') : undefined;
     const name = gitLabHostName(host.host);
+    const signIn = setup.glab.installed && !running && (
+        <Button
+            variant={signedIn ? 'bordered' : 'filled'}
+            color={signedIn ? 'secondary' : 'contrast'}
+            size="sm"
+            isPending={commands.pending.has(`signIn:${host.host}`)}
+            onPress={() => void commands.signIn(host.host)}
+        >
+            {signedIn ? 'Sign in again' : 'Sign in'}
+        </Button>
+    );
 
     return (
         <SettingsLayout.Row
             aria-label={name}
-            title={name}
+            title={
+                <Text as="span" variant="sm" wrap="anywhere">
+                    {name}
+                </Text>
+            }
             description={
-                line.tone === 'warning' ? (
-                    <Text as="span" variant="sm" color="warning">
-                        {line.text}
-                    </Text>
-                ) : (
-                    line.text
-                )
+                <>
+                    {line.tone === 'warning' ? (
+                        <Text as="span" variant="sm" color="warning">
+                            {line.text}
+                        </Text>
+                    ) : (
+                        line.text
+                    )}
+                    {line.detail && (
+                        <Text as="span" variant="xs" color="secondary" wrap="anywhere" className={styles.hostDetail}>
+                            {line.detail}
+                        </Text>
+                    )}
+                </>
             }
             footer={
-                (line.detail || failure || running || terminal?.state === 'failed') && (
+                (failure || running || terminal?.state === 'failed') && (
                     <div className={styles.notices}>
-                        {line.detail && (
-                            <Text variant="xs" color="secondary">
-                                {line.detail}
-                            </Text>
-                        )}
                         {failure && <SignInFailed message={failure} />}
                         {isSignInRunning(session) && (
                             <SignInPlate session={session} footer={<CancelSignIn commands={commands} />} />
@@ -114,32 +147,20 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 )
             }
         >
-            <SettingsLayout.RowActions>
-                {setup.glab.installed && !running && (
-                    <Button
-                        variant={signedIn ? 'bordered' : 'filled'}
-                        color={signedIn ? 'secondary' : 'primary'}
+            {!host.builtIn && (
+                <SettingsLayout.RowActions>
+                    <RowActionButton
+                        icon={<Trash aria-hidden="true" />}
+                        label={`Remove ${name}`}
+                        color="danger"
                         size="sm"
-                        isPending={commands.pending.has(`signIn:${host.host}`)}
-                        onPress={() => void commands.signIn(host.host)}
-                    >
-                        {signedIn ? 'Sign in again' : 'Sign in'}
-                    </Button>
-                )}
-                {!host.builtIn && (
-                    <Button
-                        variant="bordered"
-                        color="secondary"
-                        size="sm"
-                        aria-label={`Remove ${name}`}
                         isDisabled={running}
                         isPending={commands.pending.has(`remove:${host.host}`)}
                         onPress={() => void commands.removeHost(host.host)}
-                    >
-                        Remove
-                    </Button>
-                )}
-            </SettingsLayout.RowActions>
+                    />
+                </SettingsLayout.RowActions>
+            )}
+            {signedIn ? signIn && <SettingsLayout.RowActions>{signIn}</SettingsLayout.RowActions> : signIn}
         </SettingsLayout.Row>
     );
 }
@@ -231,70 +252,66 @@ function TerminalSignIn({
     );
 }
 
-/** The field that adds a self-managed host: a hostname or a pasted address of the server, checked as the daemon checks it before it is sent. The daemon's refusal stays under the field. */
-function AddHostRow({ commands }: { commands: GitLabCommands }) {
+function AddHostForm({ addHost }: Pick<GitLabCommands, 'addHost'>) {
+    const { modal } = useModalContext();
     const [text, setText] = useState('');
     const [problem, setProblem] = useState<string>();
-    const adding = commands.pending.has('addHost');
+    const [adding, setAdding] = useState(false);
+    const submitting = useRef(false);
 
     async function add() {
-        const host = gitLabHostOf(text);
+        if (submitting.current) return;
 
+        const host = gitLabHostOf(text);
         if (!host) {
             setProblem('Enter a hostname such as gitlab.example.com');
-
             return;
         }
 
-        const refusal = await commands.addHost(host);
+        submitting.current = true;
+        setAdding(true);
+        setProblem(undefined);
+        modal.setDismissable(false);
+        const refusal = await addHost(host).finally(() => modal.setDismissable(true));
 
-        setProblem(refusal);
-        if (!refusal) setText('');
+        if (refusal) {
+            setProblem(refusal);
+            setAdding(false);
+            submitting.current = false;
+        } else {
+            modal.cancel();
+        }
     }
 
     return (
-        <SettingsLayout.Row
-            role="group"
-            aria-label="Add GitLab host"
-            title="Self-managed GitLab"
+        <DialogLayout
+            title="Add GitLab host"
             description="Add the hostname of your GitLab server, or paste its address"
-            controlWidth
-            footer={
-                problem && (
-                    <Text variant="sm" color="danger" role="alert">
-                        {problem}
-                    </Text>
-                )
+            onSubmit={() => void add()}
+            actions={
+                <Button type="submit" color="contrast" isDisabled={text.trim() === ''} isPending={adding}>
+                    Add host
+                </Button>
             }
         >
-            <div className={styles.addHost}>
+            <FormField layout="vertical" isInvalid={Boolean(problem)}>
+                <FormField.Label>GitLab hostname</FormField.Label>
                 <Input
                     type="text"
                     variant="bordered"
-                    size="sm"
                     aria-label="GitLab hostname"
                     placeholder="gitlab.example.com"
-                    isInvalid={problem !== undefined}
                     isDisabled={adding}
                     value={text}
                     onChange={value => {
                         setText(value);
                         setProblem(undefined);
                     }}
-                    onKeyDown={event => {
-                        if (event.key === 'Enter') void add();
-                    }}
+                    onSubmit={() => void add()}
+                    autoFocus
                 />
-                <Button
-                    variant="bordered"
-                    size="sm"
-                    isDisabled={text.trim() === ''}
-                    isPending={adding}
-                    onPress={() => void add()}
-                >
-                    Add host
-                </Button>
-            </div>
-        </SettingsLayout.Row>
+                <FormField.Error>{problem}</FormField.Error>
+            </FormField>
+        </DialogLayout>
     );
 }

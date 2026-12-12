@@ -437,35 +437,52 @@ describe('McpService and provider config files', () => {
 
         writeFileSync(
             join(home, '.claude.json'),
-            JSON.stringify({ mcpServers: { context7: { command: 'npx' }, github: { url: 'https://x' } } })
+            JSON.stringify({
+                mcpServers: {
+                    context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp'] },
+                    github: { url: 'https://mcp.github.com' },
+                },
+            })
         );
         mkdirSync(join(home, '.codex'), { recursive: true });
         writeFileSync(
             join(home, '.codex', 'config.toml'),
-            'mcp_servers.linear.url = "https://mcp.linear.app"\n\n[mcp_servers.figma]\ncommand = "npx"\n'
+            'mcp_servers.linear.url = "https://mcp.linear.app"\n\n[mcp_servers.figma]\ncommand = "npx"\nargs = ["-y", "figma-mcp"]\n'
         );
         mkdirSync(join(home, '.config', 'opencode'), { recursive: true });
         writeFileSync(
             join(home, '.config', 'opencode', 'opencode.json'),
-            JSON.stringify({ mcp: { docs: { type: 'remote' } } })
+            JSON.stringify({ mcp: { docs: { type: 'remote', url: 'https://docs.example.com/mcp' } } })
         );
         mkdirSync(join(home, '.hermes'), { recursive: true });
         writeFileSync(join(home, '.hermes', 'config.yaml'), 'mcp_servers:\n  filesystem:\n    command: npx\n');
 
         const configs = listProviderConfigs(agents, { dataDir, platform: 'linux', env: { HOME: home } });
-        expect(configs.map(c => [c.providerId, c.serverNames])).toEqual([
-            ['claude', ['context7', 'github']],
-            ['codex', ['linear', 'figma']],
-            ['opencode', ['docs']],
-            ['hermes', ['filesystem']],
+        expect(configs.map(c => [c.providerId, c.servers])).toEqual([
+            [
+                'claude',
+                [
+                    { name: 'context7', transport: 'stdio', detail: 'npx -y @upstash/context7-mcp' },
+                    { name: 'github', transport: 'http', detail: 'https://mcp.github.com' },
+                ],
+            ],
+            [
+                'codex',
+                [
+                    { name: 'linear', transport: 'http', detail: 'https://mcp.linear.app' },
+                    { name: 'figma', transport: 'stdio', detail: 'npx -y figma-mcp' },
+                ],
+            ],
+            ['opencode', [{ name: 'docs', transport: 'http', detail: 'https://docs.example.com/mcp' }]],
+            ['hermes', [{ name: 'filesystem', transport: 'stdio', detail: 'npx' }]],
         ]);
 
-        // Unreadable or empty files simply omit serverNames.
+        // Unreadable or empty files simply omit servers.
         mkdirSync(join(spaceDir, '.codex'), { recursive: true });
         writeFileSync(join(spaceDir, '.codex', 'config.toml'), '= broken [toml');
         const prj = project('prj_toml', spaceDir);
         expect(
-            listProviderConfigs(agents, { project: prj }).find(c => c.providerId === 'codex')?.serverNames
+            listProviderConfigs(agents, { project: prj }).find(c => c.providerId === 'codex')?.servers
         ).toBeUndefined();
     });
 });

@@ -268,7 +268,7 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
                             {member.archived ? 'Restore' : 'Archive'}
                         </Button>
                     )}
-                    <Button type="submit" color="primary" isDisabled={!valid.success} isPending={pending}>
+                    <Button type="submit" color="contrast" isDisabled={!valid.success} isPending={pending}>
                         {member ? 'Save' : 'Add member'}
                     </Button>
                 </>
