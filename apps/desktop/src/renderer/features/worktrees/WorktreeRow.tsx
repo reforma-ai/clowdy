@@ -3,11 +3,12 @@ import { Checkbox } from '@clowdy/components/Checkbox';
 import { For } from '@clowdy/components/For';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Folder, Merge, MergeCancel, More, Plus, Version } from '@clowdy/icons/14';
+import { Folder, Merge, MergeCancel, More, Plus, Settings, Version } from '@clowdy/icons/14';
 import { useCallback, useId } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -20,6 +21,7 @@ import { WorktreeMenu } from './WorktreeMenu';
 import { changesLabel, worktreeMark } from './worktreeView';
 
 import type { FolderWorktrees, ProjectFolder, ProjectId, WorktreeChat, WorktreeInfo } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 
 /** What a row asks its dialog to do: the dialog closes itself for the ones that leave it. */
 export interface WorktreeRowActions {
@@ -37,6 +39,7 @@ interface WorktreeSelection {
 
 interface WorktreeRowProps extends WorktreeRowActions {
     selection?: WorktreeSelection;
+    setupAction?: ReactNode;
     projectId: ProjectId;
     group: FolderWorktrees;
     folder: ProjectFolder;
@@ -153,6 +156,7 @@ export function WorktreeRow({
     onOpenChat,
     onRemove,
     selection,
+    setupAction,
 }: WorktreeRowProps) {
     const label = worktreeLabel(worktree);
     const contextMenu = useContextMenu();
@@ -185,6 +189,7 @@ export function WorktreeRow({
                 <WorktreeRowSummary worktree={worktree} onOpenChat={onOpenChat} />
                 <span className={styles.trailing}>
                     <WorktreeStatus worktree={worktree} />
+                    {setupAction}
                     <MenuTrigger>
                         <Button variant="filling" size="xs" iconOnly aria-label={`More for ${label}`} tooltip="More">
                             <More />
@@ -229,7 +234,11 @@ export function WorktreeGroup({
     scrollToFolder,
     selection,
     ...actions
-}: Omit<WorktreeRowProps, 'worktree'> & { onCreate: () => void; onSetup?: () => void; scrollToFolder: boolean }) {
+}: Omit<WorktreeRowProps, 'worktree' | 'setupAction'> & {
+    onCreate: () => void;
+    onSetup?: () => void;
+    scrollToFolder: boolean;
+}) {
     const headingId = useId();
     const scrollToHeading = useCallback(
         (heading: HTMLHeadingElement | null) => {
@@ -237,52 +246,61 @@ export function WorktreeGroup({
         },
         [scrollToFolder]
     );
+    const setupAction = onSetup && (
+        <Button
+            variant="filling"
+            size="xs"
+            iconOnly
+            aria-label={`Folder setup for ${group.name}`}
+            tooltip="Folder setup"
+            onPress={onSetup}
+        >
+            <Settings />
+        </Button>
+    );
 
     return (
         <section className={styles.group} aria-labelledby={headingId} data-folder-id={group.folderId}>
-            <div className={styles.groupHeader}>
-                <div className={styles.groupTitle}>
-                    <Text as="h3" ref={scrollToHeading} id={headingId} variant="heading-5" truncate title={group.name}>
-                        {group.name}
-                    </Text>
-                    {onSetup && (
-                        <Button
-                            variant="inline"
-                            color="secondary"
-                            aria-label={`Folder setup for ${group.name}`}
-                            onPress={onSetup}
-                        >
-                            <Text variant="sm">Folder setup…</Text>
-                        </Button>
-                    )}
-                </div>
-                {group.isRepository && (
-                    <Button color="contrast" size="sm" onPress={onCreate}>
-                        <Plus aria-hidden="true" />
-                        New worktree
-                    </Button>
-                )}
-            </div>
+            <Text
+                as="h3"
+                ref={scrollToHeading}
+                id={headingId}
+                variant="heading-5"
+                className={styles.groupTitle}
+                truncate
+                title={group.name}
+            >
+                {group.name}
+            </Text>
             {!group.isRepository ? (
-                <Text variant="sm" color="secondary">
-                    This folder is not a git repository
-                </Text>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row title="This folder is not a git repository">{setupAction}</SettingsLayout.Row>
+                </SettingsLayout.Card>
             ) : (
-                <ul className={styles.card}>
-                    <For each={group.worktrees}>
-                        {worktree => (
-                            <WorktreeRow
-                                key={worktree.path}
-                                projectId={projectId}
-                                group={group}
-                                folder={folder}
-                                worktree={worktree}
-                                selection={selection}
-                                {...actions}
-                            />
-                        )}
-                    </For>
-                </ul>
+                <>
+                    <ul className={styles.card}>
+                        <For each={group.worktrees}>
+                            {worktree => (
+                                <WorktreeRow
+                                    key={worktree.path}
+                                    projectId={projectId}
+                                    group={group}
+                                    folder={folder}
+                                    worktree={worktree}
+                                    selection={selection}
+                                    setupAction={worktree.main ? setupAction : undefined}
+                                    {...actions}
+                                />
+                            )}
+                        </For>
+                    </ul>
+                    <SettingsLayout.ListActions>
+                        <Button color="contrast" size="sm" onPress={onCreate}>
+                            <Plus aria-hidden="true" />
+                            New worktree
+                        </Button>
+                    </SettingsLayout.ListActions>
+                </>
             )}
         </section>
     );

@@ -56,27 +56,9 @@
     min-width: 0;
 }
 
-.groupHeader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
-}
-
 .groupTitle {
-    display: flex;
-    align-items: baseline;
-    gap: var(--spacing-md);
-    min-width: 0;
-}
-
-.groupTitle > h3 {
     min-width: 0;
     margin: 0;
-}
-
-.groupTitle > button {
-    flex-shrink: 0;
 }
 
 /* One surface for the folder's worktrees, as Settings' folder card is: the rows bring no border of their own, hairlines join them. */

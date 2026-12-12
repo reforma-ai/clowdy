@@ -235,7 +235,7 @@ describe('Manage worktrees', () => {
         const add = textButton(group('car-rental-api'), 'New worktree')!;
 
         const list = group('car-rental-api').querySelector('ul')!;
-        expect(add.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(list.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         await click(add);
         await settle();
 
@@ -586,14 +586,14 @@ describe('Manage worktrees', () => {
         expect(remove?.text).toContain("The repository's own working tree");
     });
 
-    it('uses the More menu as the only action on checkout rows without linked chats', async () => {
+    it('shows Folder setup only on the folder checkout and More on both kinds of checkout', async () => {
         await open();
 
         const buttons = (path: string) =>
             [...row(path).querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
 
         expect(buttons(FOUND_WORKTREE)).toEqual(['More for search-filters']);
-        expect(buttons('/Users/dev/car-rental')).toEqual(['More for main']);
+        expect(buttons('/Users/dev/car-rental')).toEqual(['Folder setup for car-rental', 'More for main']);
     });
 
     it('opens the More menu of a worktree with New chat, the copy of its path and Open in…, then Remove under a separator, and without Open in Files, which would act behind the dialog', async () => {
