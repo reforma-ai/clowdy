@@ -78,12 +78,10 @@ export function QuestionProse({
         <div className={styles.prose} data-message="" data-message-id={itemId} data-scroll-anchor={itemId}>
             {number !== undefined ? (
                 <>
-                    <div className={styles.proseHeader} data-answered={answered || undefined}>
-                        <Chip size="xs" className={styles.proseNumber}>
-                            {`Q${number}`}
-                        </Chip>
-                        <Markdown text={heading} />
-                    </div>
+                    <Markdown text={heading} />
+                    <Chip size="xs" className={styles.proseNumber}>
+                        {`Q${number}`}
+                    </Chip>
                     <Show when={description}>{text => <Markdown text={text} />}</Show>
                 </>
             ) : (

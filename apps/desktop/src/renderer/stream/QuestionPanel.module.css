@@ -25,21 +25,10 @@
     min-width: 0;
 }
 
-.proseHeader {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--spacing-md);
-    min-width: 0;
-}
-
 .proseNumber {
-    flex-shrink: 0;
+    align-self: flex-start;
     padding-inline: var(--spacing-sm);
     font-variant-numeric: tabular-nums;
-}
-
-.proseHeader[data-answered] .proseNumber {
-    height: 1.125rem;
 }
 
 .card {
