@@ -124,7 +124,7 @@ function BackendMachineSections() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Machines are unavailable"
-                        description="This version of Clowdy can't connect to a backend"
+                        description="This version of Clowdy can't connect to Clowdy Cloud or self-hosted servers"
                     />
                 </SettingsLayout.Card>
             </>
@@ -136,7 +136,7 @@ function BackendMachineSections() {
             <>
                 {readFailed ? (
                     <Text variant="sm" color="danger" role="alert">
-                        Couldn't read the backends
+                        Couldn't read your connections
                     </Text>
                 ) : (
                     <Waiting />
@@ -174,8 +174,8 @@ function BackendMachineSections() {
             {connected.length === 0 ? (
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="No backend is connected"
-                        description="Connect a backend in Settings > Backends to see its machines"
+                        title="Not connected"
+                        description="Sign in to Clowdy Cloud or connect a server in Settings > Clowdy Cloud to see its machines"
                     />
                 </SettingsLayout.Card>
             ) : (

@@ -1042,6 +1042,34 @@ eachProtocol('steering', protocol => {
     );
 
     test.skipIf(protocol === 'v2')(
+        'a promptSteer steer that finishes the turn before the replaced prompt resolves still reports accepted',
+        async () => {
+            const runtime = use({ agentEnv: { FAKE_ACP_PROMPT_STEER: 'late-handover' } });
+            const resolve = runtime.registry.resolve.bind(runtime.registry);
+            runtime.registry.resolve = async id => {
+                const found = await resolve(id);
+                return found.ok ? { ok: true, agent: { ...found.agent, promptSteer: true } } : found;
+            };
+            const { session } = runtime.start('say first\nsleep 10');
+            const events: EngineEvent[] = [];
+            let steer: Promise<boolean> | undefined;
+
+            for await (const event of session) {
+                events.push(event);
+                if (!steer && textOf(events).includes('first')) {
+                    steer = session.steer!('say steered');
+                }
+                if (event.type === 'done' || event.type === 'error') break;
+            }
+
+            await session.close();
+
+            expect(await steer).toBe(true);
+            expect(textOf(events)).toBe('firststeered');
+        }
+    );
+
+    test.skipIf(protocol === 'v2')(
         'an agent that does not say it can steer cannot, once its handshake is answered',
         async () => {
             expect(await canSteerAround()).toEqual({ before: true, after: false });

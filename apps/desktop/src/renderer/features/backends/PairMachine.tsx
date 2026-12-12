@@ -165,8 +165,8 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                     />
                     <Text variant="sm" color="secondary">
                         Run it on a server set up with the Clowdy server package. The machine is named after its host.
-                        On a computer with the Clowdy app, add this backend in Settings &gt; Backends and choose Add
-                        this computer instead.
+                        On a computer with the Clowdy app, sign in or add this server in Settings &gt; Clowdy Cloud and
+                        choose Add this computer instead.
                     </Text>
                     <CopyField
                         label="From a source checkout, in apps/daemon"

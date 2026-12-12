@@ -16,6 +16,7 @@ import kitStyles from './SettingsKit.module.css';
 import styles from './SettingsLayout.module.css';
 
 import type { ReactNode } from 'react';
+import type { ScrollableProps } from '../Scrollable';
 
 const MotionScrollable = motion.create(Scrollable);
 
@@ -34,6 +35,7 @@ export interface SettingsStackItem {
 
 interface SettingsLayoutContextValue {
     items: readonly SettingsNavItem[];
+    edgeFade: ScrollableProps['edgeFade'];
     selectedId: string;
     select: (id: string) => void;
     stack: readonly SettingsStackItem[];
@@ -61,6 +63,8 @@ export function useSettingsLayout(): SettingsLayoutContextValue {
 
 export interface SettingsLayoutProps {
     items: readonly SettingsNavItem[];
+    /** Use the same solid CSS color as the settings surface for its scroll fades. */
+    edgeFade?: ScrollableProps['edgeFade'];
     defaultSelected?: string;
     defaultStack?: readonly SettingsStackItem[];
     /** Makes the section the host's to hold: the layout shows this one and asks for a change through `onSelectedChange` (a section left with the leave guard's leave). */
@@ -75,6 +79,7 @@ export interface SettingsLayoutProps {
 
 function SettingsLayoutRoot({
     items,
+    edgeFade = true,
     defaultSelected,
     defaultStack,
     selectedId: selectedIdProp,
@@ -154,6 +159,7 @@ function SettingsLayoutRoot({
         <SettingsLayoutContext
             value={{
                 items,
+                edgeFade,
                 selectedId,
                 select,
                 stack,
@@ -278,7 +284,7 @@ export interface SettingsLayoutPaneProps {
 
 /** Nested view over the content viewport. Previous layer stays mounted (scroll kept). */
 function Pane({ paneKey, className, children }: SettingsLayoutPaneProps) {
-    const { stack } = useSettingsLayout();
+    const { stack, edgeFade } = useSettingsLayout();
     const overlay = use(SettingsOverlayContext);
     const reducedMotion = useReducedMotion();
     const index = paneKey ? stack.findIndex(item => item.id === paneKey) : -1;
@@ -295,7 +301,7 @@ function Pane({ paneKey, className, children }: SettingsLayoutPaneProps) {
                     key={paneKey}
                     className={cn(styles.overlay, className)}
                     contentClass={cn(styles.scrollContent, styles.paneContent)}
-                    edgeFade
+                    edgeFade={edgeFade}
                     initial={reducedMotion ? false : { opacity: 0, x: SLIDE_IN }}
                     animate={layerRest(covered, reducedMotion)}
                     exit={reducedMotion ? undefined : { opacity: 0, x: SLIDE_IN, pointerEvents: 'none' }}
@@ -321,7 +327,7 @@ function Shell({
     footer?: ReactNode;
     children: ReactNode;
 }) {
-    const { selectedId, stack } = useSettingsLayout();
+    const { selectedId, stack, edgeFade } = useSettingsLayout();
     const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
     const [description, setDescription] = useState<HTMLDivElement | null>(null);
     const reducedMotion = useReducedMotion();
@@ -345,7 +351,7 @@ function Shell({
                             key={selectedId}
                             className={styles.scroll}
                             contentClass={styles.scrollContent}
-                            edgeFade
+                            edgeFade={edgeFade}
                             animate={animate}
                             transition={paneTransition(reducedMotion)}
                             inert={covered}

@@ -125,10 +125,11 @@ describe('Machines page', () => {
         expect(text(container)).toContain('Machines are unavailable');
     });
 
-    it('asks to connect a backend when none answers', async () => {
+    it('asks to connect when no backend answers', async () => {
         await draw([DOWN], []);
 
-        expect(text(container)).toContain('No backend is connected');
+        expect(text(container)).toContain('Not connected');
+        expect(text(container)).toContain('Settings > Clowdy Cloud');
     });
 
     it('lists individual machines with their platform and presence', async () => {

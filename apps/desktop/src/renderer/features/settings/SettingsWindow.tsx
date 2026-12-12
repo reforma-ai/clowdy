@@ -1,6 +1,7 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
 import {
     Book,
+    Cloud,
     Devices,
     Folder,
     Globe,
@@ -11,14 +12,13 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
-    Server,
     Version,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
-import { AddBackendButton, BackendsPage, MachinesPage } from '../backends';
+import { BackendsPage, MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { AddEnvironmentButton } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
@@ -84,7 +84,7 @@ const PAGES: readonly PageView[] = [
         render: () => <ShortcutsPage />,
     },
     { id: 'projects', label: 'Spaces', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
-    { id: 'backends', label: 'Backends', group: 'Workspace', icon: <Server />, render: () => <BackendsPage /> },
+    { id: 'backends', label: 'Clowdy Cloud', group: 'Workspace', icon: <Cloud />, render: () => <BackendsPage /> },
     { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
     {
         id: 'providers',
@@ -121,8 +121,6 @@ function NotificationsSettings() {
 function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'projects' && showAddSpace) return <AddProjectButton />;
 
-    if (page === 'backends') return <AddBackendButton />;
-
     return page === 'machines' ? <AddEnvironmentButton /> : undefined;
 }
 
@@ -142,6 +140,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     return (
         <SettingsLayout
             items={PAGES}
+            edgeFade="var(--modal-background)"
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}
             stack={project ? [{ id: project.id, label: project.name }] : []}

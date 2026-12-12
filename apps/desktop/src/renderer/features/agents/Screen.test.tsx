@@ -150,6 +150,13 @@ const openGlobalArchive = async () => {
     await press(menuItem('Archived chats'));
 };
 
+const expandArchiveRow = (id: string) =>
+    press(
+        document.querySelector<HTMLElement>(
+            `[aria-label="Archived chats"] [data-key="${id}"] button[aria-expanded="false"]`
+        )!
+    );
+
 /** Opens a submenu the way a keyboard user does, so both the menu and its controls are available. */
 const openProjectSubmenu = async (name: 'Layout' | 'Display') => {
     await press(buttonNamed('Space menu'));
@@ -1772,14 +1779,14 @@ describe('the archive', () => {
     it('keeps archived timestamps in flow and marks overflowing titles for fade', async () => {
         const originalResizeObserver = globalThis.ResizeObserver;
         const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
-        let onResize: ResizeObserverCallback | undefined;
+        const callbacks = new Map<Element, ResizeObserverCallback>();
         let width = 120;
 
         globalThis.ResizeObserver = class {
-            constructor(callback: ResizeObserverCallback) {
-                onResize = callback;
+            constructor(private readonly callback: ResizeObserverCallback) {}
+            observe(element: Element) {
+                callbacks.set(element, this.callback);
             }
-            observe() {}
             disconnect() {}
             unobserve() {}
         } as unknown as typeof ResizeObserver;
@@ -1810,7 +1817,7 @@ describe('the archive', () => {
 
             width = 300;
             await act(async () => {
-                onResize?.([], {} as ResizeObserver);
+                callbacks.get(title)?.([], {} as ResizeObserver);
             });
             expect(title.hasAttribute('data-overflow')).toBe(false);
         } finally {
@@ -2316,7 +2323,7 @@ describe('threads', () => {
         expect(menuItem('Archive').getAttribute('aria-disabled')).toBe('true');
     });
 
-    it('lists archived threads even when their parent is archived', async () => {
+    it('starts with archived threads collapsed under active and archived parents', async () => {
         const archiveTitles = () =>
             [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')]
                 .filter(row => !container.contains(row))
@@ -2327,16 +2334,13 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual([
-            expect.stringMatching(/^Ship the checkout/),
-            expect.stringMatching(/^Write the refund tests/),
-        ]);
+        expect(archiveTitles()).toEqual([expect.stringMatching(/^Ship the checkout/)]);
         const list = document.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
         expect(list.querySelector('[data-key="c-6"] button[aria-label^="Actions of"]')).toBeNull();
+        await expandArchiveRow('c-6');
+        expect(list.querySelector('[data-key="c-6b"]')).not.toBeNull();
         await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="true"]')!);
         expect(list.querySelector('[data-key="c-6b"]')).toBeNull();
-        await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="false"]')!);
-        expect(list.querySelector('[data-key="c-6b"]')).not.toBeNull();
 
         await act(async () => {
             document
@@ -2349,12 +2353,10 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual(
-            expect.arrayContaining([
-                expect.stringMatching(/^Ship the checkout/),
-                expect.stringMatching(/^Write the refund tests/),
-            ])
-        );
+        expect(archiveTitles()).toContainEqual(expect.stringMatching(/^Ship the checkout/));
+        expect(archiveTitles()).not.toContainEqual(expect.stringMatching(/^Write the refund tests/));
+        await expandArchiveRow('c-6');
+        expect(archiveTitles()).toContainEqual(expect.stringMatching(/^Write the refund tests/));
         expect(rowKeys().some(key => key?.startsWith('c-6'))).toBe(false);
     });
 
@@ -2365,6 +2367,7 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await expandArchiveRow('c-6');
         await press(list.querySelector<HTMLElement>('[data-key="c-6b"] button[aria-label^="Actions of"]')!);
         await press(menuItem('Move to root chats'));
         await vi.waitFor(() => expect(project().chats.get('c-6b')?.parentChatId).toBeUndefined());
@@ -3389,6 +3392,8 @@ describe('worktree cards', () => {
         expect(rowKeys()).not.toContain('@archive:@folder:fld_car_rental');
         await draw(() => ui().toggleFolderCollapsed('fld_car_rental'));
         await openGroupArchive('@folder:fld_car_rental');
+        await expandArchiveRow('c-6');
+        await expandArchiveRow('c-6a');
         expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-6a1"]')).not.toBeNull();
         expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-4"]')).toBeNull();
         await draw(() => ui().setChatListLayout('simple'));
@@ -3475,6 +3480,8 @@ describe('worktree cards', () => {
         expect(card.textContent).not.toContain('archived thread');
         await openGroupArchive(workspaceKey());
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await expandArchiveRow('c-6');
+        await expandArchiveRow('c-6a');
         expect(
             [...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key')).sort()
         ).toEqual(['c-10', 'c-6', 'c-6a', 'c-6a1']);
@@ -3545,6 +3552,8 @@ describe('worktree cards', () => {
         await draw(() => ui().setGroupByWorktree(true));
         await openGroupArchive(workspaceKey());
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await expandArchiveRow('c-6');
+        await expandArchiveRow('c-6a');
         await press(list.querySelector<HTMLElement>('[data-key="c-6a1"] button[aria-label^="Actions of"]')!);
         await press(menuItem('Unarchive'));
         await vi.waitFor(() => expect(project().chats.get('c-6a1')?.archivedAt).toBeUndefined());

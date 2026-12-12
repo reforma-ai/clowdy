@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Show } from '@clowdy/components/Show';
-import { EditPen, NewChat, Reply } from '@clowdy/icons/14';
+import { EditPen, NewChat, Reply, Split } from '@clowdy/icons/14';
 
 import { formatFullTime, formatMessageTime } from '../shared/time';
 import { ForkMenu } from './ForkMenu';
@@ -32,13 +32,12 @@ export interface MessageActionsConfig {
     /** Edit the message in place: drawn only where it is given (`StreamView` gives it to a message of the person's that the agent can rewrite the chat from, and to none while one is being edited). */
     onEdit?: () => void;
     /**
-     * Fork into a new chat, at this message: the Fork menu is drawn only where it is given. `StreamView` gives it to every final answer: a copy of the session where the agent can cut it
-     * there, and where it cannot, a hand-off of the conversation to the chat's own agent.
+     * Fork into a new chat, at this message: the Fork menu is drawn when this is given (offering Fork and, when `onHandoff` is set, Hand off to a new chat).
      */
     onFork?: () => void;
     /** A fork is being made: `pending` on the button that started it, `blocked` on the others, so there is one at a time. */
     forkState?: 'pending' | 'blocked';
-    /** Open an unsent handoff draft through this answer. */
+    /** Open an unsent handoff draft through this answer. Drawn as a direct button when `onFork` is absent. */
     onHandoff?: () => void;
 }
 
@@ -130,6 +129,21 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                     </Show>
                     <Show when={onFork}>
                         {fork => <ForkMenu onFork={fork} state={forkState} onHandoff={onHandoff} />}
+                    </Show>
+                    <Show when={!onFork && onHandoff}>
+                        {handoff => (
+                            <Button
+                                variant="filling"
+                                size="xs"
+                                iconOnly
+                                tooltip="Hand off to a new chat"
+                                tooltipPlacement="bottom"
+                                aria-label="Hand off to a new chat"
+                                onPress={handoff}
+                            >
+                                <Split />
+                            </Button>
+                        )}
                     </Show>
                 </div>
             </Show>

@@ -1522,6 +1522,9 @@ describe('StreamView', () => {
 
         describe('Fork', () => {
             const forkButtons = () => [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Fork"]')];
+            const handoffButtons = () => [
+                ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Hand off to a new chat"]'),
+            ];
             // The first turn's answer and the second's can be forked; so can a message that is no answer, which is not drawn all the same.
             const forkable = [
                 { ...twoTurns[0], canFork: true },
@@ -1603,10 +1606,12 @@ describe('StreamView', () => {
                 await drawWith(twoTurns, { active: false, messageActions: { onFork: vi.fn(), onHandoff: vi.fn() } });
 
                 expect(forkButtons()).toHaveLength(0);
+                expect(handoffButtons()).toHaveLength(0);
 
                 await drawWith(forkable, { active: false, messageActions: { onHandoff: vi.fn() } });
 
                 expect(forkButtons()).toHaveLength(0);
+                expect(handoffButtons()).toHaveLength(0);
             });
 
             describe('where the agent cannot cut its session', () => {
@@ -1620,7 +1625,7 @@ describe('StreamView', () => {
                     { ...twoTurns[5], canFork: true },
                 ];
 
-                it("draws the same Fork under an answer the daemon did not mark, which hands the conversation to the chat's own agent, and keeps the session fork under one it did", async () => {
+                it('hands off directly on click under an unmarked answer without opening a menu, and keeps the Fork menu under one that is marked', async () => {
                     const onFork = vi.fn();
                     const onHandoff = vi.fn();
 
@@ -1629,27 +1634,23 @@ describe('StreamView', () => {
                         messageActions: { onFork, onHandoff, ownAgent: 'cursor' },
                     });
 
-                    expect(forkButtons()).toHaveLength(2);
+                    expect(handoffButtons()).toHaveLength(1);
+                    expect(forkButtons()).toHaveLength(1);
 
-                    await press(forkButtons()[0]);
+                    await press(handoffButtons()[0]);
 
-                    expect(
-                        [...document.body.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)
-                    ).toEqual(['Fork', 'Hand off to a new chat']);
-
-                    await press(itemNamed('Fork'));
-
+                    expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
                     expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-3');
                     expect(onFork).not.toHaveBeenCalled();
 
-                    await press(forkButtons()[1]);
+                    await press(forkButtons()[0]);
                     await press(itemNamed('Fork'));
 
                     expect(onFork).toHaveBeenCalledExactlyOnceWith('i-5');
                     expect(onHandoff).toHaveBeenCalledOnce();
                 });
 
-                it('offers handoff where the agent cannot cut its session', async () => {
+                it('hands off directly on click when only handoff is available', async () => {
                     const onHandoff = vi.fn();
 
                     await drawWith(twoTurns, {
@@ -1657,12 +1658,12 @@ describe('StreamView', () => {
                         messageActions: { onHandoff, ownAgent: 'cursor' },
                     });
 
-                    // No answer is marked and both have the menu.
-                    expect(forkButtons()).toHaveLength(2);
+                    expect(forkButtons()).toHaveLength(0);
+                    expect(handoffButtons()).toHaveLength(2);
 
-                    await press(forkButtons()[1]);
-                    await press(itemNamed('Hand off to'));
+                    await press(handoffButtons()[1]);
 
+                    expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
                     expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-5');
                 });
 
@@ -1670,6 +1671,7 @@ describe('StreamView', () => {
                     await drawWith(twoTurns, { active: false, messageActions: { ownAgent: 'cursor' } });
 
                     expect(forkButtons()).toHaveLength(0);
+                    expect(handoffButtons()).toHaveLength(0);
 
                     await drawWith(twoTurns, {
                         active: false,
@@ -1677,6 +1679,7 @@ describe('StreamView', () => {
                     });
 
                     expect(forkButtons()).toHaveLength(0);
+                    expect(handoffButtons()).toHaveLength(0);
                 });
 
                 it('does not wait for a fork that is being made, since a hand-off asks nothing of the daemon', async () => {
@@ -1685,12 +1688,15 @@ describe('StreamView', () => {
                         messageActions: { onFork: vi.fn(), onHandoff: vi.fn(), ownAgent: 'cursor', forkingId: 'i-5' },
                     });
 
-                    expect(forkButtons().map(button => [button.hasAttribute('data-pending'), button.disabled])).toEqual(
-                        [
-                            [false, false],
-                            [true, false],
-                        ]
-                    );
+                    expect(
+                        [...handoffButtons(), ...forkButtons()].map(button => [
+                            button.hasAttribute('data-pending'),
+                            button.disabled,
+                        ])
+                    ).toEqual([
+                        [false, false],
+                        [true, false],
+                    ]);
                 });
             });
 
@@ -2059,6 +2065,70 @@ describe('StreamView', () => {
             expect(container.textContent).not.toContain('a call failed');
             expect(container.textContent).not.toContain('wfr_1');
             expect(container.querySelector('[data-turn-card]')).toBeNull();
+        });
+    });
+
+    describe('keeping the first question visible when a tall question opens', () => {
+        it('scrolls the first question to the top instead of sticking to the bottom, and hides the scroll-to-latest button', async () => {
+            const asked = item(0, { kind: 'user', text: 'Configure cloud' });
+            const open = item(1, {
+                kind: 'question',
+                questionId: 'q-tall',
+                title: 'First question?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'First question?', options: [{ id: 'a', label: 'Option A' }] },
+                    { id: 'q2', prompt: 'Second question?', options: [{ id: 'b', label: 'Option B' }] },
+                ],
+            });
+
+            await act(async () => root.render(<StreamView items={[asked]} active onAnswerQuestions={vi.fn()} />));
+
+            const scroll = container.querySelector<HTMLDivElement>('[data-stick-at-bottom]')!;
+            Object.defineProperty(scroll, 'clientHeight', { value: 600, configurable: true });
+            Object.defineProperty(scroll, 'scrollHeight', { value: 2000, configurable: true });
+            vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect);
+
+            const originalRects = HTMLElement.prototype.getClientRects;
+            const originalRect = HTMLElement.prototype.getBoundingClientRect;
+            vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+                if (this.dataset.openQuestion === 'q-tall') {
+                    return [{ width: 400, height: 1200 }] as unknown as DOMRectList;
+                }
+                return originalRects.call(this);
+            });
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+                if (this.dataset.openQuestion === 'q-tall') {
+                    return { top: 400 - scroll.scrollTop } as DOMRect;
+                }
+                return originalRect.call(this);
+            });
+
+            try {
+                await act(async () =>
+                    root.render(
+                        <StreamView
+                            items={[asked, open]}
+                            active
+                            questionOpen
+                            composerInset={4}
+                            onAnswerQuestions={vi.fn()}
+                        />
+                    )
+                );
+
+                // 400 - 24 = 376, clamped inside [0, 1400], NOT 1400 (the bottom).
+                expect(scroll.scrollTop).toBe(376);
+                expect(
+                    container
+                        .querySelector('button[aria-label="Scroll to latest messages"]')
+                        ?.hasAttribute('data-hidden')
+                ).toBe(true);
+                // The hidden composer's clearance spacer is omitted while an open question provides its own footer.
+                expect(container.querySelector('[class*="clearance"]')).toBeNull();
+            } finally {
+                vi.restoreAllMocks();
+            }
         });
     });
 });

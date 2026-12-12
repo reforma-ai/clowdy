@@ -17,11 +17,31 @@ export const ME = { id: 'user_max', name: 'Max' };
 export const LOCAL: BackendConnection = {
     id: 'local',
     kind: 'local',
+    builtin: true,
     name: 'This computer',
     url: 'http://127.0.0.1:4777',
     backendId: 'backend_local',
     user: ME,
     ca: null,
+    status: 'connected',
+};
+
+export const CLOUD_OUT: BackendConnection = {
+    id: 'cloud',
+    kind: 'remote',
+    builtin: true,
+    name: 'Clowdy Cloud',
+    url: 'https://clowdy.max.reforma.dev',
+    backendId: null,
+    user: null,
+    ca: null,
+    status: 'signedOut',
+};
+
+export const CLOUD_IN: BackendConnection = {
+    ...CLOUD_OUT,
+    backendId: 'backend_cloud',
+    user: ME,
     status: 'connected',
 };
 
