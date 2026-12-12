@@ -2,12 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import {
-    type EnrolledEnvironment,
-    isEnrolledEnvironment,
-    type RemoteEnvironment,
-    type RemoteEnvironmentInput,
-} from '../../shared/remote';
+import { type RemoteEnvironment, type RemoteEnvironmentInput } from '../../shared/remote';
 import { isRemoteId, parseEnvironmentInput, RemoteInputError, type ValidateOptions } from './validate';
 
 const FILE_VERSION = 1;
@@ -15,7 +10,6 @@ const FILE_VERSION = 1;
 interface StoredFile {
     version: number;
     activeId: string | null;
-    enrolled?: EnrolledEnvironment;
     environments: RemoteEnvironment[];
 }
 
@@ -30,7 +24,6 @@ export interface EnvironmentStoreOptions extends ValidateOptions {
 export class EnvironmentStore {
     #environments: RemoteEnvironment[] = [];
     #activeId: string | null = null;
-    #enrolled?: EnrolledEnvironment;
     #queue: Promise<unknown> = Promise.resolve();
     readonly file: string;
     readonly #options: EnvironmentStoreOptions;
@@ -53,7 +46,6 @@ export class EnvironmentStore {
 
         this.#environments = [];
         this.#activeId = null;
-        this.#enrolled = undefined;
 
         if (text === undefined) return;
 
@@ -84,11 +76,6 @@ export class EnvironmentStore {
             }
         }
 
-        if (isEnrolledEnvironment(stored.enrolled)) {
-            const { connectionId, backendId, userId, machineId } = stored.enrolled;
-            this.#enrolled = { connectionId, backendId, userId, machineId };
-            return;
-        }
         this.#activeId = this.#environments.some(env => env.id === stored.activeId)
             ? (stored.activeId as string)
             : null;
@@ -102,19 +89,6 @@ export class EnvironmentStore {
         const found = this.#environments.find(env => env.id === id);
 
         return found && { ...found };
-    }
-
-    get enrolled(): EnrolledEnvironment | undefined {
-        return this.#enrolled && { ...this.#enrolled };
-    }
-
-    async setEnrolled(selection: EnrolledEnvironment): Promise<void> {
-        if (!isEnrolledEnvironment(selection)) throw new RemoteInputError('Invalid enrolled selection');
-        const { connectionId, backendId, userId, machineId } = selection;
-        await this.#change(() => {
-            this.#activeId = null;
-            this.#enrolled = { connectionId, backendId, userId, machineId };
-        });
     }
 
     get activeId(): string | null {
@@ -162,7 +136,6 @@ export class EnvironmentStore {
 
         await this.#change(() => {
             this.#activeId = id;
-            this.#enrolled = undefined;
         });
     }
 
@@ -180,14 +153,12 @@ export class EnvironmentStore {
         const result = this.#queue.then(async () => {
             const previous = [...this.#environments];
             const activeId = this.#activeId;
-            const enrolled = this.#enrolled;
             try {
                 apply();
                 await this.#write();
             } catch (error) {
                 this.#environments = previous;
                 this.#activeId = activeId;
-                this.#enrolled = enrolled;
                 throw error;
             }
         });
@@ -202,7 +173,6 @@ export class EnvironmentStore {
             version: FILE_VERSION,
             activeId: this.#activeId,
             environments: this.#environments,
-            ...(this.#enrolled && { enrolled: this.#enrolled }),
         };
 
         await mkdir(this.dir, { recursive: true, mode: 0o700 });

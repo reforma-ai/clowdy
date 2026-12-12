@@ -19,11 +19,11 @@ export async function openInTerminal(
     relative: string,
     isCurrent?: () => boolean
 ): Promise<boolean> {
-    const ui = root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
     const version = isCurrent ? undefined : ui.beginSidePanelNavigation();
     const navigation = ui.navigationVersion;
     const current = isCurrent ?? (() => ui.sidePanelPlaceVersion === version && ui.navigationVersion === navigation);
-    const store = terminalsStoreOf(root.transport);
+    const store = terminalsStoreOf(root.transportFor({ projectId, workspaceId: place.workspace?.id }));
 
     if (!isPlaceReady(place)) {
         toast.error({ title: 'Couldn’t start a terminal', message: 'The worktree is not made yet' });
@@ -44,8 +44,8 @@ export async function openInTerminal(
     }
 
     if (!current()) return false;
-    root.ui.forProject(projectId).setSidePanelPlace(place);
-    root.ui.forProject(projectId).openSidePanelTab('terminal');
+    root.projectUi(projectId).setSidePanelPlace(place);
+    root.projectUi(projectId).openSidePanelTab('terminal');
 
     return true;
 }

@@ -1,6 +1,7 @@
 import { Text } from '@clowdy/components/Text';
 import { useMemo } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { homeFolder } from '../../shared/homeFolder';
 import { BranchPickerWithCreate } from './BranchPickerWithCreate';
 import styles from './MainBranchPicker.module.css';
@@ -49,10 +50,9 @@ export function MainBranchPicker({
     onPick,
     onClose,
 }: MainBranchPickerProps) {
-    const options = useMemo(
-        () => (listing ? mainBranchOptions(listing, block, homeFolder.path) : []),
-        [listing, block]
-    );
+    const transport = useOptionalPlaceTransport();
+    const home = homeFolder.forTransport(transport);
+    const options = useMemo(() => (listing ? mainBranchOptions(listing, block, home) : []), [listing, block, home]);
     const current = listing ? currentBranchOf(listing) : undefined;
     const selected = chosen ?? current;
     const why = refusal ?? block;

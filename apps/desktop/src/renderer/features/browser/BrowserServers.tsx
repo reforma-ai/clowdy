@@ -14,7 +14,6 @@ import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, placePath } from '../sidePanel/currentPlace';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import styles from './BrowserServers.module.css';
 
 import type { ReactNode } from 'react';
@@ -31,12 +30,11 @@ export interface BrowserServersView extends ServersView {
 export function useBrowserServers(): BrowserServersView {
     const root = useOptionalRootStore();
     const project = useOptionalProjectState();
-    const scope = useChatWorkspace();
-    const ui = root?.selectedProjectUi;
-    const place = scope?.target.place ?? (project && ui ? currentPlace(project, ui) : undefined);
-    const view = useServers(scope?.target.projectId ?? project?.id, place);
+    const ui = project ? root?.projectUi(project.id) : root?.selectedProjectUi;
+    const place = project && ui ? currentPlace(project, ui) : undefined;
+    const view = useServers(project?.id, place);
     const openFile = async (file: string) => {
-        if (scope !== undefined || !root || !project || !place) return;
+        if (!root || !project || !place) return;
         if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
     };
 

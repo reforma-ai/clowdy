@@ -143,6 +143,8 @@ import type {
     GitViewedMark,
     GlobalPermissionPresetId,
     Health,
+    McpCatalog,
+    McpServerEntry,
     PowerSettings,
     Project,
     ProjectFileMatch,
@@ -2345,6 +2347,56 @@ export class FixtureTransport implements Transport {
         });
     }
 
+    async getMcp(projectId?: ProjectId): Promise<McpCatalog> {
+        const project = projectId !== undefined ? this.#project(projectId) : undefined;
+        const servers = this.#data.mcpServers.filter(entry =>
+            projectId === undefined
+                ? entry.scope === 'global'
+                : entry.scope === 'project' && entry.projectId === projectId
+        );
+        const inheritedCount =
+            projectId === undefined
+                ? 0
+                : this.#data.mcpServers.filter(entry => entry.scope === 'global' && entry.enabled).length;
+        const folderIds = new Set(project?.folders.map(folder => folder.id));
+        const activeAgents = new Set(
+            this.#data.agents.filter(agent => agent.enabled && agent.status !== 'missing').map(agent => agent.id)
+        );
+        const providerConfigs = this.#data.mcpProviderConfigs.filter(
+            config =>
+                activeAgents.has(config.providerId) &&
+                (projectId === undefined
+                    ? config.folderId === undefined
+                    : config.folderId !== undefined && folderIds.has(config.folderId))
+        );
+        return structuredClone({ servers, inheritedCount, providerConfigs, warnings: [] });
+    }
+
+    async createMcpProviderConfig(input: {
+        providerId: string;
+        projectId?: ProjectId;
+        folderId?: string;
+    }): Promise<{ path: string }> {
+        const project = input.projectId !== undefined ? this.#project(input.projectId) : undefined;
+        const folderIds = new Set(project?.folders.map(folder => folder.id));
+        const activeAgents = new Set(
+            this.#data.agents.filter(agent => agent.enabled && agent.status !== 'missing').map(agent => agent.id)
+        );
+        const match = this.#data.mcpProviderConfigs.find(
+            config =>
+                activeAgents.has(config.providerId) &&
+                config.providerId === input.providerId &&
+                (input.projectId === undefined
+                    ? config.folderId === undefined
+                    : config.folderId !== undefined &&
+                      folderIds.has(config.folderId) &&
+                      (input.folderId === undefined || config.folderId === input.folderId))
+        );
+        if (!match) throw new TransportError(`Provider config ${input.providerId} not found`, 404);
+        match.exists = true;
+        return { path: match.path };
+    }
+
     #briefbackInstalled = false;
 
     async getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {
@@ -2467,7 +2519,7 @@ export class FixtureTransport implements Transport {
         return { before: sizeOf(before), after: sizeOf(await this.getDatabaseInfo()), durationMs: 7_000 };
     }
 
-    #backendWorker: WorkerBackendState = { memberships: [], links: [], chats: [] };
+    #backendWorker: WorkerBackendState = { memberships: [], links: [] };
 
     async getBackendWorker(): Promise<WorkerBackendState> {
         return structuredClone(this.#backendWorker);
@@ -2498,7 +2550,6 @@ export class FixtureTransport implements Transport {
         this.#backendWorker = {
             memberships: this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
             links: this.#backendWorker.links.filter(link => link.backendId !== backendId),
-            chats: (this.#backendWorker.chats ?? []).filter(chat => chat.backendId !== backendId),
         };
     }
 
@@ -3741,6 +3792,91 @@ export class FixtureTransport implements Transport {
 
                 return ok({ name: command.name, enabled: command.enabled });
             }
+            case 'mcp.upsert': {
+                if (command.projectId !== undefined && !data.projects.some(p => p.id === command.projectId)) {
+                    return fail('not_found', `Space ${command.projectId} does not exist`);
+                }
+                const scope = command.projectId ? 'project' : 'global';
+                const inScope = data.mcpServers.filter(item =>
+                    scope === 'global'
+                        ? item.scope === 'global'
+                        : item.scope === 'project' && item.projectId === command.projectId
+                );
+                const lower = command.server.name.trim().toLowerCase();
+                if (inScope.some(item => item.name.toLowerCase() === lower && item.id !== command.server.id)) {
+                    return fail(
+                        'conflict',
+                        `An MCP server named "${command.server.name.trim()}" already exists in this scope`
+                    );
+                }
+                const existing = command.server.id ? inScope.find(item => item.id === command.server.id) : undefined;
+                if (command.server.id && !existing) {
+                    return fail('not_found', `MCP server ${command.server.id} does not exist`);
+                }
+                const entry: McpServerEntry = {
+                    id: existing?.id ?? `mcp_${crypto.randomUUID()}`,
+                    name: command.server.name.trim(),
+                    transport: command.server.transport,
+                    enabled: command.server.enabled ?? existing?.enabled ?? true,
+                    ...(command.server.transport === 'stdio'
+                        ? {
+                              command: command.server.command?.trim(),
+                              ...(command.server.args?.length && { args: command.server.args }),
+                              ...(command.server.env &&
+                                  Object.keys(command.server.env).length > 0 && { env: command.server.env }),
+                          }
+                        : {
+                              url: command.server.url?.trim(),
+                              ...(command.server.headers &&
+                                  Object.keys(command.server.headers).length > 0 && {
+                                      headers: command.server.headers,
+                                  }),
+                          }),
+                    scope,
+                    ...(command.projectId && { projectId: command.projectId }),
+                };
+                if (existing) {
+                    const index = data.mcpServers.indexOf(existing);
+                    data.mcpServers[index] = entry;
+                } else {
+                    data.mcpServers.push(entry);
+                }
+                const targets = command.projectId
+                    ? data.projects.filter(p => p.id === command.projectId)
+                    : data.projects;
+                targets.forEach(project => this.#emit(project.id, { type: 'mcp.changed' }));
+                return ok({ server: structuredClone(entry) });
+            }
+            case 'mcp.setEnabled': {
+                const entry = data.mcpServers.find(item =>
+                    command.projectId === undefined
+                        ? item.scope === 'global' && item.id === command.id
+                        : item.scope === 'project' && item.projectId === command.projectId && item.id === command.id
+                );
+                if (!entry) return fail('not_found', `MCP server ${command.id} does not exist`);
+                if (entry.enabled !== command.enabled) {
+                    entry.enabled = command.enabled;
+                    const targets = command.projectId
+                        ? data.projects.filter(p => p.id === command.projectId)
+                        : data.projects;
+                    targets.forEach(project => this.#emit(project.id, { type: 'mcp.changed' }));
+                }
+                return ok({ id: command.id, enabled: command.enabled });
+            }
+            case 'mcp.remove': {
+                const index = data.mcpServers.findIndex(item =>
+                    command.projectId === undefined
+                        ? item.scope === 'global' && item.id === command.id
+                        : item.scope === 'project' && item.projectId === command.projectId && item.id === command.id
+                );
+                if (index === -1) return fail('not_found', `MCP server ${command.id} does not exist`);
+                data.mcpServers.splice(index, 1);
+                const targets = command.projectId
+                    ? data.projects.filter(p => p.id === command.projectId)
+                    : data.projects;
+                targets.forEach(project => this.#emit(project.id, { type: 'mcp.changed' }));
+                return ok({ id: command.id });
+            }
             case 'agent.add':
             case 'agent.remove':
                 return fail('unavailable', 'The demo data cannot add or remove agents');
@@ -4153,6 +4289,7 @@ export class FixtureTransport implements Transport {
             chat.orchestratorRunId = id;
         }
 
+        if (chat.queuePaused === 'stopped') delete chat.queuePaused;
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
         this.#startTurn(chat, run, {
             kind: 'user',

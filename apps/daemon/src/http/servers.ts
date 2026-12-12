@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { assertProjectAccess, requestActor } from '../actor';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { readJson } from './body';
@@ -20,24 +21,27 @@ export function serverRoutes(context: RouteContext): Route[] {
     const { store, servers } = context.services;
 
     /** The project and the place a request names, judged as the terminals' and the files' are. */
-    const placeOf = (projectId: string, folderId: string, workspaceId: string | undefined) => {
+    const placeOf = (request: Request, projectId: string, folderId: string, workspaceId: string | undefined) => {
+        const actor = requestActor(context, request);
+        assertProjectAccess(actor, projectId);
         const project = requireProject(store, projectId);
 
-        return { project, place: resolvePlace(store, project, folderId, workspaceId) };
+        return { project, place: resolvePlace(store, project, folderId, workspaceId, actor) };
     };
 
     return [
         {
             method: 'GET',
             pattern: /^\/v1\/servers$/,
-            handle: async (_request, url) => {
+            handle: async (request, url) => {
                 const { project, place } = placeOf(
+                    request,
                     url.searchParams.get('projectId') ?? '',
                     url.searchParams.get('folderId') ?? '',
                     url.searchParams.get('workspaceId') || undefined
                 );
 
-                return json(await servers.list(project, place));
+                return json(await servers.list(project, place, requestActor(context, request)));
             },
         },
         {
@@ -45,9 +49,9 @@ export function serverRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/servers\/start$/,
             handle: async request => {
                 const body = await readJson(request, serverBody);
-                const { project, place } = placeOf(body.projectId, body.folderId, body.workspaceId);
+                const { project, place } = placeOf(request, body.projectId, body.folderId, body.workspaceId);
 
-                return json(await servers.start(project, place, body.name));
+                return json(await servers.start(project, place, body.name, undefined, requestActor(context, request)));
             },
         },
         {
@@ -55,9 +59,9 @@ export function serverRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/servers\/stop$/,
             handle: async request => {
                 const body = await readJson(request, serverBody);
-                const { project, place } = placeOf(body.projectId, body.folderId, body.workspaceId);
+                const { project, place } = placeOf(request, body.projectId, body.folderId, body.workspaceId);
 
-                return json(await servers.stop(project, place, body.name));
+                return json(await servers.stop(project, place, body.name, undefined, requestActor(context, request)));
             },
         },
     ];

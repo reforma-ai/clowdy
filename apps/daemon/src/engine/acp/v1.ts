@@ -3,6 +3,7 @@ import { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@
 
 import { EngineFailure, errorMessage } from '../../errors';
 import { stderrOf } from '../process';
+import { BRIDGE_SERVER_NAME } from './bridge';
 import { answeredInTime, Channel, ProcessEnded, toWebReadable, watchEnd } from './connection';
 import {
     advertisesSteering,
@@ -18,6 +19,7 @@ import {
 } from './conversation';
 import { classifyThrown, failureEvent, processEnded } from './failure';
 import { UpdateMapper } from './mapper';
+import { COMPACT_TOOL } from './mapper-core';
 import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
 import { subagentTransport, V1Subagents } from './v1-subagents';
@@ -26,12 +28,16 @@ import type {
     ClientCapabilities,
     ClientConnection,
     ContentBlock,
+    McpCapabilities,
+    McpServer,
     NewSessionRequest,
     PromptResponse,
+    SessionCapabilities,
     SessionConfigOption,
     SessionModeState,
     SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
+import type { McpServerConfig } from '@clowdy/protocol';
 import type { AgentFile } from '../../attachments/message';
 import type { EngineEvent, EngineFork } from '../types';
 import type { SelectOption, SteerRequest, SteerResponse } from './conversation';
@@ -40,6 +46,81 @@ import type { ResolvedAgent } from './registry';
 
 /** JSON-RPC's "invalid params": what an agent answers to a value it does not take. */
 const INVALID_PARAMS = -32602;
+
+/** How long a fork may take once `initialize` returns (`host.deps.forkTimeoutMs` overrides). */
+const FORK_TIMEOUT_MS = 120_000;
+
+function acpMcpServers(
+    bridgeServer: McpServer | undefined,
+    configured: readonly McpServerConfig[] | undefined,
+    mcpCapabilities: McpCapabilities | undefined
+): McpServer[] {
+    const servers: McpServer[] = bridgeServer ? [bridgeServer] : [];
+
+    for (const server of configured ?? []) {
+        if (!server.enabled || server.name.toLowerCase() === BRIDGE_SERVER_NAME) continue;
+
+        if (server.transport === 'stdio') {
+            if (!server.command) continue;
+            servers.push({
+                name: server.name,
+                command: server.command,
+                args: server.args ?? [],
+                env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+            });
+            continue;
+        }
+
+        if (!server.url) continue;
+        const headers = Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value }));
+
+        if (server.transport === 'http' && mcpCapabilities?.http) {
+            servers.push({ type: 'http', name: server.name, url: server.url, headers });
+        } else if (server.transport === 'sse' && mcpCapabilities?.sse) {
+            servers.push({ type: 'sse', name: server.name, url: server.url, headers });
+        }
+    }
+
+    return servers;
+}
+
+/** What a session of this run is opened or forked with, as the agent's capabilities allow. */
+function sessionRequest(
+    {
+        agent,
+        options,
+        openBridge,
+        systemPromptInEnv,
+    }: Pick<LayerHost, 'agent' | 'options' | 'openBridge' | 'systemPromptInEnv'>,
+    capabilities: SessionCapabilities | undefined,
+    mcpCapabilities?: McpCapabilities
+): { shared: NewSessionRequest; supportsSystemPrompt: boolean } {
+    const access = openBridge();
+    const supportsSystemPrompt =
+        Boolean(capabilities?.systemPrompt) || Boolean(agent.systemPromptMeta) || systemPromptInEnv;
+    // Only an agent that advertises the field gets it: Grok's `session/resume` refuses a non-empty list. ACP lets the list change on a resume
+    // while `cwd` stays, so a folder added between turns keeps the session. Not in `_meta.claudeCode.options` as well: Claude's adapter
+    // would add the folders a second time.
+    const directories = capabilities?.additionalDirectories ? (options.additionalDirectories ?? []) : [];
+    const meta = {
+        ...agent.sessionMeta,
+        ...(options.systemPrompt && agent.systemPromptMeta?.(options.systemPrompt)),
+    };
+
+    return {
+        supportsSystemPrompt,
+        shared: {
+            cwd: options.cwd,
+            mcpServers: acpMcpServers(access?.server, options.mcpServers, mcpCapabilities),
+            ...(directories.length > 0 && { additionalDirectories: directories }),
+            ...((agent.sessionMeta || Object.keys(meta).length > 0) && { _meta: meta }),
+            ...(capabilities?.systemPrompt &&
+                options.systemPrompt && {
+                    systemPrompt: { mode: 'append', content: [{ type: 'text', text: options.systemPrompt }] },
+                }),
+        },
+    };
+}
 
 /** What the client tells an agent it can do in `initialize`. The probe sends the same, so it shows the options a run gets. */
 export const clientCapabilities = (
@@ -129,8 +210,10 @@ function isResumeWarningUpdate(update: SessionUpdate): boolean {
 export class V1Layer implements ProtocolLayer {
     private connection?: ClientConnection;
     private sessionId?: string;
-    /** What the agent said in `initialize` about taking a steer; unknown until it has answered. */
+    /** What the agent said in `initialize` about taking a steer, or `promptSteer` capability; unknown until it has answered. */
     private steerable?: boolean;
+    private promptSteer = false;
+    private handoverPrompt?: (prompt: ContentBlock[]) => Promise<boolean>;
     private imageCapable = false;
     /**
      * The agent said in `initialize` that it names sessions (`sessionCapabilities.title`) and this session is new: it takes a title from the client, and
@@ -161,6 +244,9 @@ export class V1Layer implements ProtocolLayer {
         try {
             const prompt = await promptImages(text, files, this.imageCapable);
             if (!host.promptRunning() || host.signal.aborted) return false;
+            if (this.handoverPrompt) {
+                return await this.handoverPrompt(prompt);
+            }
             return await steerByExtension(
                 () =>
                     connection.agent.request<SteerResponse, SteerRequest>(
@@ -176,9 +262,114 @@ export class V1Layer implements ProtocolLayer {
         }
     }
 
-    /** The session does not start a process for a fork of a v1 agent (`noFork`); a layer asked all the same refuses the same way. */
-    fork(): Promise<EngineFork> {
-        return Promise.reject(noFork(this.host.agent.name));
+    /** Copies `sessionId` through `session/fork` at `ref` (`_meta.jetbrains.air.fork`) when the v1 agent supports fork (`AgentSpec.fork`). */
+    async fork(sessionId: string, ref: string): Promise<EngineFork> {
+        const { host } = this;
+        const { agent, proc, signal } = host;
+
+        if (!agent.fork) {
+            throw noFork(agent.name);
+        }
+
+        const context = { agent: agent.name, login: agent.login };
+        const app = client({ name: 'clowdy' }).onNotification(methods.client.session.update, () => undefined);
+        const connection = app.connect(
+            ndJsonStream(
+                Writable.toWeb(proc.child.stdin as Writable) as WritableStream<Uint8Array>,
+                toWebReadable(proc.child.stdout as Readable)
+            )
+        );
+
+        this.connection = connection;
+
+        const request = watchEnd(proc, signal, () => undefined);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+            const init = await answeredInTime(
+                request(
+                    connection.agent.request(methods.agent.initialize, {
+                        protocolVersion: PROTOCOL_VERSION,
+                        clientCapabilities: clientCapabilities(agent),
+                        clientInfo: { name: 'clowdy', title: 'Clowdy', version: host.deps.clientVersion },
+                    })
+                ),
+                host
+            );
+
+            if (init.protocolVersion !== PROTOCOL_VERSION) {
+                throw new EngineFailure(
+                    `${agent.name} speaks ACP version ${init.protocolVersion}; Clowdy speaks ${PROTOCOL_VERSION}.`,
+                    false,
+                    'invalid_request'
+                );
+            }
+
+            const capabilities = init.agentCapabilities?.sessionCapabilities;
+
+            if (!capabilities?.fork) {
+                throw new EngineFailure(
+                    `${agent.name} cannot fork a conversation: its adapter offers no session/fork`,
+                    false,
+                    'invalid_request'
+                );
+            }
+
+            const timeoutMs = host.deps.forkTimeoutMs ?? FORK_TIMEOUT_MS;
+            const slow = new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () =>
+                        reject(
+                            new EngineFailure(
+                                `${agent.name} did not finish the fork in ${Math.max(1, Math.round(timeoutMs / 1000))} s`,
+                                true,
+                                'unknown'
+                            )
+                        ),
+                    timeoutMs
+                );
+            });
+
+            slow.catch(() => undefined);
+
+            const { shared } = sessionRequest(host, capabilities, init.agentCapabilities?.mcpCapabilities);
+            const forked = await Promise.race([
+                request(
+                    connection.agent.request(methods.agent.session.fork, {
+                        sessionId,
+                        ...shared,
+                        _meta: { ...shared._meta, jetbrains: { air: { fork: { version: 1, messageId: ref } } } },
+                    })
+                ),
+                slow,
+            ]);
+
+            await Promise.race([
+                request(connection.agent.request(methods.agent.session.close, { sessionId: forked.sessionId })).catch(
+                    () => undefined
+                ),
+                slow.catch(() => undefined),
+            ]);
+
+            return { sessionId: forked.sessionId };
+        } catch (error) {
+            if (error instanceof EngineFailure) {
+                throw error;
+            }
+
+            if (signal.aborted) {
+                throw new EngineFailure('The fork was cancelled', false, 'cancelled');
+            }
+
+            const { message, retryable, code } =
+                error instanceof ProcessEnded
+                    ? processEnded(context, `exit code ${proc.child.exitCode ?? 'unknown'}`, await stderrOf(proc))
+                    : classifyThrown(error, context, await stderrOf(proc));
+
+            throw new EngineFailure(message, retryable, code);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     cancel(): Promise<void> {
@@ -274,6 +465,14 @@ export class V1Layer implements ProtocolLayer {
         // Either end of the process or the run also wakes the loop that waits for the agent's next word, so a cancelled session ends at once.
         const request = watchEnd(proc, signal, ending => channel.push({ kind: ending }));
 
+        let activePromptSeq = 0;
+        let nextPromptSeq = 0;
+        const handovers = new Map<number, (accepted: boolean) => void>();
+        const clearHandovers = () => {
+            for (const resolve of handovers.values()) resolve(false);
+            handovers.clear();
+        };
+
         try {
             const init = await answeredInTime(
                 request(
@@ -300,33 +499,15 @@ export class V1Layer implements ProtocolLayer {
             this.imageCapable = capabilities.promptCapabilities?.image === true;
             host.setImageCapability(this.imageCapable);
 
-            this.steerable = advertisesSteering(init);
+            const extensionSteering = advertisesSteering(init);
+            this.promptSteer = !extensionSteering && agent.promptSteer === true;
+            this.steerable = extensionSteering || this.promptSteer;
 
-            const access = host.openBridge();
-            const supportsSystemPrompt =
-                Boolean(capabilities.sessionCapabilities?.systemPrompt) ||
-                Boolean(agent.systemPromptMeta) ||
-                host.systemPromptInEnv;
-            // Only an agent that advertises the field gets it: Grok's `session/resume` refuses a non-empty list. ACP lets the list change on a resume
-            // while `cwd` stays, so a folder added between turns keeps the session. Not in `_meta.claudeCode.options` as well: Claude's adapter
-            // would add the folders a second time.
-            const directories = capabilities.sessionCapabilities?.additionalDirectories
-                ? (options.additionalDirectories ?? [])
-                : [];
-            const meta = {
-                ...agent.sessionMeta,
-                ...(options.systemPrompt && agent.systemPromptMeta?.(options.systemPrompt)),
-            };
-            const shared: NewSessionRequest = {
-                cwd: options.cwd,
-                mcpServers: access?.server ? [access.server] : [],
-                ...(directories.length > 0 && { additionalDirectories: directories }),
-                ...((agent.sessionMeta || Object.keys(meta).length > 0) && { _meta: meta }),
-                ...(capabilities.sessionCapabilities?.systemPrompt &&
-                    options.systemPrompt && {
-                        systemPrompt: { mode: 'append', content: [{ type: 'text', text: options.systemPrompt }] },
-                    }),
-            };
+            const { shared, supportsSystemPrompt } = sessionRequest(
+                host,
+                capabilities.sessionCapabilities,
+                capabilities.mcpCapabilities
+            );
 
             let configOptions: SessionConfigOption[] | null | undefined;
             let modes: SessionModeState | null | undefined;
@@ -491,11 +672,63 @@ export class V1Layer implements ProtocolLayer {
             const mapper = new UpdateMapper({
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
+                fork: agent.fork,
                 log: deps.log,
             });
 
             if (agent.v1Subagents)
                 children = new V1Subagents(mapper, { toolNames: options.tools.map(tool => tool.name), log: deps.log });
+
+            const watchPrompt = (seq: number, promise: Promise<PromptResponse>) => {
+                void promise.then(
+                    response => {
+                        const resolve = handovers.get(seq);
+                        handovers.delete(seq);
+                        // When a steer prompt already replaced `seq`, the agent resolves `seq` immediately (`end_turn`) to transfer turn completion.
+                        if (seq < activePromptSeq) {
+                            resolve?.(response.stopReason === 'end_turn');
+                            return;
+                        }
+                        activePromptSeq = 0;
+                        clearHandovers();
+                        channel.push({ kind: 'stop', response });
+                    },
+                    error => {
+                        const resolve = handovers.get(seq);
+                        handovers.delete(seq);
+                        if (seq < activePromptSeq) {
+                            resolve?.(false);
+                            return;
+                        }
+                        activePromptSeq = 0;
+                        clearHandovers();
+                        channel.push({ kind: 'failed', error });
+                    }
+                );
+            };
+            if (this.promptSteer) {
+                this.handoverPrompt = steerPrompt => {
+                    if (!activePromptSeq || signal.aborted) return Promise.resolve(false);
+                    const prevSeq = activePromptSeq;
+                    const seq = ++nextPromptSeq;
+                    activePromptSeq = seq;
+                    const handedOver = new Promise<boolean>(resolve => {
+                        handovers.set(prevSeq, resolve);
+                    });
+                    const promise = connection.agent.request(methods.agent.session.prompt, {
+                        sessionId: id,
+                        prompt: steerPrompt,
+                    });
+                    watchPrompt(seq, promise);
+                    return Promise.race([
+                        handedOver,
+                        promise.then(
+                            response => response.stopReason === 'end_turn',
+                            () => false
+                        ),
+                    ]);
+                };
+            }
 
             prompting = true;
             const prompt: ContentBlock[] = await promptImages(
@@ -504,16 +737,51 @@ export class V1Layer implements ProtocolLayer {
                 this.imageCapable
             );
             if (signal.aborted) return;
-            void connection.agent
-                .request(methods.agent.session.prompt, {
+            activePromptSeq = ++nextPromptSeq;
+            watchPrompt(
+                activePromptSeq,
+                connection.agent.request(methods.agent.session.prompt, {
                     sessionId: id,
                     prompt,
                 })
-                .then(
-                    response => channel.push({ kind: 'stop', response }),
-                    error => channel.push({ kind: 'failed', error })
-                );
+            );
             host.promptIs('running');
+
+            const isCompactPrompt = agent.compact !== undefined && options.prompt === agent.compact;
+            let sawCompact = false;
+            let sawOutput = false;
+            let lastUsed: number | undefined;
+            let autoCount = 0;
+
+            const observe = (event: EngineEvent): EngineEvent | undefined => {
+                if (event.type === 'tool') {
+                    if (event.name === COMPACT_TOOL) sawCompact = true;
+                    sawOutput = true;
+                } else if ((event.type === 'text' || event.type === 'thought') && event.delta !== '') {
+                    sawOutput = true;
+                } else if (event.type === 'context') {
+                    const previous = lastUsed;
+                    lastUsed = event.used;
+                    if (
+                        !isCompactPrompt &&
+                        !sawCompact &&
+                        previous !== undefined &&
+                        previous >= 50_000 &&
+                        event.used > 0 &&
+                        event.used * 2 < previous
+                    ) {
+                        return {
+                            type: 'tool',
+                            toolCallId: `compact-auto-${id}-${++autoCount}`,
+                            name: COMPACT_TOOL,
+                            input: {},
+                            state: 'done',
+                            output: JSON.stringify({ preTokens: previous, postTokens: event.used }),
+                        };
+                    }
+                }
+                return undefined;
+            };
 
             for (;;) {
                 const item = await channel.next();
@@ -527,7 +795,11 @@ export class V1Layer implements ProtocolLayer {
                     if (children && (item.sessionId !== id || item.update.sessionUpdate === 'subagent_update')) {
                         yield* children.update(item.sessionId, item.update, id);
                     } else {
-                        yield* mapper.update(item.update);
+                        for (const event of mapper.update(item.update)) {
+                            yield event;
+                            const auto = observe(event);
+                            if (auto) yield auto;
+                        }
                     }
                     continue;
                 }
@@ -554,13 +826,27 @@ export class V1Layer implements ProtocolLayer {
 
                 if (item.kind !== 'stop') return;
 
-                yield* mapper.stop(item.response);
+                for (const event of mapper.stop(item.response)) {
+                    yield event;
+                    const auto = observe(event);
+                    if (auto) yield auto;
+                }
 
                 if (mapper.cost !== undefined) {
                     deps.costs.set(id, mapper.cost);
                 }
 
                 const failure = stopFailure(item.response.stopReason, agent.name) ?? mapper.failure;
+
+                if (!failure && isCompactPrompt && !sawCompact && !sawOutput && !signal.aborted) {
+                    yield {
+                        type: 'tool',
+                        toolCallId: `compact-${id}`,
+                        name: COMPACT_TOOL,
+                        input: {},
+                        state: 'done',
+                    };
+                }
 
                 this.answered = !failure;
                 const prediction =
@@ -587,6 +873,9 @@ export class V1Layer implements ProtocolLayer {
             yield failureEvent(classifyThrown(error, context, await stderrOf(proc)));
         } finally {
             reading = false;
+            this.handoverPrompt = undefined;
+            activePromptSeq = 0;
+            clearHandovers();
         }
     }
 }

@@ -149,12 +149,16 @@ export interface AgentSpec {
     wakesOnBackgroundEnd?: boolean;
     /**
      * The app may offer Fork and Edit for chats of this agent: its adapter copies a session at a message through `session/fork` with the fork point in
-     * `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`, a vendor extension of both pinned adapters, read from any client; `session/fork` itself is an
-     * unstable method of the draft protocol), and it tells the message ids a point is made of (ACP v2). Set only after a real check against the pinned
-     * adapter (`.briefback/message-actions/research/real-checks.md`), and rerun it on every bump of the pin: a bump can break the extension, and the flag
-     * goes off when it does. Unset for every agent that has no such fork, which has neither action.
+     * `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`, read from any client; `session/fork` itself is an unstable method of ACP), and it tells
+     * the message ids a point is made of. Set only after a real check against the pinned adapter/binary, and rerun it on updates.
      */
     fork?: boolean;
+    /**
+     * This ACP v1 agent accepts mid-turn steering through a concurrent `session/prompt`: sending a new prompt settles the previous
+     * `session/prompt` request immediately (`end_turn`) and transfers turn completion to the steer prompt without ending active tool calls.
+     * Ignored when the agent advertises `_meta.steering.supported`, which uses `_session/steering`.
+     */
+    promptSteer?: boolean;
     /**
      * How the agent reaches the task tools: `cli` (the default) gives it `clowdy task get|list|create|update` in its shell, like the thread commands; `mcp` names them
      * in the MCP server of its session instead. Both run the same tool through the tool bridge, so the choice is only about which door an agent can use: set `mcp`

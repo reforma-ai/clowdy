@@ -199,7 +199,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         if (taskId)
             for (const file of files) {
                 try {
-                    await root.transport.uploadTaskAttachment(taskId, file);
+                    await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
                 } catch (cause) {
                     unattached.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
                 }

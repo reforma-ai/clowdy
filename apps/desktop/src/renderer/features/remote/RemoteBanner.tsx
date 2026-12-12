@@ -19,23 +19,6 @@ export function RemoteBanner() {
     const root = useRootStore();
     const environment = remoteEnvironments.active;
     const { status, notice } = remoteEnvironments;
-
-    if (remoteEnvironments.enrolled) {
-        if (!remoteEnvironments.interrupted) return null;
-        const detail =
-            status.state === 'failed' ? status.message : status.state === 'reconnecting' ? status.reason : '';
-        return (
-            <div className={styles.banner} role="status" data-state={status.state}>
-                <AttentionCircle aria-hidden="true" />
-                <Text variant="sm" className={styles.text}>
-                    {`${remoteEnvironments.environmentName}: ${detail}`}
-                </Text>
-                <Button variant="inline" size="xs" onPress={() => root.ui.openSettings('machines')}>
-                    Open machines
-                </Button>
-            </div>
-        );
-    }
     if (!environment) return null;
 
     if (status.state === 'reconnecting')

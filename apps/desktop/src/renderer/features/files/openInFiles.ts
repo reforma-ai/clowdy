@@ -19,7 +19,11 @@ export async function filesManagerOf(
 ): Promise<FileManager> {
     const { filesStoreOf } = await import('./useFilesStore');
 
-    return filesStoreOf(root).startedManagerOf(projectId, place, kind);
+    const transport =
+        typeof root.transportFor === 'function'
+            ? root.transportFor({ projectId, workspaceId: place.workspace?.id })
+            : root.transport;
+    return filesStoreOf(root, transport).startedManagerOf(projectId, place, kind);
 }
 
 /** The tab a path belongs on: a document is opened in the Docs tab, any other file in the Files tab. */
@@ -27,7 +31,7 @@ export const tabOf = (path: string): 'files' | 'docs' => (isDocumentPath(path) ?
 
 /** Shows the side panel on its Files tab, or on the Docs tab, which is the same view with the place's documents for its tree and tabs of its own. The tab shows the place the window is working in. */
 export function showFilesTab(root: RootStore, projectId: ProjectId, tab: 'files' | 'docs' = 'files'): void {
-    root.ui.forProject(projectId).openSidePanelTab(tab);
+    root.projectUi(projectId).openSidePanelTab(tab);
 }
 
 /**
@@ -80,7 +84,7 @@ export async function openInFiles(
     relative: string,
     isCurrent?: () => boolean
 ): Promise<boolean> {
-    const ui = root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
     const version = isCurrent ? undefined : ui.beginSidePanelNavigation();
     const navigationVersion = ui.navigationVersion;
     const current =
@@ -110,12 +114,16 @@ export async function openInFiles(
         if (initial.filterQuery) await initial.filter('');
         const { filesStoreOf } = await import('./useFilesStore');
         if (stale()) return true;
-        filesStoreOf(root).clearOtherReveals(initial);
+        const placeTransport =
+            typeof root.transportFor === 'function'
+                ? root.transportFor({ projectId, workspaceId: place.workspace?.id })
+                : root.transport;
+        filesStoreOf(root, placeTransport).clearOtherReveals(initial);
         initial.tree.revealPath(relative || null);
         if (!treeLayout.open) treeLayout.toggle();
         if (relative) initial.reveal(relative, true);
         else initial.clearReveal();
-        root.ui.forProject(projectId).setSidePanelPlace(place);
+        root.projectUi(projectId).setSidePanelPlace(place);
         showFilesTab(root, projectId, 'files');
         return true;
     }
@@ -134,7 +142,7 @@ export async function openInFiles(
     }
 
     // A document is shown beside the tree of documents, in the tabs of the Docs tab; any other file beside the tree of files, in the Files tab's.
-    root.ui.forProject(projectId).setSidePanelPlace(place);
+    root.projectUi(projectId).setSidePanelPlace(place);
     showFilesTab(root, projectId, tab);
 
     return true;

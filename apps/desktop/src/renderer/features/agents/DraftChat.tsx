@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { mainFolder } from '@clowdy/protocol';
 import { useEffect, useRef } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { ChatDropZone } from '../chats/ChatDropZone';
 import { ChatGreeting } from '../chats/ChatGreeting';
@@ -18,6 +19,7 @@ import { draftTarget, visibleChats } from './agentTree';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './DraftChat.module.css';
 import { DraftFolderSelect } from './DraftFolderSelect';
+import { DraftMachineSelect } from './DraftMachineSelect';
 import { useDraftWorkspaceRow } from './useDraftWorkspaceRow';
 import { useFolderRepository } from './useFolderRepository';
 import { useMainBranch } from './useMainBranch';
@@ -26,6 +28,7 @@ import { effectiveChoice } from './workspaceChoice';
 import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees } from '@clowdy/protocol';
+import type { DaemonMachineChoice } from '../../stores/RootStore';
 
 /** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
 const PLACE_HELD = 'The place stays until this message is sent';
@@ -44,9 +47,19 @@ const PLACE_HELD = 'The place stays until this message is sent';
 export function DraftChat({
     missing,
     sidebarWorktrees,
+    machineChoices,
+    selectedDaemonId,
+    ensuringMachine,
+    machineStatusError,
+    onPickMachine,
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];
+    machineChoices?: readonly DaemonMachineChoice[];
+    selectedDaemonId?: string;
+    ensuringMachine?: string | null;
+    machineStatusError?: string | null;
+    onPickMachine?: (choice: DaemonMachineChoice) => void;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -88,13 +101,14 @@ export function DraftChat({
     const workspaceRow = currentPlace(project, ui).workspace;
     const workspaceHead = useFolderGit(project.id, target.folder.id, workspaceRow, !!workspaceRow);
     const draftId = ui.draftId;
+    const draftScopeId = ui.projectId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
-    const sending = useDraftSending(draftId ? `@new-chat:${project.id}:${draftId}` : undefined);
+    const sending = useDraftSending(draftId ? `@new-chat:${draftScopeId}:${draftId}` : undefined);
     const locked =
         sending ||
         Boolean(savedDraft?.operation || savedDraft?.createdChat || savedDraft?.firstMessage || savedDraft?.deleting);
     const journalFor = (id: string) => ({
-        key: `@new-chat:${project.id}:${id}`,
+        key: `@new-chat:${draftScopeId}:${id}`,
         get: () => ui.newChatDrafts.get(id),
         set: (
             operation: import('@clowdy/protocol').Command | undefined,
@@ -141,8 +155,14 @@ export function DraftChat({
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
     useEffect(() => {
         if (!ui.draft && !ui.chatId && !ui.runId)
-            ui.openDraft([], null, newChatDefaults.worktree === 'new' ? { mode: 'new' } : null);
-    }, [ui]);
+            ui.openDraft(
+                [],
+                null,
+                newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
+                null,
+                selectedDaemonId ?? null
+            );
+    }, [ui, selectedDaemonId]);
 
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
     // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.
@@ -190,7 +210,7 @@ export function DraftChat({
                             start={{
                                 projectId: project.id,
                                 ...(draftId && {
-                                    draftKey: `@new-chat:${project.id}:${draftId}`,
+                                    draftKey: `@new-chat:${draftScopeId}:${draftId}`,
                                     draftDoc: savedDraft?.doc,
                                     journal: journalFor(draftId),
                                 }),
@@ -202,7 +222,7 @@ export function DraftChat({
                                     if (!draftId && !ui.draft && !ui.chatId && !ui.runId) ui.openDraft();
                                     const id = draftId ?? ui.draftId;
                                     if (!id) return;
-                                    saveDraft(`@new-chat:${project.id}:${id}`, doc);
+                                    saveDraft(`@new-chat:${draftScopeId}:${id}`, doc);
                                     ui.newChatDrafts.updateDoc(id, doc);
                                 },
                                 folderId,
@@ -210,9 +230,11 @@ export function DraftChat({
                                 ...(savedDraft?.taskId && { taskId: savedDraft.taskId }),
                                 ...(workspaceRow && { workspaceRow }),
                                 ...(mainBranch.around && { around: mainBranch.around }),
-                                waiting,
+                                waiting:
+                                    waiting ??
+                                    (ensuringMachine ? 'Preparing Space on the selected machine…' : undefined),
                                 onStarted: (chatId, key) => {
-                                    const id = key?.slice(`@new-chat:${project.id}:`.length) ?? draftId;
+                                    const id = key?.slice(`@new-chat:${draftScopeId}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (id) ui.promoteDraftSidePanel(id, chatId);
@@ -242,6 +264,19 @@ export function DraftChat({
                             }}
                             controls={
                                 <>
+                                    {machineChoices &&
+                                        machineChoices.length > 0 &&
+                                        (machineChoices.length > 1 || !machineChoices[0]?.isLocal) &&
+                                        onPickMachine && (
+                                            <DraftMachineSelect
+                                                choices={machineChoices}
+                                                selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
+                                                ensuring={Boolean(ensuringMachine)}
+                                                disabled={locked}
+                                                disabledReason={PLACE_HELD}
+                                                onPick={onPickMachine}
+                                            />
+                                        )}
                                     {folders.length > 1 && (
                                         <DraftFolderSelect
                                             folders={folders}
@@ -294,6 +329,11 @@ export function DraftChat({
                                         }
                                     />
                                     {locked && !sending && <Text color="secondary">Message ready to retry</Text>}
+                                    {machineStatusError && (
+                                        <Text color="danger" role="status">
+                                            {machineStatusError}
+                                        </Text>
+                                    )}
                                 </>
                             }
                         />

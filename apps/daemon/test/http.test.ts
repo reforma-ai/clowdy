@@ -121,9 +121,42 @@ describe('auth', () => {
         const before = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
         await h.stop();
         const db = new Database(join(h.config.dataDir, 'clowdy.db'));
-        db.run(
-            'DROP TABLE history_changes; DROP TABLE history_state; ALTER TABLE chats DROP COLUMN fast; ALTER TABLE runs DROP COLUMN fast; PRAGMA user_version = 59'
-        );
+        db.run(`
+            DROP TABLE history_changes;
+            DROP TABLE history_state;
+            ALTER TABLE chats DROP COLUMN fast;
+            ALTER TABLE runs DROP COLUMN fast;
+            DROP TABLE worktree_removal_journal;
+            DROP INDEX chats_owner;
+            ALTER TABLE chats DROP COLUMN owner_backend_id;
+            ALTER TABLE chats DROP COLUMN owner_user_id;
+            ALTER TABLE events DROP COLUMN owner_scoped;
+            ALTER TABLE events DROP COLUMN owner_backend_id;
+            ALTER TABLE events DROP COLUMN owner_user_id;
+            ALTER TABLE workspaces DROP COLUMN owner_backend_id;
+            ALTER TABLE workspaces DROP COLUMN owner_user_id;
+            ALTER TABLE attachments DROP COLUMN owner_backend_id;
+            ALTER TABLE attachments DROP COLUMN owner_user_id;
+            ALTER TABLE annotation_draft_bindings DROP COLUMN owner_backend_id;
+            ALTER TABLE annotation_draft_bindings DROP COLUMN owner_user_id;
+            ALTER TABLE annotation_capture_pins DROP COLUMN owner_backend_id;
+            ALTER TABLE annotation_capture_pins DROP COLUMN owner_user_id;
+            ALTER TABLE annotation_draft_state DROP COLUMN owner_backend_id;
+            ALTER TABLE annotation_draft_state DROP COLUMN owner_user_id;
+            DROP TABLE viewed_files;
+            CREATE TABLE viewed_files (
+                project_id TEXT NOT NULL,
+                folder_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                scope_key TEXT NOT NULL,
+                path TEXT NOT NULL,
+                revision TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (project_id, folder_id, workspace_id, scope_key, path)
+            );
+            CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
+            PRAGMA user_version = 59
+        `);
         db.close();
         h = await restartHarness(h);
         expect(await (await h.fetch(`/v1/runs/${runId}/items`)).json()).toEqual(before);
@@ -471,6 +504,10 @@ describe('items endpoints', () => {
         for (let index = 0; index < 450; index++) {
             appendItem(h.store, runId, { kind: 'note', text: String(index) + 'x'.repeat(4096) });
         }
+        appendItem(h.store, runId, { kind: 'user', text: 'Latest request' });
+        for (let index = 0; index < 10; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: `tail-${index}` });
+        }
         const all = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
         const latest = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
         expect(latest.items).toEqual([question, ...all.slice(-200)]);
@@ -487,6 +524,31 @@ describe('items endpoints', () => {
             ...latest.items.filter((i: { id: string }) => i.id !== question.id),
         ]).toEqual(all);
         expect(oldest.before).toBeUndefined();
+    });
+
+    test('latest history expands past 200 items to include the latest user message while paging earlier turns', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'First turn' });
+        await Bun.sleep(150);
+        for (let index = 0; index < 5; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: `older-${index}` });
+        }
+        const latestUser = appendItem(h.store, runId, { kind: 'user', text: 'Latest turn' });
+        appendItem(h.store, runId, { kind: 'user', text: '', from: { kind: 'threadNotice', threads: [] } });
+        for (let index = 0; index < 260; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: `step-${index}` });
+        }
+
+        const all = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
+        const latest = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        expect(latest.items[0]).toEqual(latestUser);
+        expect(latest.items).toEqual(all.slice(all.findIndex((i: { id: string }) => i.id === latestUser.id)));
+        expect(latest.before).toBe(latestUser.seq);
+
+        const older = await (await h.fetch(`/v1/runs/${runId}/items?history=page&before=${latest.before}`)).json();
+        expect([...older.items, ...latest.items]).toEqual(all);
+        expect(older.before).toBeUndefined();
     });
 
     test('run and chat items come in seq order and honour ?after', async () => {

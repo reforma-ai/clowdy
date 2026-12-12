@@ -240,7 +240,7 @@ export function confirmTidyWorktrees({
     }
     const originCandidates = previews.filter(({ row }) => row.workspaceId && deleteBranchByDefault(row));
     const readOrigins =
-        root.transport.getWorktreeRemovalOptions && originCandidates.length
+        root.transportFor({ projectId }).getWorktreeRemovalOptions && originCandidates.length
             ? async () => {
                   const origins = new Map<string, OriginRemoval>();
                   for (const { folderId, row, safe } of originCandidates) {

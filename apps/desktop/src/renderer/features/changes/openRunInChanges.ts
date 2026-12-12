@@ -20,8 +20,9 @@ export function openRunInChanges(
 ): boolean {
     if (!isPlaceReady(place)) return false;
 
+    const transport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
     const key = { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) };
-    const model = placeChangesOf(root.transport, gitFactsOf(root.transport).of(key));
+    const model = placeChangesOf(transport, gitFactsOf(transport).of(key));
 
     model.showRun(chatId, scope, path);
     root.ui.forProject(projectId).openSidePanelTab('changes');
@@ -37,9 +38,10 @@ export function openRunInChanges(
 export function openScopeInChanges(root: RootStore, projectId: ProjectId, place: Place, scope: GitScope): boolean {
     if (!isPlaceReady(place)) return false;
 
+    const transport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
     const key = { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) };
 
-    placeChangesOf(root.transport, gitFactsOf(root.transport).of(key)).setScope(scope);
+    placeChangesOf(transport, gitFactsOf(transport).of(key)).setScope(scope);
     root.ui.forProject(projectId).openSidePanelTab('changes');
 
     return true;

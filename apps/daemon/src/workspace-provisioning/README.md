@@ -1,6 +1,6 @@
 # Worker workspace provisioning
 
-`WorkspaceProvisioner` is a worker-local service for Stage 5. It does not register a transport operation, change the backend database, or start an agent. The caller must authorize the execution before calling it.
+`WorkspaceProvisioner` is a worker-local service used during Space provisioning (`WorkerSpaceEnsurer`). It does not register a transport operation, change the backend database, or start an agent. The caller must authorize the execution before calling it.
 
 ## Integration
 
@@ -11,9 +11,9 @@
 5. If folder setup is needed, run the existing `runSetup` from `domain/workspaceSetup.ts` after provisioning and before agent execution, using the returned root/workspace paths. This service does not run repository setup commands.
 6. Map `ProvisionError.code` into the eventual operation result. A `busy` result means retry after the active operation finishes. Do not report accepted execution as successful provisioning. Partial success is retained: a later retry reuses earlier clones.
 
-Stage 5 (`backend/worker/chats.ts`) calls `prepare` in root mode for every Space folder and lets the daemon's own chat worktree rules make a chat's worktree from the prepared root; the worktree mode here is not used by it yet.
+`backend/worker/spaceEnsure.ts` (`WorkerSpaceEnsurer`, invoked by the workspace tunnel's `space-ensure` control message from `POST /v1/machines/:id/spaces/:space/ensure`) calls `prepare` in root mode for every Space folder and lets the daemon's own chat worktree rules make a chat's worktree from the prepared root; the worktree mode here is not used by it yet.
 
-Stage 3 currently exposes `WorkerOps` through `BackendWorkerOptions.ops`, but its protocol allowlist only contains `machine.ping`. Stage 5 must add its authorized execution operation to that allowlist and register a handler; do not register an unrecognized provisioning operation. Build scope from the authenticated `WorkerOpContext.scope`, compare payload scope if present, and resolve folder definitions under that scope. Linking a root is an owner configuration action, separate from ordinary execution. No transport or protocol integration is included in this slice.
+Space provisioning does not travel through the durable `WorkerOps` queue (`BACKEND_MACHINE_OPS` in `packages/protocol/src/backend.ts` only registers `machine.ping`). Instead, `space-ensure` is sent as a control message over the authenticated workspace tunnel WebSocket (`/v1/workspace-worker/connect`) handled by `connectWorkspace` → `WorkerSpaceEnsurer`, while Team GitHub App `clone` leases run over the worker socket's ephemeral Git channel (`EphemeralGitReceiver` → `workerGitResolver`), serialized with `WorkerSpaceEnsurer` per Space. Linking a root is an owner configuration action, separate from ordinary execution.
 
 ## Local state and recovery
 

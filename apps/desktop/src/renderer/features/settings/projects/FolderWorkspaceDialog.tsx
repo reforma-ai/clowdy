@@ -55,9 +55,10 @@ type FolderDraft = ReturnType<typeof createFolderDraft>;
 
 /** Opens the settings of one folder. */
 export function openFolderWorkspace(props: FolderWorkspaceDialogProps): void {
-    const folder = props.root.projects
-        .find(project => project.id === props.projectId)
-        ?.folders.find(folder => folder.id === props.folderId);
+    const project =
+        props.root.navigationProjects.find(project => project.id === props.projectId) ??
+        props.root.projectState(props.projectId)?.project;
+    const folder = project?.folders.find(folder => folder.id === props.folderId);
     const draft = createFolderDraft({
         folderName: folder?.settings?.name ?? '',
         fields: workspaceFields(folder?.settings),
@@ -78,7 +79,8 @@ type FolderTabProps = FolderWorkspaceDialogProps & { draft: FolderDraft };
 
 function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderTabProps) {
     const { modal } = useModalContext();
-    const project = root.projects.find(candidate => candidate.id === projectId);
+    const project =
+        root.navigationProjects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project;
     const folder = project?.folders.find(candidate => candidate.id === folderId);
     const defaultName =
         project &&
@@ -97,7 +99,9 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
     useEffect(
         () =>
             reaction(
-                () => root.projects.some(candidate => candidate.id === projectId),
+                () =>
+                    root.navigationProjects.some(candidate => candidate.id === projectId) ||
+                    Boolean(root.projectState(projectId)),
                 present => {
                     if (!present) modal.cancel();
                 },
@@ -110,12 +114,14 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
     useEffect(() => {
         let current = true;
 
-        root.transport.getFolderGit(projectId, folderId).then(
-            answer => {
-                if (current) setGit(answer);
-            },
-            () => undefined
-        );
+        root.transportFor({ projectId })
+            .getFolderGit(projectId, folderId)
+            .then(
+                answer => {
+                    if (current) setGit(answer);
+                },
+                () => undefined
+            );
 
         return () => {
             current = false;

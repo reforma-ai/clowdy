@@ -1,29 +1,37 @@
 import { remoteEnvironments } from './remoteStore';
 
+import type { Transport } from '../../daemon/transport';
+
 export interface RemoteMode {
-    /** The window works on a remote environment: the daemon, and every path it names, are on another machine. */
+    /** The active daemon works on another machine: its paths and host programs are not this computer's. */
     remote: boolean;
-    /** The remote environment's name, for a hint that says where a path is. */
+    /** The remote environment's name when connected through an SSH environment. */
     environmentName: string | undefined;
 }
 
-/** Where the daemon is, read from the window's remote environments, which a component and a modal outside the React tree read alike. */
-export function remoteMode(): RemoteMode {
-    return { remote: remoteEnvironments.remote, environmentName: remoteEnvironments.environmentName };
+/** Whether a transport points to another machine rather than this computer's local daemon. */
+export function isRemoteDaemon(transport?: Pick<Transport, 'isLocal'>): boolean {
+    return transport?.isLocal === false || remoteEnvironments.remote;
+}
+
+/** Where the active or given transport runs, combining per-transport locality with any active window SSH mode. */
+export function remoteMode(transport?: Pick<Transport, 'isLocal'>): RemoteMode {
+    const remote = isRemoteDaemon(transport);
+    return { remote, environmentName: transport?.isLocal === false ? undefined : remoteEnvironments.environmentName };
 }
 
 /**
- * Whether the daemon is remote. The one question every guard of a local-only action asks (the system's folder dialog, Open with, the file clipboard): a path
- * this computer resolves is not the path the daemon would. A component that calls it draws again when the environment changes.
+ * Whether the active place's daemon is remote. Guards local-only actions (folder dialogs, Open with, file clipboard):
+ * paths on a remote machine cannot be opened or browsed on this computer.
  */
-export function useRemoteMode(): RemoteMode {
-    return remoteMode();
+export function useRemoteMode(transport?: Pick<Transport, 'isLocal'>): RemoteMode {
+    return remoteMode(transport);
 }
 
 /**
- * The system's dialog for folders, or nothing where it would pick a folder of this computer for a daemon that runs elsewhere (and in a page that is not the desktop
- * app). Where there is none, the path is typed, a new project is made on the server, or a repository is cloned there: all three go through the daemon.
+ * The system's folder dialog when the daemon runs on this computer, or undefined when the daemon runs remotely
+ * or in a plain browser where local paths have no meaning on the host.
  */
-export function nativeFolderDialog(): (() => Promise<string[]>) | undefined {
-    return remoteEnvironments.remote ? undefined : window.desktop?.chooseDirectories;
+export function nativeFolderDialog(transport?: Pick<Transport, 'isLocal'>): (() => Promise<string[]>) | undefined {
+    return isRemoteDaemon(transport) ? undefined : window.desktop?.chooseDirectories;
 }

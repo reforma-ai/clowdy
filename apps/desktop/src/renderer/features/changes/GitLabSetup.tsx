@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import styles from './GitHubSetup.module.css';
@@ -30,18 +31,26 @@ export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): s
  */
 export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
+    const gitlab = typeof root.gitlabFor === 'function' ? root.gitlabFor(transport) : root.gitlab;
     const statusId = useId();
     const { key } = facts;
+
+    useEffect(() => {
+        if (gitlab !== root.gitlab && gitlab.status === 'idle' && typeof gitlab.refresh === 'function') {
+            void gitlab.refresh();
+        }
+    }, [gitlab, root.gitlab]);
 
     useEffect(
         () =>
             reaction(
-                () => readiness(root.gitlab.setup),
+                () => readiness(gitlab.setup),
                 (_, before) => {
-                    if (before !== undefined) gitFactsOf(root.transport).refresh(key);
+                    if (before !== undefined) gitFactsOf(transport).refresh(key);
                 }
             ),
-        [root, key]
+        [gitlab, transport, key]
     );
 
     return (
@@ -72,7 +81,7 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
                 variant="bordered"
                 color="secondary"
                 isDisabled={facts.pullRequest.loading}
-                onPress={() => gitFactsOf(root.transport).refresh(key)}
+                onPress={() => gitFactsOf(transport).refresh(key)}
             >
                 Recheck GitLab
             </Button>

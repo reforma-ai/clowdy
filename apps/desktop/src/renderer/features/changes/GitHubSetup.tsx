@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import styles from './GitHubSetup.module.css';
 import { gitFactsOf } from './gitFacts';
@@ -21,19 +22,28 @@ const readiness = (setup: GitHubSetupState | undefined): string | undefined =>
  */
 export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
     const statusId = useId();
     const status = facts.access === 'no_gh' ? 'GitHub CLI is not installed' : 'GitHub CLI is not signed in';
     const { key } = facts;
 
+    const github = typeof root.githubFor === 'function' ? root.githubFor(transport) : root.github;
+
+    useEffect(() => {
+        if (github !== root.github && github.status === 'idle' && typeof github.refresh === 'function') {
+            void github.refresh();
+        }
+    }, [github, root.github]);
+
     useEffect(
         () =>
             reaction(
-                () => readiness(root.github.setup),
+                () => readiness(github.setup),
                 (_, before) => {
-                    if (before !== undefined) gitFactsOf(root.transport).refresh(key);
+                    if (before !== undefined) gitFactsOf(transport).refresh(key);
                 }
             ),
-        [root, key]
+        [github, transport, key]
     );
 
     return (
@@ -64,7 +74,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
                 variant="bordered"
                 color="secondary"
                 isDisabled={facts.pullRequest.loading}
-                onPress={() => gitFactsOf(root.transport).refresh(key)}
+                onPress={() => gitFactsOf(transport).refresh(key)}
             >
                 Recheck GitHub
             </Button>

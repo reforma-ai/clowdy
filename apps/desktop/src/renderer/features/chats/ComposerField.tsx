@@ -1,7 +1,7 @@
 import { type ComposerDoc, RichInput, type RichInputHandle, type RichInputProps } from '@clowdy/components/RichInput';
 import { type Ref, type RefObject, useLayoutEffect } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { type DocBox, useShownDoc } from './composerDocBox';
 import { usePromptSuggestion } from './usePromptSuggestion';
 
@@ -37,10 +37,10 @@ export function ComposerField({
     ref,
     ...input
 }: ComposerFieldProps) {
-    const root = useRootStore();
+    const transport = usePlaceTransport();
     const doc = useShownDoc(docBox, docKey, pageDoc);
     const empty = doc.content?.length === 1 && doc.content[0]?.type === 'paragraph' && !doc.content[0].content?.length;
-    const { suggestion, dismiss } = usePromptSuggestion(root.transport, run, suggestionAllowed && empty);
+    const { suggestion, dismiss } = usePromptSuggestion(transport, run, suggestionAllowed && empty);
 
     useLayoutEffect(() => {
         dismissRef.current = dismiss;

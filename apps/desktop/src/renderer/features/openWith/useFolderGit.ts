@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { keepEqual } from '../changes/keepEqual';
 import { type WorkspaceRef, workspaceHead } from './workspaceHead';
 
@@ -156,7 +156,7 @@ export function useFolderGit(
     workspace?: WorkspaceRef,
     enabled = true
 ): (FolderGit & { checkoutBranch?: string }) | undefined {
-    const store = storeOf(useRootStore().transport);
+    const store = storeOf(usePlaceTransport());
     const key = JSON.stringify([projectId, folderId, workspace?.id ?? null, workspace?.ready ?? null]);
     const subscribe = useCallback((listener: () => void) => store.subscribe(key, listener), [store, key]);
     const snapshot = useCallback(() => store.entry(key).read, [store, key]);

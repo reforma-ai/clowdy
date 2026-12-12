@@ -91,7 +91,7 @@ export async function openFound(
 
 /** What a person has selected in the open file of the Files tab, on one line: what a search of the text starts with. Nothing when the tab is not on show. */
 export async function selectedText(root: RootStore, projectId: ProjectId, place: Place): Promise<string | undefined> {
-    const ui = root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
 
     // The Docs tab is the same editor, over tabs of its own: the selection is the one of the tab on show.
     if (!ui.sidePanelOpen || (ui.sidePanelTab !== 'files' && ui.sidePanelTab !== 'docs') || !isPlaceReady(place))
@@ -121,13 +121,15 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
     const { folder } = place;
     const workspaceId = place.workspace?.id;
     const ready = isPlaceReady(place);
+    const transport =
+        typeof root.transportFor === 'function' ? root.transportFor({ projectId, workspaceId }) : root.transport;
     let manager: FileManager | undefined;
     // The documents are read from the disk once for the palette that is open: it is a few seconds of someone typing, not a watch.
     let documents: Promise<DocsTree> | undefined;
 
     return {
         chats: query => {
-            const ui = root.ui.forProject(projectId);
+            const ui = root.projectUi(projectId);
 
             return foundChats(project, query).map(found => ({
                 ...found,
@@ -140,7 +142,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
             // Two answers: the project's list (git's tracked and unignored files, the words matched one by one), and the files the tree has, which is what the person
             // sees: a file that git ignores is in the tree and not in that list. Either one on its own is an answer; a failure is one only when both fail.
             const [listed, shown] = await Promise.allSettled([
-                root.transport.getProjectFiles(projectId, query, FILE_LIMIT, workspaceId),
+                transport.getProjectFiles(projectId, query, FILE_LIMIT, workspaceId),
                 managerOf(root, projectId, place).then(manager => {
                     manager.tree.setShowHidden(treeLayout.showHidden);
 
@@ -167,7 +169,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
 
             // The daemon reads the folder's document sources from the disk (`.briefback`, `.clowdy/docs`, the roots of Spec Kit, OpenSpec and Kiro), which the file names leave out as
             // hidden: the Docs tab's own tree is the same files. A path is the document's own in the folder, the root of its source first.
-            documents ??= root.transport.getDocsTree(projectId, workspaceId);
+            documents ??= transport.getDocsTree(projectId, workspaceId);
 
             const tree = await documents.catch((error: unknown) => {
                 documents = undefined;
@@ -199,7 +201,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
             return search.result ?? { files: [], truncated: false };
         },
         open: found => {
-            if (found.kind === 'chat') void openChat(root, project, root.ui.forProject(projectId), found.chatId);
+            if (found.kind === 'chat') void openChat(root, project, root.projectUi(projectId), found.chatId);
             else if (found.kind === 'doc')
                 void openFound(root, projectId, place, { kind: 'file', id: found.id, path: found.path });
             else void openFound(root, projectId, place, found);

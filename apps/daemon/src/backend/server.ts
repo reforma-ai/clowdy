@@ -1,13 +1,12 @@
 import { networkInterfaces } from 'node:os';
 import {
     BACKEND_PROTOCOL_VERSION,
-    BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER,
-    BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION,
-    BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
-    BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION,
     INTERACTIVE_SUBPROTOCOL,
     MAX_ATTACHMENT_BYTES,
+    MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    TERMINAL_SUBPROTOCOL,
 } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
@@ -15,10 +14,8 @@ import { isLoopbackHost } from '../http/guard';
 import { InteractiveSession } from '../http/interactive-session';
 import { BackendAuth } from './auth';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, AUTH_RATE_WINDOW_MS, BackendAuthHttp } from './authHttp';
-import { BackendChats } from './chats';
-import { BackendChatUploads } from './chatUploads';
 import { BackendGitHub } from './github';
-import { EphemeralGitChannel } from './githubChannel';
+import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
 import { BackendPublicAccounts } from './publicAccounts';
@@ -26,15 +23,8 @@ import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
-import { WorkspaceSessions } from './workspace/sessions';
-import { WorkspaceTerminal } from './workspace/terminal';
-import {
-    personalOriginAdmission,
-    removalOriginEvidence,
-    worktreeRemovalSessionRequest,
-    worktreeRemovalWorkerRequest,
-} from './worktreeRemovalHttp';
-import { BackendWorktreeRemovals } from './worktreeRemovals';
+import { TunnelSocketBridge, type TunnelSocketMode } from './workspace/socket';
+import { BackendDaemonTunnel } from './workspace/tunnel';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
@@ -79,6 +69,14 @@ type Route = (context: {
     execution: BackendExecution;
 }) => unknown;
 
+function decode(segment: string): string {
+    try {
+        return decodeURIComponent(segment);
+    } catch {
+        throw new BackendError('invalid');
+    }
+}
+
 /** An execution ID header: short printable text, since it is stored with claims, locations and authorship. */
 function header(request: Request, name: string): string | undefined {
     const value = request.headers.get(name);
@@ -114,7 +112,7 @@ export interface BackendNetworkListener {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
-    terminal?: { channel: WorkspaceTerminal; response: Response };
+    tunnelSocket?: { bridge: TunnelSocketBridge; response: Response };
     workspaceToken?: string;
     interactive?: InteractiveSession;
     machineId: string;
@@ -127,7 +125,7 @@ class WorkerHub {
     readonly sockets = new Map<string, ServerWebSocket<WorkerSocketData>>();
     constructor(
         private readonly machines: BackendMachines,
-        private readonly chats: BackendChats
+        private readonly tasks: BackendTasks
     ) {}
 
     online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
@@ -190,8 +188,8 @@ class WorkerHub {
             this.flush(machineId);
             return;
         }
-        const transcript = message.type === 'transcript' && Number.isInteger(message.seq);
-        if (!socket.data.ready || (!transcript && typeof (message as { id?: unknown }).id !== 'string')) {
+        const chatActivityOnly = message.type === 'chat-activity';
+        if (!socket.data.ready || (!chatActivityOnly && typeof (message as { id?: unknown }).id !== 'string')) {
             socket.close(4002, 'Invalid message');
             return;
         }
@@ -204,9 +202,13 @@ class WorkerHub {
         else if (message.type === 'result') {
             this.machines.result(machineId, message);
             this.send(socket, { type: 'result-ack', id: message.id });
-        } else if (message.type === 'transcript') {
-            this.chats.ingest(machineId, message.chatId, message.entry);
-            this.send(socket, { type: 'transcript-ack', seq: message.seq });
+        } else if (message.type === 'chat-activity') {
+            if (!Array.isArray(message.entries) || message.entries.length > 500) {
+                socket.close(4002, 'Invalid message');
+                return;
+            }
+            this.tasks.upsertMachineChats(machineId, message.entries);
+            this.send(socket, { type: 'chat-activity-ack', id: message.id });
         }
     }
 }
@@ -251,24 +253,22 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
     );
     const github = new BackendGitHub(store);
-    const tasks = new BackendTasks(store);
-    const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
-    const chats = new BackendChats(store, machines, tasks);
-    const uploads = new BackendChatUploads(store, machines, chats);
-    chats.uploadFiles = uploads;
-    const workspace = new WorkspaceSessions(store, machines, chats);
-    const removals = new BackendWorktreeRemovals(
-        store,
-        machines,
-        chats,
-        (pin, machineId, userId) => workspace.assertRemovalPin(pin, machineId, userId),
-        { github, available: !!githubIssuer }
-    );
-    const hub = new WorkerHub(machines, chats);
-    /** A chat route that made a machine request puts it on the machine's connection at once. */
-    const machineOf = (chatId: string) =>
-        (store.db.query('SELECT machineId FROM chats WHERE id=?').get(chatId) as { machineId: string }).machineId;
+    const tasks = new BackendTasks(store, machines);
+    const settings = new BackendSettingsService(store);
+    const tunnel = new BackendDaemonTunnel(store, machines);
+    const hub = new WorkerHub(machines, tasks);
+    const ensureLocks = new Map<string, Promise<unknown>>();
+    const withEnsureLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+        const previous = ensureLocks.get(key) ?? Promise.resolve();
+        const next = previous.catch(() => undefined).then(work);
+        ensureLocks.set(key, next);
+        try {
+            return await next;
+        } finally {
+            if (ensureLocks.get(key) === next) ensureLocks.delete(key);
+        }
+    };
     const routes: [method: string, pattern: RegExp, route: Route][] = [
         [
             'POST',
@@ -278,15 +278,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 const { pullRequest, chatId, folderId, ...selection } = body;
                 if (typeof chatId !== 'string' || typeof folderId !== 'string') throw new BackendError('invalid');
                 const validateTarget = () => {
-                    const { chat } = chats.get(actor, spaceId, chatId);
-                    if (
-                        chat.machineId !== selection.machineId ||
-                        chat.folderId !== folderId ||
-                        (selection.operation !== 'clone' && chat.state !== 'ready') ||
-                        chat.state === 'failed'
-                    )
-                        throw new BackendError('forbidden');
-                    const folder = chats.folders(actor, spaceId).find(folder => folder.id === folderId);
+                    const native = store.db
+                        .query('SELECT machineId, ownerUserId FROM machine_chats WHERE id=? AND spaceId=?')
+                        .get(chatId, spaceId) as { machineId: string; ownerUserId: string } | null;
+                    if (!native || native.ownerUserId !== actor.userId) throw new BackendError('not_found');
+                    if (native.machineId !== selection.machineId) throw new BackendError('forbidden');
+                    const folder = tasks.folders(actor, spaceId).find(folder => folder.id === folderId);
                     const remote = folder?.git?.url;
                     const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
                     if (!repository || `${repository.owner}/${repository.name}`.toLowerCase() !== selection.repository)
@@ -321,6 +318,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const socket = hub.sockets.get(lease.machineId);
                     if (!socket?.data.ready || !socket.data.git)
                         throw new BackendError('conflict', 'The machine is offline');
+                    const machineRow = store.db
+                        .query('SELECT ownerUserId FROM machines WHERE id=? AND revokedAt IS NULL')
+                        .get(lease.machineId) as { ownerUserId: string } | null;
+                    if (!machineRow) throw new BackendError('forbidden');
                     const channel = socket.data.git;
                     await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
                         validateTarget();
@@ -338,6 +339,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 chatId,
                                 folderId,
                                 actorUserId: actor.userId,
+                                actorOwner: actor.userId === machineRow.ownerUserId,
                                 repository: context.repository,
                                 operation: context.operation,
                             },
@@ -535,225 +537,33 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
         ],
         ['GET', /^\/v1\/spaces\/([^/]+)$/, ({ actor, params: [space] }) => store.space(actor, space)],
-        ['GET', /^\/v1\/spaces\/([^/]+)\/folders$/, ({ actor, params: [space] }) => chats.folders(actor, space)],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/folders$/, ({ actor, params: [space] }) => tasks.folders(actor, space)],
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/folders$/,
-            ({ actor, params: [space], body }) => chats.createFolder(actor, space, body),
-        ],
-        ['GET', /^\/v1\/spaces\/([^/]+)\/chats$/, ({ actor, params: [space] }) => chats.list(actor, space)],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats$/,
-            async ({ actor, params: [space], body }) => {
-                if (actor.kind !== 'client' || typeof body.machineId !== 'string' || typeof body.commandId !== 'string')
-                    throw new BackendError('invalid');
-                const machineId = body.machineId;
-                const identities = chats.preflightCreate(actor, space, body);
-                const prior = store.db
-                    .query(
-                        "SELECT 1 FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId WHERE chats.spaceId=? AND chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create'"
-                    )
-                    .get(space, actor.userId, body.commandId);
-                if (prior) return chats.create(actor, space, body);
-                const folders = chats.folders(actor, space);
-                const team = folders
-                    .filter(folder => identities[folder.id] === 'team')
-                    .map(folder => {
-                        const remote = folder.git?.url;
-                        const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
-                        if (!repository) throw new BackendError('forbidden');
-                        const name = `${repository.owner}/${repository.name}`.toLowerCase();
-                        // Authorize every repository before the first clone. No policy failure falls back to personal Git.
-                        const lease = github.authorize(actor, space, {
-                            identity: 'team',
-                            machineId,
-                            repository: name,
-                            operation: 'clone',
-                        });
-                        return { folder, lease };
-                    });
-                const selectedFolderId = body.folderId ?? folders[0]?.id;
-                const selected = team.find(item => item.folder.id === selectedFolderId);
-                const worktree =
-                    body.workspace &&
-                    typeof body.workspace === 'object' &&
-                    (body.workspace as { mode?: unknown }).mode === 'worktree';
-                const fetchLease =
-                    worktree && selected
-                        ? github.authorize(actor, space, {
-                              identity: 'team',
-                              machineId,
-                              repository: selected.lease.repository,
-                              operation: 'fetch',
-                          })
-                        : undefined;
-                if (team.length) {
-                    const socket = hub.sockets.get(machineId);
-                    if (!githubIssuer || !socket?.data.ready || !socket.data.git)
-                        throw new BackendError('conflict', 'Team Git provisioning is unavailable');
-                    const channel = socket.data.git;
-                    for (const { folder, lease } of team) {
-                        const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
-                        await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
-                            if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
-                            chats.initialIdentities(actor, space, machineId, identities);
-                            const current = chats.folders(actor, space).find(item => item.id === folder.id);
-                            if (JSON.stringify(current?.git) !== JSON.stringify(folder.git))
-                                throw new BackendError('conflict');
-                            return channel.execute(
-                                {
-                                    backendId: store.backendId,
-                                    machineId,
-                                    spaceId: space,
-                                    actorUserId: actor.userId,
-                                    chatId: body.commandId as string,
-                                    folderId: folder.id,
-                                    repository: context.repository,
-                                    operation: 'clone',
-                                },
-                                token
-                            );
-                        });
-                    }
-                }
-                if (fetchLease && selected) {
-                    const socket = hub.sockets.get(machineId);
-                    if (!githubIssuer || !socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
-                    const channel = socket.data.git;
-                    const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
-                    await github.execute(worker, fetchLease.authorization, githubIssuer, (token, context) => {
-                        if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
-                        chats.initialIdentities(actor, space, machineId, identities);
-                        const current = chats.folders(actor, space).find(item => item.id === selected.folder.id);
-                        if (JSON.stringify(current?.git) !== JSON.stringify(selected.folder.git))
-                            throw new BackendError('conflict');
-                        return channel.execute(
-                            {
-                                backendId: store.backendId,
-                                machineId,
-                                spaceId: space,
-                                actorUserId: actor.userId,
-                                chatId: body.commandId as string,
-                                folderId: selected.folder.id,
-                                repository: context.repository,
-                                operation: 'fetch',
-                                initial: true,
-                            },
-                            token
-                        );
-                    });
-                }
-                if (
-                    JSON.stringify(chats.folders(actor, space).map(folder => ({ id: folder.id, git: folder.git }))) !==
-                    JSON.stringify(folders.map(folder => ({ id: folder.id, git: folder.git })))
-                )
-                    throw new BackendError('conflict');
-                // A clone can finish after access was revoked; never enqueue creation under its former authority.
-                for (const { lease } of team)
-                    github.authorize(actor, space, {
-                        identity: 'team',
-                        machineId,
-                        repository: lease.repository,
-                        operation: 'clone',
-                    });
-                if (fetchLease)
-                    github.authorize(actor, space, {
-                        identity: 'team',
-                        machineId,
-                        repository: fetchLease.repository,
-                        operation: 'fetch',
-                    });
-                const created = chats.create(actor, space, body);
-                hub.flush(created.chat.machineId);
-                return created;
-            },
-        ],
-        [
-            'GET',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)$/,
-            ({ actor, params: [space, chat] }) => chats.get(actor, space, chat),
-        ],
-        [
-            'GET',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/items$/,
-            ({ actor, params: [space, chat], query }) => chats.items(actor, space, chat, query.get('after')),
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/messages$/,
-            ({ actor, params: [space, chat], body }) => {
-                const command = chats.send(actor, space, chat, body);
-                hub.flush(machineOf(chat));
-                return command;
-            },
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/cancel$/,
-            ({ actor, params: [space, chat], body }) => {
-                const command = chats.cancel(actor, space, chat, body);
-                hub.flush(machineOf(chat));
-                return command;
-            },
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/responses$/,
-            ({ actor, params: [space, chat], body }) => {
-                const command = chats.respond(actor, space, chat, body);
-                hub.flush(machineOf(chat));
-                return command;
-            },
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/edits$/,
-            ({ actor, params: [space, chat], body }) => {
-                const command = chats.edit(actor, space, chat, body);
-                hub.flush(machineOf(chat));
-                return command;
-            },
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/forks$/,
-            ({ actor, params: [space, chat], body }) => {
-                const forked = chats.fork(actor, space, chat, body);
-                hub.flush(forked.chat.machineId);
-                return forked;
-            },
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/commands\/([^/]+)\/withdraw$/,
-            ({ actor, params: [space, chat, command] }) => chats.withdraw(actor, space, chat, command),
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
-            ({ actor, params: [space, chat], body }) => chats.linkTask(actor, space, chat, body),
+            ({ actor, params: [space], body }) => tasks.createFolder(actor, space, body),
         ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
-            ({ actor, params: [space, chat] }) => chats.linkedTasks(actor, space, chat),
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/share$/,
-            ({ actor, params: [space, chat] }) => chats.share(actor, space, chat),
+            ({ actor, params: [space, chat] }) => tasks.linkedTasks(actor, space, chat),
         ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/chats$/,
-            ({ actor, params: [space, task] }) => chats.taskActivity(actor, space, task),
+            ({ actor, params: [space, task] }) => tasks.taskActivity(actor, space, task),
         ],
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/local-chats$/,
             ({ actor, params: [space, task], body, execution }) =>
                 tasks.recordLocalChat(actor, space, task, execution, body),
+        ],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/machine-chats\/([^/]+)$/,
+            ({ actor, params: [space, chat], body, execution }) =>
+                tasks.registerMachineChat(actor, space, chat, body, execution),
         ],
         [
             'GET',
@@ -900,6 +710,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             const execution: BackendExecution = {
                 chatId: header(request, 'x-clowdy-chat'),
                 runId: header(request, 'x-clowdy-run'),
+                ownerUserId: header(request, 'x-clowdy-chat-owner'),
             };
             return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
         }
@@ -928,16 +739,17 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             hostname,
             port,
             ...(tls && { tls }),
-            // Workspace file writes stream up to their own limit; every JSON body keeps `MAX_JSON_BODY`.
-            maxRequestBodySize: Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_ATTACHMENT_BYTES) + 64 * 1024,
+            maxRequestBodySize:
+                Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_BACKEND_TUNNEL_UPLOAD_BYTES, MAX_ATTACHMENT_BYTES) +
+                64 * 1024,
             websocket: {
-                maxPayloadLength: 1024 * 1024,
+                maxPayloadLength: 4 * 1024 * 1024 + 32 * 1024,
                 idleTimeout: 60,
                 sendPings: true,
                 open: socket => {
-                    if (socket.data.terminal)
-                        return void socket.data.terminal.channel.open(socket, socket.data.terminal.response);
-                    if (socket.data.workspaceToken) return workspace.open(socket);
+                    if (socket.data.tunnelSocket)
+                        return void socket.data.tunnelSocket.bridge.open(socket, socket.data.tunnelSocket.response);
+                    if (socket.data.workspaceToken) return tunnel.open(socket);
                     if (socket.data.interactive) {
                         pendingInteractive.get(socket.data.interactive)?.(socket);
                         pendingInteractive.delete(socket.data.interactive);
@@ -947,18 +759,21 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     } else hub.open(socket);
                 },
                 close: socket => {
-                    if (socket.data.terminal) return socket.data.terminal.channel.close();
-                    if (socket.data.workspaceToken) return workspace.close(socket);
+                    if (socket.data.tunnelSocket) return socket.data.tunnelSocket.bridge.close();
+                    if (socket.data.workspaceToken) return tunnel.close(socket);
                     if (socket.data.interactive) {
                         interactiveSockets.delete(socket);
                         interactiveCount--;
                         socket.data.interactive.closedBySocket();
                     } else hub.close(socket);
                 },
-                drain: socket => socket.data.interactive?.drain(),
+                drain: socket => {
+                    if (socket.data.tunnelSocket) socket.data.tunnelSocket.bridge.drain();
+                    else socket.data.interactive?.drain();
+                },
                 message: (socket, raw) => {
-                    if (socket.data.terminal) return socket.data.terminal.channel.message(raw);
-                    if (socket.data.workspaceToken) return workspace.message(socket, raw);
+                    if (socket.data.tunnelSocket) return socket.data.tunnelSocket.bridge.message(raw);
+                    if (socket.data.workspaceToken) return tunnel.message(socket, raw);
                     if (socket.data.interactive) return socket.data.interactive.message(raw);
                     try {
                         hub.message(socket, store.backendId, raw);
@@ -970,25 +785,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             async fetch(request, server) {
                 try {
                     const ratePath = new URL(request.url).pathname;
-                    // Preserve the old listener limit on routes that do not consume a JSON body as well. Workspace file
-                    // bodies are bounded by the session itself (`MAX_BACKEND_WORKSPACE_WRITE_BYTES`, `..._JSON_BYTES`).
-                    const workspaceWrite =
-                        (request.method === 'PUT' &&
-                            /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/file$/.test(ratePath)) ||
-                        (request.method === 'POST' &&
-                            /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/(?:folder|move|copy|delete|search)$/.test(
-                                ratePath
-                            ));
-                    const uploadWrite =
-                        request.method === 'POST' && /^\/v1\/spaces\/[^/]+\/chats\/[^/]+\/uploads$/.test(ratePath);
-                    if (
-                        !workspaceWrite &&
-                        !uploadWrite &&
-                        Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY
-                    )
+                    const largeBodyRoute =
+                        /^\/v1\/machines\/[^/]+\/daemon\/v1\//.test(ratePath) ||
+                        (request.method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(ratePath));
+                    if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
                         throw new BackendError('too_large');
                     const credentialRoute =
-                        uploadWrite ||
                         (request.method === 'POST' &&
                             (ratePath.startsWith('/auth/') ||
                                 ratePath === '/v1/pair' ||
@@ -1015,7 +817,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     }
                     if (web && new URL(request.url).pathname.startsWith('/auth/')) {
                         if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
-                        return await browserAuth.respond(request);
+                        const response = await browserAuth.respond(request);
+                        if (request.method !== 'GET') tunnel.sweep();
+                        return response;
                     }
                     if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
                         throw new BackendError('forbidden');
@@ -1034,116 +838,101 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
-                    const uploadPath = /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/uploads(?:\/([^/]+))?$/.exec(
-                        url.pathname
-                    );
-                    if (uploadPath) {
-                        if (actor.kind !== 'client') throw new BackendError('forbidden');
-                        const [, rawSpace, rawChat, rawId] = uploadPath;
-                        const space = decodeURIComponent(rawSpace!);
-                        const chat = decodeURIComponent(rawChat!);
-                        if (request.method === 'POST' && !rawId) {
-                            browserAuth.limiter.consume(`principal:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                    if (url.pathname === '/v1/worker/github/delete-origin' && request.method === 'POST') {
+                        if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                        if (!githubIssuer) return Response.json({ error: 'not_found' }, { status: 404 });
+                        const body = await readBody(request);
+                        const textId = (value: unknown): string => {
                             if (
-                                [...url.searchParams.keys()].some(key => key !== 'name') ||
-                                url.searchParams.getAll('name').length !== 1
+                                typeof value !== 'string' ||
+                                !value ||
+                                value.length > 200 ||
+                                !/^[\x21-\x7e]+$/.test(value)
                             )
                                 throw new BackendError('invalid');
-                            return Response.json(
-                                await uploads.upload(
-                                    () => store.authenticate(token),
-                                    space,
-                                    chat,
-                                    request,
-                                    url.searchParams.get('name')
-                                )
-                            );
-                        }
-                        if (url.searchParams.size || !rawId) throw new BackendError('invalid');
-                        const id = decodeURIComponent(rawId);
-                        if (request.method === 'GET') return Response.json(uploads.status(actor, space, chat, id));
-                        if (request.method === 'DELETE') {
-                            uploads.remove(actor, space, chat, id);
-                            return Response.json({ ok: true });
-                        }
-                        throw new BackendError('invalid');
-                    }
-                    const workerUpload = /^\/v1\/worker\/chat-uploads\/([^/]+)$/.exec(url.pathname);
-                    if (workerUpload) {
-                        if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                            return value;
+                        };
+                        const spaceId = textId(body.spaceId);
+                        const folderId = textId(body.folderId);
+                        const operationId = textId(body.operationId);
+                        const journalId = textId(body.journalId);
+                        const fingerprint = textId(body.fingerprint);
+                        const rawRepo = typeof body.repository === 'string' ? body.repository.toLowerCase() : '';
+                        const origin = body.origin as Record<string, unknown> | undefined;
                         if (
-                            !['GET', 'HEAD'].includes(request.method) ||
-                            [...url.searchParams.keys()].some(key => key !== 'requestId') ||
-                            url.searchParams.getAll('requestId').length !== 1
+                            !/^[a-f0-9]{64}$/.test(fingerprint) ||
+                            !origin ||
+                            typeof origin !== 'object' ||
+                            !validRemoteBranchName(origin.branch) ||
+                            typeof origin.commit !== 'string' ||
+                            !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(origin.commit) ||
+                            typeof origin.url !== 'string' ||
+                            !origin.url ||
+                            origin.url.length > 2048 ||
+                            /[\r\n\0]/.test(origin.url)
                         )
                             throw new BackendError('invalid');
-                        return uploads.download(
-                            () => store.authenticate(token),
-                            decodeURIComponent(workerUpload[1]!),
-                            url.searchParams.get('requestId'),
-                            request.signal,
-                            request.method === 'HEAD'
-                        );
-                    }
-
-                    const removalVersion = request.headers.get(BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER);
-                    const supportsRemovalPersonal = removalVersion === BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION;
-                    const supportsRemovalOrigin =
-                        supportsRemovalPersonal || removalVersion === BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION;
-                    const supportsRemovalOptions =
-                        supportsRemovalOrigin || removalVersion === BACKEND_WORKTREE_REMOVAL_OPTIONS_VERSION;
-                    const personalOrigin = /^\/v1\/worker\/worktree-removals\/([^/]+)\/personal-origin-admit$/.exec(
-                        url.pathname
-                    );
-                    if (personalOrigin && request.method === 'POST') {
-                        if (actor.kind !== 'worker' || !supportsRemovalPersonal) throw new BackendError('forbidden');
-                        const { stage, ...evidence } = personalOriginAdmission(await readBody(request));
-                        const current = store.authenticate(token);
-                        if (stage === 'start') removals.startOrigin(current, personalOrigin[1]!, evidence, 'personal');
-                        else if (
-                            removals.assertOriginCurrent(current, personalOrigin[1]!, evidence).authority.identity !==
-                            'personal'
-                        )
-                            throw new BackendError('conflict');
-                        return Response.json({ ok: true });
-                    }
-                    const originRemoval = /^\/v1\/worker\/worktree-removals\/([^/]+)\/origin-delete$/.exec(
-                        url.pathname
-                    );
-                    if (originRemoval && request.method === 'POST') {
-                        if (actor.kind !== 'worker' || !supportsRemovalOrigin || !githubIssuer)
-                            throw new BackendError('forbidden');
-                        const evidence = removalOriginEvidence(await readBody(request));
                         const currentWorker = store.authenticate(token);
-                        const context = removals.startOrigin(currentWorker, originRemoval[1]!, evidence);
-                        const socket = hub.sockets.get(context.operation.machineId);
-                        if (!socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
-                        const removal = { operationId: context.operation.id, ...evidence, origin: context.origin };
+                        if (currentWorker.kind !== 'worker') throw new BackendError('forbidden');
+                        const machineRow = store.db
+                            .query('SELECT ownerUserId FROM machines WHERE id=? AND revokedAt IS NULL')
+                            .get(currentWorker.machineId) as { ownerUserId: string } | null;
+                        if (!machineRow) throw new BackendError('forbidden');
+                        const actorUserId =
+                            body.actorUserId === undefined ? machineRow.ownerUserId : textId(body.actorUserId);
+                        const clientActor: BackendPrincipal = {
+                            backendId: store.backendId,
+                            kind: 'client',
+                            userId: actorUserId,
+                        };
+                        machines.authorizeWorkspace(clientActor, currentWorker.machineId);
+                        store.spaceFor(currentWorker, spaceId);
+                        const folder = tasks.folders(clientActor, spaceId).find(f => f.id === folderId);
+                        const parsedRemote =
+                            folder?.git?.url && isGitHubComRemote(folder.git.url) ? parseRemote(folder.git.url) : null;
+                        if (!parsedRemote || `${parsedRemote.owner}/${parsedRemote.name}`.toLowerCase() !== rawRepo)
+                            throw new BackendError('forbidden');
+                        if (!github.get(clientActor, spaceId).some(grant => grant.repository === rawRepo))
+                            return Response.json({ error: 'not_found' }, { status: 404 });
+                        const originScope = {
+                            branch: origin.branch,
+                            commit: origin.commit,
+                            url: origin.url,
+                        };
+                        const removal = { operationId, journalId, fingerprint, origin: originScope };
+                        const revision = github.removalOriginAuthority(
+                            clientActor,
+                            spaceId,
+                            currentWorker.machineId,
+                            rawRepo
+                        );
                         const authorization = github.authorizeRemovalOrigin(
-                            context.actor,
-                            context.authority.spaceId,
-                            context.operation.machineId,
-                            context.authority.repository,
-                            context.authority.revision,
+                            clientActor,
+                            spaceId,
+                            currentWorker.machineId,
+                            rawRepo,
+                            revision,
                             removal
                         );
+                        const socket = hub.sockets.get(currentWorker.machineId);
+                        if (!socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
                         await github.execute(currentWorker, authorization, githubIssuer, (credential, lease) => {
-                            removals.assertOriginCurrent(store.authenticate(token), context.operation.id, evidence);
                             if (
                                 lease.operation !== 'delete_branch' ||
                                 JSON.stringify(lease.removal) !== JSON.stringify(removal) ||
-                                hub.sockets.get(context.operation.machineId) !== socket
+                                hub.sockets.get(currentWorker.machineId) !== socket
                             )
                                 throw new BackendError('forbidden');
                             return socket.data.git!.execute(
                                 {
                                     backendId: store.backendId,
-                                    machineId: context.operation.machineId,
-                                    spaceId: context.authority.spaceId,
-                                    chatId: context.authority.chatId,
-                                    folderId: context.authority.folderId,
-                                    actorUserId: context.operation.actorUserId,
-                                    repository: context.authority.repository,
+                                    machineId: currentWorker.machineId,
+                                    spaceId,
+                                    chatId: operationId,
+                                    folderId,
+                                    actorUserId,
+                                    actorOwner: actorUserId === machineRow.ownerUserId,
+                                    repository: rawRepo,
                                     operation: 'delete_branch',
                                     removal,
                                 },
@@ -1151,35 +940,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             );
                         });
                         return Response.json({ ok: true });
-                    }
-                    if (request.method === 'GET' && url.pathname === '/v1/worker/worktree-removals')
-                        return Response.json({
-                            operations: removals.pending(
-                                actor,
-                                supportsRemovalOptions,
-                                supportsRemovalOrigin,
-                                supportsRemovalPersonal
-                            ),
-                        });
-                    const removal = /^\/v1\/worker\/worktree-removals\/([^/]+)\/(admit|refuse|progress|finalize)$/.exec(
-                        url.pathname
-                    );
-                    if (removal && request.method === 'POST') {
-                        if (actor.kind !== 'worker') throw new BackendError('forbidden');
-                        const body = await readBody(request);
-                        // Body streaming is asynchronous: enrollment/credential revocation must win before admission.
-                        return Response.json(
-                            worktreeRemovalWorkerRequest(
-                                removals,
-                                store.authenticate(token),
-                                removal[1]!,
-                                removal[2]!,
-                                body,
-                                supportsRemovalOptions,
-                                supportsRemovalOrigin,
-                                supportsRemovalPersonal
-                            )
-                        );
                     }
                     if (url.pathname === '/v1/workspace-worker/connect') {
                         if (actor.kind !== 'worker' || request.method !== 'GET') throw new BackendError('forbidden');
@@ -1191,49 +951,184 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             return;
                         throw new BackendError('invalid');
                     }
-                    const workspaceOpen = /^\/v1\/machines\/([^/]+)\/workspace-sessions$/.exec(url.pathname);
-                    if (workspaceOpen && request.method === 'POST')
-                        return Response.json(workspace.create(token, workspaceOpen[1]!));
-                    const workspaceSession = /^\/v1\/workspace-sessions\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
-                    if (workspaceSession) {
-                        const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
-                        if (
-                            rest &&
-                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removal-options-preview|removal-origin-preview|removal-personal-origin-preview|removals)$/.test(
-                                rest
-                            ) ||
-                                /^worktree-removals\/[A-Za-z0-9_-]{1,200}$/.test(rest))
-                        ) {
-                            const body = request.method === 'POST' ? await readBody(request) : undefined;
-                            return await worktreeRemovalSessionRequest(
-                                removals,
-                                workspace,
-                                store,
-                                token,
-                                id,
-                                rest,
-                                request,
-                                body,
-                                seconds => server.timeout(request, seconds)
-                            );
+                    const spaceEnsureMatch = /^\/v1\/machines\/([^/]+)\/spaces\/([^/]+)\/ensure$/.exec(url.pathname);
+                    if (spaceEnsureMatch && request.method === 'POST') {
+                        server.timeout(request, 160);
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        const machineId = decode(spaceEnsureMatch[1]!);
+                        const spaceId = decode(spaceEnsureMatch[2]!);
+                        const access = machines.authorizeWorkspace(actor, machineId);
+                        if (!store.access.canUseSpace(spaceId, access.userId)) throw new BackendError('not_found');
+                        store.spaceFor({ backendId: store.backendId, kind: 'worker', machineId }, spaceId);
+                        const spaceRow = store.db
+                            .query('SELECT id, name, archivedAt FROM spaces WHERE id=?')
+                            .get(spaceId) as { id: string; name: string; archivedAt: number | null } | null;
+                        if (!spaceRow) throw new BackendError('not_found');
+                        if (spaceRow.archivedAt !== null) throw new BackendError('conflict', 'Space is archived');
+                        const rawBody = await readText(request, MAX_BACKEND_WORKSPACE_JSON_BYTES);
+                        let parsedRaw: unknown = {};
+                        if (rawBody.trim()) {
+                            try {
+                                parsedRaw = JSON.parse(rawBody);
+                            } catch {
+                                throw new BackendError('invalid');
+                            }
                         }
                         if (
-                            rest &&
-                            /^terminals\/[A-Za-z0-9_-]{1,200}\/stream$/.test(rest) &&
-                            request.method === 'GET' &&
-                            request.headers.get('upgrade')?.toLowerCase() === 'websocket'
-                        ) {
-                            const channel = new WorkspaceTerminal();
-                            const disconnected = () => channel.close();
+                            typeof parsedRaw !== 'object' ||
+                            parsedRaw === null ||
+                            Array.isArray(parsedRaw) ||
+                            Object.keys(parsedRaw).some(key => key !== 'gitIdentities')
+                        )
+                            throw new BackendError('invalid');
+                        const parsedBody = parsedRaw as Record<string, unknown>;
+                        const gitIdentities = parsedBody.gitIdentities as
+                            | Record<string, 'team' | 'personal'>
+                            | undefined;
+                        if (gitIdentities !== undefined) {
+                            if (
+                                typeof gitIdentities !== 'object' ||
+                                gitIdentities === null ||
+                                Array.isArray(gitIdentities) ||
+                                Object.values(gitIdentities).some(v => v !== 'team' && v !== 'personal')
+                            )
+                                throw new BackendError('invalid');
+                        }
+                        if (
+                            access.access !== 'owner' &&
+                            gitIdentities &&
+                            Object.values(gitIdentities).some(v => v === 'personal')
+                        )
+                            throw new BackendError(
+                                'forbidden',
+                                'Only the machine owner can provision with personal Git'
+                            );
+                        const ensured = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
+                            const currentSpace = store.db
+                                .query('SELECT id, name, archivedAt FROM spaces WHERE id=?')
+                                .get(spaceId) as { id: string; name: string; archivedAt: number | null } | null;
+                            if (!currentSpace) throw new BackendError('not_found');
+                            if (currentSpace.archivedAt !== null)
+                                throw new BackendError('conflict', 'Space is archived');
+                            const folders = (
+                                store.db
+                                    .query(
+                                        'SELECT id, name, gitUrl FROM space_folders WHERE spaceId=? ORDER BY createdAt, id'
+                                    )
+                                    .all(spaceId) as { id: string; name: string; gitUrl: string | null }[]
+                            ).map(row => ({
+                                id: row.id,
+                                name: row.name,
+                                git: row.gitUrl ? { url: row.gitUrl } : null,
+                            }));
+                            const folderIds = new Set(folders.map(folder => folder.id));
+                            const scopedIdentities = gitIdentities
+                                ? Object.fromEntries(
+                                      Object.entries(gitIdentities).filter(([folderId]) => folderIds.has(folderId))
+                                  )
+                                : undefined;
+                            const teamFolders = folders.filter(
+                                f => f.git && scopedIdentities?.[f.id] === 'team' && isGitHubComRemote(f.git.url)
+                            );
+                            if (teamFolders.length > 0) {
+                                const socket = hub.sockets.get(machineId);
+                                if (!githubIssuer || !socket?.data.ready || !socket.data.git)
+                                    throw new BackendError('conflict', 'Team Git provisioning is unavailable');
+                                const channel = socket.data.git;
+                                const ensureOpId = crypto.randomUUID();
+                                for (const folder of teamFolders) {
+                                    const parsed = parseRemote(folder.git!.url);
+                                    if (!parsed) throw new BackendError('invalid');
+                                    const lease = github.authorize(actor, spaceId, {
+                                        identity: 'team',
+                                        machineId,
+                                        repository: `${parsed.owner}/${parsed.name}`,
+                                        operation: 'clone',
+                                    });
+                                    const workerActor = {
+                                        backendId: store.backendId,
+                                        kind: 'worker' as const,
+                                        machineId,
+                                    };
+                                    await github.execute(
+                                        workerActor,
+                                        lease.authorization,
+                                        githubIssuer,
+                                        (tokenValue, ctx) => {
+                                            if (hub.sockets.get(machineId) !== socket)
+                                                throw new BackendError('forbidden');
+                                            const currentFolder = store.db
+                                                .query('SELECT gitUrl FROM space_folders WHERE id=? AND spaceId=?')
+                                                .get(folder.id, spaceId) as { gitUrl: string | null } | null;
+                                            if (currentFolder?.gitUrl !== folder.git?.url)
+                                                throw new BackendError('conflict');
+                                            return channel.execute(
+                                                {
+                                                    backendId: store.backendId,
+                                                    machineId,
+                                                    spaceId,
+                                                    actorUserId: access.userId,
+                                                    actorOwner: access.access === 'owner',
+                                                    chatId: ensureOpId,
+                                                    folderId: folder.id,
+                                                    repository: ctx.repository,
+                                                    operation: 'clone',
+                                                },
+                                                tokenValue
+                                            );
+                                        }
+                                    );
+                                }
+                            }
+                            return tunnel.ensureSpace(token, machineId, {
+                                spaceId,
+                                spaceName: currentSpace.name,
+                                folders,
+                                ...(scopedIdentities &&
+                                    Object.keys(scopedIdentities).length > 0 && { gitIdentities: scopedIdentities }),
+                            });
+                        });
+                        tunnel.sweep();
+                        return Response.json(ensured);
+                    }
+
+                    const daemonTunnelMatch = /^\/v1\/machines\/([^/]+)\/daemon\/v1\/(.+)$/.exec(url.pathname);
+                    if (daemonTunnelMatch) {
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        const machineId = decode(daemonTunnelMatch[1]!);
+                        const rest = daemonTunnelMatch[2]!;
+                        const isWs =
+                            request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket';
+                        if (isWs) {
+                            const offered = request.headers.get('sec-websocket-protocol') ?? '';
+                            const parts = offered.split(',').map(p => p.trim());
+                            let mode: TunnelSocketMode | undefined;
+                            let subprotocol: string | undefined;
+                            if (rest === 'interactive') {
+                                if (!parts.includes(INTERACTIVE_SUBPROTOCOL)) throw new BackendError('invalid');
+                                mode = 'interactive';
+                                subprotocol = INTERACTIVE_SUBPROTOCOL;
+                            } else if (/^terminals\/[^/]+\/stream$/.test(rest)) {
+                                mode = 'terminal';
+                                if (parts.includes(TERMINAL_SUBPROTOCOL)) subprotocol = TERMINAL_SUBPROTOCOL;
+                            } else if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest)) {
+                                if (!parts.includes('clowdy.fs-watch.v1')) throw new BackendError('invalid');
+                                mode = 'fs-watch';
+                                subprotocol = 'clowdy.fs-watch.v1';
+                            } else {
+                                throw new BackendError('invalid');
+                            }
+                            const bridge = new TunnelSocketBridge(mode);
+                            const disconnected = () => bridge.close();
                             request.signal.addEventListener('abort', disconnected, { once: true });
                             try {
-                                const response = await workspace.request(
+                                const response = await tunnel.request(
                                     token,
-                                    id,
+                                    machineId,
                                     new Request(request.url, {
                                         method: 'POST',
-                                        body: channel.input,
-                                        signal: channel.abort.signal,
+                                        body: bridge.input,
+                                        signal: bridge.abort.signal,
                                         duplex: 'half',
                                     } as RequestInit),
                                     rest,
@@ -1243,44 +1138,39 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 );
                                 request.signal.removeEventListener('abort', disconnected);
                                 if (request.signal.aborted) {
-                                    channel.close();
+                                    bridge.close();
                                     throw new BackendError('invalid');
                                 }
                                 if (response.status !== 200) {
-                                    channel.close();
+                                    bridge.close();
                                     return response;
                                 }
                                 if (
                                     server.upgrade(request, {
-                                        data: { machineId: '', ready: false, terminal: { channel, response } },
+                                        data: { machineId: '', ready: false, tunnelSocket: { bridge, response } },
+                                        ...(subprotocol && { headers: { 'sec-websocket-protocol': subprotocol } }),
                                     })
                                 )
                                     return;
-                                channel.close();
+                                bridge.close();
                                 throw new BackendError('invalid');
                             } catch (error) {
                                 request.signal.removeEventListener('abort', disconnected);
-                                channel.close();
+                                bridge.close();
                                 throw error;
                             }
                         }
-                        if (!rest && request.method === 'DELETE') {
-                            workspace.remove(token, id);
-                            return Response.json({ ok: true });
-                        }
-                        if (rest === 'renew' && request.method === 'POST')
-                            return Response.json(workspace.renew(token, id));
                         if (
-                            rest &&
-                            rest !== 'renew' &&
-                            (request.method === 'GET' ||
-                                request.method === 'PUT' ||
-                                request.method === 'POST' ||
-                                request.method === 'DELETE')
-                        )
-                            return await workspace.request(token, id, request, rest, url.search, idle =>
+                            request.method === 'GET' ||
+                            request.method === 'PUT' ||
+                            request.method === 'POST' ||
+                            request.method === 'DELETE'
+                        ) {
+                            return await tunnel.request(token, machineId, request, rest, url.search, idle =>
                                 server.timeout(request, idle)
                             );
+                        }
+                        throw new BackendError('invalid');
                     }
 
                     if (url.pathname === '/v1/interactive') {
@@ -1383,8 +1273,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
                     const answer = await dispatch(request, actor);
-                    // A grant, credential, account or enrollment change closes affected workspace streams now, not at the next sweep.
-                    if (request.method !== 'GET') workspace.sweep();
+                    // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
+                    if (request.method !== 'GET') tunnel.sweep();
                     return answer;
                 } catch (error) {
                     if (error instanceof BackendError)
@@ -1413,14 +1303,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             workers: hub,
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
-                workspace.stop();
-                await uploads.stop();
+                tunnel.stop();
                 for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
                 await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
             },
         });
     } catch (error) {
-        void uploads.stop();
         server.stop(true);
         throw error;
     }

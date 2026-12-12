@@ -1,15 +1,21 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
-import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelLoadingState } from '@clowdy/components/Panel';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
-import { lazy, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense } from 'react';
 
-import { useProjectUi } from '../../stores';
-import { useRoutedWorkspaceState } from '../backends/useRoutedWorkspace';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { Unreachable } from '../../shell/Unreachable';
+import {
+    ProjectProvider,
+    ProjectUiProvider,
+    useOptionalProjectState,
+    useOptionalRootStore,
+    useProjectUi,
+} from '../../stores';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
-import { ClosePanelButton } from './ClosePanelButton';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import styles from './SidePanel.module.css';
 import { useSidePanel } from './useSidePanel';
@@ -32,14 +38,53 @@ const BrowserTab = lazy(() => import('../browser/BrowserTab'));
  * width for the panel to come back to.
  */
 export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
+    const root = useOptionalRootStore();
+    const spaceProject = useOptionalProjectState();
     const ui = useProjectUi();
+    const binding = root && spaceProject ? root.panelPlaceBinding(spaceProject.id) : undefined;
+    const requestedUnavailableDaemonId =
+        root && ui.draft && ui.draftDaemonId && !binding
+            ? ui.draftDaemonId
+            : binding && !binding.isLocal && binding.status !== 'connected'
+              ? binding.daemonId
+              : undefined;
+    const activeProject = binding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
+    const activeTransport =
+        binding?.transport ??
+        (requestedUnavailableDaemonId && root ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);
+    const withPlace = (content: ReactNode) => {
+        if (requestedUnavailableDaemonId) {
+            const entry = root?.daemons.entryOf(requestedUnavailableDaemonId);
+            return (
+                <Unreachable
+                    message={
+                        entry?.status === 'connecting'
+                            ? `Connecting to ${root?.daemonLabel(requestedUnavailableDaemonId) ?? 'this machine'}…`
+                            : (entry?.error ??
+                              (entry?.status === 'revoked'
+                                  ? 'Workspace access was revoked'
+                                  : 'This remote machine is offline'))
+                    }
+                    onRetry={() => {
+                        void root?.retryEnrolledDaemon(requestedUnavailableDaemonId, spaceProject?.id);
+                    }}
+                />
+            );
+        }
+        if (!activeProject) return content;
+        return (
+            <ProjectUiProvider value={ui}>
+                <ProjectProvider value={activeProject}>
+                    {activeTransport ? (
+                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    ) : (
+                        content
+                    )}
+                </ProjectProvider>
+            </ProjectUiProvider>
+        );
+    };
     const { tab: chosen, noHalf, setSize } = useSidePanel();
-    const workspace = useRoutedWorkspaceState();
-    const routed = Boolean(ui.routedChat);
-    const enabled =
-        !routed ||
-        (workspace?.status === 'connected' && ['files', 'docs', 'terminal', 'changes', 'browser'].includes(chosen));
-
     return (
         <aside
             className={styles.panel}
@@ -74,108 +119,51 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             )}
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
-                    {!enabled ? (
-                        <RoutedPanelStatus workspace={workspace} />
-                    ) : (
-                        <>
-                            {chosen === 'info' && <InfoTab />}
-                            {(chosen === 'files' || chosen === 'docs') && (
-                                <Suspense fallback={<PanelLoadingState />}>
-                                    <FilesTab variant={chosen} />
-                                </Suspense>
-                            )}
-                            {chosen === 'terminal' && (
-                                <Suspense fallback={<PanelLoadingState />}>
-                                    <TerminalTab />
-                                </Suspense>
-                            )}
-                            {chosen === 'tasks' && (
-                                <Suspense fallback={<PanelLoadingState />}>
-                                    <TasksTab />
-                                </Suspense>
-                            )}
-                            {chosen === 'changes' && (
-                                <Suspense fallback={<PanelLoadingState />}>
-                                    <ChangesTab />
-                                </Suspense>
-                            )}
-                            {chosen === 'browser' && (
-                                <Suspense fallback={<PanelLoadingState />}>
-                                    <BrowserTab key={ui.projectId} />
-                                </Suspense>
-                            )}
-                            {chosen === 'sideChats' && (
-                                <SideChatsView
-                                    docked
-                                    onDock={() => {
-                                        const store = sideChatsOf(ui.projectId);
-                                        ui.closeSidePanel();
-                                        ui.showSidePanelTab(store.previousPanelTab);
-                                        store.setDocked(false);
-                                    }}
-                                    onClose={() => ui.closeSidePanel()}
-                                />
-                            )}
-                        </>
+                    {chosen === 'info' && withPlace(<InfoTab />)}
+                    {(chosen === 'files' || chosen === 'docs') &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <FilesTab variant={chosen} />
+                            </Suspense>
+                        )}
+                    {chosen === 'terminal' &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <TerminalTab />
+                            </Suspense>
+                        )}
+                    {chosen === 'tasks' && (
+                        <Suspense fallback={<PanelLoadingState />}>
+                            <TasksTab />
+                        </Suspense>
                     )}
+                    {chosen === 'changes' &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <ChangesTab />
+                            </Suspense>
+                        )}
+                    {chosen === 'browser' &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <BrowserTab key={activeProject?.id ?? ui.projectId} />
+                            </Suspense>
+                        )}
+                    {chosen === 'sideChats' &&
+                        withPlace(
+                            <SideChatsView
+                                docked
+                                onDock={() => {
+                                    const store = sideChatsOf(ui.projectId);
+                                    ui.closeSidePanel();
+                                    ui.showSidePanelTab(store.previousPanelTab);
+                                    store.setDocked(false);
+                                }}
+                                onClose={() => ui.closeSidePanel()}
+                            />
+                        )}
                 </div>
             </section>
         </aside>
-    );
-}
-
-function RoutedPanelStatus({ workspace }: { workspace: ReturnType<typeof useRoutedWorkspaceState> }) {
-    const status = workspace?.status;
-    const title =
-        status === 'connected'
-            ? 'This panel is not available for remote chats yet'
-            : status === 'offline'
-              ? 'The chat’s machine is offline'
-              : status === 'missing-worktree'
-                ? 'Missing on disk'
-                : status === 'unavailable'
-                  ? 'The worktree could not be checked'
-                  : status === 'missing' && workspace && 'lastPlace' in workspace && workspace.lastPlace
-                    ? 'The chat’s worktree is unavailable'
-                    : status === 'revoked'
-                      ? 'Workspace access is unavailable'
-                      : status === 'pending' || status === 'not_ready'
-                        ? 'The worktree is not ready yet'
-                        : status === 'connecting'
-                          ? 'Connecting to the chat’s machine'
-                          : 'Workspace unavailable for this chat';
-    return (
-        <>
-            <PanelHeader>
-                <span />
-                <PanelHeader.Actions>
-                    <ClosePanelButton />
-                </PanelHeader.Actions>
-            </PanelHeader>
-            {status === 'connecting' ? (
-                <PanelLoadingState label={title} />
-            ) : (
-                <PanelEmptyState
-                    title={title}
-                    description={
-                        status === 'unavailable'
-                            ? 'The directory could not be inspected. Check machine access or filesystem errors, then retry.'
-                            : (status === 'missing' || status === 'missing-worktree') &&
-                                workspace &&
-                                'lastPlace' in workspace &&
-                                workspace.lastPlace
-                              ? `Last known location: ${workspace.lastPlace.path} on ${workspace.lastPlace.machineId}. The chat remains selected; restore the directory or check its mapping, then retry.`
-                              : undefined
-                    }
-                    action={
-                        workspace && status !== 'connected' && status !== 'unsupported' ? (
-                            <Button variant="bordered" onPress={workspace.retry}>
-                                Retry
-                            </Button>
-                        ) : undefined
-                    }
-                />
-            )}
-        </>
     );
 }

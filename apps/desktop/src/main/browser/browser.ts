@@ -27,7 +27,6 @@ import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
-import { blocksPreviewRequest, onPreviewOriginRetired, previewOrigin } from './previewOrigin';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
@@ -56,7 +55,6 @@ interface Tab {
     lazy?: boolean;
     /** A tab opened for an agent of a remote environment may not reach loopback addresses. Nothing opens one while remote control is refused. */
     remoteRestricted?: boolean;
-    previewOrigin?: string;
     /** The space (project) the tab belongs to. Null for a tab of a saved session that did not keep one, which the first space shown takes. */
     space: string | null;
     /** The search of the page while its find bar is open; `requestId` is the one of the last `findInPage`, whose results are the only ones that count. */
@@ -124,7 +122,6 @@ function fitPreviewWidth(
 export class BrowserViews {
     readonly #window: BrowserWindow;
     readonly #session: Session;
-    readonly #stopPreviewRetirement: () => void;
     readonly #notify: (state: BrowserState) => void;
     readonly #tabs: Tab[] = [];
     readonly #popups = new Map<number, BaseWindow>();
@@ -359,15 +356,6 @@ export class BrowserViews {
             () => nativeTheme.shouldUseDarkColors
         );
         this.#session = session;
-        this.#stopPreviewRetirement = onPreviewOriginRetired(origin => {
-            for (const tab of [...this.#tabs]) {
-                if ((tab.previewOrigin ?? previewOrigin(tab.savedUrl ?? '')) !== origin) continue;
-                const contents = tab.view.webContents;
-                this.#userClosing.delete(contents.id);
-                // This is invalidated transport disposal, not a user close that a page may veto or reopen.
-                if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
-            }
-        });
         this.#notify = notify;
         window.once('closed', () => this.dispose());
     }
@@ -415,12 +403,7 @@ export class BrowserViews {
 
     /** Every tab of every space, and the tab each space has selected (by its index in `tabs`), for the saved session. */
     snapshot(): BrowserSnapshot {
-        const tabs = this.#tabs.filter(
-            tab =>
-                !tab.previewOrigin &&
-                !previewOrigin(tab.savedUrl ?? '') &&
-                !previewOrigin(tab.view.webContents.getURL())
-        );
+        const tabs = this.#tabs;
         const chosen = new Map(this.#selection);
         if (this.#selected !== null) chosen.set(this.#space, this.#selected);
         const selected: Array<{ space: string | null; index: number }> = [];
@@ -480,10 +463,6 @@ export class BrowserViews {
         if (this.#tabs.length || this.#closingAll) return;
         const created: (Tab | undefined)[] = [];
         for (const item of saved.tabs) {
-            if (previewOrigin(item.url)) {
-                created.push(undefined);
-                continue;
-            }
             const tab = this.#create(undefined, false, item.space ?? null);
             tab.savedUrl = item.url;
             tab.savedTitle = item.title;
@@ -585,7 +564,7 @@ export class BrowserViews {
         contents.once('destroyed', () => {
             const closed = this.#userClosing.get(contents.id);
             this.#userClosing.delete(contents.id);
-            if (closed && !this.#closingAll && !tab.previewOrigin && !previewOrigin(closed.url)) {
+            if (closed && !this.#closingAll) {
                 this.#closedTabs.push(closed);
                 if (this.#closedTabs.length > 20) this.#closedTabs.shift();
             }
@@ -924,8 +903,7 @@ export class BrowserViews {
                 return { action: 'deny' };
             }
             const sourceTab = this.#tabs.find(tab => tab.view.webContents === contents);
-            if (sourceTab?.remoteRestricted || sourceTab?.previewOrigin || previewOrigin(sourceTab?.savedUrl ?? ''))
-                return { action: 'deny' };
+            if (sourceTab?.remoteRestricted) return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
             // A page that is a file may open another file in a tab (a link with `target="_blank"` in a folder of pages), though not in a window; a web page may open no file.
@@ -962,19 +940,13 @@ export class BrowserViews {
 
     #remoteBlocked(contents: WebContents, url: string): boolean {
         const tab = this.#tabs.find(tab => tab.view.webContents === contents);
-        return (
-            blocksPreviewRequest(tab?.previewOrigin ?? previewOrigin(tab?.savedUrl ?? ''), url) ||
-            (!!tab?.remoteRestricted && isRemoteLoopback(url))
-        );
+        return !!tab?.remoteRestricted && isRemoteLoopback(url);
     }
 
     /** The session request guard uses the actual web contents id, never an agent-supplied id. */
     blocksRemoteRequest(contentsId: number, url: string): boolean {
         const tab = this.#tabs.find(item => item.view.webContents.id === contentsId);
-        return (
-            blocksPreviewRequest(tab?.previewOrigin ?? previewOrigin(tab?.savedUrl ?? ''), url) ||
-            (!!tab?.remoteRestricted && isRemoteLoopback(url))
-        );
+        return !!tab?.remoteRestricted && isRemoteLoopback(url);
     }
 
     get controlVisible(): boolean {
@@ -1044,12 +1016,9 @@ export class BrowserViews {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
         if (!safe) throw new Error('Invalid browser address');
-        const protectedOrigin = previewOrigin(safe);
-        if (protectedOrigin && blocksPreviewRequest(protectedOrigin, safe)) throw new Error('Preview is unavailable');
         if (this.#space === null) throw new Error('No space is open');
         const tab = this.#create(undefined, true, this.#space);
         tab.savedUrl = safe;
-        tab.previewOrigin = previewOrigin(safe);
         void tab.view.webContents.loadURL(safe).catch(() => undefined);
     }
 
@@ -1184,7 +1153,6 @@ export class BrowserViews {
                 const url = browserUserUrl(command.url);
                 if (!url) throw new Error('Invalid browser address');
                 if (tab) {
-                    tab.previewOrigin ??= previewOrigin(url);
                     void tab.view.webContents.loadURL(url).catch(() => undefined);
                 } else this.#new(url);
                 break;
@@ -1359,7 +1327,6 @@ export class BrowserViews {
     }
 
     dispose(): void {
-        this.#stopPreviewRetirement();
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();

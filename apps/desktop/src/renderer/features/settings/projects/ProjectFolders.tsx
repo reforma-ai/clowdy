@@ -6,10 +6,11 @@ import { ArrowUpRight, Settings } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useMemo, useState } from 'react';
 
+import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
 import { FolderList } from '../../../shell/FolderList';
 import { useRootStore } from '../../../stores';
-import { remoteEnvironments } from '../../remote/remoteStore';
 import { localOnlyHint } from '../../remote/remoteView';
+import { isRemoteDaemon } from '../../remote/useRemoteMode';
 import { openFolderWorkspace } from './FolderWorkspaceDialog';
 import styles from './ProjectDetail.module.css';
 import { addFolders, locateFolderByDialog, removeFolder, reorderFolders } from './projectActions';
@@ -99,7 +100,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                 onReorder={reorder}
                 canDrop={working ? keepsMain : undefined}
                 onAdd={paths => void addFolders(root, project, paths)}
-                transport={root.transport}
+                transport={root.transportFor({ projectId: project.id })}
                 useAddDialog
             />
 
@@ -151,11 +152,12 @@ function FolderState({ project, view }: { project: Project; view: FolderView }) 
  */
 function LocateButton({ project, view, isDisabled }: { project: Project; view: FolderView; isDisabled: boolean }) {
     const root = useRootStore();
+    const transport = usePlaceTransport();
 
     if (!view.missing) return null;
 
     // The dialog picks a folder of this computer, not of the server the project's folders are on.
-    if (remoteEnvironments.remote)
+    if (isRemoteDaemon(transport))
         return (
             <Button variant="filling" color="secondary" size="sm" isDisabled disabledReason={localOnlyHint()}>
                 Locate…

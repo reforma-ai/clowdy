@@ -1,3 +1,4 @@
+import { codeBlockFromText, docToPlainText, singleBacktickCode } from '@clowdy/components/RichInput';
 import { isKnownFileExtension } from '@clowdy/lib';
 
 import { isDirectoryPath } from './markdown/chipPath';
@@ -15,12 +16,40 @@ const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
  * `$review` for Codex; not the start of `/review.md` or `/review/a`, and the dot that ends a sentence is not its own).
  */
 const TOKEN = new RegExp(
-    `(?<!\`)(\`+)(?!\`).+?(?<!\`)\\1(?!\`)|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
+    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
     'g'
 );
 
 /** A line that opens or closes a fenced block: three or more backticks or tildes. */
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+
+const JSON_OPEN = /^\s*(?:("(?:[^"\\]|\\.)*"\s*:)\s*)?[{[]\s*$/;
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[{}[\]]/g;
+
+/** Find a complete JSON object, array, or single property, without counting brackets inside strings. */
+function jsonBlockAt(lines: readonly string[], start: number): { code: string; end: number } | undefined {
+    const opening = JSON_OPEN.exec(lines[start] ?? '');
+    if (!opening) return;
+
+    let depth = 0;
+    for (let end = start; end < lines.length; end++) {
+        const line = lines[end]!;
+        if (FENCE.test(line)) return;
+        for (const [token] of line.matchAll(JSON_TOKEN)) {
+            if (token === '{' || token === '[') depth++;
+            if (token === '}' || token === ']') depth--;
+        }
+        if (depth > 0) continue;
+
+        const code = lines.slice(start, end + 1).join('\n');
+        try {
+            JSON.parse(opening[1] ? `{${code}}` : code);
+            return { code: code.replace(/^[ \t\r]*\n/gm, ''), end };
+        } catch {
+            return;
+        }
+    }
+}
 
 /** What can follow a path in a sentence without being part of it. */
 const TRAILING_PUNCTUATION = /[.,;:!?)\]]+$/;
@@ -29,14 +58,16 @@ type Lookups = Pick<StreamLinks, 'taskOfKey' | 'skillOfName'>;
 
 function chipText(
     match: string,
-    span: string | undefined,
+    multiBacktickSpan: string | undefined,
+    singleBacktickSpan: string | undefined,
     quoted: string | undefined,
     bare: string | undefined,
     key: string | undefined,
     skill: string | undefined,
     { taskOfKey, skillOfName }: Lookups
 ): string {
-    if (span !== undefined) return match;
+    if (multiBacktickSpan !== undefined || singleBacktickSpan !== undefined) return match;
+    if (match.startsWith('`')) return '\\`'.repeat(match.length);
 
     if (key !== undefined) {
         return taskOfKey?.(key) ? `\`${key}\`` : match;
@@ -60,15 +91,25 @@ function chipText(
 
 /**
  * What a person wrote, ready for Markdown: files they mentioned, tasks of the project they named and skills they have become
- * inline code, which the stream shows as chips. Everything else, code spans and fenced blocks included, is left as written.
+ * inline code, which the stream shows as chips. Match the composer's same-line fences and literal backticks.
  */
 export function personMarkdown(text: string, lookups: Lookups = {}): string {
     // The fence that is open: only the same character, at least as long, closes it.
     let fence: string | undefined;
+    let jsonEnd = -1;
+    const lines = text.split('\n');
+    const lastContentLine = lines.findLastIndex(line => line.trim() !== '');
+    const longestBacktickCloseAfter: number[] = [];
+    let longestBacktickClose = 0;
+    for (let index = lines.length - 1; index >= 0; index--) {
+        longestBacktickCloseAfter[index] = longestBacktickClose;
+        const candidate = lines[index]!.trim();
+        if (/^`{4,}$/.test(candidate)) longestBacktickClose = Math.max(longestBacktickClose, candidate.length);
+    }
 
-    return text
-        .split('\n')
-        .map(line => {
+    return lines
+        .flatMap((line, index) => {
+            if (index <= jsonEnd) return [];
             const [, marks = '', rest = ''] = FENCE.exec(line) ?? [];
             // A backtick fence has no backtick in its info, or the line is a code span (```code```).
             const isFence = marks !== '' && !(marks[0] === '`' && rest.includes('`'));
@@ -80,14 +121,40 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
                 return line;
             }
 
-            if (isFence) {
+            const trailingBackticks = marks.startsWith('`') && index === lastContentLine;
+            if (isFence && trailingBackticks && marks === '```' && rest.trim()) {
+                // With no body, the Markdown parser would hide the whole line as fence metadata.
+                return `\`\`\`\n${rest}\n\`\`\``;
+            }
+
+            const unmatchedLongFence =
+                marks.startsWith('`') && marks.length > 3 && marks.length > longestBacktickCloseAfter[index]!;
+            if (isFence && !trailingBackticks && !unmatchedLongFence) {
                 fence = marks;
 
                 return line;
             }
 
-            return line.replace(TOKEN, (match, span, quoted, bare, key, skill) =>
-                chipText(match, span, quoted, bare, key, skill, lookups)
+            const block = marks === '```' && codeBlockFromText(line.trim());
+            if (block) return docToPlainText({ type: 'doc', content: [block] });
+
+            const json = jsonBlockAt(lines, index);
+            if (json) {
+                jsonEnd = json.end;
+                return docToPlainText({
+                    type: 'doc',
+                    content: [
+                        {
+                            type: 'codeBlock',
+                            attrs: { language: 'json' },
+                            content: [{ type: 'text', text: json.code }],
+                        },
+                    ],
+                });
+            }
+
+            return line.replace(TOKEN, (match, multiSpan, singleSpan, quoted, bare, key, skill) =>
+                chipText(match, multiSpan, singleSpan, quoted, bare, key, skill, lookups)
             );
         })
         .join('\n');

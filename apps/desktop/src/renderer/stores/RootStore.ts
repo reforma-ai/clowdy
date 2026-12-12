@@ -1,8 +1,9 @@
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
+import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../shared/daemons';
+import { DaemonRegistry } from '../daemon/registry';
 import { chatOfRun, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace } from '../features/backends/backendActions';
-import { linkedSharedChats, linkedSpaceChoice } from '../features/backends/linkedSharedChats';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
@@ -24,9 +25,27 @@ import { StreamStore } from './StreamStore';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
 import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
-import type { AgentInfo, ClowdyEvent, CommandResult, Project, ProjectId, WorktreeStart } from '@clowdy/protocol';
+import type {
+    AgentInfo,
+    BackendSpaceEnsureResult,
+    Chat,
+    ChatId,
+    ClowdyEvent,
+    CommandResult,
+    Project,
+    ProjectId,
+    WorkerBackendLink,
+    WorkspaceId,
+    WorktreeStart,
+} from '@clowdy/protocol';
+import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../../shared/backends';
+import type { DaemonEntryStatus } from '../daemon/registry';
 import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
+import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
 import type { Backends } from '../features/backends/backendsStore';
+import type { PolicyProject } from '../features/changes/gitHubPolicy';
+
+const EMPTY_POLICY_CHATS: ReadonlyMap<string, Chat> = new Map();
 
 /** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
@@ -35,6 +54,86 @@ const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
 
 export type RootPhase = 'loading' | 'ready' | 'unreachable';
 export type SyncStatus = 'connected' | 'reconnecting';
+
+interface SelectedProjectRecord {
+    projectId: ProjectId;
+    daemonId: string;
+}
+
+function readSelectedProject(storage: KeyValueStorage | undefined): SelectedProjectRecord | undefined {
+    const raw = readStored(storage, SELECTED_PROJECT_KEY);
+    if (typeof raw === 'string' && raw) return { projectId: raw, daemonId: LOCAL_DAEMON_ID };
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const candidate = raw as { projectId?: unknown; daemonId?: unknown };
+        if (typeof candidate.projectId === 'string' && candidate.projectId) {
+            return {
+                projectId: candidate.projectId,
+                daemonId:
+                    typeof candidate.daemonId === 'string' && isValidDaemonId(candidate.daemonId)
+                        ? candidate.daemonId
+                        : LOCAL_DAEMON_ID,
+            };
+        }
+    }
+    return undefined;
+}
+
+function writeSelectedProject(storage: KeyValueStorage | undefined, projectId: ProjectId, daemonId: string): void {
+    writeStored(storage, SELECTED_PROJECT_KEY, daemonId === LOCAL_DAEMON_ID ? projectId : { projectId, daemonId });
+}
+
+export interface EnrolledDaemonSession {
+    readonly daemonId: string;
+    readonly connectionId: string;
+    readonly machineId: string;
+    readonly backendId?: string;
+    readonly transport: Transport;
+    readonly gatedTransport: Transport;
+    readonly streams: StreamStore;
+    readonly models: ModelsStore;
+    readonly github: GitHubStore;
+    readonly gitlab: GitLabStore;
+    readonly states: Map<ProjectId, ProjectState>;
+    phase: RootPhase;
+    loadError: string;
+    projects: Project[];
+    spaceLinks: WorkerBackendLink[];
+    agents: AgentInfo[];
+    agentsStatus: 'loading' | 'ready' | 'failed';
+    agentsError: string;
+    home?: string;
+    cursor: number;
+    unsubscribe?: () => void;
+    resyncTimer?: ReturnType<typeof setTimeout>;
+}
+
+export interface DaemonProjectBinding {
+    daemonId: string;
+    machineId?: string;
+    backendId?: string;
+    spaceId?: string;
+    isLocal: boolean;
+    status: DaemonEntryStatus;
+    error?: string;
+    transport: Transport;
+    project: Project;
+    state?: ProjectState;
+}
+
+export interface DaemonMachineChoice {
+    daemonId: string;
+    isLocal: boolean;
+    name: string;
+    machineId?: string;
+    connectionId?: string;
+    backendId?: string;
+    spaceId?: string;
+    online: boolean;
+    linked: boolean;
+    status: DaemonEntryStatus;
+    error?: string;
+    binding?: DaemonProjectBinding;
+}
 
 export interface Notice {
     level: 'info' | 'warn' | 'error';
@@ -83,12 +182,16 @@ export interface RootStoreOptions {
     storage?: KeyValueStorage;
     /** Shows a daemon notice to the person. */
     notify?: (notice: Notice) => void;
-    activityEvent?: (event: ClowdyEvent, root: RootStore) => void;
+    activityEvent?: (event: ClowdyEvent, root: RootStore, daemonId?: string) => void;
     /** Selections every project's window starts with (fixtures mode reads them from the page URL). */
     initialUi?: InitialProjectUi;
     /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
     backends?: Backends;
     canonicalLocalSpaces?: boolean;
+    primaryDaemonId?: string;
+    ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
+    wrapEnrolledTransport?: (transport: Transport) => Transport;
+    createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
 }
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
@@ -103,7 +206,25 @@ export class RootStore {
     #sharedRead = 0;
     #sharedReading: Promise<void> | undefined;
     get navigationProjects(): Project[] {
-        return [...this.projects, ...this.sharedSpaces.map(choice => this.sharedProject(choice))];
+        const extraEnrolled: Project[] = [];
+        for (const peer of this.enrolled.values()) {
+            for (const project of peer.projects) {
+                const link = peer.spaceLinks.find(candidate => candidate.projectId === project.id);
+                const represented =
+                    this.projects.some(candidate => candidate.id === project.id) ||
+                    (link !== undefined &&
+                        (this.projects.some(local => {
+                            const own = this.#backends?.linkOf(local.id);
+                            return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
+                        }) ||
+                            this.sharedSpaces.some(
+                                choice =>
+                                    choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
+                            )));
+                if (!represented) extraEnrolled.push(project);
+            }
+        }
+        return [...this.projects, ...this.sharedSpaces.map(choice => this.sharedProject(choice)), ...extraEnrolled];
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -163,12 +284,14 @@ export class RootStore {
             }
         }
         if (this.selectedProjectId && !this.navigationProjects.some(project => project.id === this.selectedProjectId)) {
+            if (this.#pendingSelection?.projectId === this.selectedProjectId) return;
             this.selectedProjectId = null;
             const first = this.navigationProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         } else if (
             this.phase === 'ready' &&
             !this.selectedProjectId &&
+            !this.#pendingSelection &&
             this.projects.length === 0 &&
             this.sharedSpaces[0]
         ) {
@@ -183,6 +306,8 @@ export class RootStore {
     communicationRecovered = false;
     /** Counts `skills.changed` events; the Skills settings refetch the catalog when it changes. */
     skillsRevision = 0;
+    /** Counts `mcp.changed` events; the MCP settings refetch the catalog when it changes. */
+    mcpRevision = 0;
     /** The agents the daemon knows, with who is signed in to each, their usage and settings. Loaded at start, and again on every `agents.changed`. */
     agents: AgentInfo[] = [];
     /** `loading` until the first answer; `failed` when the last fetch failed (`agents` then keeps what was known). */
@@ -190,8 +315,10 @@ export class RootStore {
     agentsError = '';
     readonly ui: UiStore;
     readonly activity: ActivityStore;
+    readonly daemons: DaemonRegistry;
+    readonly enrolled = observable.map<string, EnrolledDaemonSession>({}, { deep: false });
     readonly streams: StreamStore;
-    /** The models each agent offers, read when a model picker first asks. */
+    /** The models each agent offers on the primary daemon, read when a model picker first asks. */
     readonly models: ModelsStore;
     /** The pictures the projects show in place of the folder icon. */
     readonly projectIcons: ProjectIconsStore;
@@ -204,9 +331,32 @@ export class RootStore {
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
     readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
+    readonly #enrolledUiStates = observable.map<ProjectId, ProjectState>({}, { deep: false });
+    readonly #chatDaemons = new Map<string, string>();
+    readonly #runDaemons = new Map<string, string>();
+    readonly #workspaceDaemons = new Map<string, string>();
+    readonly #projectDaemons = new Map<string, string>();
+    readonly #enrolledConnecting = new Map<string, Promise<EnrolledDaemonSession>>();
+    readonly #enrolledEnsuring = new Map<
+        string,
+        Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }>
+    >();
+    readonly #peerAgentsSeq = new Map<string, number>();
+    readonly #peerAgentsInflight = new Map<string, Promise<void>>();
+    readonly #peerAgentsScheduled = new Set<string>();
+    readonly #peerResyncSeq = new Map<string, number>();
+    readonly #pendingSpaceEnsure = new Map<
+        string,
+        Map<string, { connectionId: string; machineId: string; backendId?: string; spaceId: string }>
+    >();
+    readonly #transportStreams = new WeakMap<Transport, StreamStore>();
+    readonly #transportModels = new WeakMap<Transport, ModelsStore>();
+    readonly #transportGithub = new WeakMap<Transport, GitHubStore>();
+    readonly #transportGitlab = new WeakMap<Transport, GitLabStore>();
+    #pendingSelection: SelectedProjectRecord | null = null;
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
-    readonly #activityEvent: ((event: ClowdyEvent, root: RootStore) => void) | undefined;
+    readonly #activityEvent: ((event: ClowdyEvent, root: RootStore, daemonId?: string) => void) | undefined;
     #unsubscribe: (() => void) | undefined;
     #agentsSeq = 0;
     #agentsInflight: Promise<void> | undefined;
@@ -225,6 +375,7 @@ export class RootStore {
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
     readonly #canonicalLocalSpaces: boolean;
+    readonly #hasEnrolledFactory: boolean;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
@@ -236,13 +387,24 @@ export class RootStore {
             activityEvent,
             backends,
             canonicalLocalSpaces = false,
+            primaryDaemonId,
+            ensureWorkspace,
+            wrapEnrolledTransport,
+            createEnrolledTransport,
         }: RootStoreOptions = {}
     ) {
         this.#backends = backends;
         this.#canonicalLocalSpaces = canonicalLocalSpaces;
+        this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
+        this.daemons = new DaemonRegistry(transport, {
+            primaryId: primaryDaemonId,
+            ensureWorkspace,
+            wrapTransport: wrapEnrolledTransport,
+            createEnrolledTransport,
+        });
         this.browserSettings = new BrowserSettingsStore(transport, storage);
         this.ui = new UiStore(
             storage,
@@ -251,30 +413,37 @@ export class RootStore {
             () => this.browserSettings.enabled,
             {
                 placeKey: (projectId, ui) => {
-                    const project = this.projectState(projectId);
+                    const project = this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId);
                     return project && project.project.folders.length > 0 ? placeKey(panelPlace(project, ui)) : null;
                 },
-                chatKey: (projectId, ui) => resolveChatPanelKey(this.projectState(projectId), ui),
+                chatKey: (projectId, ui) =>
+                    resolveChatPanelKey(this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId), ui),
             }
         );
         this.activity = new ActivityStore({
-            projects: () => this.projects,
-            projectUi: projectId => this.ui.forProject(projectId),
+            projects: () => this.navigationProjects,
+            projectUi: projectId => this.projectUi(projectId),
             projectState: projectId => this.projectState(projectId),
+            uiProjectId: projectId => this.uiProjectIdFor(projectId),
             connected: () => this.syncStatus === 'connected',
+            peerConnected: () =>
+                [...this.enrolled.values()].some(
+                    peer => peer.phase === 'ready' && this.daemons.entryOf(peer.daemonId)?.status === 'connected'
+                ),
             open: (projectId, chatId, runId) => {
-                this.selectProject(projectId, {
+                const uiProjectId = this.uiProjectIdFor(projectId);
+                this.selectProject(uiProjectId, {
                     after: () => {
                         this.ui.closeSettings();
-                        const ui = this.ui.forProject(projectId);
-                        const state = this.projectState(projectId);
+                        const ui = this.ui.forProject(uiProjectId);
+                        const state = this.projectState(projectId) ?? this.projectState(uiProjectId);
                         let navigationVersion = ++ui.navigationVersion;
                         const panelVersion = ui.sidePanelPlaceVersion;
-                        const side = sideChatsOf(projectId);
+                        const side = sideChatsOf(uiProjectId);
                         const sideSelection = side.selected;
                         const reveal = () => {
                             if (
-                                this.selectedProjectId !== projectId ||
+                                this.selectedProjectId !== uiProjectId ||
                                 ui.navigationVersion !== navigationVersion ||
                                 ui.sidePanelPlaceVersion !== panelVersion ||
                                 side.selected !== sideSelection
@@ -283,7 +452,7 @@ export class RootStore {
                             const chat = state?.chats.get(chatId);
                             if (!chat || chat.archivedAt !== undefined) return;
                             if (chat.sideChat) {
-                                const side = sideChatsOf(projectId);
+                                const side = sideChatsOf(uiProjectId);
                                 side.add(chatId);
                                 if (side.docked) ui.openSidePanelTab('sideChats');
                             } else {
@@ -306,13 +475,14 @@ export class RootStore {
         });
         this.streams = new StreamStore(transport);
         this.models = new ModelsStore(transport);
-        this.projectIcons = new ProjectIconsStore(transport);
+        this.projectIcons = new ProjectIconsStore(projectId => this.transportFor({ projectId }));
         this.github = new GitHubStore(transport);
         this.gitlab = new GitLabStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
             ui: false,
             activity: false,
+            daemons: false,
             streams: false,
             models: false,
             projectIcons: false,
@@ -355,7 +525,9 @@ export class RootStore {
 
     /** The selected project, once it has a state (it may still be loading). */
     get selectedProject(): ProjectState | undefined {
-        return this.selectedProjectId ? this.#states.get(this.selectedProjectId) : undefined;
+        return this.selectedProjectId
+            ? (this.#states.get(this.selectedProjectId) ?? this.#enrolledUiStates.get(this.selectedProjectId))
+            : undefined;
     }
 
     /** The window's state of the selected project, `undefined` while none is selected. */
@@ -363,19 +535,8 @@ export class RootStore {
         return this.selectedProjectId ? this.ui.forProject(this.selectedProjectId) : undefined;
     }
 
-    /**
-     * The selected project shows a backend Space's shared chats: a Space with no folder here, or a linked project switched to its
-     * Space's chats. Those chats run on the machines of the backend, so this computer's side panel, file search, terminal and
-     * local new chat are not offered beside them.
-     */
-    get sharedChatsShown(): boolean {
-        const project = this.selectedProject;
-        if (!project) return false;
-        if (project.backendOnly) return true;
-        const backends = this.#backends;
-        if (!backends) return false;
-        const choice = linkedSpaceChoice(project.id, project.project.name, backends);
-        return linkedSharedChats.of(project.id, choice) !== undefined;
+    get backendOnlySelected(): boolean {
+        return this.selectedProject?.backendOnly ?? false;
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
@@ -388,9 +549,636 @@ export class RootStore {
         return this.projectScreenReady && !this.ui.settingsOpen;
     }
 
-    /** A project's state, once the project was selected. */
+    /** Which daemon owns a project/chat/workspace place (`local`, `remote:<id>`, `enrolled:<conn>:<mach>`). */
+    resolveDaemonId(target?: PlaceTransportTarget): string {
+        if (target?.daemonId) return target.daemonId;
+        if (target?.chatId) {
+            const remembered = this.#chatDaemons.get(target.chatId);
+            if (remembered) return remembered;
+            for (const peer of this.enrolled.values()) {
+                for (const state of peer.states.values()) {
+                    if (state.chats.has(target.chatId)) {
+                        this.#chatDaemons.set(target.chatId, peer.daemonId);
+                        return peer.daemonId;
+                    }
+                }
+            }
+            for (const state of this.#states.values()) {
+                if (state.chats.has(target.chatId)) return this.daemons.primaryId;
+            }
+        }
+        if (target?.runId) {
+            const remembered = this.#runDaemons.get(target.runId);
+            if (remembered) return remembered;
+            for (const peer of this.enrolled.values()) {
+                for (const state of peer.states.values()) {
+                    if (state.runs.has(target.runId)) {
+                        this.#runDaemons.set(target.runId, peer.daemonId);
+                        return peer.daemonId;
+                    }
+                }
+            }
+            for (const state of this.#states.values()) {
+                if (state.runs.has(target.runId)) return this.daemons.primaryId;
+            }
+        }
+        if (target?.workspaceId) {
+            const remembered = this.#workspaceDaemons.get(target.workspaceId);
+            if (remembered) return remembered;
+            for (const peer of this.enrolled.values()) {
+                for (const state of peer.states.values()) {
+                    for (const chat of state.chats.values()) {
+                        if (chat.workspace?.id === target.workspaceId) {
+                            this.#workspaceDaemons.set(target.workspaceId, peer.daemonId);
+                            return peer.daemonId;
+                        }
+                    }
+                }
+            }
+            for (const state of this.#states.values()) {
+                for (const chat of state.chats.values()) {
+                    if (chat.workspace?.id === target.workspaceId) return this.daemons.primaryId;
+                }
+            }
+        }
+        const projectId = target?.projectId ?? this.selectedProjectId;
+        if (projectId) {
+            if (this.#pendingSelection?.projectId === projectId) return this.#pendingSelection.daemonId;
+            const projectDaemon = this.#projectDaemons.get(projectId);
+            if (projectDaemon) return projectDaemon;
+            if (!this.projects.some(local => local.id === projectId) && !this.#states.has(projectId)) {
+                for (const peer of this.enrolled.values()) {
+                    if (peer.states.has(projectId) || peer.projects.some(candidate => candidate.id === projectId)) {
+                        this.#projectDaemons.set(projectId, peer.daemonId);
+                        return peer.daemonId;
+                    }
+                }
+            }
+        }
+        return this.daemons.primaryId;
+    }
+
+    /** Records which daemon owns a newly created chat synchronously before SSE `chat.upserted` arrives. */
+    rememberChatDaemon(chatId: ChatId, daemonId: string): void {
+        if (chatId && daemonId) this.#chatDaemons.set(chatId, daemonId);
+    }
+
+    /** Records which daemon owns an opened/created worktree synchronously. */
+    rememberWorkspaceDaemon(workspaceId: WorkspaceId, daemonId: string): void {
+        if (workspaceId && daemonId) this.#workspaceDaemons.set(workspaceId, daemonId);
+    }
+
+    /** Returns the bound daemon `Transport` for the target place (never falls back to local for non-local/offline/revoked daemons). */
+    transportFor(target?: PlaceTransportTarget): Transport {
+        return this.daemons.transportOf(this.resolveDaemonId(target));
+    }
+
+    /** Returns every project ID known across the primary daemon and connected enrolled peers (for GitHub policy / lookups). */
+    allProjectIds(): ProjectId[] {
+        const ids = new Set<ProjectId>(this.projects.map(project => project.id));
+        for (const peer of this.enrolled.values()) {
+            for (const project of peer.projects) ids.add(project.id);
+            for (const projectId of peer.states.keys()) ids.add(projectId);
+        }
+        return [...ids];
+    }
+
+    /** Metadata of a project by ID across the primary daemon and enrolled peers (even before its state loads). */
+    projectById(projectId: ProjectId): Project | undefined {
+        const local = this.projects.find(candidate => candidate.id === projectId);
+        if (local) return local;
+        const loaded = this.projectState(projectId)?.project;
+        if (loaded) return loaded;
+        for (const peer of this.enrolled.values()) {
+            const remote = peer.projects.find(candidate => candidate.id === projectId);
+            if (remote) return remote;
+        }
+        return undefined;
+    }
+
+    /** Project metadata and Space binding for `WindowGitHubPolicy`, including unloaded enrolled peer and Space-linked projects. */
+    policyProject(projectId: ProjectId): PolicyProject | undefined {
+        const state = this.projectState(projectId);
+        const space = this.spaceTargetFor({ projectId });
+        const transport = this.transportFor({ projectId });
+        if (state) {
+            return {
+                folders: state.project.folders,
+                chats: state.chats,
+                loaded: state.status === 'ready',
+                space,
+                transport,
+                spaceForChat: chatId => this.spaceTargetFor({ projectId, chatId }),
+            };
+        }
+        let peerOwner: EnrolledDaemonSession | undefined;
+        let peerProject: Project | undefined;
+        for (const peer of this.enrolled.values()) {
+            const candidate = peer.projects.find(project => project.id === projectId);
+            if (candidate) {
+                peerOwner = peer;
+                peerProject = candidate;
+                break;
+            }
+        }
+        if (peerOwner && peerProject) {
+            return {
+                folders: peerProject.folders,
+                chats: EMPTY_POLICY_CHATS,
+                loaded: false,
+                spaceKnown: peerOwner.phase === 'ready',
+                space,
+                transport,
+                spaceForChat: chatId => this.spaceTargetFor({ projectId, chatId }),
+            };
+        }
+        if (space) {
+            const localProject = this.projects.find(project => project.id === projectId);
+            return {
+                folders: localProject?.folders ?? [],
+                chats: EMPTY_POLICY_CHATS,
+                loaded: false,
+                spaceKnown: true,
+                space,
+                transport,
+                spaceForChat: chatId => this.spaceTargetFor({ projectId, chatId }),
+            };
+        }
+        return undefined;
+    }
+
+    #peerForTransport(transport: Transport | undefined): EnrolledDaemonSession | undefined {
+        if (!transport || transport === this.transport) return undefined;
+        for (const peer of this.enrolled.values()) {
+            if (peer.transport === transport || peer.gatedTransport === transport) return peer;
+        }
+        const daemonId = this.daemons.daemonIdOf(transport);
+        return daemonId ? this.enrolled.get(daemonId) : undefined;
+    }
+
+    #gatedTransport(daemonId: string): Transport {
+        const daemons = this.daemons;
+        return new Proxy({} as Transport, {
+            get(_target, prop) {
+                const active = daemons.transportOf(daemonId);
+                const value = Reflect.get(active, prop, active);
+                return typeof value === 'function' ? value.bind(active) : value;
+            },
+            has(_target, prop) {
+                return prop in daemons.transportOf(daemonId);
+            },
+        });
+    }
+
+    /** Returns the `StreamStore` bound to the daemon owning the target chat/project/transport. */
+    streamsFor(target?: PlaceTransportTarget & { transport?: Transport }): StreamStore {
+        if (target?.transport) {
+            if (target.transport === this.transport) return this.streams;
+            const peer = this.#peerForTransport(target.transport);
+            if (peer) return peer.streams;
+            let store = this.#transportStreams.get(target.transport);
+            if (!store) {
+                store = new StreamStore(target.transport);
+                this.#transportStreams.set(target.transport, store);
+            }
+            return store;
+        }
+        const daemonId = this.resolveDaemonId(target);
+        const transport = this.daemons.transportOf(daemonId);
+        if (daemonId === this.daemons.primaryId) return this.streams;
+        const peer = this.enrolled.get(daemonId);
+        if (peer && (peer.transport === transport || peer.gatedTransport === transport)) return peer.streams;
+        let store = this.#transportStreams.get(transport);
+        if (!store) {
+            store = new StreamStore(transport);
+            this.#transportStreams.set(transport, store);
+        }
+        return store;
+    }
+
+    /** Returns the `ModelsStore` bound to the daemon owning the target chat/project/transport. */
+    modelsFor(target?: PlaceTransportTarget & { transport?: Transport }): ModelsStore {
+        if (target?.transport) {
+            if (target.transport === this.transport) return this.models;
+            const peer = this.#peerForTransport(target.transport);
+            if (peer) return peer.models;
+            let store = this.#transportModels.get(target.transport);
+            if (!store) {
+                store = new ModelsStore(target.transport);
+                this.#transportModels.set(target.transport, store);
+            }
+            return store;
+        }
+        const daemonId = this.resolveDaemonId(target);
+        const transport = this.daemons.transportOf(daemonId);
+        if (daemonId === this.daemons.primaryId) return this.models;
+        const peer = this.enrolled.get(daemonId);
+        if (peer && (peer.transport === transport || peer.gatedTransport === transport)) return peer.models;
+        let store = this.#transportModels.get(transport);
+        if (!store) {
+            store = new ModelsStore(transport);
+            this.#transportModels.set(transport, store);
+        }
+        return store;
+    }
+
+    /** Returns the agents state for the daemon owning `transport` (or primary daemon when unbound). */
+    agentsFor(target?: { transport?: Transport }): {
+        agents: AgentInfo[];
+        status: 'loading' | 'ready' | 'failed';
+        error: string;
+        refresh: () => Promise<void>;
+    } {
+        const peer = this.#peerForTransport(target?.transport);
+        if (peer) {
+            return {
+                agents: peer.agents,
+                status: peer.agentsStatus,
+                error: peer.agentsError,
+                refresh: () => this.refreshPeerAgents(peer),
+            };
+        }
+        const daemonId = this.daemons.daemonIdOf(target?.transport);
+        if (daemonId && daemonId !== this.daemons.primaryId) {
+            const entry = this.daemons.entryOf(daemonId);
+            const status = entry?.status === 'connecting' ? 'loading' : 'failed';
+            return {
+                agents: [],
+                status,
+                error: status === 'failed' ? (entry?.error ?? 'This machine is unavailable') : '',
+                refresh: async () => undefined,
+            };
+        }
+        return {
+            agents: this.agents,
+            status: this.agentsStatus,
+            error: this.agentsError,
+            refresh: () => this.refreshAgents(),
+        };
+    }
+
+    /** Returns the `GitHubStore` for the daemon owning `transport` (or primary daemon). */
+    githubFor(transport?: Transport): GitHubStore {
+        const peer = this.#peerForTransport(transport);
+        if (peer) return peer.github;
+        const daemonId = this.daemons.daemonIdOf(transport);
+        if (transport && daemonId && daemonId !== this.daemons.primaryId) {
+            let store = this.#transportGithub.get(transport);
+            if (!store) {
+                store = new GitHubStore(transport);
+                this.#transportGithub.set(transport, store);
+            }
+            return store;
+        }
+        return this.github;
+    }
+
+    /** Returns the `GitLabStore` for the daemon owning `transport` (or primary daemon). */
+    gitlabFor(transport?: Transport): GitLabStore {
+        const peer = this.#peerForTransport(transport);
+        if (peer) return peer.gitlab;
+        const daemonId = this.daemons.daemonIdOf(transport);
+        if (transport && daemonId && daemonId !== this.daemons.primaryId) {
+            let store = this.#transportGitlab.get(transport);
+            if (!store) {
+                store = new GitLabStore(transport);
+                this.#transportGitlab.set(transport, store);
+            }
+            return store;
+        }
+        return this.gitlab;
+    }
+
+    /** Returns the daemon home directory (`~`) for the target place's daemon. */
+    homeFor(target?: PlaceTransportTarget & { transport?: Transport }): string | undefined {
+        const transport = target?.transport ?? this.transportFor(target);
+        return homeFolder.forTransport(transport);
+    }
+
+    /** Retries connecting to a remembered remote/enrolled selection. */
+    async retryPendingSelection(): Promise<void> {
+        const pending = this.#pendingSelection;
+        if (!pending) return;
+        this.daemons.applyWorkspaceStatus({ daemonId: pending.daemonId, status: 'connecting' });
+        await this.#restorePendingEnrolledSelection(pending);
+    }
+
+    /** Clears an unavailable remembered remote selection and moves to the first available local project. */
+    clearPendingSelection(): void {
+        this.#pendingSelection = null;
+        this.selectedProjectId = null;
+        const next = this.projects.find(project => !project.personal) ?? this.navigationProjects[0];
+        if (next) this.selectProject(next.id, { instant: true });
+    }
+
+    /** Returns the status of a remembered remote/enrolled selection when unavailable, offline, revoked, or connecting. */
+    get pendingRemoteSelection():
+        | { projectId: ProjectId; daemonId: string; status: DaemonEntryStatus; error?: string }
+        | undefined {
+        const pending = this.#pendingSelection;
+        if (!pending || this.selectedProjectId !== pending.projectId) return undefined;
+        const entry = this.daemons.entryOf(pending.daemonId);
+        return {
+            projectId: pending.projectId,
+            daemonId: pending.daemonId,
+            status: entry?.status ?? 'connecting',
+            ...(entry?.error && { error: entry.error }),
+        };
+    }
+
+    get backends(): Backends | undefined {
+        return this.#backends;
+    }
+
+    /** Maps a daemon-local project ID to its Space/sidebar UI project ID when represented inside a Space. */
+    uiProjectIdFor(projectId: ProjectId): ProjectId {
+        if (
+            this.#states.has(projectId) ||
+            this.#enrolledUiStates.has(projectId) ||
+            this.projects.some(candidate => candidate.id === projectId)
+        )
+            return projectId;
+        for (const peer of this.enrolled.values()) {
+            const link = peer.spaceLinks.find(candidate => candidate.projectId === projectId);
+            if (!link) continue;
+            const local = this.projects.find(candidate => {
+                const own = this.#backends?.linkOf(candidate.id);
+                return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
+            });
+            if (local) return local.id;
+            const shared = this.sharedSpaces.find(
+                choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
+            );
+            if (shared) return keyOf(shared);
+        }
+        return projectId;
+    }
+
+    /** The `ProjectUi` owning a sidebar Space or project ID. */
+    projectUi(projectId: ProjectId): ProjectUi {
+        return this.ui.forProject(this.uiProjectIdFor(projectId));
+    }
+
+    /** Display name of a daemon (`This computer` or its machine name). */
+    daemonLabel(daemonId: string): string {
+        if (daemonId === this.daemons.primaryId) {
+            const own = this.#backends?.worker.memberships[0];
+            if (own) {
+                const conn = this.#backends?.connectionOfBackend(own.backendId);
+                const machine = conn
+                    ? this.#backends?.directories.get(conn.id)?.machines.find(m => m.id === own.machineId)
+                    : undefined;
+                if (machine) return machine.name;
+            }
+            return 'This computer';
+        }
+        const parsed = parseEnrolledDaemonId(daemonId);
+        if (parsed) {
+            const machine = this.#backends?.directories
+                .get(parsed.connectionId)
+                ?.machines.find(m => m.id === parsed.machineId);
+            if (machine) return machine.name;
+        }
+        return 'Remote machine';
+    }
+
+    /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */
+    spaceForUiProject(uiProjectId: ProjectId): { backendId: string; spaceId: string } | undefined {
+        const local = this.#backends?.linkOf(uiProjectId);
+        if (local) return { backendId: local.backendId, spaceId: local.spaceId };
+        const shared = this.sharedSpaces.find(choice => keyOf(choice) === uiProjectId);
+        if (shared?.connection.backendId) return { backendId: shared.connection.backendId, spaceId: shared.space.id };
+        for (const peer of this.enrolled.values()) {
+            const link = peer.spaceLinks.find(candidate => candidate.projectId === uiProjectId);
+            if (link) return { backendId: link.backendId, spaceId: link.spaceId };
+        }
+        return undefined;
+    }
+
+    /** All daemon project bindings belonging to one sidebar project/Space (`local` + connected enrolled peers). */
+    projectBindings(uiProjectId: ProjectId): DaemonProjectBinding[] {
+        const bindings: DaemonProjectBinding[] = [];
+        const localState = this.#states.get(uiProjectId);
+        const space = this.spaceForUiProject(uiProjectId);
+        const primaryEntry = this.daemons.entryOf(this.daemons.primaryId);
+        if (localState && !localState.backendOnly) {
+            const machineId = space
+                ? this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId
+                : undefined;
+            bindings.push({
+                daemonId: this.daemons.primaryId,
+                ...(machineId && { machineId }),
+                ...(space && { backendId: space.backendId, spaceId: space.spaceId }),
+                isLocal: this.transport.isLocal !== false,
+                status: primaryEntry?.status ?? 'connected',
+                ...(primaryEntry?.error && { error: primaryEntry.error }),
+                transport: this.transport,
+                project: localState.project,
+                state: localState,
+            });
+        }
+        if (space) {
+            for (const peer of this.enrolled.values()) {
+                const link = peer.spaceLinks.find(
+                    candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
+                );
+                const project = link ? peer.projects.find(candidate => candidate.id === link.projectId) : undefined;
+                if (!project) continue;
+                const entry = this.daemons.entryOf(peer.daemonId);
+                bindings.push({
+                    daemonId: peer.daemonId,
+                    machineId: peer.machineId,
+                    backendId: space.backendId,
+                    spaceId: space.spaceId,
+                    isLocal: false,
+                    status: entry?.status ?? 'connecting',
+                    ...(entry?.error && { error: entry.error }),
+                    transport: entry ? this.daemons.transportOf(peer.daemonId) : peer.transport,
+                    project,
+                    state: peer.states.get(project.id),
+                });
+            }
+        }
+        return bindings;
+    }
+
+    /** The Space identity + machineId owning a given project or chat for GitHub identity checks. */
+    spaceTargetFor(target: {
+        projectId: ProjectId;
+        chatId?: ChatId;
+    }): { backendId: string; spaceId: string; machineId: string; transport: Transport } | undefined {
+        const space = this.spaceForUiProject(target.projectId);
+        if (!space) return undefined;
+        const daemonId = this.resolveDaemonId({
+            projectId: target.projectId,
+            ...(target.chatId && { chatId: target.chatId }),
+        });
+        if (daemonId !== this.daemons.primaryId) {
+            const peer = this.enrolled.get(daemonId);
+            return peer
+                ? {
+                      backendId: space.backendId,
+                      spaceId: space.spaceId,
+                      machineId: peer.machineId,
+                      transport: this.daemons.transportOf(peer.daemonId),
+                  }
+                : undefined;
+        }
+        const machineId = this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
+        return machineId
+            ? {
+                  backendId: space.backendId,
+                  spaceId: space.spaceId,
+                  machineId,
+                  transport: this.daemons.transportOf(this.daemons.primaryId),
+              }
+            : undefined;
+    }
+
+    /** All online/known machines available for starting chats in a sidebar project/Space. */
+    spaceMachineChoices(uiProjectId: ProjectId): DaemonMachineChoice[] {
+        const bindings = this.projectBindings(uiProjectId);
+        const space = this.spaceForUiProject(uiProjectId);
+        const choices: DaemonMachineChoice[] = [];
+        const seen = new Set<string>();
+        const localBinding = bindings.find(binding => binding.isLocal);
+        if (localBinding) {
+            seen.add(localBinding.daemonId);
+            const conn = space ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
+            const ownMachine =
+                conn && this.#backends?.directories.get(conn.id)?.machines.find(m => m.id === localBinding.machineId);
+            choices.push({
+                daemonId: localBinding.daemonId,
+                isLocal: true,
+                name: ownMachine?.name ?? 'This computer',
+                ...(localBinding.machineId && { machineId: localBinding.machineId }),
+                ...(space && { backendId: space.backendId, spaceId: space.spaceId }),
+                online: true,
+                linked: true,
+                status: localBinding.status,
+                ...(localBinding.error && { error: localBinding.error }),
+                binding: localBinding,
+            });
+        }
+        if (space) {
+            const conn = this.#backends?.connectionOfBackend(space.backendId);
+            const ownMachineId = this.#backends?.worker.memberships.find(
+                m => m.backendId === space.backendId
+            )?.machineId;
+            const machines = conn ? (this.#backends?.directories.get(conn.id)?.machines ?? []) : [];
+            for (const machine of machines) {
+                if (machine.id === ownMachineId) continue;
+                const access = machine.workspace?.access;
+                if (access !== 'owner' && access !== 'granted') continue;
+                const binding = bindings.find(candidate => candidate.machineId === machine.id);
+                if (machine.spaceIds ? !machine.spaceIds.includes(space.spaceId) : !binding) continue;
+                const daemonId = binding?.daemonId ?? `enrolled:${conn!.id}:${machine.id}`;
+                if (seen.has(daemonId)) continue;
+                seen.add(daemonId);
+                const entry = this.daemons.entryOf(daemonId);
+                const effectiveStatus: DaemonEntryStatus =
+                    binding?.status ?? entry?.status ?? (machine.online ? 'connected' : 'offline');
+                const effectiveError = binding?.error ?? entry?.error;
+                const effectiveOnline =
+                    machine.online &&
+                    effectiveStatus !== 'offline' &&
+                    effectiveStatus !== 'revoked' &&
+                    effectiveStatus !== 'failed' &&
+                    effectiveStatus !== 'unavailable';
+                choices.push({
+                    daemonId,
+                    isLocal: false,
+                    name: machine.name,
+                    machineId: machine.id,
+                    connectionId: conn!.id,
+                    backendId: space.backendId,
+                    spaceId: space.spaceId,
+                    online: effectiveOnline,
+                    linked: Boolean(binding),
+                    status: effectiveStatus,
+                    ...(effectiveError && { error: effectiveError }),
+                    ...(binding && { binding }),
+                });
+            }
+        }
+        for (const binding of bindings) {
+            if (seen.has(binding.daemonId)) continue;
+            seen.add(binding.daemonId);
+            choices.push({
+                daemonId: binding.daemonId,
+                isLocal: binding.isLocal,
+                name: this.daemonLabel(binding.daemonId),
+                ...(binding.machineId && { machineId: binding.machineId }),
+                ...(binding.backendId && { backendId: binding.backendId }),
+                ...(binding.spaceId && { spaceId: binding.spaceId }),
+                online: binding.status === 'connected',
+                linked: true,
+                status: binding.status,
+                ...(binding.error && { error: binding.error }),
+                binding,
+            });
+        }
+        return choices;
+    }
+
+    /** Resolves which daemon project binding is active for the currently displayed chat, run, or draft in `uiProjectId`. */
+    activePlaceBinding(
+        uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined
+    ): DaemonProjectBinding | undefined {
+        if (!uiProjectId) return undefined;
+        const bindings = this.projectBindings(uiProjectId);
+        if (bindings.length === 0) return undefined;
+        const ui = this.ui.forProject(uiProjectId);
+        if (ui.draft) {
+            if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
+            return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+        }
+        if (ui.runId !== null) {
+            const knownRunDaemon = this.#runDaemons.get(ui.runId);
+            if (knownRunDaemon) return bindings.find(binding => binding.daemonId === knownRunDaemon);
+            const owner = bindings.find(binding => binding.state?.runs.has(ui.runId!));
+            if (owner) return owner;
+        }
+        if (ui.chatId !== null) {
+            const knownChatDaemon = this.#chatDaemons.get(ui.chatId);
+            if (knownChatDaemon) return bindings.find(binding => binding.daemonId === knownChatDaemon);
+            const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
+            if (owner) return owner;
+        }
+        for (const binding of bindings) {
+            if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
+                return binding;
+            }
+        }
+        return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+    }
+
+    /** Resolves the daemon binding shown in the SidePanel (`ui.sidePanelPlace` if explicitly opened, else the active chat/draft). */
+    panelPlaceBinding(
+        uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined
+    ): DaemonProjectBinding | undefined {
+        if (!uiProjectId) return undefined;
+        const bindings = this.projectBindings(uiProjectId);
+        const ui = this.ui.forProject(uiProjectId);
+        const selectedFolderId = ui.sidePanelPlace?.folder.id;
+        if (selectedFolderId) {
+            const byFolder = bindings.find(binding =>
+                binding.project.folders.some(folder => folder.id === selectedFolderId)
+            );
+            if (byFolder) return byFolder;
+        }
+        return this.activePlaceBinding(uiProjectId);
+    }
+
+    /** A project's state, once the project was selected (including enrolled peer project IDs). */
     projectState(projectId: ProjectId): ProjectState | undefined {
-        return this.#states.get(projectId);
+        const direct = this.#states.get(projectId) ?? this.#enrolledUiStates.get(projectId);
+        if (direct) return direct;
+        for (const peer of this.enrolled.values()) {
+            const peerState = peer.states.get(projectId);
+            if (peerState) return peerState;
+        }
+        return undefined;
     }
 
     /** Fetches the project list and follows the event feed. Called at start and by the retry button. */
@@ -406,6 +1194,7 @@ export class RootStore {
             await currentPullRequestAttribution(this.transport).catch(() => undefined);
 
             homeFolder.set(snapshot.home);
+            homeFolder.setFor(this.transport, snapshot.home);
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
                 this.setWorktreeStart(snapshot.worktreeStart ?? 'base');
@@ -417,10 +1206,19 @@ export class RootStore {
             this.#follow(snapshot.cursor);
             void this.refreshAgents();
 
-            const stored = readStored(this.#storage, SELECTED_PROJECT_KEY);
+            const stored = readSelectedProject(this.#storage);
+            if (stored && stored.daemonId !== LOCAL_DAEMON_ID && stored.daemonId !== this.daemons.primaryId) {
+                // Fail closed on remembered remote/enrolled projects: never fall back silently to a local project.
+                runInAction(() => {
+                    this.#pendingSelection = stored;
+                    this.selectedProjectId = stored.projectId;
+                });
+                void this.#restorePendingEnrolledSelection(stored);
+                return;
+            }
             // Nothing remembered: the first project of the person's own, and the personal space when there is none.
             const first =
-                this.projects.find(project => project.id === stored) ??
+                (stored && this.projects.find(project => project.id === stored.projectId)) ??
                 this.projects.find(project => !project.personal) ??
                 this.projects[0];
 
@@ -438,7 +1236,22 @@ export class RootStore {
 
         if (!project) return;
 
-        if (!this.#states.has(projectId)) {
+        if (!this.#states.has(projectId) && !this.#enrolledUiStates.has(projectId)) {
+            const enrolledPeer = [...this.enrolled.values()].find(peer =>
+                peer.projects.some(candidate => candidate.id === projectId)
+            );
+            const enrolledProject = enrolledPeer?.projects.find(candidate => candidate.id === projectId);
+            if (enrolledPeer && enrolledProject && !this.projects.some(local => local.id === projectId)) {
+                const peerState =
+                    enrolledPeer.states.get(projectId) ??
+                    new ProjectState(enrolledPeer.gatedTransport, enrolledProject);
+                this.#syncPeerSource(enrolledPeer, peerState);
+                enrolledPeer.states.set(projectId, peerState);
+                this.#enrolledUiStates.set(projectId, peerState);
+                this.#projectDaemons.set(projectId, enrolledPeer.daemonId);
+                void peerState.load().then(() => this.#indexPeerState(enrolledPeer, peerState));
+                return peerState;
+            }
             const state = new ProjectState(this.transport, project);
 
             this.#states.set(projectId, state);
@@ -464,7 +1277,51 @@ export class RootStore {
             }
         }
 
-        return this.#states.get(projectId);
+        // Also prepare/load any connected enrolled peer project linked to the same Space.
+        this.#connectSpaceEnrolledPeers(projectId);
+
+        return this.#states.get(projectId) ?? this.#enrolledUiStates.get(projectId);
+    }
+
+    #connectSpaceEnrolledPeers(projectId: ProjectId | null | undefined): void {
+        if (!projectId) return;
+        const space = this.spaceForUiProject(projectId);
+        if (!space) return;
+        for (const peer of this.enrolled.values()) {
+            const link = peer.spaceLinks.find(
+                candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
+            );
+            const remoteProject = link && peer.projects.find(candidate => candidate.id === link.projectId);
+            if (remoteProject && this.#states.has(projectId)) void this.#ensurePeerProjectLoaded(peer, remoteProject);
+        }
+        const canAutoOpen =
+            this.#hasEnrolledFactory || (typeof window !== 'undefined' && Boolean(window.desktop?.backends));
+        if (!canAutoOpen) return;
+        const conn = this.#backends?.connected.find(c => c.backendId === space.backendId);
+        if (!conn) return;
+        const dir = this.#backends?.directories.get(conn.id);
+        if (!dir) {
+            void this.#backends?.refreshDirectory(conn).catch(() => undefined);
+            return;
+        }
+        const ownMachineId = this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
+        for (const machine of dir.machines) {
+            if (
+                machine.id === ownMachineId ||
+                !machine.online ||
+                (machine.workspace?.access !== 'owner' && machine.workspace?.access !== 'granted') ||
+                !machine.spaceIds?.includes(space.spaceId)
+            )
+                continue;
+            const daemonId = `enrolled:${conn.id}:${machine.id}`;
+            if (!this.enrolled.has(daemonId) && !this.#enrolledConnecting.has(daemonId)) {
+                void this.openEnrolledDaemon({
+                    connectionId: conn.id,
+                    machineId: machine.id,
+                    backendId: space.backendId,
+                }).catch(() => undefined);
+            }
+        }
     }
 
     /**
@@ -474,7 +1331,7 @@ export class RootStore {
      */
     selectProject(
         projectId: ProjectId,
-        { instant = false, after }: { instant?: boolean; after?: () => void } = {}
+        { instant = false, after, daemonId }: { instant?: boolean; after?: () => void; daemonId?: string } = {}
     ): void {
         const state = this.prepareProject(projectId);
         if (!state) return;
@@ -483,12 +1340,14 @@ export class RootStore {
             void state.source.refresh();
         }
 
+        const resolvedDaemon = daemonId ?? this.#projectDaemons.get(projectId) ?? this.daemons.primaryId;
         const apply = () => {
-            if (this.#states.get(projectId) !== state) return;
+            if ((this.#states.get(projectId) ?? this.#enrolledUiStates.get(projectId)) !== state) return;
             runInAction(() => {
+                this.#pendingSelection = null;
                 this.selectedProjectId = projectId;
             });
-            writeStored(this.#storage, SELECTED_PROJECT_KEY, projectId);
+            writeSelectedProject(this.#storage, projectId, resolvedDaemon);
             after?.();
         };
         const from = this.selectedProjectId;
@@ -571,6 +1430,23 @@ export class RootStore {
         );
     }
 
+    #syncPeerSource(peer: EnrolledDaemonSession, state: ProjectState): void {
+        if (!this.#backends) return;
+        const link = peer.spaceLinks.find(candidate => candidate.projectId === state.id);
+        const uiProjectId = this.uiProjectIdFor(state.id);
+        const current = state.source;
+        if (link && current?.target.backendId === link.backendId && current.target.spaceId === link.spaceId) return;
+        if (!link && !current) return;
+        state.useSource(
+            link
+                ? new BackendTaskSource(
+                      { backendId: link.backendId, spaceId: link.spaceId, uiProjectId },
+                      this.#backends
+                  )
+                : undefined
+        );
+    }
+
     /** Follows the links of the projects to backend Spaces: they arrive after the window starts, and change when the person links or unlinks a Space. */
     watchLinks(): () => void {
         const backends = this.#backends;
@@ -578,9 +1454,18 @@ export class RootStore {
         if (!backends) return () => undefined;
 
         return reaction(
-            () => JSON.stringify([backends.worker.links, backends.connected.map(c => [c.id, c.backendId, c.user?.id])]),
+            () =>
+                JSON.stringify([
+                    backends.worker.links,
+                    backends.connected.map(c => [c.id, c.backendId, c.user?.id]),
+                    [...backends.directories.entries()].map(([id, dir]) => [
+                        id,
+                        dir.machines.map(m => [m.id, m.online, m.spaceIds, m.workspace?.access]),
+                    ]),
+                ]),
             () => {
                 this.#states.forEach(state => this.#syncSource(state));
+                this.#connectSpaceEnrolledPeers(this.selectedProjectId);
                 void this.refreshSharedSpaces(true);
             },
             { fireImmediately: true }
@@ -590,7 +1475,7 @@ export class RootStore {
     /** The project that holds the task or the label a task command names, when it has a backend source. */
     #sourceStateOf(input: CommandInput): ProjectState | undefined {
         const fields = input as { projectId?: string; taskId?: string; labelId?: string };
-        const byProject = fields.projectId ? this.#states.get(fields.projectId) : undefined;
+        const byProject = fields.projectId ? this.projectState(fields.projectId) : undefined;
 
         if (byProject) return byProject.source ? byProject : undefined;
 
@@ -601,18 +1486,44 @@ export class RootStore {
 
             if (fields.labelId && state.labels.some(label => label.id === fields.labelId)) return state;
         }
+        for (const peer of this.enrolled.values()) {
+            for (const state of peer.states.values()) {
+                if (!state.source) continue;
+                if (fields.taskId && state.taskById(fields.taskId)) return state;
+                if (fields.labelId && state.labels.some(label => label.id === fields.labelId)) return state;
+            }
+        }
 
         return undefined;
     }
 
     /** Sends a command. A daemon that cannot be reached comes back as an `unavailable` result, like any refusal. A task command of a backend Space goes to the backend, never to the daemon. */
     async commandForProject(project: ProjectState, input: CommandInput): Promise<CommandResult> {
-        if (this.#states.get(project.id) !== project && project.backendOnly)
+        const localState = this.#states.get(project.id);
+        let peerOwner: EnrolledDaemonSession | undefined;
+        for (const peer of this.enrolled.values()) {
+            if (peer.states.get(project.id) === project) {
+                peerOwner = peer;
+                break;
+            }
+        }
+        const isPeerState = Boolean(peerOwner) || (localState !== project && !project.backendOnly);
+        if (!isPeerState && localState !== project && project.backendOnly)
             return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
         if (project.source && isTaskCommand(input)) return project.source.command(input);
         if (project.backendOnly)
             return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
-        return this.#commandLocal(input);
+        const daemonId = peerOwner
+            ? peerOwner.daemonId
+            : localState === project
+              ? this.daemons.primaryId
+              : this.resolveDaemonId({ projectId: project.id });
+        const transport = peerOwner
+            ? this.daemons.transportOf(peerOwner.daemonId)
+            : localState === project
+              ? this.daemons.transportOf(this.daemons.primaryId)
+              : project.transport;
+        return this.#commandOn(transport, input, daemonId);
     }
 
     async command(input: CommandInput): Promise<CommandResult> {
@@ -629,12 +1540,22 @@ export class RootStore {
             if (state?.source) return state.source.command(input);
         }
 
-        return this.#commandLocal(input);
+        const fields = input as { projectId?: string; chatId?: string; runId?: string; workspaceId?: string };
+        const daemonId = this.resolveDaemonId({
+            projectId: fields.projectId,
+            chatId: fields.chatId,
+            runId: fields.runId,
+            workspaceId: fields.workspaceId,
+        });
+        const transport = this.daemons.transportOf(daemonId);
+        return this.#commandOn(transport, input, daemonId);
     }
 
-    async #commandLocal(input: CommandInput): Promise<CommandResult> {
+    async #commandOn(transport: Transport, input: CommandInput, daemonId: string): Promise<CommandResult> {
         try {
-            return await this.transport.command(input);
+            const result = await transport.command(input);
+            if (result.ok) this.#recordCommandOwnership(input, result.data, daemonId);
+            return result;
         } catch (error) {
             return {
                 ok: false,
@@ -644,6 +1565,18 @@ export class RootStore {
                     message: error instanceof Error ? error.message : 'The daemon cannot be reached',
                 },
             };
+        }
+    }
+
+    #recordCommandOwnership(input: CommandInput, data: unknown, daemonId: string): void {
+        if (!data || typeof data !== 'object') return;
+        if (input.type === 'chat.create') {
+            const { chat } = data as { chat?: { id?: string; workspace?: { id?: string } } };
+            if (chat?.id) this.#chatDaemons.set(chat.id, daemonId);
+            if (chat?.workspace?.id) this.#workspaceDaemons.set(chat.workspace.id, daemonId);
+        } else if (input.type === 'workspace.open' || input.type === 'workspace.create') {
+            const { workspace } = data as { workspace?: { id?: string } };
+            if (workspace?.id) this.#workspaceDaemons.set(workspace.id, daemonId);
         }
     }
 
@@ -742,6 +1675,614 @@ export class RootStore {
         return () => this.#disposeCallbacks.delete(callback);
     }
 
+    /** Provisions (or finds) a Space project on an enrolled machine and opens its project state ready for drafts/panels. */
+    ensureEnrolledSpace({
+        connectionId,
+        machineId,
+        backendId,
+        spaceId,
+    }: {
+        connectionId: string;
+        machineId: string;
+        backendId?: string;
+        spaceId: string;
+    }): Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }> {
+        const daemonId = enrolledDaemonId(connectionId, machineId);
+        const key = `${daemonId}:${spaceId}`;
+        const inflight = this.#enrolledEnsuring.get(key);
+        if (inflight) return inflight;
+
+        const work = (async () => {
+            if (!this.#backends) throw new Error('Backends are unavailable');
+            const existingEntry = this.daemons.entryOf(daemonId);
+            if (!existingEntry || existingEntry.status !== 'connected') {
+                this.daemons.applyWorkspaceStatus({ daemonId, status: 'connecting' });
+            }
+            try {
+                const ensured = await this.#backends.request<BackendSpaceEnsureResult>(
+                    connectionId,
+                    'POST',
+                    `/v1/machines/${machineId}/spaces/${spaceId}/ensure`,
+                    {}
+                );
+                const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId });
+                if (peer.phase !== 'ready') throw new Error(peer.loadError || 'This remote machine is unavailable');
+                if (!peer.projects.some(candidate => candidate.id === ensured.projectId)) {
+                    await this.#resyncPeer(peer);
+                }
+                const project = peer.projects.find(candidate => candidate.id === ensured.projectId);
+                if (!project) throw new Error('The provisioned Space project was not reported by the machine');
+                const state = await this.#ensurePeerProjectLoaded(peer, project);
+                return { peer, project, state };
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
+                if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
+                    this.daemons.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
+                }
+                throw error;
+            }
+        })().finally(() => {
+            if (this.#enrolledEnsuring.get(key) === work) this.#enrolledEnsuring.delete(key);
+        });
+        this.#enrolledEnsuring.set(key, work);
+        return work;
+    }
+
+    /** Retries opening (and ensuring, when a Space needs provisioning) an enrolled daemon, including after a cold offline start. */
+    async retryEnrolledDaemon(daemonId: string, uiProjectId?: ProjectId): Promise<void> {
+        const session = this.enrolled.get(daemonId);
+        const parsed = parseEnrolledDaemonId(daemonId);
+        const connectionId = session?.connectionId ?? parsed?.connectionId;
+        const machineId = session?.machineId ?? parsed?.machineId;
+        if (!connectionId || !machineId) return;
+        const space = uiProjectId ? this.spaceForUiProject(uiProjectId) : undefined;
+        const backendId =
+            session?.backendId ??
+            this.daemons.entryOf(daemonId)?.backendId ??
+            this.#backends?.connectionOf(connectionId)?.backendId ??
+            space?.backendId;
+        if (space) {
+            let pending = this.#pendingSpaceEnsure.get(daemonId);
+            if (!pending) {
+                pending = new Map();
+                this.#pendingSpaceEnsure.set(daemonId, pending);
+            }
+            pending.set(space.spaceId, {
+                connectionId,
+                machineId,
+                backendId: backendId ?? space.backendId,
+                spaceId: space.spaceId,
+            });
+        }
+        this.daemons.applyWorkspaceStatus({ daemonId, status: 'connecting' });
+        try {
+            const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId: backendId ?? undefined });
+            if (peer.phase !== 'ready') {
+                const status = this.daemons.entryOf(daemonId)?.status;
+                if (status !== 'revoked' && status !== 'connecting') {
+                    this.daemons.applyWorkspaceStatus({
+                        daemonId,
+                        status: 'offline',
+                        error: peer.loadError || 'This remote machine is unavailable',
+                    });
+                }
+                return;
+            }
+            await this.#flushPendingSpaceEnsure(peer);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
+            if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
+                this.daemons.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
+            }
+        }
+    }
+
+    async #flushPendingSpaceEnsure(peer: EnrolledDaemonSession): Promise<void> {
+        if (this.disposed || peer.phase !== 'ready' || this.enrolled.get(peer.daemonId) !== peer) return;
+        const pending = this.#pendingSpaceEnsure.get(peer.daemonId);
+        if (!pending || pending.size === 0) return;
+        const items = [...pending.values()];
+        this.#pendingSpaceEnsure.delete(peer.daemonId);
+        for (const item of items) {
+            if (this.disposed || peer.phase !== 'ready' || this.enrolled.get(peer.daemonId) !== peer) return;
+            const link = peer.spaceLinks.find(
+                candidate =>
+                    (!item.backendId || candidate.backendId === item.backendId) && candidate.spaceId === item.spaceId
+            );
+            const project = link && peer.projects.find(candidate => candidate.id === link.projectId);
+            if (project) {
+                await this.#ensurePeerProjectLoaded(peer, project);
+            } else if (this.#backends) {
+                await this.ensureEnrolledSpace(item);
+            }
+        }
+    }
+
+    /** Opens (or reuses) a live enrolled daemon session, loads its snapshot & active Space states, and subscribes to its feed. */
+    async openEnrolledDaemon({
+        connectionId,
+        machineId,
+        backendId,
+    }: {
+        connectionId: string;
+        machineId: string;
+        backendId?: string;
+    }): Promise<EnrolledDaemonSession> {
+        const entry = await this.daemons.openEnrolled({ connectionId, machineId, backendId });
+        const existing = this.enrolled.get(entry.daemonId);
+        if (existing && existing.phase === 'ready' && existing.transport === entry.transport) return existing;
+        const inflight = this.#enrolledConnecting.get(entry.daemonId);
+        if (inflight && existing?.transport === entry.transport) return inflight;
+
+        const replaced = Boolean(existing && existing.transport !== entry.transport);
+        if (existing && replaced) {
+            this.#peerResyncSeq.set(existing.daemonId, (this.#peerResyncSeq.get(existing.daemonId) ?? 0) + 1);
+            existing.unsubscribe?.();
+            clearTimeout(existing.resyncTimer);
+            existing.streams.dispose();
+            this.activity.dropPeer(existing.daemonId);
+            for (const state of existing.states.values()) {
+                this.#clearProjectIndexes(state.id, existing.daemonId, state);
+                if (this.#enrolledUiStates.get(state.id) === state) this.#enrolledUiStates.delete(state.id);
+                state.source?.dispose();
+            }
+            for (const project of existing.projects) {
+                if (this.#projectDaemons.get(project.id) === existing.daemonId) {
+                    this.#projectDaemons.delete(project.id);
+                }
+            }
+        }
+        const makePeer = (): EnrolledDaemonSession => {
+            const gatedTransport = this.#gatedTransport(entry.daemonId);
+            const session: EnrolledDaemonSession = {
+                daemonId: entry.daemonId,
+                connectionId,
+                machineId,
+                ...(backendId && { backendId }),
+                transport: entry.transport,
+                gatedTransport,
+                streams: new StreamStore(gatedTransport),
+                models: new ModelsStore(gatedTransport),
+                github: new GitHubStore(gatedTransport),
+                gitlab: new GitLabStore(gatedTransport),
+                states: observable.map<ProjectId, ProjectState>({}, { deep: false }),
+                phase: 'loading',
+                loadError: '',
+                projects: [],
+                spaceLinks: [],
+                agents: [],
+                agentsStatus: 'loading',
+                agentsError: '',
+                cursor: 0,
+            };
+            return makeAutoObservable(session, {
+                daemonId: false,
+                connectionId: false,
+                machineId: false,
+                backendId: false,
+                transport: false,
+                gatedTransport: false,
+                streams: false,
+                models: false,
+                github: false,
+                gitlab: false,
+                states: false,
+                agents: observableRef,
+                unsubscribe: false,
+                resyncTimer: false,
+            });
+        };
+        const peer: EnrolledDaemonSession = existing && !replaced ? existing : makePeer();
+        runInAction(() => {
+            if (existing && !replaced) {
+                peer.phase = 'loading';
+                peer.loadError = '';
+            } else {
+                this.enrolled.set(peer.daemonId, peer);
+            }
+        });
+
+        const currentStatus = this.daemons.entryOf(peer.daemonId)?.status ?? entry.status;
+        if (currentStatus === 'connecting') {
+            return peer;
+        }
+        if (currentStatus !== 'connected') {
+            runInAction(() => {
+                peer.phase = 'unreachable';
+                peer.loadError =
+                    entry.error ??
+                    (currentStatus === 'revoked' ? 'Workspace access was revoked' : 'This machine is offline');
+            });
+            return peer;
+        }
+
+        const connect = (async () => {
+            try {
+                const snapshot = await peer.gatedTransport.getRootSnapshot();
+                if (
+                    this.disposed ||
+                    this.enrolled.get(peer.daemonId) !== peer ||
+                    this.daemons.entryOf(peer.daemonId)?.status !== 'connected'
+                ) {
+                    return peer;
+                }
+                homeFolder.setFor(peer.transport, snapshot.home);
+                homeFolder.setFor(peer.gatedTransport, snapshot.home);
+                runInAction(() => {
+                    peer.phase = 'ready';
+                    peer.loadError = '';
+                    peer.home = snapshot.home;
+                    peer.projects = sortProjects(snapshot.projects);
+                    peer.spaceLinks = snapshot.spaceLinks ?? [];
+                    peer.cursor = snapshot.cursor;
+                });
+                this.#indexPeerProjects(peer);
+                runInAction(() => {
+                    this.activity.applyPeerSnapshot(peer.daemonId, snapshot.activity, peer.projects, snapshot.cursor);
+                });
+                this.#followPeer(peer, snapshot.cursor);
+                void this.refreshPeerAgents(peer);
+                for (const uiProject of this.navigationProjects) {
+                    const space = this.spaceForUiProject(uiProject.id);
+                    if (!space) continue;
+                    const link = peer.spaceLinks.find(
+                        candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
+                    );
+                    const remoteProject = link && peer.projects.find(candidate => candidate.id === link.projectId);
+                    if (remoteProject && this.#states.has(uiProject.id)) {
+                        void this.#ensurePeerProjectLoaded(peer, remoteProject);
+                    }
+                }
+            } catch (error) {
+                runInAction(() => {
+                    peer.phase = 'unreachable';
+                    peer.loadError = error instanceof Error ? error.message : String(error);
+                });
+            }
+            return peer;
+        })().finally(() => {
+            if (this.#enrolledConnecting.get(peer.daemonId) === connect) this.#enrolledConnecting.delete(peer.daemonId);
+        });
+
+        this.#enrolledConnecting.set(peer.daemonId, connect);
+        return connect;
+    }
+
+    async refreshPeerAgents(peer: EnrolledDaemonSession): Promise<void> {
+        const nextSeq = (this.#peerAgentsSeq.get(peer.daemonId) ?? 0) + 1;
+        this.#peerAgentsSeq.set(peer.daemonId, nextSeq);
+        const fetched = this.#fetchPeerAgents(peer, nextSeq);
+        let waited = fetched;
+        this.#peerAgentsInflight.set(peer.daemonId, fetched);
+        await fetched;
+        while (this.#peerAgentsInflight.get(peer.daemonId) !== waited) {
+            const current = this.#peerAgentsInflight.get(peer.daemonId);
+            if (!current) break;
+            waited = current;
+            await waited;
+        }
+    }
+
+    async #fetchPeerAgents(peer: EnrolledDaemonSession, request: number): Promise<void> {
+        try {
+            const agents = await peer.gatedTransport.getAgents();
+            if (this.disposed || request !== this.#peerAgentsSeq.get(peer.daemonId)) return;
+            runInAction(() => {
+                const kept = keepEqual(peer.agents, agents);
+                if (kept !== peer.agents) peer.agents = kept;
+                peer.agentsStatus = 'ready';
+                peer.agentsError = '';
+            });
+        } catch (error) {
+            if (this.disposed || request !== this.#peerAgentsSeq.get(peer.daemonId)) return;
+            runInAction(() => {
+                peer.agentsStatus = 'failed';
+                peer.agentsError = error instanceof Error ? error.message : String(error);
+            });
+        }
+    }
+
+    #schedulePeerAgents(peer: EnrolledDaemonSession): void {
+        if (this.#peerAgentsScheduled.has(peer.daemonId)) return;
+        this.#peerAgentsScheduled.add(peer.daemonId);
+        queueMicrotask(() => {
+            this.#peerAgentsScheduled.delete(peer.daemonId);
+            if (this.disposed || this.enrolled.get(peer.daemonId) !== peer) return;
+            void this.refreshPeerAgents(peer);
+            void peer.models.reloadOpened();
+        });
+    }
+
+    async #restorePendingEnrolledSelection(pending: SelectedProjectRecord): Promise<void> {
+        const parsed = parseEnrolledDaemonId(pending.daemonId);
+        if (!parsed) return;
+        const backends = this.#backends;
+        if (backends && !backends.loaded) {
+            await when(() => backends.loaded || this.disposed);
+        }
+        if (this.disposed || this.#pendingSelection?.daemonId !== pending.daemonId) return;
+        const connection = backends?.connectionOf(parsed.connectionId);
+        if (!connection || connection.status !== 'connected') {
+            this.daemons.applyWorkspaceStatus({
+                daemonId: pending.daemonId,
+                status: 'offline',
+                error: 'Connect to the collaboration backend to open this Space',
+            });
+            return;
+        }
+        try {
+            const peer = await this.openEnrolledDaemon({
+                connectionId: parsed.connectionId,
+                machineId: parsed.machineId,
+                backendId: connection.backendId ?? undefined,
+            });
+            if (this.disposed || this.#pendingSelection?.daemonId !== pending.daemonId) return;
+            const uiProjectId = this.#resolveUiProjectForPending(peer, pending.projectId);
+            if (uiProjectId) {
+                this.selectProject(uiProjectId, { instant: true, daemonId: peer.daemonId });
+            } else {
+                this.daemons.applyWorkspaceStatus({
+                    daemonId: pending.daemonId,
+                    status: 'offline',
+                    error: 'This remote Space is no longer available on this machine',
+                });
+            }
+        } catch (error) {
+            this.daemons.applyWorkspaceStatus({
+                daemonId: pending.daemonId,
+                status: 'offline',
+                error: error instanceof Error ? error.message : 'This remote machine is unavailable',
+            });
+        }
+    }
+
+    #resolveUiProjectForPending(peer: EnrolledDaemonSession, targetProjectId: ProjectId): ProjectId | undefined {
+        if (this.navigationProjects.some(project => project.id === targetProjectId)) return targetProjectId;
+        const link = peer.spaceLinks.find(candidate => candidate.projectId === targetProjectId);
+        if (!link) return undefined;
+        const local = this.projects.find(project => {
+            const own = this.#backends?.linkOf(project.id);
+            return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
+        });
+        if (local) return local.id;
+        const shared = this.sharedSpaces.find(
+            choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
+        );
+        return shared ? keyOf(shared) : undefined;
+    }
+
+    #indexPeerProjects(peer: EnrolledDaemonSession): void {
+        for (const project of peer.projects) {
+            if (!this.projects.some(local => local.id === project.id) && !this.#projectDaemons.has(project.id)) {
+                this.#projectDaemons.set(project.id, peer.daemonId);
+            }
+        }
+    }
+
+    async #ensurePeerProjectLoaded(peer: EnrolledDaemonSession, project: Project): Promise<ProjectState> {
+        let state = peer.states.get(project.id);
+        if (!state) {
+            state = new ProjectState(peer.gatedTransport, project);
+            this.#syncPeerSource(peer, state);
+            runInAction(() => {
+                peer.states.set(project.id, state!);
+            });
+            await state.load();
+            this.#indexPeerState(peer, state);
+        }
+        return state;
+    }
+
+    #clearProjectIndexes(projectId: ProjectId, daemonId: string, state?: ProjectState): void {
+        if (this.#projectDaemons.get(projectId) === daemonId) this.#projectDaemons.delete(projectId);
+        if (!state) return;
+        for (const chat of state.chats.values()) {
+            if (this.#chatDaemons.get(chat.id) === daemonId) this.#chatDaemons.delete(chat.id);
+            if (chat.workspace?.id && this.#workspaceDaemons.get(chat.workspace.id) === daemonId) {
+                this.#workspaceDaemons.delete(chat.workspace.id);
+            }
+        }
+        for (const runId of state.runs.keys()) {
+            if (this.#runDaemons.get(runId) === daemonId) this.#runDaemons.delete(runId);
+        }
+    }
+
+    #indexPeerState(peer: EnrolledDaemonSession, state: ProjectState): void {
+        for (const chat of state.chats.values()) {
+            this.#chatDaemons.set(chat.id, peer.daemonId);
+            if (chat.workspace?.id) this.#workspaceDaemons.set(chat.workspace.id, peer.daemonId);
+        }
+        for (const runId of state.runs.keys()) {
+            this.#runDaemons.set(runId, peer.daemonId);
+        }
+    }
+
+    #followPeer(peer: EnrolledDaemonSession, cursor: number): void {
+        peer.unsubscribe?.();
+        peer.cursor = cursor;
+        peer.unsubscribe = peer.gatedTransport.subscribe(
+            cursor,
+            event => this.#handlePeerEvent(peer, event),
+            status => {
+                if (status === 'resync') void this.#resyncPeer(peer);
+            }
+        );
+    }
+
+    #handlePeerEvent(peer: EnrolledDaemonSession, event: ClowdyEvent): void {
+        const { data } = event;
+        runInAction(() => {
+            if (peer.phase === 'ready' && this.activity.peerAcceptsEvent(peer.daemonId, event.cursor)) {
+                this.#activityEvent?.(event, this, peer.daemonId);
+            }
+            this.activity.applyPeerEvent(peer.daemonId, event);
+            if (data.type === 'project.upserted') {
+                const known = peer.projects.some(project => project.id === data.project.id);
+                peer.projects = sortProjects(
+                    known
+                        ? peer.projects.map(project => (project.id === data.project.id ? data.project : project))
+                        : [...peer.projects, data.project]
+                );
+                this.#indexPeerProjects(peer);
+            } else if (data.type === 'project.deleted') {
+                const dropped = peer.states.get(event.projectId);
+                if (dropped) {
+                    peer.streams.forget([...dropped.runs.keys()]);
+                    dropped.source?.dispose();
+                }
+                this.#clearProjectIndexes(event.projectId, peer.daemonId, dropped);
+                if (this.#enrolledUiStates.get(event.projectId) === dropped)
+                    this.#enrolledUiStates.delete(event.projectId);
+                peer.states.delete(event.projectId);
+                peer.projects = peer.projects.filter(project => project.id !== event.projectId);
+            } else if (data.type === 'stream.item') {
+                peer.streams.applyItem(data.item, event.cursor);
+            } else if (data.type === 'stream.truncated') {
+                peer.streams.applyTruncation(data.runId, data.fromSeq, event.cursor);
+                peer.streams.forget(data.removedRunIds);
+                for (const runId of data.removedRunIds) {
+                    if (this.#runDaemons.get(runId) === peer.daemonId) this.#runDaemons.delete(runId);
+                }
+            } else if (data.type === 'chat.deleted') {
+                peer.streams.forget(data.runIds);
+                this.#chatDaemons.delete(data.chatId);
+                for (const runId of data.runIds) this.#runDaemons.delete(runId);
+            } else if (data.type === 'chat.upserted') {
+                this.#chatDaemons.set(data.chat.id, peer.daemonId);
+                if (data.chat.workspace?.id) this.#workspaceDaemons.set(data.chat.workspace.id, peer.daemonId);
+            } else if (data.type === 'run.upserted') {
+                this.#runDaemons.set(data.run.id, peer.daemonId);
+            } else if (data.type === 'agents.changed') {
+                this.#schedulePeerAgents(peer);
+            } else if (data.type === 'github.changed') {
+                peer.github.changed();
+            } else if (data.type === 'gitlab.changed') {
+                peer.gitlab.changed();
+            }
+            peer.states.get(event.projectId)?.applyEvent(event);
+            peer.cursor = Math.max(peer.cursor, event.cursor);
+        });
+    }
+
+    async #resyncPeer(peer: EnrolledDaemonSession): Promise<void> {
+        const seq = (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1;
+        this.#peerResyncSeq.set(peer.daemonId, seq);
+        peer.unsubscribe?.();
+        clearTimeout(peer.resyncTimer);
+        const active = () =>
+            !this.disposed &&
+            this.enrolled.get(peer.daemonId) === peer &&
+            this.#peerResyncSeq.get(peer.daemonId) === seq &&
+            this.daemons.entryOf(peer.daemonId)?.status === 'connected';
+        if (!active()) return;
+        try {
+            const snapshot = await peer.gatedTransport.getRootSnapshot();
+            if (!active()) return;
+            homeFolder.setFor(peer.transport, snapshot.home);
+            homeFolder.setFor(peer.gatedTransport, snapshot.home);
+            runInAction(() => {
+                for (const [id, state] of [...peer.states.entries()]) {
+                    if (!snapshot.projects.some(project => project.id === id)) {
+                        peer.streams.forget([...state.runs.keys()]);
+                        state.source?.dispose();
+                        this.#clearProjectIndexes(id, peer.daemonId, state);
+                        if (this.#enrolledUiStates.get(id) === state) this.#enrolledUiStates.delete(id);
+                        peer.states.delete(id);
+                    }
+                }
+                for (const project of peer.projects) {
+                    if (
+                        !snapshot.projects.some(candidate => candidate.id === project.id) &&
+                        this.#projectDaemons.get(project.id) === peer.daemonId
+                    ) {
+                        this.#projectDaemons.delete(project.id);
+                    }
+                }
+            });
+            const loaded = await Promise.all([...peer.states.values()].map(state => state.load()));
+            if (!active()) return;
+            if (loaded.includes(false)) throw new Error('A remote space did not reload');
+            await peer.streams.reloadAll();
+            if (!active()) return;
+            runInAction(() => {
+                peer.phase = 'ready';
+                peer.loadError = '';
+                peer.home = snapshot.home;
+                peer.projects = sortProjects(snapshot.projects);
+                peer.spaceLinks = snapshot.spaceLinks ?? [];
+                peer.cursor = snapshot.cursor;
+                this.activity.applyPeerSnapshot(peer.daemonId, snapshot.activity, peer.projects, snapshot.cursor);
+            });
+            this.#indexPeerProjects(peer);
+            for (const state of peer.states.values()) {
+                this.#syncPeerSource(peer, state);
+                this.#indexPeerState(peer, state);
+            }
+            this.#followPeer(peer, snapshot.cursor);
+            void this.refreshPeerAgents(peer);
+            void peer.models.reloadOpened();
+            peer.github.changed();
+            peer.gitlab.changed();
+            void this.#flushPendingSpaceEnsure(peer).catch(() => undefined);
+        } catch {
+            if (!active()) return;
+            clearTimeout(peer.resyncTimer);
+            peer.resyncTimer = setTimeout(() => void this.#resyncPeer(peer), RESYNC_RETRY_MS);
+        }
+    }
+
+    /** Updates an active daemon's loopback address without reloading the Electron window. */
+    applyDaemonChange(payload: { daemonId?: string; url: string; token: string }): void {
+        this.daemons.applyDaemonChange(payload);
+        const daemonId = payload.daemonId ?? this.daemons.primaryId;
+        if (daemonId === this.daemons.primaryId) {
+            if (this.phase === 'unreachable') void this.load();
+            else void this.#resync();
+            return;
+        }
+        const peer = this.enrolled.get(daemonId);
+        if (peer) void this.#resyncPeer(peer);
+    }
+
+    /** Updates an enrolled workspace connection status (`open` | `connecting` | `revoked` | `closed`) without falling back to local. */
+    applyWorkspaceStatus(payload: { daemonId: string; status: BackendWorkspaceStatus; error?: string }): void {
+        this.daemons.applyWorkspaceStatus(payload);
+        if (payload.status === 'revoked') {
+            this.#pendingSpaceEnsure.delete(payload.daemonId);
+        }
+        const peer = this.enrolled.get(payload.daemonId);
+        if (!peer) {
+            if (payload.status === 'connected' && this.#pendingSpaceEnsure.has(payload.daemonId)) {
+                const parsed = parseEnrolledDaemonId(payload.daemonId);
+                if (parsed) {
+                    const entry = this.daemons.entryOf(payload.daemonId);
+                    void this.openEnrolledDaemon({
+                        connectionId: parsed.connectionId,
+                        machineId: parsed.machineId,
+                        backendId: entry?.backendId,
+                    })
+                        .then(opened => this.#flushPendingSpaceEnsure(opened))
+                        .catch(() => undefined);
+                }
+            }
+            return;
+        }
+        if (payload.status === 'revoked' || payload.status === 'offline') {
+            this.#peerResyncSeq.set(peer.daemonId, (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1);
+            peer.unsubscribe?.();
+            clearTimeout(peer.resyncTimer);
+            runInAction(() => {
+                peer.phase = 'unreachable';
+                peer.loadError =
+                    payload.error ??
+                    (payload.status === 'revoked' ? 'Workspace access was revoked' : 'This machine is offline');
+                this.activity.dropPeer(peer.daemonId);
+            });
+        } else if (payload.status === 'connected' && peer.phase !== 'ready') {
+            void this.#resyncPeer(peer);
+        }
+    }
+
     /** Ends the feed and the timers: for a replaced store (hot reload) and for tests. */
     dispose(): void {
         if (this.disposed) return;
@@ -752,6 +2293,14 @@ export class RootStore {
         clearTimeout(this.#activityRetryTimer);
         this.activity.dispose();
         this.#states.forEach(state => state.source?.dispose());
+        this.#enrolledUiStates.forEach(state => state.source?.dispose());
+        for (const peer of this.enrolled.values()) {
+            peer.unsubscribe?.();
+            clearTimeout(peer.resyncTimer);
+            peer.streams.dispose();
+            peer.states.forEach(state => state.source?.dispose());
+        }
+        this.daemons.dispose();
         this.history.dispose();
         this.streams.dispose();
         this.#unsubscribe?.();
@@ -838,6 +2387,8 @@ export class RootStore {
             this.#notify?.({ level: data.level, text: data.text });
         } else if (data.type === 'skills.changed') {
             this.skillsRevision++;
+        } else if (data.type === 'mcp.changed') {
+            this.mcpRevision++;
         } else if (data.type === 'settings.worktreeStart.changed') {
             this.setWorktreeStart(data.value);
         } else if (data.type === 'agents.changed') {
@@ -943,6 +2494,7 @@ export class RootStore {
 
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
             homeFolder.set(snapshot.home);
+            homeFolder.setFor(this.transport, snapshot.home);
             // A project removed while the feed was away has no snapshot to load.
             runInAction(() => {
                 for (const id of [...this.#states.keys()]) {
@@ -981,6 +2533,7 @@ export class RootStore {
         const state = this.#states.get(projectId);
 
         if (state) this.streams.forget([...state.runs.keys()]);
+        this.#clearProjectIndexes(projectId, this.daemons.primaryId, state);
 
         this.#states.delete(projectId);
         this.projects = this.projects.filter(project => project.id !== projectId);

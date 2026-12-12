@@ -6,6 +6,7 @@ import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Collapse, MergeInto } from '@clowdy/icons/14';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useAgents, useRootStore } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
@@ -109,6 +110,7 @@ export function hasOwnCommits(git: SummaryGit): boolean {
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const { facts, pullRequests } = git;
     const root = useRootStore();
+    const transport = usePlaceTransport();
     const closeSummary = useCloseSummary();
     const provider = facts?.provider;
     const forge = forgeWords(provider);
@@ -146,7 +148,7 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                         title: 'GitHub repository access',
                         message: (
                             <GitHubRepositoryAccess
-                                transport={root.transport}
+                                transport={transport}
                                 projectId={facts.key.projectId}
                                 place={placeRef(facts.key)}
                             />

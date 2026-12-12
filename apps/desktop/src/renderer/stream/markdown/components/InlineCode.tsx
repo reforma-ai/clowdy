@@ -1,7 +1,8 @@
 import { Chip } from '@clowdy/components/Chip';
 import { observer } from 'mobx-react-lite';
-import { use, useEffect, useState } from 'react';
+import { isValidElement, use, useEffect, useState } from 'react';
 
+import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
 import { SkillChip } from '../../../features/chats/MentionChip';
 import { currentPlace } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
@@ -21,8 +22,15 @@ import { isExplicitSpacedPath, isSpacedPathCandidate, pathExists } from '../path
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
 import { TaskKeyChip } from '../TaskKeyChip';
 
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
+
+function plainText(node: ReactNode): string {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(plainText).join('');
+    if (isValidElement<{ children?: ReactNode }>(node)) return plainText(node.props.children);
+    return '';
+}
 
 type StreamdownInlineCodeProps = ComponentProps<'code'> &
     ExtraProps & {
@@ -41,7 +49,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const { taskOfKey, skillOfName, chatOfId, machineContentUnavailable } = use(StreamLinksContext);
     const attachments = use(AttachmentReferences);
     const annotations = use(AnnotationReferences);
-    const text = children?.toString() ?? '';
+    const text = plainText(children);
     if (annotations && text.startsWith('browser-comment:')) {
         const index = annotations.findIndex(item => item.id === text.slice('browser-comment:'.length));
         if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
@@ -154,10 +162,10 @@ const CandidateCode = observer(function CandidateCode({
     codeProps: ComponentProps<'code'>;
     children: React.ReactNode;
 }) {
-    const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const place = currentPlace(project, ui);
+    const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const key = JSON.stringify([project.id, place.folder.id, place.workspace?.id, path]);
     const [found, setFound] = useState<string>();
     useEffect(() => {
@@ -165,7 +173,7 @@ const CandidateCode = observer(function CandidateCode({
         let timer: ReturnType<typeof setTimeout> | undefined;
         const lookup = async () => {
             const location = { folderId: place.folder.id, workspaceId: place.workspace?.id };
-            const exists = await pathExists(root.transport, project.id, location, path, controller.signal);
+            const exists = await pathExists(transport, project.id, location, path, controller.signal);
             if (controller.signal.aborted) return;
             if (exists === undefined) {
                 timer = setTimeout(() => void lookup(), 250);
@@ -174,13 +182,7 @@ const CandidateCode = observer(function CandidateCode({
             // When the first word is also a rooted path, the text may be a command with arguments.
             const command = exists && path.match(/^((?:\/|\.\.?[/\\]|~[/\\]|[A-Za-z]:[/\\])[^\s]+)\s+[^/\\]+$/);
             if (command) {
-                const executable = await pathExists(
-                    root.transport,
-                    project.id,
-                    location,
-                    command[1]!,
-                    controller.signal
-                );
+                const executable = await pathExists(transport, project.id, location, command[1]!, controller.signal);
                 if (controller.signal.aborted) return;
                 if (executable === undefined) {
                     timer = setTimeout(() => void lookup(), 250);
@@ -198,7 +200,7 @@ const CandidateCode = observer(function CandidateCode({
             controller.abort();
             if (timer !== undefined) clearTimeout(timer);
         };
-    }, [root.transport, project.id, place.folder.id, place.workspace?.id, path, key]);
+    }, [transport, project.id, place.folder.id, place.workspace?.id, path, key]);
     if (found === key)
         return (
             <ClipboardChip

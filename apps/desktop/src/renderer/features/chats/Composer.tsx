@@ -20,6 +20,7 @@ import {
     useState,
 } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
@@ -99,7 +100,6 @@ import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
-import { MachinePicker } from './MachinePicker';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
 import { openMessage } from './messageNavigation';
@@ -326,6 +326,7 @@ export function Composer({
 }: ComposerProps) {
     const root = useRootStore();
     const project = useProjectState();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -497,18 +498,18 @@ export function Composer({
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
     const annotations = useAnnotations(key);
     const authoritativeKey = !editMode && (chat?.id === key || /^@new-chat:[^:]+:[0-9a-f-]{36}$/i.test(key));
-    const refreshComments = (draftKey: string) => refreshAnnotationDraft(root.transport, project.project.id, draftKey);
+    const refreshComments = (draftKey: string) => refreshAnnotationDraft(transport, project.project.id, draftKey);
     useEffect(() => {
         if (!authoritativeKey) return;
         const refresh = () => {
             void refreshComments(key)
-                .then(() => reconcileAnnotationCaptures(root.transport, project.project.id, key))
+                .then(() => reconcileAnnotationCaptures(transport, project.project.id, key))
                 .catch(() => {});
         };
         refresh();
         window.addEventListener('focus', refresh);
         return () => window.removeEventListener('focus', refresh);
-    }, [key, authoritativeKey, root.transport]);
+    }, [key, authoritativeKey, transport]);
 
     // What can be sent besides words; `ComposerSendSlot` adds the words, which are the only part that changes with a letter.
     const hasOther =
@@ -655,6 +656,7 @@ export function Composer({
         void pasteFiles(files, {
             folders,
             place,
+            transport,
             mention: chips => field.current?.insertMentions(chips),
             attach: attach.add,
         });
@@ -786,7 +788,11 @@ export function Composer({
             if (result.ok) {
                 if (animateFirst && activeKey.current === chatKey) {
                     const { runId } = result.data as { runId?: string };
-                    if (runId) root.streams.of(runId).markFirstEntrance();
+                    if (runId) {
+                        const targetStreams =
+                            typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+                        targetStreams.of(runId).markFirstEntrance();
+                    }
                 }
                 releaseFiles(pending.files);
             }
@@ -898,7 +904,10 @@ export function Composer({
             if (changedMeanwhile()) return;
         }
 
-        const ui = root.ui?.forProject(project.project.id);
+        const ui =
+            typeof root.projectUi === 'function'
+                ? root.projectUi(project.project.id)
+                : root.ui?.forProject(project.project.id);
         const editorContext = ui && visibleEditorContext(root, project, ui);
         const browserContext = ui && visibleBrowserContext(ui);
         if (!pending && held.length) {
@@ -960,11 +969,19 @@ export function Composer({
 
         const journal = start?.journal ?? start?.ensureJournal?.();
         const sendKey = journal?.key ?? key;
+        const scopeProjectId =
+            start && typeof root.uiProjectIdFor === 'function'
+                ? root.uiProjectIdFor(start.projectId)
+                : start?.projectId;
         const draftPrefix =
             start &&
-            [`@new-chat:${start.projectId}:`, `@new-chat:ask-${start.projectId}:`].find(prefix =>
-                sendKey.startsWith(prefix)
-            );
+            [
+                `@new-chat:${start.projectId}:`,
+                `@new-chat:ask-${start.projectId}:`,
+                ...(scopeProjectId && scopeProjectId !== start.projectId
+                    ? [`@new-chat:${scopeProjectId}:`, `@new-chat:ask-${scopeProjectId}:`]
+                    : []),
+            ].find(prefix => sendKey.startsWith(prefix));
         const annotationDraftKey =
             journal &&
             draftPrefix &&
@@ -1148,6 +1165,27 @@ export function Composer({
                     throw new Error('Could not save the new chat');
                 setMade({ chat: fresh.chat, where, key });
                 chatId = fresh.chat.id;
+                if (typeof root.rememberChatDaemon === 'function' && typeof root.resolveDaemonId === 'function') {
+                    const ownerDaemonId = root.resolveDaemonId({
+                        projectId: fresh.chat.projectId ?? start.projectId,
+                    });
+                    root.rememberChatDaemon(chatId, ownerDaemonId);
+                    if (fresh.chat.workspace?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+                        root.rememberWorkspaceDaemon(fresh.chat.workspace.id, ownerDaemonId);
+                    }
+                }
+            }
+
+            if (
+                chatId &&
+                !chat &&
+                typeof root.rememberChatDaemon === 'function' &&
+                typeof root.resolveDaemonId === 'function'
+            ) {
+                const createdProjectId = previous?.createdChat?.projectId ?? start?.projectId;
+                if (createdProjectId) {
+                    root.rememberChatDaemon(chatId, root.resolveDaemonId({ projectId: createdProjectId }));
+                }
             }
 
             if (firstMessage.annotations?.length) {
@@ -1194,16 +1232,18 @@ export function Composer({
             if (!chat) {
                 // Keep the send indicator until the new conversation is ready to show its first message.
                 const { runId } = result.data as { runId?: string };
+                const targetStreams =
+                    typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
                 if (runId) {
-                    const stream = root.streams.of(runId);
-                    const release = root.streams.hold(stream);
+                    const stream = targetStreams.of(runId);
+                    const release = targetStreams.hold(stream);
                     try {
                         await stream.load();
                     } finally {
                         release();
                     }
                 }
-                const entrance = runId && !pending && activeKey.current === key ? root.streams.of(runId) : undefined;
+                const entrance = runId && !pending && activeKey.current === key ? targetStreams.of(runId) : undefined;
                 entrance?.markFirstEntrance();
                 if (annotationDraftKey) {
                     const source = annotationDraftOf(sendKey);
@@ -1463,7 +1503,7 @@ export function Composer({
             try {
                 const blob =
                     file.source ??
-                    (file.attachment && (await root.transport.getAttachment(source.projectId, file.attachment.id)));
+                    (file.attachment && (await transport.getAttachment(source.projectId, file.attachment.id)));
                 if (!blob) {
                     toast.error({ message: `Could not copy ${file.name}` });
                     return;
@@ -1808,7 +1848,6 @@ export function Composer({
                         )
                     }
                 >
-                    {!chat && <MachinePicker projectId={start?.projectId} />}
                     {controls}
                 </ChatControls>
             )}

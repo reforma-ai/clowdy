@@ -7,7 +7,6 @@ import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { BrowsingDataChoice } from './browsingData';
 import type { LinkDestinations } from './linkDestinations';
 import type { RemoteBridge } from './remote';
-import type { RoutedWorkspaceBridge } from './routedWorkspace';
 import type { SpeechBridge } from './speech';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
@@ -54,13 +53,10 @@ export const IPC_CHANNELS = {
     saveMarkdown: 'desktop:save-markdown',
     /** Synchronous (`sendSync`): the preload needs the answer before the page's scripts run. */
     getDaemon: 'desktop:get-daemon',
-    /** Main to renderer: the daemon was replaced and listens elsewhere now. */
+    /** Renderer to main: look up a currently known daemon endpoint by id without exposing backend credentials. */
+    resolveDaemon: 'desktop:resolve-daemon',
+    /** Main to renderer: a daemon's loopback address or token changed (local restart or tunnel reconnect). */
     daemonChanged: 'desktop:daemon-changed',
-    legacyWatchOpen: 'desktop:legacy-watch-open',
-    legacyWatchRead: 'desktop:legacy-watch-read',
-    legacyWatchClose: 'desktop:legacy-watch-close',
-    legacyWatchRequest: 'desktop:legacy-watch-request',
-    legacyWatchProgress: 'desktop:legacy-watch-progress',
     ready: 'desktop:ready',
     restartToUpdate: 'desktop:restart-to-update',
     /** Renderer to main: what is known about updates right now. */
@@ -216,11 +212,13 @@ export interface DesktopNotification {
     body: string;
     projectId: string;
     chatId: string;
+    daemonId?: string;
 }
 
 export interface NotificationTarget {
     projectId: string;
     chatId: string;
+    daemonId?: string;
 }
 
 /** Allowlisted operation details only; never include URLs, names or request contents. */
@@ -263,6 +261,7 @@ export interface DesktopBridge {
         attachmentId: string;
         name: string;
         action: 'open' | 'download';
+        daemonId?: string;
     }) => Promise<void>;
     systemAccess?: {
         status: () => Promise<SystemAccessStatus>;
@@ -276,22 +275,6 @@ export interface DesktopBridge {
             outcome: 'progress' | 'completed' | 'failed' | 'cancelled';
         })[];
     }) => void;
-    /** A pull-based legacy file watch in the main process, isolated from Chromium's HTTP connection pool. */
-    legacyWatch?: {
-        open: (input: { id: string; route: string; folderId: string; workspaceId?: string }) => Promise<void>;
-        read: (id: string) => Promise<string | null>;
-        close: (id: string) => Promise<void>;
-        request: (
-            input: {
-                id: string;
-                route: string;
-                folderId: string;
-                workspaceId?: string;
-                query: Record<string, string>;
-            },
-            onProgress?: () => void
-        ) => Promise<{ status: number; version: string | null; body: Uint8Array }>;
-    };
     askOverlay?: {
         setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void>;
         cursorPosition?: () => { x: number; y: number; zoom: number } | null;
@@ -357,27 +340,20 @@ export interface DesktopBridge {
     notificationFailureDetails?: boolean;
     /** Reports when the operating system refuses a notification. */
     onNotificationFailure?: (listener: (notification?: DesktopNotification) => void) => () => void;
-    /** Where the daemon listens and the token it wants. Set when the page loads and a daemon answers; unset otherwise (reload to look again). */
+    /** Initial local (or active SSH) daemon loopback endpoint supplied synchronously at boot. */
     daemon?: {
         url: string;
         token: string;
-        mode?: 'enrolled-http-sse';
-        selection?: import('./remote').EnrolledEnvironment;
+        daemonId?: string;
     };
-    /** Called with the new address when the daemon is replaced while the window is open (a development run restarts it after its sources change). Returns a function that stops listening. */
-    onDaemonChange: (
-        listener: (daemon: {
-            url: string;
-            token: string;
-            mode?: 'enrolled-http-sse';
-            selection?: import('./remote').EnrolledEnvironment;
-        }) => void
-    ) => () => void;
+    /** Resolves the current loopback endpoint of a local, SSH, or open enrolled daemon. */
+    resolveDaemon?: (daemonId?: string) => Promise<{ daemonId: string; url: string; token: string } | undefined>;
+    /** Called when a daemon's loopback address or token changes (dev/OTA restart or tunnel reconnect). Returns unsubscribe. */
+    onDaemonChange: (listener: (daemon: { daemonId?: string; url: string; token: string }) => void) => () => void;
     /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
     remote?: RemoteBridge;
     /** The collaboration backends this app is connected to, the one on this computer included. Main keeps every credential. */
     backends?: BackendsBridge;
-    routedWorkspace?: RoutedWorkspaceBridge;
     /** Voice dictation on this computer: the model, the microphone permission and the recognizer, all local. Absent in a shell that predates it. */
     speech?: SpeechBridge;
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */

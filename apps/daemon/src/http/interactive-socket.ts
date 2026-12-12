@@ -1,5 +1,6 @@
 import { INTERACTIVE_SUBPROTOCOL, PROTOCOL_VERSION, tokenFromTerminalProtocols } from '@clowdy/protocol';
 
+import { type ActorContext, LOCAL_OWNER_ACTOR } from '../actor';
 import { protocolMismatch, tokenMatches } from './guard';
 import { InteractiveSession } from './interactive-session';
 import { failure, unauthorized } from './responses';
@@ -98,6 +99,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/skills'),
     read('/v1/skills/briefback(?:/update)?'),
     write('POST', '/v1/skills/briefback'),
+    read('/v1/mcp'),
+    write('POST', '/v1/mcp/provider-config'),
     read('/v1/servers'),
     write('POST', '/v1/servers/(?:start|stop)'),
     read('/v1/terminals'),
@@ -128,15 +131,20 @@ export function describeInteractiveRoute(method: InteractiveMethod, pathname: st
 }
 
 /** The daemon's change feed as a session follows it: the same rows, refusals and wake-ups as `GET /v1/events`. */
-export function storeFeed(store: Store): InteractiveFeed {
+export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): InteractiveFeed {
+    const mapRow = (row: { cursor: number; at: number; project_id: string; data: string }) => ({
+        cursor: row.cursor,
+        json: `{"cursor":${row.cursor},"at":${row.at},"projectId":${JSON.stringify(row.project_id)},"data":${row.data}}`,
+    });
+
     return {
         head: () => store.headCursor(),
         refusal: cursor => resumeRefusal(store, cursor),
-        rows: (after, projectId, limit) =>
-            store.eventRowsAfter(after, projectId, limit).map(row => ({
-                cursor: row.cursor,
-                json: `{"cursor":${row.cursor},"at":${row.at},"projectId":${JSON.stringify(row.project_id)},"data":${row.data}}`,
-            })),
+        rows: (after, projectId, limit) => store.eventRowsAfter(after, projectId, limit, actor).map(mapRow),
+        batch: (after, projectId, limit) => {
+            const result = store.eventBatchAfter(after, projectId, limit, actor);
+            return { rows: result.rows.map(mapRow), nextCursor: result.nextCursor };
+        },
         wait: (ms, signal) =>
             new Promise(resolve => {
                 const finish = () => {
@@ -156,13 +164,14 @@ export function storeFeed(store: Store): InteractiveFeed {
 /** The daemon as a session's host: its routes, through `dispatch`, which is the HTTP router past its bearer check. */
 export function daemonInteractiveHost(
     store: Store,
-    dispatch: (request: Request) => Promise<Response>
+    dispatch: (request: Request) => Promise<Response>,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
 ): InteractiveHost {
     return {
         protocol: PROTOCOL_VERSION,
         admit: admitInteractive,
         dispatch,
-        feed: storeFeed(store),
+        feed: storeFeed(store, actor),
         diagnostics: { describeRoute: describeInteractiveRoute },
     };
 }

@@ -1,8 +1,7 @@
-import { branchNameProblem } from '@clowdy/protocol';
-
 import { GitHubApi } from '../github/api';
 import { GitHubGitTransport, teamGitEnv } from '../github/gitTransport';
 import { runProgram } from '../process/run';
+import { validRemoteBranchName } from './githubChannel';
 import { BackendError } from './store';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
@@ -89,7 +88,7 @@ export async function runTeamGit(
             (!mapping.deleteOrigin ||
                 !mapping.beforeEffect ||
                 !mapping.validate ||
-                branchNameProblem(mapping.deleteOrigin.branch) ||
+                !validRemoteBranchName(mapping.deleteOrigin.branch) ||
                 !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mapping.deleteOrigin.commit))
         )
             throw new BackendError('invalid');

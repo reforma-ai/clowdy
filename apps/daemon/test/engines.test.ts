@@ -38,15 +38,16 @@ describe('the engines of a daemon', () => {
         engines.stop();
     });
 
-    test('the engines say whether their chats may fork: the fake one, Claude Code and Codex do, the other agents do not', () => {
+    test('the engines say whether their chats may fork: the fake one, Claude Code, Codex and Antigravity do, the other agents do not', () => {
         const registry = new AgentRegistry({ discovery: quietDiscovery() });
         const engines = createEngines(testConfig(), registry, {});
 
         expect(engines.get('fake')?.canFork).toBe(true);
         expect(engines.get('claude')?.canFork).toBe(true);
         expect(engines.get('codex')?.canFork).toBe(true);
+        expect(engines.get('antigravity')?.canFork).toBe(true);
 
-        for (const id of ['cursor', 'kimi', 'opencode', 'antigravity', 'copilot', 'grok', 'hermes']) {
+        for (const id of ['cursor', 'kimi', 'opencode', 'copilot', 'grok', 'hermes']) {
             expect(engines.get(id)?.canFork).toBe(false);
         }
 

@@ -25,6 +25,122 @@ afterEach(() => {
 });
 
 describe('RichInput', () => {
+    it('distinguishes literal backticks, inline code, and same-line or multiline fences', async () => {
+        const ref = createRef<RichInputHandle>();
+        const onSubmit = vi.fn();
+        await act(async () => root.render(<RichInput ref={ref} submitOnEnter onSubmit={onSubmit} />));
+        const editable = host.querySelector('[contenteditable="true"]') as HTMLElement & { editor: Editor };
+        const { view } = editable.editor;
+        const type = (text: string) => {
+            for (const char of text) {
+                const { from, to } = view.state.selection;
+                const handled = view.someProp('handleTextInput', handler =>
+                    handler(view, from, to, char, () => view.state.tr.insertText(char, from, to))
+                );
+                if (!handled) view.dispatch(view.state.tr.insertText(char, from, to));
+            }
+        };
+        const enter = (shiftKey = false) => {
+            editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, shiftKey }));
+        };
+
+        const longRun = '`'.repeat(32);
+        const literalLines = [`Prose \`\`\`dsf${longRun} continues`, '```arrow``` on the same line'];
+
+        act(() => {
+            type(literalLines[0]!);
+            enter(true);
+            type(literalLines[1]!);
+        });
+        expect(ref.current?.getPlainText()).toBe(literalLines.join('\n\n'));
+        expect(editable.querySelector('[data-code-preview]')).toBeNull();
+
+        const inlineLine = '` ` ` and `inline **literal**` then **bold**';
+        act(() => {
+            enter(true);
+            type(inlineLine);
+            enter(true);
+            type('```');
+        });
+
+        expect(editable.querySelector('[data-code-preview="block"] [data-code-delimiter]')?.textContent).toBe('```');
+        act(() => type('**bold** and `literal` characters'));
+        expect(editable.querySelector('[data-code-preview="block"]')?.textContent).toBe(
+            '```**bold** and `literal` characters'
+        );
+
+        act(() => {
+            type('```');
+            enter(true);
+            type('```js');
+            enter();
+            type('  first()');
+            enter();
+            type('second()');
+            enter();
+            type('```');
+            enter();
+            type('After the block');
+        });
+
+        expect(onSubmit).not.toHaveBeenCalled();
+        expect(editable.querySelector('[data-code-preview="block"]')?.textContent).toBe(
+            '```**bold** and `literal` characters```'
+        );
+        expect(editable.querySelectorAll('[data-code-delimiter]')).toHaveLength(2);
+        expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('inline **literal**');
+        expect(editable.querySelector('strong')?.textContent).toBe('bold');
+        expect([...editable.querySelectorAll('pre > code')].map(node => node.textContent)).toEqual([
+            '  first()\nsecond()',
+        ]);
+        expect(ref.current?.getPlainText()).toBe(
+            [
+                ...literalLines,
+                inlineLine,
+                '```**bold** and `literal` characters```',
+                '```js\n  first()\nsecond()\n```',
+                'After the block',
+            ].join('\n\n')
+        );
+    });
+
+    it('keeps pasted emphasis markers literal inside inline code', async () => {
+        await act(async () => root.render(<RichInput />));
+        const editable = host.querySelector('[contenteditable="true"]') as HTMLElement & { editor: Editor };
+        const text = 'Use `inline **literal**` then **bold**';
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+
+        await act(async () => {
+            editable.editor.view.pasteText(text, new ClipboardEvent('paste', { clipboardData }));
+        });
+
+        expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('inline **literal**');
+        expect(editable.querySelector('strong')?.textContent).toBe('bold');
+    });
+    it('keeps pasted mention-like text literal within a code block', async () => {
+        const onSearch = vi.fn(() => []);
+        await act(async () =>
+            root.render(
+                <RichInput
+                    triggers={[{ char: '@', accessibilityLabel: 'Mention', onSearch }]}
+                    value={{ type: 'doc', content: [{ type: 'codeBlock' }] }}
+                />
+            )
+        );
+        const editable = host.querySelector('[contenteditable="true"]') as HTMLElement & { editor: Editor };
+        const text = '@https://example.com';
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+
+        await act(async () => {
+            editable.editor.view.pasteText(text, new ClipboardEvent('paste', { clipboardData }));
+        });
+
+        expect(editable.querySelector('pre > code')?.textContent).toBe(text);
+        expect(onSearch).not.toHaveBeenCalled();
+    });
+
     it('should keep the editor and focus when the placeholder changes', async () => {
         const ref = createRef<RichInputHandle>();
         const onChange = vi.fn();

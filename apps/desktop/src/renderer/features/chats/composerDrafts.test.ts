@@ -201,9 +201,16 @@ describe('docOfMessage', () => {
         }
     });
 
-    it('writes the lines of a list or a fence as lines of one paragraph, which the message box writes with a Markdown line break at the end of each', () => {
+    it('writes the lines of a list with Markdown line breaks', () => {
         expect(messageOf(docOfMessage('- one\n- two\n\nthen this'))).toBe('- one  \n- two\n\nthen this');
-        expect(messageOf(docOfMessage('```ts\nconst a = 1;\n```'))).toBe('```ts  \nconst a = 1;  \n```');
+    });
+
+    it('keeps code indentation and blank lines when reopening a message for editing', () => {
+        const sent = 'Before\n\n```ts\n  const a = 1;  \n\n  const b = 2;\n```\n\nAfter';
+        const doc = docOfMessage(sent);
+
+        expect(doc.content?.map(node => node.type)).toEqual(['paragraph', 'codeBlock', 'paragraph']);
+        expect(messageOf(doc)).toBe(sent);
     });
 
     it('does not add to the words each time a message is edited: the two spaces of a line break are written once', () => {

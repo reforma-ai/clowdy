@@ -7,6 +7,7 @@ import {
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { type ActorContext, assertMachineOwner, assertProjectAccess, LOCAL_OWNER_ACTOR, requestActor } from '../actor';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { assertWorkspaceAvailable } from '../domain/workspaces';
@@ -54,20 +55,27 @@ export function terminalRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/terminals$/,
-            handle: (_request, url) => json(terminals.list(url.searchParams.get('projectId') ?? undefined)),
+            handle: (request, url) => {
+                const actor = requestActor(context, request);
+                const projectId = url.searchParams.get('projectId') ?? undefined;
+                if (projectId !== undefined) assertProjectAccess(actor, projectId);
+                return json(terminals.list(projectId, actor));
+            },
         },
         {
             method: 'POST',
             pattern: /^\/v1\/terminals$/,
             handle: async request => {
+                const actor = requestActor(context, request);
                 const body = await readJson(request, createBody);
+                assertProjectAccess(actor, body.projectId);
                 const project = requireProject(store, body.projectId);
 
                 // A worktree that is not this folder's, or not this project's, is refused here, before a shell is started in it.
-                const place = resolvePlace(store, project, body.folderId, body.workspaceId);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actor);
                 assertWorkspaceAvailable(store, place.path);
                 assertWorkspaceAvailable(store, join(place.path, normalizeFsPath(body.path ?? '')));
-                return json(terminals.create(project, body, place));
+                return json(terminals.create(project, body, place, undefined, undefined, actor));
             },
         },
         {
@@ -75,6 +83,7 @@ export function terminalRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/agents\/([^/]+)\/sign-in-terminal$/,
             handle: async (request, _url, [id]) => {
+                assertMachineOwner(requestActor(context, request), 'Only the machine owner can sign in agents');
                 const body = await readJson(request, signInBody);
 
                 if (!agents.has(id!)) {
@@ -95,8 +104,8 @@ export function terminalRoutes(context: RouteContext): Route[] {
         {
             method: 'DELETE',
             pattern: /^\/v1\/terminals\/([^/]+)$/,
-            handle: (_request, _url, [id]) => {
-                terminals.remove(id);
+            handle: (request, _url, [id]) => {
+                terminals.remove(id, requestActor(context, request));
 
                 return json({ ok: true });
             },
@@ -129,7 +138,8 @@ export function openTerminalStream(
     server: Server<TerminalSocketData>,
     terminals: TerminalService,
     token: string,
-    id: string
+    id: string,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
 ): Response | undefined {
     const offered = request.headers.get('sec-websocket-protocol');
     const bearer = tokenFromTerminalProtocols(offered);
@@ -138,7 +148,7 @@ export function openTerminalStream(
         return unauthorized();
     }
 
-    if (!terminals.find(id)) {
+    if (!terminals.find(id, actor)) {
         return failure('not_found', `Terminal ${id} does not exist`);
     }
 

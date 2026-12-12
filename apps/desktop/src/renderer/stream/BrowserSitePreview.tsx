@@ -3,7 +3,8 @@ import { toast } from '@clowdy/components/Toast';
 import { ArrowUpRight, Globe } from '@clowdy/icons/14';
 import { use, useId } from 'react';
 
-import { remoteEnvironments } from '../features/remote/remoteStore';
+import { usePlaceTransport } from '../daemon/usePlaceTransport';
+import { isRemoteDaemon } from '../features/remote/useRemoteMode';
 import { useRootStore } from '../stores';
 import { useBrowserEnabled } from '../stores/useBrowserEnabled';
 import styles from './BrowserSitePreview.module.css';
@@ -30,13 +31,14 @@ export function BrowserSitePreview({
     tabId?: string;
 }) {
     const root = useRootStore();
+    const transport = usePlaceTransport();
     const enabled = useBrowserEnabled();
     const { machineContentUnavailable } = use(StreamLinksContext);
     const addressId = useId();
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
     const remoteLoopback =
-        remoteEnvironments.remote &&
+        isRemoteDaemon(transport) &&
         (host === 'localhost' ||
             host.endsWith('.localhost') ||
             host === '[::1]' ||

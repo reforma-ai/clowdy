@@ -1,3 +1,4 @@
+import { Chip } from '@clowdy/components/Chip';
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
@@ -5,8 +6,9 @@ import { Archive, Folder, More, NewChat, Version, WorktreeFolder } from '@clowdy
 import { mainFolder } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { BranchPicker } from '../changes/BranchPicker';
 import { gitFactsOf } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
@@ -50,8 +52,11 @@ export function WorktreeCardHeader({
     archivedChats: (Chat & { archivedAt: number })[];
     folderBoundary?: boolean;
 }) {
-    const project = useProjectState();
+    const contextProject = useProjectState();
+    const project = card.projectState ?? contextProject;
     const ui = useProjectUi();
+    const contextTransport = usePlaceTransport({ projectId: project.id });
+    const cardTransport = card.transport ?? contextTransport;
     const [menuOpen, setMenuOpen] = useState(false);
     const [archiveOpen, setArchiveOpen] = useState(false);
     const actionsRef = useRef<HTMLButtonElement>(null);
@@ -90,7 +95,7 @@ export function WorktreeCardHeader({
             return;
         }
         const current = ++request.current;
-        const result = await root.command({
+        const result = await cardTransport.command({
             type: 'workspace.open',
             projectId: project.id,
             folderId: card.folder.id,
@@ -102,6 +107,9 @@ export function WorktreeCardHeader({
             return;
         }
         const { workspace } = result.data as { workspace: ChatWorkspace };
+        if (workspace?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+            root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId: project.id }));
+        }
         if (!workspace?.ready) {
             toast.error({ message: 'Worktree not prepared yet' });
             return;
@@ -114,7 +122,9 @@ export function WorktreeCardHeader({
             ui.openDraft(
                 [],
                 card.folder.id === mainFolder(project.project).id ? null : card.folder.id,
-                card.main ? null : { mode: 'existing', path: card.path }
+                card.main ? null : { mode: 'existing', path: card.path },
+                null,
+                card.isLocal === false ? card.daemonId : null
             ));
     const branch = card.main
         ? undefined
@@ -122,6 +132,26 @@ export function WorktreeCardHeader({
           ? 'Worktree'
           : worktreeLabel(card);
     const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
+    const machineBadge =
+        card.isLocal === false && card.machineName ? (
+            <Chip
+                size="xs"
+                tone={
+                    card.daemonStatus === 'revoked' ? 'danger' : card.daemonStatus === 'offline' ? 'warning' : 'neutral'
+                }
+                className={styles.worktreeMachine}
+                tooltip={
+                    card.daemonStatus === 'revoked'
+                        ? (card.daemonError ?? 'Workspace access was revoked')
+                        : card.daemonStatus === 'offline'
+                          ? (card.daemonError ?? 'This machine is offline')
+                          : `Runs on ${card.machineName}`
+                }
+                data-machine-badge={card.daemonId}
+            >
+                {card.machineName}
+            </Chip>
+        ) : null;
     const status = card.pending ? 'Worktree not prepared yet' : card.missing ? 'Worktree no longer exists' : undefined;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
@@ -150,6 +180,7 @@ export function WorktreeCardHeader({
                             <span className={`${styles.title} ${styles.worktreeBranch}`}>{branch}</span>
                         </>
                     )}
+                    {machineBadge}
                 </span>
             }
             data-folder-boundary={folderBoundary || undefined}
@@ -163,16 +194,22 @@ export function WorktreeCardHeader({
                 <RowControls className={styles.worktreeActions} onContextMenu={openContextMenu}>
                     {contextMenu.isOpen && (
                         <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                            <WorktreeCardMenu
-                                card={card}
-                                onClose={contextMenu.close}
-                                onNewChat={newChat}
-                                onArchive={openArchive}
-                                onSwitch={() => {
-                                    setMenuOpen(true);
-                                    void switchBranch(true);
-                                }}
-                            />
+                            <ProjectUiProvider value={ui}>
+                                <ProjectProvider value={project}>
+                                    <PlaceTransportProvider value={cardTransport}>
+                                        <WorktreeCardMenu
+                                            card={card}
+                                            onClose={contextMenu.close}
+                                            onNewChat={newChat}
+                                            onArchive={openArchive}
+                                            onSwitch={() => {
+                                                setMenuOpen(true);
+                                                void switchBranch(true);
+                                            }}
+                                        />
+                                    </PlaceTransportProvider>
+                                </ProjectProvider>
+                            </ProjectUiProvider>
                         </Popover>
                     )}
                     <span className={styles.worktreeActionButtons}>
@@ -184,7 +221,17 @@ export function WorktreeCardHeader({
                             spacing="xs"
                             width={280}
                         >
-                            <ArchiveList chats={archivedChats} onClose={() => setArchiveOpen(false)} showContext />
+                            <ProjectUiProvider value={ui}>
+                                <ProjectProvider value={project}>
+                                    <PlaceTransportProvider value={cardTransport}>
+                                        <ArchiveList
+                                            chats={archivedChats}
+                                            onClose={() => setArchiveOpen(false)}
+                                            showContext
+                                        />
+                                    </PlaceTransportProvider>
+                                </ProjectProvider>
+                            </ProjectUiProvider>
                         </Popover>
                         <PopoverTrigger
                             isOpen={menuOpen}
@@ -208,29 +255,41 @@ export function WorktreeCardHeader({
                                 width={switchWorkspace !== undefined ? 288 : undefined}
                                 shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
                             >
-                                {switchWorkspace !== undefined ? (
-                                    <WorktreeBranchPicker
-                                        projectId={project.id}
-                                        folderId={card.folder.id}
-                                        workspace={switchWorkspace ?? undefined}
-                                        label={title}
-                                        onClose={closePicker}
-                                        beginPreview={beginPreview}
-                                    />
-                                ) : (
-                                    <WorktreeCardMenu
-                                        card={card}
-                                        onNewChat={newChat}
-                                        onArchive={openArchive}
-                                        onSwitch={() => void switchBranch()}
-                                    />
-                                )}
+                                <ProjectUiProvider value={ui}>
+                                    <ProjectProvider value={project}>
+                                        <PlaceTransportProvider value={cardTransport}>
+                                            {switchWorkspace !== undefined ? (
+                                                <WorktreeBranchPicker
+                                                    projectId={project.id}
+                                                    folderId={card.folder.id}
+                                                    workspace={switchWorkspace ?? undefined}
+                                                    label={title}
+                                                    onClose={closePicker}
+                                                    beginPreview={beginPreview}
+                                                />
+                                            ) : (
+                                                <WorktreeCardMenu
+                                                    card={card}
+                                                    onNewChat={newChat}
+                                                    onArchive={openArchive}
+                                                    onSwitch={() => void switchBranch()}
+                                                />
+                                            )}
+                                        </PlaceTransportProvider>
+                                    </ProjectProvider>
+                                </ProjectUiProvider>
                             </Popover>
                         </PopoverTrigger>
                         <RowActionButton
                             icon={<NewChat />}
                             label={`New chat in ${title}`}
-                            isDisabled={card.missing || card.pending || card.workspace?.ready === false}
+                            isDisabled={
+                                card.missing ||
+                                card.pending ||
+                                card.workspace?.ready === false ||
+                                card.daemonStatus === 'offline' ||
+                                card.daemonStatus === 'revoked'
+                            }
                             onPress={newChat}
                         />
                     </span>
@@ -268,8 +327,11 @@ function WorktreeCardMenu({
     onClose?: () => void;
 }) {
     const root = useRootStore();
-    const project = useProjectState();
+    const contextProject = useProjectState();
+    const project = card.projectState ?? contextProject;
     const ui = useProjectUi();
+    const contextTransport = usePlaceTransport({ projectId: project.id });
+    const cardTransport = card.transport ?? contextTransport;
     const folderGit = useFolderGit(project.id, card.folder.id);
     const repair = useFolderRepair(card.folder, !!card.main && card.missing);
     // OpenWithMenu only offers in-app Files/Terminal when the target's workspace ID equals the current
@@ -296,10 +358,10 @@ function WorktreeCardMenu({
             placeRequests.get(root) === request &&
             ui.navigationVersion === navigation &&
             ui.sidePanelPlaceVersion === placeVersion &&
-            root.selectedProject?.id === project.id;
+            root.selectedProject?.id === root.uiProjectIdFor(project.id);
         let selected = card.main ? undefined : card.workspace;
         if (!card.main && !selected) {
-            const result = await root.command({
+            const result = await cardTransport.command({
                 type: 'workspace.open',
                 projectId: project.id,
                 folderId: card.folder.id,
@@ -311,6 +373,9 @@ function WorktreeCardMenu({
                 return;
             }
             selected = (result.data as { workspace: ChatWorkspace }).workspace;
+            if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+                root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
+            }
         }
         if (
             !isCurrent() ||
@@ -399,7 +464,7 @@ function WorktreeBranchPicker({
     onClose: () => void;
     beginPreview: () => () => boolean;
 }) {
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport({ projectId });
     const store = gitFactsOf(transport);
     const key = { projectId, folderId, workspaceId: workspace?.id };
     const facts = store.of(key);

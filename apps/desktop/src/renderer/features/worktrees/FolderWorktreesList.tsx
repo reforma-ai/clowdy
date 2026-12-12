@@ -25,9 +25,11 @@ import type { FolderWorktrees, ProjectId, WorktreeChat, WorktreeInfo } from '@cl
 
 export function FolderWorktreesList({
     projectId,
+    daemonId,
     initialTidy = false,
 }: {
     projectId: ProjectId;
+    daemonId?: string;
     initialTidy?: boolean;
 }) {
     const [tidy, setTidy] = useState(initialTidy);
@@ -42,7 +44,8 @@ export function FolderWorktreesList({
     }, [tidy]);
     const root = useRootStore();
     const { modal } = useModalContext();
-    const read = useProjectWorktrees(projectId);
+    const resolvedDaemonId = daemonId ?? root.resolveDaemonId({ projectId });
+    const read = useProjectWorktrees(projectId, true, resolvedDaemonId);
     const [cleanupRead, setCleanupRead] = useState<ProjectWorktrees>();
     // Hold the preview the person selected from. A background refresh must not replace a selected checkout.
     const { folders, snapshot, failed } = cleanupRead ?? read;
@@ -61,7 +64,10 @@ export function FolderWorktreesList({
         if (tidy && !cleanupRead && read.folders && read.snapshot && !read.failed && !read.refreshing)
             setCleanupRead(read);
     }, [tidy, cleanupRead, read]);
-    const project = root.projects.find(candidate => candidate.id === projectId);
+    const project =
+        typeof root.projectById === 'function'
+            ? root.projectById(projectId)
+            : (root.projects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project);
     const groups = useMemo(
         () => (folders && project ? repositoryGroups(folders, project.folders) : undefined),
         [folders, project]
@@ -93,7 +99,11 @@ export function FolderWorktreesList({
     useEffect(
         () =>
             reaction(
-                () => root.projects.some(candidate => candidate.id === projectId),
+                () =>
+                    typeof root.projectById === 'function'
+                        ? root.projectById(projectId) !== undefined
+                        : root.projects.some(candidate => candidate.id === projectId) ||
+                          root.projectState(projectId) !== undefined,
                 isHere => {
                     if (!isHere) modal.cancel();
                 },
@@ -107,10 +117,11 @@ export function FolderWorktreesList({
     // The two actions that close the window take the person to a chat or to the new-chat page, whose message box takes the focus: the window must not hand it back, after its
     // closing animation, to the button that opened it.
     const leave = () => void modal.cancel({ restoreFocus: false });
+    const uiProjectId = root.uiProjectIdFor(projectId);
     // Opened from Settings, the window may be for a project the app does not show: the person is taken to it first, with Settings shut, in one step of the history.
     const show = () =>
         runInAction(() => {
-            root.selectProject(projectId);
+            root.selectProject(uiProjectId);
             root.ui.closeSettings();
         });
 
@@ -126,14 +137,15 @@ export function FolderWorktreesList({
         onNewChat: (folder, worktree) => {
             show();
             if (!worktree.main) refreshFolderGit(projectId, folder.id);
+            const draftDaemon = resolvedDaemonId === root.daemons.primaryId ? null : resolvedDaemonId;
             // The main folder's chat has no folder of its own: it follows the main folder, as the sidebar's New chat does. The folder's own checkout is no worktree to choose.
-            root.ui
-                .forProject(projectId)
-                .openDraft(
-                    [],
-                    folder.id === mainFolder(project).id ? null : folder.id,
-                    worktree.main ? null : { mode: 'existing', path: worktree.path }
-                );
+            root.projectUi(projectId).openDraft(
+                [],
+                folder.id === mainFolder(project).id ? null : folder.id,
+                worktree.main ? null : { mode: 'existing', path: worktree.path },
+                null,
+                draftDaemon
+            );
             leave();
         },
         onOpenChat: (chat: WorktreeChat) => {
@@ -141,7 +153,8 @@ export function FolderWorktreesList({
 
             const state = root.projectState(projectId);
 
-            if (state) void openChat(root, state, root.ui.forProject(projectId), chat.id);
+            if (state) void openChat(root, state, root.projectUi(projectId), chat.id);
+            else root.projectUi(projectId).openChat(chat.id);
 
             leave();
         },

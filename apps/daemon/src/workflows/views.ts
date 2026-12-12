@@ -1,3 +1,4 @@
+import { type ActorContext, getChatOwner } from '../actor';
 import {
     countWorkflowCalls,
     countWorkflowCallsByOrigin,
@@ -316,7 +317,7 @@ function decodeRunCursor(cursor: string): { createdAt: number; id: string } {
 /** The runs a chat started, or those of a project, newest first, compact. */
 export function runsPage(
     db: Database,
-    query: { chatId?: ChatId; projectId?: string; limit?: number; cursor?: string }
+    query: { chatId?: ChatId; projectId?: string; actor?: ActorContext; limit?: number; cursor?: string }
 ): RunsPage {
     if (query.chatId === undefined && query.projectId === undefined) {
         throw invalid('Say whose runs to list: the chat that started them or the project');
@@ -326,6 +327,7 @@ export function runsPage(
     const filter = {
         ...(query.chatId !== undefined && { originChatId: query.chatId }),
         ...(query.projectId !== undefined && { projectId: query.projectId }),
+        ...(query.actor !== undefined && { actor: query.actor }),
     };
     const found = listWorkflowRuns(db, filter, {
         limit: limit + 1,

@@ -36,12 +36,14 @@ function useWorktreeRemovable(root: RootStore, chat: Pick<Chat, 'id' | 'workspac
 
         let current = true;
 
-        root.transport.getChatWorkspaceRemoval(chat.id).then(
-            answer => {
-                if (current) setRemovable(answer.removable);
-            },
-            () => undefined
-        );
+        root.transportFor({ chatId: chat.id })
+            .getChatWorkspaceRemoval(chat.id)
+            .then(
+                answer => {
+                    if (current) setRemovable(answer.removable);
+                },
+                () => undefined
+            );
 
         return () => {
             current = false;

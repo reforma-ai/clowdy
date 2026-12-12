@@ -4,13 +4,21 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { CHAT_SCHEMA } from '../src/backend/chatSchema';
-import { BackendChats } from '../src/backend/chats';
 import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
 import { BackendMachines } from '../src/backend/machines';
-import { BackendStore, digest } from '../src/backend/store';
+import { BackendStore, digest, SCHEMA_VERSION } from '../src/backend/store';
 import { TASK_SCHEMA } from '../src/backend/taskSchema';
 import { BackendTasks } from '../src/backend/tasks';
+
+const V9_CHAT_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS chats (
+        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),
+        visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
+        seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
+`;
 
 import type { BackendPrincipal } from '@clowdy/protocol';
 
@@ -35,7 +43,7 @@ function v9Fixture(prepare?: (db: Database) => void) {
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     const db = new Database(join(directory, 'backend.sqlite'), { create: true });
     db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
-    db.exec(V9_CORE + MACHINE_SCHEMA + TASK_SCHEMA + CHAT_SCHEMA);
+    db.exec(V9_CORE + MACHINE_SCHEMA + TASK_SCHEMA + V9_CHAT_SCHEMA);
     db.exec(
         'CREATE TABLE scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
     );
@@ -88,7 +96,7 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     // The backup is a readable v9 database, private to the owner, with the original rows.
     const [backup] = backupsIn(directory);
     expect(store.upgradeBackup).toBe(join(directory, backup!));
@@ -113,9 +121,9 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
     ]);
     expect(tasks.create(ada, 'space_web', { title: 'Next' }).key).toBe('WEB-2');
     expect(tasks.aiMembers(bob, 'space_web').map(member => member.name)).toEqual(['Writer']);
-    const chats = new BackendChats(store, new BackendMachines(store), tasks);
-    expect(chats.list(ada, 'space_web')).toEqual([]);
-    expect(chats.list(bob, 'space_web').map(chat => chat.id)).toEqual(['chat_bob']);
+    expect(
+        store.db.query("SELECT id, spaceId, machineId, ownerUserId FROM machine_chats WHERE spaceId='space_web'").all()
+    ).toEqual([{ id: 'chat_bob', spaceId: 'space_web', machineId: 'mch_bob', ownerUserId: 'usr_bob' }]);
     expect(store.auditEvents(admin, {}).events).toEqual([
         expect.objectContaining({
             action: 'backend.upgraded',
@@ -166,9 +174,21 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             detail: { from: 21, to: 22, backup: expect.stringMatching(/^backend\.v21-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 22, to: 23, backup: expect.stringMatching(/^backend\.v22-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 23, to: 24, backup: expect.stringMatching(/^backend\.v23-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 24, to: 25, backup: expect.stringMatching(/^backend\.v24-/) },
+        }),
     ]);
 
-    // A second start opens v22 as it is: no second backup.
+    // A second start opens cleanly: no second backup.
     store.close();
     cleanup.pop();
     const again = new BackendStore(directory);
@@ -196,19 +216,20 @@ test('a failed upgrade leaves the v9 database untouched beside its backup', () =
     expect(backupsIn(directory)).toHaveLength(1);
 });
 
-test('databases of other versions are refused, and v16 is refused by earlier binaries', () => {
-    for (const version of [8, 23]) {
+test('databases of other versions are refused, and upgraded versions are refused by earlier binaries', () => {
+    for (const version of [8, SCHEMA_VERSION + 1]) {
         const { directory } = v9Fixture();
         const db = new Database(join(directory, 'backend.sqlite'));
         db.exec(`PRAGMA user_version=${version}`);
         db.close();
-        expect(() => new BackendStore(directory)).toThrow(version > 22 ? /newer version/ : /earlier version/);
+        expect(() => new BackendStore(directory)).toThrow(
+            version > SCHEMA_VERSION ? /newer version/ : /earlier version/
+        );
         expect(backupsIn(directory)).toEqual([]);
     }
-    // A v9 binary opens only `user_version` 9; an upgraded database reports 16, so that binary refuses it at start.
     const { directory } = v9Fixture();
     new BackendStore(directory).close();
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
 });
 
 test('populated v10 upgrades through v16 with a recoverable v10 copy and legacy credential revocation metadata', () => {
@@ -223,7 +244,7 @@ test('populated v10 upgrades through v16 with a recoverable v10 copy and legacy 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     expect(versionOf(store.upgradeBackup!)).toBe(10);
     expect(store.authenticate('ada-token').kind).toBe('client');
     const backup = new Database(store.upgradeBackup!, { readonly: true });
@@ -243,7 +264,7 @@ test('populated v11 upgrades transactionally with a private recoverable backup a
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     expect(versionOf(store.upgradeBackup!)).toBe(11);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.authenticate('ada-token')).toMatchObject({ userId: 'usr_ada' });
@@ -273,7 +294,7 @@ test('populated v12 preserves Space identity history profiles and settings with 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     expect(versionOf(store.upgradeBackup!)).toBe(12);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     const ada = store.authenticate('ada-token');
@@ -302,7 +323,7 @@ test('populated v14 gains verified emails with a recoverable private copy and ke
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     expect(versionOf(store.upgradeBackup!)).toBe(14);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.db.query('SELECT userId,login FROM account_passwords').all()).toEqual([
@@ -314,7 +335,7 @@ test('populated v14 gains verified emails with a recoverable private copy and ke
         store.db
             .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
             .get()
-    ).toMatchObject({ detail: expect.stringContaining('"from":21,"to":22') });
+    ).toMatchObject({ detail: expect.stringContaining(`"from":${SCHEMA_VERSION - 1},"to":${SCHEMA_VERSION}`) });
 });
 
 test('populated v15 gains social identities with a recoverable private copy and links no account', () => {
@@ -331,7 +352,7 @@ test('populated v15 gains social identities with a recoverable private copy and 
     const store = new BackendStore(directory);
     cleanup.push(() => store.close());
     expect(store.backendId).toBe(backendId);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     expect(versionOf(store.upgradeBackup!)).toBe(15);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(store.db.query('SELECT userId,email FROM account_emails').all()).toEqual([
@@ -342,7 +363,7 @@ test('populated v15 gains social identities with a recoverable private copy and 
         store.db
             .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
             .get()
-    ).toMatchObject({ detail: expect.stringContaining('"from":21,"to":22') });
+    ).toMatchObject({ detail: expect.stringContaining(`"from":${SCHEMA_VERSION - 1},"to":${SCHEMA_VERSION}`) });
 });
 
 test('v17 upgrade keeps a private recoverable copy and Personal identity survives reopening', () => {
@@ -488,7 +509,7 @@ test('v20 gains empty workspace grants with a private recoverable copy; scoped s
     previous.close();
 
     const store = new BackendStore(directory);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     const backup = store.upgradeBackup!;
     expect(backup).toMatch(/backend\.v20-\d+-[0-9a-f]{8}\.sqlite$/);
     expect(versionOf(backup)).toBe(20);
@@ -542,7 +563,7 @@ test('v21 upgrades workspace invalidation state with a private backup', () => {
     );
     previous.close();
     const upgraded = new BackendStore(directory);
-    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(22);
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(21);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(upgraded.db.query('SELECT COUNT(*) AS n FROM workspace_user_epochs').get()).toEqual({ n: 0 });

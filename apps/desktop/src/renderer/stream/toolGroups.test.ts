@@ -178,6 +178,17 @@ describe('summarizeTools', () => {
         expect(summarizeTools([call('Edit', { file_path: 'a.ts' }), run(), look])).toBe(
             'Edited 1 file, ran 1 command, viewed 1 image'
         );
+        expect(
+            summarizeTools([
+                call('read_file', { Path: 'a.ts' }),
+                call('read_file', { Path: 'a.ts' }),
+                call(
+                    'run_command',
+                    { CommandLine: 'clowdy thread spawn --title Investigate' },
+                    { output: '{"threadId":"child","title":"Investigate","state":"working"}' }
+                ),
+            ])
+        ).toBe('Explored 1 file, started 1 thread');
         expect(summarizeTools([run(), look, call('view_image', { path: '/tmp/b.png' })])).toBe(
             'Ran 1 command, viewed 2 images'
         );

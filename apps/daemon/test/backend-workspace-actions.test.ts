@@ -1,4 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
+import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
@@ -22,7 +23,7 @@ test('local project, chat and task actions retain native results and request ide
     let sequence = 0;
     const act = async (type: string, fields: Record<string, unknown>) => {
         const body = { type, requestId: `workspace-action-${++sequence}`, ...fields };
-        const remote = await f.remote(f.client.token, f.session.id, 'commands', 'POST', post(body));
+        const remote = await f.remote(f.client.token, 'commands', 'POST', post(body));
         const result = await remote.json();
         const native = await f.h.fetch('/v1/commands', post(body));
         expect({ status: remote.status, result }).toEqual({ status: native.status, result: await native.json() });
@@ -43,7 +44,7 @@ test('local project, chat and task actions retain native results and request ide
     await act('task.update', { taskId: task.id, title: 'Updated task' });
     await act('task.comment.add', { taskId: task.id, body: 'Ordinary comment' });
     for (const target of ['projects/info', `chats/${chat.id}/workspace`, `tasks/${task.id}/detail`]) {
-        const remote = await f.remote(f.client.token, f.session.id, target);
+        const remote = await f.remote(f.client.token, target);
         const native = await f.h.fetch(`/v1/${target}`);
         expect({ status: remote.status, data: await remote.json() }).toEqual({
             status: native.status,
@@ -57,33 +58,41 @@ test('local project, chat and task actions retain native results and request ide
     await act('task.delete', { taskId: task.id });
 });
 
-test('machine workspace refuses linked project actions and privileged consent', async () => {
+test('machine tunnel supports linked project updates for owner and refuses privileged commands for granted members', async () => {
     const f = await fixture();
+    const bob = f.store.createUser(f.admin.principal, 'Bob');
+    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
+    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
+    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    f.machines.grantWorkspace(f.client.principal, f.machine.id, bob.user.id, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
     const { project } = f.h.ok('project.add', { name: 'Linked fixture' });
     const worker = workerStoreFor(f.h.config.dataDir);
-    worker.link(project.id, f.session.backendId, 'space_fixture');
-    const response = await f.remote(
+    worker.link(project.id, f.backendId, f.space.id);
+    const ownerUpdate = await f.remote(
         f.client.token,
-        f.session.id,
         'commands',
         'POST',
         post({
             type: 'project.update',
-            requestId: 'workspace-denied-1',
+            requestId: 'workspace-owner-1',
             projectId: project.id,
-            name: 'Forbidden',
+            name: 'Updated linked fixture',
         })
     );
-    expect(response.status).toBe(403);
-    // The refusal keeps the native result envelope: the same request ID and an error code the app knows.
-    expect(await response.json()).toMatchObject({
-        ok: false,
-        requestId: 'workspace-denied-1',
-        error: { code: 'unauthorized' },
-    });
+    expect(ownerUpdate.status).toBe(200);
+    expect(await ownerUpdate.json()).toMatchObject({ ok: true, requestId: 'workspace-owner-1' });
+    const bobAdd = await f.remote(
+        bob.credential.token,
+        'commands',
+        'POST',
+        post({ type: 'project.add', requestId: 'workspace-denied-1', name: 'Forbidden' })
+    );
+    expect(bobAdd.status).toBe(403);
+    expect(await bobAdd.json()).toMatchObject({ error: 'forbidden' });
     const consent = await f.remote(
-        f.client.token,
-        f.session.id,
+        bob.credential.token,
         'commands',
         'POST',
         post({
@@ -91,10 +100,10 @@ test('machine workspace refuses linked project actions and privileged consent', 
             requestId: 'workspace-denied-2',
             runId: 'run_1',
             approvalId: 'approval_1',
-            decision: 'allow_once',
+            decision: 'allow_always',
         })
     );
-    expect(consent.status).toBe(400);
+    expect(consent.status).toBe(403);
 });
 
 test('ordinary run and chat failures retain native error semantics', async () => {
@@ -106,7 +115,7 @@ test('ordinary run and chat failures retain native error semantics', async () =>
         { type: 'run.cancel', runId: 'run_missing' },
     ]) {
         const body = { ...command, requestId: `missing-${command.type}` };
-        const remote = await f.remote(f.client.token, f.session.id, 'commands', 'POST', post(body));
+        const remote = await f.remote(f.client.token, 'commands', 'POST', post(body));
         const result = await remote.json();
         const native = await f.h.fetch('/v1/commands', post(body));
         expect({ status: remote.status, result }).toEqual({ status: native.status, result: await native.json() });
@@ -129,7 +138,7 @@ test('an ordinary scripted turn, queue, edit, fork and run action work through a
     let sequence = 0;
     const act = async (type: string, fields: Record<string, unknown>) => {
         const body = { type, requestId: `scripted-action-${++sequence}`, ...fields };
-        const remote = await f.remote(f.client.token, f.session.id, 'commands', 'POST', post(body));
+        const remote = await f.remote(f.client.token, 'commands', 'POST', post(body));
         return (await remote.json()) as { ok: boolean; data: any; error?: { code: string } };
     };
     const items = async (chatId: string) =>
@@ -159,52 +168,37 @@ test('an ordinary scripted turn, queue, edit, fork and run action work through a
     await waitFor(() => engine.turns.length >= 3, 'the edited turn to start');
 });
 
-test('actions on a chat whose thread a backend routed here are refused with a native-shaped error', async () => {
+test('actions on another member’s chat or thread are refused across the actor boundary', async () => {
     const f = await fixture();
+    const bob = f.store.createUser(f.admin.principal, 'Bob');
+    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
+    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
+    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    f.machines.grantWorkspace(f.client.principal, f.machine.id, bob.user.id, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
     const project = f.h.openRepo();
+    workerStoreFor(f.h.config.dataDir).link(project.id, f.backendId, f.space.id);
     const parent = f.h.ok('chat.create', { projectId: project.id }) as { chat: { id: string } };
     const child = f.h.ok('chat.create', { projectId: project.id, parentChatId: parent.chat.id }) as {
         chat: { id: string };
     };
-    workerStoreFor(f.h.config.dataDir).linkChat({
-        backendId: f.session.backendId,
-        chatId: 'backend-chat',
-        localChatId: child.chat.id,
-        projectId: project.id,
-    });
-    const response = await f.remote(
-        f.client.token,
-        f.session.id,
+    const responseParent = await f.remote(
+        bob.credential.token,
         'commands',
         'POST',
-        post({ type: 'chat.setArchived', requestId: 'routed-below-1', chatId: parent.chat.id, archived: true })
+        post({ type: 'chat.setArchived', requestId: 'actor-parent-1', chatId: parent.chat.id, archived: true })
     );
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ ok: false, requestId: 'routed-below-1' });
-});
-
-test('actions on a local thread of a backend-routed chat use the scoped chat boundary', async () => {
-    const f = await fixture();
-    const project = f.h.openRepo();
-    const parent = f.h.ok('chat.create', { projectId: project.id }) as { chat: { id: string } };
-    const child = f.h.ok('chat.create', { projectId: project.id, parentChatId: parent.chat.id }) as {
-        chat: { id: string };
-    };
-    workerStoreFor(f.h.config.dataDir).linkChat({
-        backendId: f.session.backendId,
-        chatId: 'backend-parent',
-        localChatId: parent.chat.id,
-        projectId: project.id,
-    });
-    const response = await f.remote(
-        f.client.token,
-        f.session.id,
+    expect(responseParent.status).toBe(404);
+    expect(await responseParent.json()).toMatchObject({ ok: false, requestId: 'actor-parent-1' });
+    const responseChild = await f.remote(
+        bob.credential.token,
         'commands',
         'POST',
-        post({ type: 'chat.setArchived', requestId: 'routed-parent-1', chatId: child.chat.id, archived: true })
+        post({ type: 'chat.setArchived', requestId: 'actor-child-1', chatId: child.chat.id, archived: true })
     );
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ ok: false, requestId: 'routed-parent-1' });
+    expect(responseChild.status).toBe(404);
+    expect(await responseChild.json()).toMatchObject({ ok: false, requestId: 'actor-child-1' });
 });
 
 test('a workspace of another project keeps its native not found result', async () => {
@@ -213,7 +207,6 @@ test('a workspace of another project keeps its native not found result', async (
     const b = f.h.openRepo('second');
     const response = await f.remote(
         f.client.token,
-        f.session.id,
         'commands',
         'POST',
         post({

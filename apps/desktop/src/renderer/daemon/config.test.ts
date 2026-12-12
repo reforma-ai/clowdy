@@ -12,18 +12,6 @@ describe('resolveDaemonConfig', () => {
         expect(resolveDaemonConfig('?daemon=http://x&token=y&fixtures', bridge)).toEqual({ kind: 'daemon', ...bridge });
     });
 
-    it('takes enrolled mode and identity only from the trusted shell', () => {
-        const selection = { connectionId: 'c', backendId: 'b', userId: 'u', machineId: 'm' };
-        expect(
-            resolveDaemonConfig('?mode=enrolled-http-sse', { ...bridge, mode: 'enrolled-http-sse', selection })
-        ).toEqual({ kind: 'daemon', ...bridge, mode: 'enrolled-http-sse', selection });
-        expect(resolveDaemonConfig('?daemon=http://local&mode=enrolled-http-sse&machineId=m')).toEqual({
-            kind: 'daemon',
-            url: 'http://local',
-            token: '',
-        });
-    });
-
     it('reads the daemon and token from the page URL', () => {
         expect(resolveDaemonConfig('?daemon=http://127.0.0.1:4310&token=abc&fixtures')).toEqual({
             kind: 'daemon',

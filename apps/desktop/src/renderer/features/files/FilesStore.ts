@@ -57,7 +57,7 @@ export class FilesStore {
 
     /** In the desktop app the tree has the system's clipboard, for the files of the place's own path (the worktree's, for a worktree); in a page that is not the desktop app it has no Copy and no Paste. */
     constructor(
-        readonly transport: Pick<Transport, 'fileSystem'>,
+        readonly transport: Pick<Transport, 'fileSystem' | 'isLocal'>,
         readonly storage?: KeyValueStorage,
         readonly nativeClipboard = true,
         readonly drafts?: Map<string, TextDocumentDraft[]>
@@ -174,7 +174,7 @@ export class FilesStore {
             provider: files,
             search: files.search?.bind(files),
             hidden: HIDDEN_GLOBS,
-            clipboard: this.nativeClipboard ? clipboardOf(placePath(place)) : undefined,
+            clipboard: this.nativeClipboard ? clipboardOf(placePath(place), this.transport) : undefined,
             notify: (message, error) =>
                 void toast.error({ title: message, message: error === undefined ? undefined : errorMessage(error) }),
         });

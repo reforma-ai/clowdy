@@ -1,5 +1,6 @@
 import { tokenFromTerminalProtocols } from '@clowdy/protocol';
 
+import { type ActorContext, assertProjectAccess, LOCAL_OWNER_ACTOR } from '../actor';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { CommandError } from '../errors';
@@ -27,7 +28,8 @@ export async function openFsWatchSocket(
     server: Server<FsWatchSocketData>,
     services: Services,
     token: string,
-    heartbeatMs?: number
+    heartbeatMs?: number,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
 ): Promise<Response | undefined> {
     const offered = request.headers.get('sec-websocket-protocol');
     const bearer = tokenFromTerminalProtocols(offered);
@@ -43,12 +45,14 @@ export async function openFsWatchSocket(
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
         const projectId = decodeURIComponent(ROUTE.exec(url.pathname)![1]);
+        assertProjectAccess(actor, projectId);
         const project = requireProject(services.store, projectId);
         const place = resolvePlace(
             services.store,
             project,
             url.searchParams.get('folderId') ?? '',
-            url.searchParams.get('workspaceId') ?? undefined
+            url.searchParams.get('workspaceId') ?? undefined,
+            actor
         );
         const stream = await services.fs.watch(project, place, heartbeatMs);
         reader = stream.getReader();

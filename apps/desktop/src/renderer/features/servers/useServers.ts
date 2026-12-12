@@ -1,10 +1,9 @@
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useMemo } from 'react';
 
-import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOptionalRootStore } from '../../stores/hooks';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
-import { type ChatWorkspaceScope, useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { type AddServerResult, addServer } from './addServer';
 import {
     type OpenMode,
@@ -16,7 +15,6 @@ import {
     startServer,
     stopServer,
     whyNotOpen,
-    whyNotOpenRemoteServer,
 } from './serverActions';
 import {
     type PlaceServers,
@@ -72,33 +70,13 @@ const NO_PROJECT = 'No project is open';
  *
  * `place` is the folder and the worktree of the chat the surface belongs to (`chatPlace`, `currentPlace`), so every chat of a worktree shows the same servers. Read it from inside an observer.
  */
-export function useServers(
-    projectId: ProjectId | undefined,
-    place: Place | undefined,
-    override?: ChatWorkspaceScope
-): ServersView {
+export function useServers(projectId: ProjectId | undefined, place: Place | undefined): ServersView {
     const root = useOptionalRootStore();
-    const contextScope = useChatWorkspace();
-    const scope = override ?? contextScope;
-    const transport = useWorkspaceTransport(override);
-    projectId = scope ? scope.target.projectId : scope === null ? undefined : projectId;
-    place = scope ? scope.target.place : scope === null ? undefined : place;
-    const remote = scope === undefined && serversAreRemote();
-    const store = serversOf(
-        transport,
-        scope ? () => false : undefined,
-        scope
-            ? action =>
-                  scope.isAvailable() &&
-                  (action === 'open' || !!scope.target.operations?.includes(`chat-server-${action}`))
-            : undefined
-    );
+    const transport = usePlaceTransport();
+    const remote = serversAreRemote(transport);
+    const store = serversOf(transport);
     const key: ServerPlaceKey | undefined =
-        !remote &&
-        (!scope || scope.target.operations?.includes('chat-server-list')) &&
-        projectId &&
-        place &&
-        isPlaceReady(place)
+        !remote && projectId && place && isPlaceReady(place)
             ? { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) }
             : undefined;
     const servers = key && store.of(key);
@@ -111,78 +89,23 @@ export function useServers(
     const actions = useMemo<ServerActions>(() => {
         const context: ServerContext | undefined =
             root && projectId && folder
-                ? { root, projectId, place: workspace ? { folder, workspace } : { folder } }
+                ? { root, projectId, place: workspace ? { folder, workspace } : { folder }, transport }
                 : undefined;
         const without = (message: string): Promise<{ ok: false; message: string }> =>
             Promise.resolve({ ok: false, message });
 
-        if (scope) {
-            const output = async (server: ServerInfo) => {
-                if (!scope.isAvailable() || !key || !server.terminalId) throw new Error('Server output unavailable');
-                await scope.terminals.reload(key.projectId);
-                if (!scope.isAvailable()) throw new Error('Workspace changed');
-                const session = scope.terminals
-                    .sessionsOf(key.projectId, key.folderId, key.workspaceId)
-                    .find(session => session.id === server.terminalId);
-                if (!session) throw new Error('Server terminal is no longer available in this worktree');
-                scope.terminals.select(session);
-                if (root?.selectedProjectUi?.routedChat?.chatId === scope.target.chatId)
-                    root.selectedProjectUi.openSidePanelTab('terminal');
-            };
-            const run = async (action: () => Promise<unknown>): Promise<ServerResult> => {
-                try {
-                    if (!scope.isAvailable()) throw new Error('Workspace unavailable');
-                    await action();
-                    return { ok: true };
-                } catch (error) {
-                    const message = error instanceof Error ? error.message : 'Server operation failed';
-                    toast.error({ message });
-                    return { ok: false, message };
-                }
-            };
-            return {
-                canEdit: false,
-                start: (server, options) =>
-                    run(async () => {
-                        if (!key) throw new Error('Workspace unavailable');
-                        const started = await store.start(key, server.name);
-                        if ((options?.showOutput || !started.url) && started.terminalId) await output(started);
-                    }),
-                stop: server =>
-                    run(async () => {
-                        if (!key) throw new Error('Workspace unavailable');
-                        await store.stop(key, server.name);
-                    }),
-                showOutput: server => run(() => output(server)),
-                whyNotOpen: whyNotOpenRemoteServer,
-                open: server =>
-                    run(async () => {
-                        const reason = whyNotOpenRemoteServer(server);
-                        if (reason || !server.url) throw new Error(reason ?? 'This server has no address');
-                        window.open(server.url, '_blank', 'noopener');
-                    }),
-                addServer: () => without('Edit launch files in Files'),
-            };
-        }
         return {
             start: (server, options) => (context ? startServer(context, server, options) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
-            open: (server, mode) => (root ? openServer(root, projectId, server, mode) : without(NO_PROJECT)),
-            whyNotOpen: server => whyNotOpen(projectId, server, root?.browserSettings.enabled ?? false),
+            open: (server, mode) => (root ? openServer(root, projectId, server, mode, transport) : without(NO_PROJECT)),
+            whyNotOpen: server => whyNotOpen(projectId, server, root?.browserSettings.enabled ?? false, transport),
             showOutput: server => (context ? showServerOutput(context, server) : without(NO_PROJECT)),
             addServer: failure => (context ? addServer(context, failure) : without(NO_PROJECT)),
         };
-    }, [root, projectId, folder, workspace, scope, store]);
+    }, [root, projectId, folder, workspace, transport]);
 
     return {
-        explanation:
-            scope === null
-                ? 'Workspace unavailable'
-                : scope && !scope.target.operations?.includes('chat-server-list')
-                  ? 'This machine has not enabled chat server access'
-                  : remote
-                    ? SERVERS_REMOTE_NOTE
-                    : undefined,
+        explanation: remote ? SERVERS_REMOTE_NOTE : undefined,
         servers,
         actions,
     };

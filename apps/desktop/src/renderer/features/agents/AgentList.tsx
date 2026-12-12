@@ -29,16 +29,14 @@ import {
     useState,
 } from 'react';
 
+import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { foldFinishedWork } from '../../stream/turns';
-import { backends } from '../backends/backendsStore';
-import { linkedSharedChats, linkedSpaceChoice } from '../backends/linkedSharedChats';
-import { routedChatKey, routedIdentity, useRoutedChats } from '../backends/routedChats';
 import {
     type BranchPullRequestKey,
     type BranchPullRequests,
@@ -83,6 +81,7 @@ import {
     nativeAgentsByRoot,
     orchestratorOf,
     type SubagentRow,
+    visibleChats,
 } from './agentTree';
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
@@ -98,9 +97,12 @@ import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
 import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
+import type { ProjectState } from '../../stores';
 import type { NewChatDraft } from '../../stores/NewChatDrafts';
+import type { DaemonProjectBinding } from '../../stores/RootStore';
 
 const NO_RUNS: readonly Run[] = [];
+const NO_MISSING: ReadonlySet<FolderId> = new Set();
 
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
@@ -167,6 +169,11 @@ export function AgentList({
     isCovered,
     projectInfo,
     sidebarWorktrees,
+    bindings,
+    worktreesByDaemon,
+    infoByDaemon,
+    missingByDaemon,
+    activeBinding,
     preview = false,
 }: {
     selection: AgentSelection;
@@ -176,24 +183,19 @@ export function AgentList({
     isCovered: boolean;
     projectInfo?: ProjectInfo;
     sidebarWorktrees?: readonly FolderWorktrees[];
+    bindings?: readonly DaemonProjectBinding[];
+    worktreesByDaemon?: ReadonlyMap<string, readonly FolderWorktrees[]>;
+    infoByDaemon?: ReadonlyMap<string, ProjectInfo>;
+    missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
+    activeBinding?: DaemonProjectBinding;
     preview?: boolean;
 }) {
     const root = useRootStore();
     useDraftRevision();
     useDraftFilesRevision();
     const project = useProjectState();
-    const linked = linkedSpaceChoice(project.id, project.project.name);
     const ui = useProjectUi();
-    const routed = useRoutedChats(linked).filter(
-        chat =>
-            !backends.worker.chats?.some(
-                link =>
-                    link.backendId === linked?.connection.backendId &&
-                    link.chatId === chat.id &&
-                    link.projectId === project.id &&
-                    project.chats.has(link.localChatId)
-            )
-    );
+
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
     const [discardingDrafts, setDiscardingDrafts] = useState<ReadonlySet<string>>(new Set());
@@ -208,34 +210,73 @@ export function AgentList({
     const [menuOpenId, setMenuOpenId] = useState<ChatId | null>(null);
     const list = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
-    const histories = branchPullRequestsOf(root.transport);
-    useEffect(() => {
-        if (!projectInfo) return;
-        for (const workspace of projectInfo.workspaces ?? []) {
-            if (workspace.exists)
-                histories.rememberWorkspaceBranch(
-                    projectInfo.projectId,
-                    workspace.workspaceId,
-                    workspace.detached ? null : (workspace.branch ?? null)
-                );
+    const transport = usePlaceTransport({ projectId: project.id });
+    const fallbackBinding: DaemonProjectBinding = {
+        daemonId: root.daemons.primaryId,
+        isLocal: root.transport.isLocal !== false,
+        status: 'connected',
+        transport,
+        project: project.project,
+        state: project,
+    };
+    const loadedBindings = (bindings ?? [fallbackBinding]).filter(
+        (binding): binding is DaemonProjectBinding & { state: ProjectState } =>
+            Boolean(binding.state && !binding.state.backendOnly)
+    );
+    const defaultBinding = loadedBindings[0] ?? fallbackBinding;
+    const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
+    const folderBinding = new Map<FolderId, DaemonProjectBinding & { state: ProjectState }>();
+    const allChats = new Map<ChatId, Chat>();
+    for (const binding of loadedBindings) {
+        const info = binding.isLocal
+            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
+            : infoByDaemon?.get(binding.daemonId);
+        if (info) {
+            const histories = branchPullRequestsOf(binding.transport);
+            for (const workspace of info.workspaces ?? []) {
+                if (workspace.exists)
+                    histories.rememberWorkspaceBranch(
+                        info.projectId,
+                        workspace.workspaceId,
+                        workspace.detached ? null : (workspace.branch ?? null)
+                    );
+            }
         }
-    }, [projectInfo, histories]);
-
-    const runOf = (chat: Chat) => orchestratorOf(chat, project.runs);
+        for (const folder of binding.project.folders) folderBinding.set(folder.id, binding);
+        for (const chat of binding.state.chats.values()) {
+            allChats.set(chat.id, chat);
+            chatBinding.set(chat.id, binding);
+        }
+    }
+    const stateOfChat = (chat: Chat) => chatBinding.get(chat.id)?.state ?? project;
+    const runOf = (chat: Chat) => orchestratorOf(chat, stateOfChat(chat).runs);
     const branchBusy = useRef(false);
     const actions: ChatActions = {
-        download: chat => void downloadChat(root.transport, chat),
-        canFork: chat =>
-            Boolean(chat.orchestratorRunId) &&
-            chatWritability(chat, runOf(chat), root.agents, root.agentsStatus).writable,
+        download: chat => void downloadChat(root.transportFor({ projectId: chat.projectId, chatId: chat.id }), chat),
+        canFork: chat => {
+            if (!chat.orchestratorRunId) return false;
+            const chatTransport =
+                chatBinding.get(chat.id)?.transport ??
+                (typeof root.transportFor === 'function'
+                    ? root.transportFor({ projectId: chat.projectId, chatId: chat.id })
+                    : root.transport);
+            const { agents, status } =
+                typeof root.agentsFor === 'function'
+                    ? root.agentsFor({ transport: chatTransport })
+                    : { agents: root.agents, status: root.agentsStatus };
+            return chatWritability(chat, runOf(chat), agents, status).writable;
+        },
         branch: (chat, handoff) =>
             void (async () => {
                 if (branchBusy.current || !chat.orchestratorRunId) return;
                 branchBusy.current = true;
                 const version = ui.navigationVersion;
                 const stillOpen = () => ui.navigationVersion === version;
+                const ownerState = stateOfChat(chat);
                 try {
-                    const stream = root.streams.of(chat.orchestratorRunId);
+                    const stream = root
+                        .streamsFor({ projectId: chat.projectId, chatId: chat.id })
+                        .of(chat.orchestratorRunId);
                     await stream.load();
                     if (stream.status === 'loading') await when(() => stream.status !== 'loading');
                     if (!stillOpen()) return;
@@ -257,7 +298,14 @@ export function AgentList({
                         return;
                     }
                     if (!handoff && answer.item.canFork) {
-                        await forkChat({ root, project, ui, chatId: chat.id, itemId: answer.item.id, stillOpen });
+                        await forkChat({
+                            root,
+                            project: ownerState,
+                            ui,
+                            chatId: chat.id,
+                            itemId: answer.item.id,
+                            stillOpen,
+                        });
                     } else {
                         await startHandoff({
                             root,
@@ -280,13 +328,16 @@ export function AgentList({
             if (archiving.current.has(chat.id)) return;
             archiving.current.add(chat.id);
             setArchivingIds(new Set(archiving.current));
+            const ownerState = stateOfChat(chat);
             void (async () => {
                 try {
                     const archived = await archiveChat(root, ui, chat, selection.chat?.id === chat.id);
                     if (archived) {
                         // The command can finish before the event that removes the row. Do not hold it forever if the feed is interrupted.
                         await when(
-                            () => !project.chats.has(chat.id) || project.chats.get(chat.id)?.archivedAt !== undefined,
+                            () =>
+                                !ownerState.chats.has(chat.id) ||
+                                ownerState.chats.get(chat.id)?.archivedAt !== undefined,
                             {
                                 timeout: 3000,
                             }
@@ -298,13 +349,16 @@ export function AgentList({
                 }
             })();
         },
-        remove: chat => deleteChat(root, chat, runOf(chat) !== undefined, project.threadsBelow(chat.id).length),
+        remove: chat =>
+            deleteChat(root, chat, runOf(chat) !== undefined, stateOfChat(chat).threadsBelow(chat.id).length),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
         busy: chat => {
             if (archivingIds.has(chat.id)) return 'Archiving chat';
             if (isRunActive(runOf(chat))) return 'Stop the chat first';
 
-            return project.threadsBelow(chat.id).some(thread => isActiveThread(thread, project.runs))
+            return stateOfChat(chat)
+                .threadsBelow(chat.id)
+                .some(thread => isActiveThread(thread, stateOfChat(chat).runs))
                 ? 'Stop its threads first'
                 : undefined;
         },
@@ -313,38 +367,184 @@ export function AgentList({
     // The chat of a sub-agent whose page is open is the open chat too, and the sub-agent's row is the selected one (the chat's row is, while that has none). The new-chat page has none.
     const openChatId = selection.draft ? undefined : selection.chat?.id;
     const openRun = selection.draft ? undefined : selection.run;
-    const { folders } = project.project;
     const grouped = ui.groupByFolder;
     const groupedByWorktree = ui.groupByWorktree;
-    const actual = sidebarWorktrees;
     const draftItems = ui.newChatDrafts.drafts;
+    const latestBindingsRef = useRef({ loadedBindings, defaultBinding });
+    latestBindingsRef.current = { loadedBindings, defaultBinding };
+    const bindingKey = loadedBindings.map(b => b.daemonId).join(',');
     useEffect(() => {
         const reconcile = () => {
+            const current = latestBindingsRef.current;
             for (const draft of ui.newChatDrafts.drafts) {
-                if (draft.annotationCaptures?.length && !draft.deleting)
+                if (draft.annotationCaptures?.length && !draft.deleting) {
+                    const draftDaemonId = draft.daemonId ?? current.defaultBinding.daemonId;
+                    const draftState =
+                        current.loadedBindings.find(b => b.daemonId === draftDaemonId)?.state ??
+                        current.defaultBinding.state ??
+                        project;
                     void reconcileAnnotationCaptures(
-                        root.transport,
-                        project.id,
+                        root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId }),
+                        draftState.id,
                         `@new-chat:${project.id}:${draft.id}`
                     ).catch(() => {});
+                }
             }
         };
         reconcile();
         window.addEventListener('focus', reconcile);
         return () => window.removeEventListener('focus', reconcile);
-    }, [project.id, root.transport, ui]);
-    const draftFolder = (draft: NewChatDraft) =>
-        folders.find(folder => folder.id === draft.folderId)?.id ?? mainFolder(project.project).id;
-    const additionalDraftKey = (draft: NewChatDraft) =>
-        draft.workspace?.mode === 'existing' ? worktreeKey(draftFolder(draft), draft.workspace.path) : undefined;
-    const additionalCards = worktreeCards(
-        chats,
-        project.chats.values(),
-        folders,
-        actual,
-        projectInfo,
-        ui.worktreeOrder
-    );
+    }, [project, root, ui, bindingKey]);
+
+    const bindingOfDraft = (draft: NewChatDraft) =>
+        draft.daemonId
+            ? loadedBindings.find(b => b.daemonId === draft.daemonId)
+            : (loadedBindings.find(b => b.isLocal) ?? loadedBindings[0]);
+    const draftFolder = (draft: NewChatDraft) => {
+        const targetFolders = bindingOfDraft(draft)?.project.folders ?? project.project.folders;
+        return (targetFolders.find(folder => folder.id === draft.folderId) ?? mainFolder({ folders: targetFolders }))
+            ?.id;
+    };
+    const additionalDraftKey = (draft: NewChatDraft) => {
+        const folderId = draftFolder(draft);
+        return folderId && draft.workspace?.mode === 'existing'
+            ? worktreeKey(folderId, draft.workspace.path)
+            : undefined;
+    };
+
+    const { showFinishedThreads, expandRunningAgents, showUnusedWorktrees } = chatListPreferences;
+    const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
+    const additionalCards: WorktreeCard[] = [];
+    const mainCards: WorktreeCard[] = [];
+    const cards: WorktreeCard[] = [];
+    const groups: { group: AgentGroup; binding: DaemonProjectBinding & { state: ProjectState } }[] = [];
+    const archivedByFolder = new Map<string, (Chat & { archivedAt: number })[]>();
+    const allArchived: (Chat & { archivedAt: number })[] = [];
+    const archivedByCard = new Map<string, (Chat & { archivedAt: number })[]>();
+    const belongsToSideChat = (state: ProjectState, chat: Chat) =>
+        isSideChat(chat) || ancestorChats(state.chats, chat.id).some(isSideChat);
+    const addArchived = (
+        map: Map<string, (Chat & { archivedAt: number })[]>,
+        key: string | undefined,
+        archived: Chat & { archivedAt: number }
+    ) => {
+        if (!key) return;
+        const list = map.get(key) ?? [];
+        list.push(archived);
+        map.set(key, list);
+    };
+
+    for (const binding of loadedBindings) {
+        const bState = binding.state;
+        const bFolders = bState.project.folders;
+        const bChats =
+            bindings === undefined && binding === loadedBindings[0]
+                ? chats
+                : visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bWorktrees = binding.isLocal
+            ? (worktreesByDaemon?.get(binding.daemonId) ?? sidebarWorktrees)
+            : worktreesByDaemon?.get(binding.daemonId);
+        const bInfo = binding.isLocal
+            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
+            : infoByDaemon?.get(binding.daemonId);
+        const bMissing = binding.isLocal
+            ? (missingByDaemon?.get(binding.daemonId) ?? missing)
+            : (missingByDaemon?.get(binding.daemonId) ?? NO_MISSING);
+        const machineName = root.daemonLabel(binding.daemonId);
+        const stamp = (card: WorktreeCard): WorktreeCard => ({
+            ...card,
+            daemonId: binding.daemonId,
+            isLocal: binding.isLocal,
+            machineName,
+            daemonStatus: binding.status,
+            ...(binding.error && { daemonError: binding.error }),
+            transport: binding.transport,
+            projectState: bState,
+        });
+
+        const bAdditional = worktreeCards(
+            bChats,
+            bState.chats.values(),
+            bFolders,
+            bWorktrees,
+            bInfo,
+            ui.worktreeOrder
+        ).map(stamp);
+
+        for (const draft of draftItems) {
+            if (bindingOfDraft(draft) !== binding) continue;
+            const key = additionalDraftKey(draft);
+            if (!key || bAdditional.some(card => card.key === key) || draft.workspace?.mode !== 'existing') continue;
+            const folder = bFolders.find(candidate => candidate.id === draftFolder(draft));
+            if (!folder) continue;
+            bAdditional.push(
+                stamp({
+                    key,
+                    folder,
+                    folderName:
+                        agentGroups([], bFolders).find(group => group.folder.id === folder.id)?.name ?? folder.path,
+                    path: draft.workspace.path,
+                    missing: false,
+                    pending: true,
+                    used: false,
+                    roots: [],
+                    linkedChats: [],
+                })
+            );
+        }
+
+        const bGroups = agentGroups(bChats, bFolders);
+        for (const group of bGroups) groups.push({ group, binding });
+
+        const bMain: WorktreeCard[] = groupedByWorktree
+            ? bGroups.map(group =>
+                  stamp({
+                      key: worktreeKey(group.folder.id, group.folder.path),
+                      main: true,
+                      folder: group.folder,
+                      folderName: group.name,
+                      path: group.folder.path,
+                      missing: bMissing.has(group.folder.id),
+                      pending: false,
+                      used: true,
+                      roots: group.roots.filter(chat => !chat.workspace),
+                      linkedChats: [...bState.chats.values()].filter(
+                          chat =>
+                              !chat.workspace &&
+                              chat.archivedAt === undefined &&
+                              folderById(bFolders, chat.folderId).id === group.folder.id
+                      ),
+                  })
+              )
+            : [];
+
+        const bCards = [...bMain, ...bAdditional].sort(
+            (a, b) =>
+                bFolders.indexOf(a.folder) - bFolders.indexOf(b.folder) ||
+                Number(Boolean(b.main)) - Number(Boolean(a.main)) ||
+                worktreeRank(a, rank) - worktreeRank(b, rank)
+        );
+
+        additionalCards.push(...bAdditional);
+        mainCards.push(...bMain);
+        cards.push(...bCards);
+
+        for (const chat of bState.chats.values()) {
+            if (chat.archivedAt === undefined || belongsToSideChat(bState, chat)) continue;
+            const archived = chat as Chat & { archivedAt: number };
+            allArchived.push(archived);
+            addArchived(archivedByFolder, groupFolderOf(bState.chats, bFolders, chat.id), archived);
+            const workspace = chat.workspace;
+            const folder =
+                (workspace && bFolders.find(candidate => candidate.id === workspace.folderId)) ??
+                folderById(bFolders, chat.folderId);
+            const mainKey = folder && worktreeKey(folder.id, folder.path);
+            const cardKey = workspace ? chatWorktreeKey(chat, bCards) : mainKey;
+            addArchived(archivedByCard, cardKey, archived);
+            if (workspace && cardKey !== mainKey) addArchived(archivedByCard, mainKey, archived);
+        }
+    }
+
     // Remember Git's canonical path as soon as it is known, including for archived chats.
     useEffect(() => {
         if (preview) return;
@@ -357,84 +557,37 @@ export function AgentList({
         if (next.length !== ui.worktreeOrder.length || next.some((key, index) => key !== ui.worktreeOrder[index]))
             ui.setWorktreeOrder(next);
     });
-    for (const draft of draftItems) {
-        const key = additionalDraftKey(draft);
-        if (!key || additionalCards.some(card => card.key === key) || draft.workspace?.mode !== 'existing') continue;
-        const folder = folders.find(candidate => candidate.id === draftFolder(draft));
-        if (!folder) continue;
-        additionalCards.push({
-            key,
-            folder,
-            folderName: agentGroups([], folders).find(group => group.folder.id === folder.id)?.name ?? folder.path,
-            path: draft.workspace.path,
-            missing: false,
-            pending: true,
-            used: false,
-            roots: [],
-            linkedChats: [],
-        });
-    }
-    const { showFinishedThreads, expandRunningAgents, showUnusedWorktrees } = chatListPreferences;
+
     const shownAdditional = additionalCards.filter(
         card =>
             draftItems.some(draft => additionalDraftKey(draft) === card.key) ||
             card.roots.length > 0 ||
             showUnusedWorktrees
     );
-    const mainCards: WorktreeCard[] = groupedByWorktree
-        ? agentGroups(chats, folders).flatMap(group => {
-              const roots = group.roots.filter(chat => !chat.workspace);
-              return [
-                  {
-                      key: worktreeKey(group.folder.id, group.folder.path),
-                      main: true,
-                      folder: group.folder,
-                      folderName: group.name,
-                      path: group.folder.path,
-                      missing: missing.has(group.folder.id),
-                      pending: false,
-                      used: true,
-                      roots,
-                      linkedChats: [...project.chats.values()].filter(
-                          chat =>
-                              !chat.workspace &&
-                              chat.archivedAt === undefined &&
-                              folderById(folders, chat.folderId).id === group.folder.id
-                      ),
-                  },
-              ];
-          })
-        : [];
     const draftCardKey = (draft: NewChatDraft) =>
         additionalDraftKey(draft) ??
         (draft.workspace?.mode !== 'existing'
             ? mainCards.find(card => card.folder.id === draftFolder(draft))?.key
             : undefined);
-    const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
-    const cards = [...mainCards, ...additionalCards].sort(
-        (a, b) =>
-            folders.indexOf(a.folder) - folders.indexOf(b.folder) ||
-            Number(Boolean(b.main)) - Number(Boolean(a.main)) ||
-            worktreeRank(a, rank) - worktreeRank(b, rank)
-    );
     const shownCards = cards.filter(card => card.main || shownAdditional.includes(card));
-    const order = useChatListOrder(chats, openChatId, cards, shownCards);
-    // The sub-agents of every chat, found in one pass over the project's runs and not once per chat.
-    const agentsByRoot = nativeAgentsByRoot(project.runs.values());
-    const agentsOf = (chat: Chat): readonly Run[] =>
-        (chat.orchestratorRunId !== undefined && agentsByRoot.get(chat.orchestratorRunId)) || NO_RUNS;
-    // Put away from a row of a sub-agent. The rows are memoised, so the handler they get never changes; it reads the page that is open when it is pressed.
+    const orderedChats =
+        bindings !== undefined && allChats.size > 0 ? visibleChats([...allChats.values()], ui.chatOrder) : chats;
+    const order = useChatListOrder(orderedChats, openChatId, cards, shownCards, allChats);
     const archiveSubagent = useRef<(run: Run) => void>(() => {});
-    archiveSubagent.current = run =>
-        void archiveRun(root, project, ui, run, selection.draft ? undefined : selection.run);
+    archiveSubagent.current = run => {
+        const ownerState = loadedBindings.find(b => b.state.runs.has(run.id))?.state ?? project;
+        void archiveRun(root, ownerState, ui, run, selection.draft ? undefined : selection.run);
+    };
     const onArchiveSubagent = useCallback((run: Run) => archiveSubagent.current(run), []);
-    // The daemon refuses a sub-agent that works, or that started one that does: the row offers no Archive then.
-    const busySubagentIds = busySubagents(project.runs);
-    const rowsOf = (roots: readonly Chat[]) =>
-        agentRows({
+    const rowsOf = (roots: readonly Chat[], ownerState?: ProjectState) => {
+        const state = ownerState ?? (roots[0] ? stateOfChat(roots[0]) : project);
+        const agentsByRoot = nativeAgentsByRoot(state.runs.values());
+        const agentsOf = (chat: Chat): readonly Run[] =>
+            (chat.orchestratorRunId !== undefined && agentsByRoot.get(chat.orchestratorRunId)) || NO_RUNS;
+        return agentRows({
             roots,
-            threadsOf: chatId => project.threadsOf(chatId),
-            runs: project.runs,
+            threadsOf: chatId => state.threadsOf(chatId),
+            runs: state.runs,
             agentsOf,
             expanded: new Set(ui.expandedChats),
             showFinished: showFinishedThreads,
@@ -442,65 +595,48 @@ export function AgentList({
             openChatId,
             openRunId: openRun?.id,
         });
-    const rowEntries = (roots: readonly Chat[]): ListEntry[] => rowsOf(roots).map(row => ({ kind: 'row', row }));
-    const archivedByFolder = new Map<string, (Chat & { archivedAt: number })[]>();
-    const allArchived: (Chat & { archivedAt: number })[] = [];
-    const archivedByCard = new Map<string, (Chat & { archivedAt: number })[]>();
-    const belongsToSideChat = (chat: Chat) =>
-        isSideChat(chat) || ancestorChats(project.chats, chat.id).some(isSideChat);
-    const addArchived = (
-        map: Map<string, (Chat & { archivedAt: number })[]>,
-        key: string | undefined,
-        archived: Chat & { archivedAt: number }
-    ) => {
-        if (!key) return;
-        const list = map.get(key) ?? [];
-        list.push(archived);
-        map.set(key, list);
     };
-    for (const chat of project.chats.values()) {
-        if (chat.archivedAt === undefined || belongsToSideChat(chat)) continue;
-        const archived = chat as Chat & { archivedAt: number };
-        allArchived.push(archived);
-        addArchived(archivedByFolder, groupFolderOf(project.chats, folders, chat.id), archived);
-        const workspace = chat.workspace;
-        const folder =
-            (workspace && folders.find(candidate => candidate.id === workspace.folderId)) ??
-            folderById(folders, chat.folderId);
-        const mainKey = folder && worktreeKey(folder.id, folder.path);
-        const cardKey = workspace ? chatWorktreeKey(chat, cards) : mainKey;
-        addArchived(archivedByCard, cardKey, archived);
-        // The main checkout card's archive covers the whole folder, including chats from its worktrees.
-        if (workspace && cardKey !== mainKey) addArchived(archivedByCard, mainKey, archived);
-    }
+    const rowEntries = (roots: readonly Chat[], ownerState?: ProjectState): ListEntry[] =>
+        rowsOf(roots, ownerState).map(row => ({ kind: 'row', row }));
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
-    const simpleRows = !groupedByWorktree && !grouped ? rowEntries(chats) : [];
+    const simpleRows =
+        !groupedByWorktree && !grouped
+            ? loadedBindings.flatMap(binding =>
+                  rowEntries(
+                      bindings === undefined && binding === loadedBindings[0]
+                          ? chats
+                          : visibleChats([...binding.state.chats.values()], ui.chatOrder),
+                      binding.state
+                  )
+              )
+            : [];
     const entries: ListEntry[] = groupedByWorktree
         ? shownCards.map(card => {
               const isCollapsed = ui.collapsedWorktrees.includes(card.key);
+              const cardState = card.projectState ?? project;
               return {
                   kind: 'worktree' as const,
                   card,
                   isCollapsed,
-                  rows: isCollapsed ? [] : rowsOf(card.roots),
+                  rows: isCollapsed ? [] : rowsOf(card.roots, cardState),
                   drafts: isCollapsed ? [] : draftItems.filter(draft => draftCardKey(draft) === card.key),
                   linkedThreads: isCollapsed
                       ? []
                       : card.linkedChats.filter(
                             chat =>
                                 chat.parentChatId &&
-                                !belongsToSideChat(chat) &&
+                                !belongsToSideChat(cardState, chat) &&
                                 !card.roots.some(root => root.id === chat.id) &&
-                                !ancestorChats(project.chats, chat.id).some(ancestor =>
+                                !ancestorChats(cardState.chats, chat.id).some(ancestor =>
                                     card.roots.some(root => root.id === ancestor.id)
                                 )
                         ),
               };
           })
         : grouped
-          ? agentGroups(chats, folders).flatMap((group): ListEntry[] => {
+          ? groups.flatMap(({ group, binding }): ListEntry[] => {
                 const isCollapsed = ui.collapsedFolders.includes(group.folder.id);
                 const body = isCollapsed
                     ? []
@@ -508,7 +644,7 @@ export function AgentList({
                           ...draftItems
                               .filter(draft => draftFolder(draft) === group.folder.id)
                               .map(draft => ({ kind: 'draft' as const, draft })),
-                          ...rowEntries(group.roots),
+                          ...rowEntries(group.roots, binding.state),
                       ];
                 const archived = archivedByFolder.get(group.folder.id) ?? [];
                 return [
@@ -551,21 +687,18 @@ export function AgentList({
             : [entryKey(entry)];
     });
     // A sub-agent that has no row (its chat's folder group is folded, or it is no native sub-agent) leaves its chat's row as the open one, so the list never shows nothing open.
-    navigationIds.push(...(linked ? routed.map(chat => routedChatKey(routedIdentity(linked, chat))) : []));
-    const selectedId = ui.routedChat
-        ? routedChatKey(ui.routedChat)
-        : selection.draft
-          ? ui.draftId && navigationIds.includes(`@draft:${ui.draftId}`)
-              ? `@draft:${ui.draftId}`
-              : undefined
-          : openRun && navigationIds.includes(openRun.id)
-            ? openRun.id
-            : openChatId;
+    const selectedId = selection.draft
+        ? ui.draftId && navigationIds.includes(`@draft:${ui.draftId}`)
+            ? `@draft:${ui.draftId}`
+            : undefined
+        : openRun && navigationIds.includes(openRun.id)
+          ? openRun.id
+          : openChatId;
     useFileDragHover(
         element => {
             const row = element.closest<HTMLElement>('[role="row"][data-key]');
             const key = row?.dataset.key;
-            return row && list.current?.contains(row) && key && project.chats.has(key) ? key : undefined;
+            return row && list.current?.contains(row) && key && allChats.has(key) ? key : undefined;
         },
         id => {
             if (id !== selectedId) ui.openChat(id);
@@ -573,13 +706,11 @@ export function AgentList({
         }
     );
 
-    // A thread opened from elsewhere (a chip, a card, back and forward, the keyboard) may sit below a fold: open the folds above it, and the folded group of
-    // the chat it belongs to. A sub-agent needs no fold of its chat opened: its row stands below a folded chat while it is the open page. When the open page
-    // changes, and when the list turns grouped; not on other changes, so the person can still fold the chat or the group it sits in.
     const openRunId = openRun?.id;
-    const opened = openChatId ? project.chats.get(openChatId) : undefined;
-    const ancestors = opened ? ancestorChats(project.chats, opened.id) : [];
-    // An unarchived child whose parent is archived/missing is itself a visible root.
+    const opened = openChatId ? allChats.get(openChatId) : undefined;
+    const openedState = opened ? stateOfChat(opened) : project;
+    const openedFolders = openedState.project.folders;
+    const ancestors = opened ? ancestorChats(openedState.chats, opened.id) : [];
     const rootChat = opened && [opened, ...ancestors].find(chat => chats.some(root => root.id === chat.id));
     const selectedCard =
         groupedByWorktree && rootChat
@@ -599,15 +730,15 @@ export function AgentList({
         if (preview) return;
         if (openChatId === undefined) return;
 
-        ui.expandChats(ancestorChats(project.chats, openChatId).map(chat => chat.id));
+        ui.expandChats(ancestorChats(openedState.chats, openChatId).map(chat => chat.id));
 
         const folderId = grouped
-            ? (selectedFolder ?? groupFolderOf(project.chats, project.project.folders, openChatId))
+            ? (selectedFolder ?? groupFolderOf(openedState.chats, openedFolders, openChatId))
             : undefined;
 
         if (folderId !== undefined) ui.expandFolder(folderId);
         if (selectedCard) ui.expandWorktree(selectedCard);
-    }, [preview, openChatId, openRunId, grouped, selectedCard, selectedFolder, project, ui]);
+    }, [preview, openChatId, openRunId, grouped, selectedCard, selectedFolder, openedState, openedFolders, ui]);
 
     useHotkeyScope(AGENTS_SCOPE, hotkeys, !preview);
     useCommands(
@@ -624,8 +755,15 @@ export function AgentList({
                 title: 'Undo',
                 group: 'Agents',
                 keys: '$mod+z',
-                when: () => undoStack.canUndo(project.id),
-                handler: () => void undoStack.undoLatest(project.id),
+                when: () =>
+                    undoStack.canUndo(project.id) ||
+                    loadedBindings.some(binding => undoStack.canUndo(binding.project.id)),
+                handler: () => {
+                    const undoTarget =
+                        [project.id, ...loadedBindings.map(b => b.project.id)].find(id => undoStack.canUndo(id)) ??
+                        project.id;
+                    void undoStack.undoLatest(undoTarget);
+                },
             },
         ],
         hotkeys,
@@ -635,9 +773,13 @@ export function AgentList({
     // Right-click anywhere on a chat's row, or on the row of a sub-agent that is over: the rows are the list's own elements, so the click is found by its row's key.
     const openContextMenu = (event: MouseEvent) => {
         const key = (event.target as Element).closest('[role="row"]')?.getAttribute('data-key');
-        const chat = key ? project.chats.get(key) : undefined;
+        const chat = key ? allChats.get(key) : undefined;
         const row = key ? visibleRows.get(key) : undefined;
-        const run = row?.kind === 'subagent' && !busySubagentIds.has(row.id) ? row.run : undefined;
+        const ownerRuns = chat
+            ? stateOfChat(chat).runs
+            : (loadedBindings.find(b => b.state.runs.has(key ?? ''))?.state.runs ?? project.runs);
+        const busyIds = busySubagents(ownerRuns);
+        const run = row?.kind === 'subagent' && !busyIds.has(row.id) ? row.run : undefined;
 
         if (!chat && !run) return;
 
@@ -706,10 +848,7 @@ export function AgentList({
 
     const select = (id: string) => {
         const row = visibleRows.get(id);
-        const routedChat = linked && routed.find(chat => routedChatKey(routedIdentity(linked, chat)) === id);
-
-        if (routedChat && linked) ui.openRoutedChat(routedIdentity(linked, routedChat));
-        else if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
+        if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
         else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
         else if (id.startsWith('@draft:')) ui.openDraftId(id.slice('@draft:'.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
@@ -733,8 +872,13 @@ export function AgentList({
     }
 
     const renderGroup = (group: AgentGroup, isCollapsed: boolean) => {
-        const isMissing = missing.has(group.folder.id);
-        const startChat = () => openNewChat(project, ui, group.folder.id);
+        const ownerBinding = folderBinding.get(group.folder.id) ?? defaultBinding;
+        const bMissing = ownerBinding.isLocal
+            ? (missingByDaemon?.get(ownerBinding.daemonId) ?? missing)
+            : (missingByDaemon?.get(ownerBinding.daemonId) ?? NO_MISSING);
+        const isMissing = bMissing.has(group.folder.id);
+        const startChat = () =>
+            openNewChat(ownerBinding.state, ui, group.folder.id, ownerBinding.isLocal ? null : ownerBinding.daemonId);
 
         return (
             <WorktreeCardHeader
@@ -752,6 +896,13 @@ export function AgentList({
                     used: false,
                     roots: [],
                     linkedChats: [],
+                    daemonId: ownerBinding.daemonId,
+                    isLocal: ownerBinding.isLocal,
+                    machineName: root.daemonLabel(ownerBinding.daemonId),
+                    daemonStatus: ownerBinding.status,
+                    ...(ownerBinding.error && { daemonError: ownerBinding.error }),
+                    transport: ownerBinding.transport,
+                    projectState: ownerBinding.state,
                 }}
                 collapsed={isCollapsed}
                 onToggle={() => ui.toggleFolderCollapsed(group.folder.id)}
@@ -762,12 +913,13 @@ export function AgentList({
     };
 
     const cardActivity = (card: WorktreeCard) => {
-        const active = [...card.linkedChats, ...card.roots.flatMap(chat => project.threadsBelow(chat.id))].filter(
+        const state = card.projectState ?? project;
+        const active = [...card.linkedChats, ...card.roots.flatMap(chat => state.threadsBelow(chat.id))].filter(
             chat => chat.archivedAt === undefined
         );
-        return active.some(chat => asksThePerson(chat, project.runs))
+        return active.some(chat => asksThePerson(chat, state.runs))
             ? 'asking'
-            : active.some(chat => isActiveThread(chat, project.runs))
+            : active.some(chat => isActiveThread(chat, state.runs))
               ? 'working'
               : undefined;
     };
@@ -782,6 +934,11 @@ export function AgentList({
 
     const renderDraft = (draft: NewChatDraft) => {
         const draftKey = `@new-chat:${project.id}:${draft.id}`;
+        const draftBinding = bindingOfDraft(draft);
+        const draftDaemonId = draft.daemonId ?? draftBinding?.daemonId ?? defaultBinding.daemonId;
+        const draftState = draftBinding?.state ?? project;
+        const draftTransport =
+            draftBinding?.transport ?? root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId });
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
@@ -835,8 +992,8 @@ export function AgentList({
                                             if (
                                                 await discardAnnotationDraft(
                                                     ui.newChatDrafts,
-                                                    root.transport,
-                                                    project.id,
+                                                    draftTransport,
+                                                    draftState.id,
                                                     draft.id,
                                                     draftKey
                                                 )
@@ -868,7 +1025,7 @@ export function AgentList({
                                         try {
                                             const results = await Promise.allSettled(
                                                 draft.annotationCaptures!.map(pin =>
-                                                    abandonDraftCapture(root.transport, project.id, draftKey, pin)
+                                                    abandonDraftCapture(draftTransport, draftState.id, draftKey, pin)
                                                 )
                                             );
                                             if (results.some(result => result.status === 'rejected'))
@@ -901,7 +1058,7 @@ export function AgentList({
         if (archiveOpenKey && !navigationIds.includes(`${ARCHIVE_PREFIX}${archiveOpenKey}`)) setArchiveOpenKey(null);
     });
 
-    const renderArchive = (key: string, archived: (Chat & { archivedAt: number })[]) => {
+    const renderArchive = (key: string, archived: (Chat & { archivedAt: number })[], card?: WorktreeCard) => {
         const chatCount = archived.filter(chat => !chat.parentChatId).length;
         const threadCount = archived.length - chatCount;
         const label = [
@@ -910,6 +1067,8 @@ export function AgentList({
         ]
             .filter(Boolean)
             .join(', ');
+        const archiveState = card?.projectState ?? loadedBindings[0]?.state ?? project;
+        const archiveTransport = card?.transport ?? transport;
         return (
             <GridListItem
                 key={`${ARCHIVE_PREFIX}${key}`}
@@ -919,12 +1078,16 @@ export function AgentList({
                 className={styles.empty}
                 data-open={archiveOpenKey === key || undefined}
             >
-                <WorktreeArchiveButton
-                    chats={archived}
-                    label={label}
-                    isOpen={archiveOpenKey === key}
-                    onOpenChange={open => setArchiveOpenKey(open ? key : null)}
-                />
+                <ProjectProvider value={archiveState}>
+                    <PlaceTransportProvider value={archiveTransport}>
+                        <WorktreeArchiveButton
+                            chats={archived}
+                            label={label}
+                            isOpen={archiveOpenKey === key}
+                            onOpenChange={open => setArchiveOpenKey(open ? key : null)}
+                        />
+                    </PlaceTransportProvider>
+                </ProjectProvider>
             </GridListItem>
         );
     };
@@ -958,7 +1121,13 @@ export function AgentList({
                             pullRequestStatus={
                                 <BranchPullRequestBadge
                                     className={styles.pullRequests}
-                                    branchKey={cardBranchKey(projectInfo, entry.card, histories)}
+                                    branchKey={cardBranchKey(
+                                        entry.card.isLocal === false
+                                            ? infoByDaemon?.get(entry.card.daemonId ?? '')
+                                            : (infoByDaemon?.get(entry.card.daemonId ?? '') ?? projectInfo),
+                                        entry.card,
+                                        branchPullRequestsOf(entry.card.transport ?? transport)
+                                    )}
                                     visible
                                     crossWorktree={false}
                                 />
@@ -989,7 +1158,7 @@ export function AgentList({
                             !entry.drafts.length &&
                             !entry.linkedThreads.length &&
                             (archived.length ? (
-                                renderArchive(entry.card.key, archived)
+                                renderArchive(entry.card.key, archived, entry.card)
                             ) : (
                                 <GridListItem
                                     id={`${EMPTY_PREFIX}${entry.card.key}`}
@@ -1031,28 +1200,41 @@ export function AgentList({
 
     // A sub-agent is the page of its parent's work, not a chat of its own: nothing to rename, delete, move or drag, and the parent's guards and unread mark do not
     // read it. Its row opens the page and shows the state it is in, and once it and what it started are over it offers Archive, as a chat's row does.
-    const renderSubagent = ({ run, depth, id }: SubagentRow) => (
-        <SubagentItem
-            key={id}
-            run={run}
-            label={runLabel(run)}
-            depth={depth}
-            drop={order.drop?.indicatorId === id ? order.drop.position : undefined}
-            canArchive={!busySubagentIds.has(id)}
-            isMenuOpen={contextMenu.isOpen && menuRun?.id === id}
-            onArchive={onArchiveSubagent}
-        />
-    );
+    const renderSubagent = ({ run, depth, id }: SubagentRow) => {
+        const ownerRuns = loadedBindings.find(b => b.state.runs.has(id))?.state.runs ?? project.runs;
+        return (
+            <SubagentItem
+                key={id}
+                run={run}
+                label={runLabel(run)}
+                depth={depth}
+                drop={order.drop?.indicatorId === id ? order.drop.position : undefined}
+                canArchive={!busySubagents(ownerRuns).has(id)}
+                isMenuOpen={contextMenu.isOpen && menuRun?.id === id}
+                onArchive={onArchiveSubagent}
+            />
+        );
+    };
 
     const renderRow = (row: ChatRow, card?: WorktreeCard) => {
         const { chat } = row;
+        const ownerBinding = chatBinding.get(chat.id) ?? defaultBinding;
+        const ownerState = ownerBinding.state;
+        const ownerFolders = ownerState.project.folders;
+        const ownerInfo = ownerBinding.isLocal
+            ? (infoByDaemon?.get(ownerBinding.daemonId) ?? projectInfo)
+            : infoByDaemon?.get(ownerBinding.daemonId);
+        const ownerHistories = branchPullRequestsOf(ownerBinding.transport);
+        const ownerAgentsByRoot = nativeAgentsByRoot(ownerState.runs.values());
+        const ownerAgentsOf = (target: Chat): readonly Run[] =>
+            (target.orchestratorRunId !== undefined && ownerAgentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
         const run = runOf(chat);
         const busy = actions.busy(chat);
-        const below = project.threadsBelow(chat.id);
+        const below = ownerState.threadsBelow(chat.id);
         // Count working agents inside the chat, including descendants of its threads and sub-agents.
         // The chat's own work and requests for the person take priority in the status indicator.
-        const agentsInside = agentsWorkingInside(chat, below, project.runs, agentsOf);
-        const threads = below.some(thread => thread.archivedAt === undefined && asksThePerson(thread, project.runs))
+        const agentsInside = agentsWorkingInside(chat, below, ownerState.runs, ownerAgentsOf);
+        const threads = below.some(thread => thread.archivedAt === undefined && asksThePerson(thread, ownerState.runs))
             ? ('asking' as const)
             : agentsInside > 0
               ? ('working' as const)
@@ -1079,7 +1261,7 @@ export function AgentList({
             />
         );
         const icon = <ChatIcon chat={chat} run={run} threads={threads} showStatus={false} />;
-        const parent = chat.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
+        const parent = chat.parentChatId ? ownerState.chats.get(chat.parentChatId) : undefined;
 
         return (
             <GridListItem
@@ -1128,13 +1310,15 @@ export function AgentList({
                                 card &&
                                 (chat.workspace
                                     ? chatWorktreeKey(chat, cards) === card.key
-                                    : card.main && groupFolderOf(project.chats, folders, chat.id) === card.folder.id)
+                                    : card.main &&
+                                      groupFolderOf(ownerState.chats, ownerFolders, chat.id) === card.folder.id)
                                     ? undefined
                                     : chatBranchKey(
-                                          projectInfo,
-                                          chat.workspace?.folderId ?? groupFolderOf(project.chats, folders, chat.id),
+                                          ownerInfo,
+                                          chat.workspace?.folderId ??
+                                              groupFolderOf(ownerState.chats, ownerFolders, chat.id),
                                           chat,
-                                          histories
+                                          ownerHistories
                                       )
                             }
                         />
@@ -1180,21 +1364,17 @@ export function AgentList({
                     fullWidth
                     aria-label="New chat"
                     className={styles.newChat}
-                    onPress={() => openNewChat(project, ui)}
+                    onPress={() =>
+                        openNewChat(
+                            activeBinding?.state ?? defaultBinding.state,
+                            ui,
+                            undefined,
+                            activeBinding && !activeBinding.isLocal ? activeBinding.daemonId : null
+                        )
+                    }
                 >
                     <Plus aria-hidden="true" /> New chat
                 </Button>
-                {linked && (
-                    <Button
-                        variant="bordered"
-                        size="sm"
-                        fullWidth
-                        className={styles.newChat}
-                        onPress={() => linkedSharedChats.show(project.id, linked)}
-                    >
-                        Shared chats
-                    </Button>
-                )}
                 <div
                     ref={list}
                     onClickCapture={onClick}
@@ -1211,41 +1391,10 @@ export function AgentList({
                         onSelectionChange={keys => {
                             const [id] = keys === 'all' ? [] : keys;
 
-                            if (id !== undefined) {
-                                const chat =
-                                    linked && routed.find(chat => routedChatKey(routedIdentity(linked, chat)) === id);
-                                if (chat && linked) ui.openRoutedChat(routedIdentity(linked, chat));
-                                else select(String(id));
-                            }
+                            if (id !== undefined) select(String(id));
                         }}
                     >
                         {entries.map(renderEntry)}
-                        {linked &&
-                            routed.map(chat => {
-                                const identity = routedIdentity(linked, chat);
-                                const directory = backends.directories.get(linked.connection.id);
-                                const machine = directory?.machines.find(machine => machine.id === chat.machineId);
-                                const status =
-                                    !directory || directory.error
-                                        ? 'Status unavailable'
-                                        : !machine
-                                          ? 'Access unavailable'
-                                          : !machine.online
-                                            ? 'Offline'
-                                            : chat.state === 'ready'
-                                              ? 'Ready'
-                                              : chat.state === 'pending'
-                                                ? 'Preparing'
-                                                : 'Failed';
-                                return (
-                                    <GridListItem
-                                        key={routedChatKey(identity)}
-                                        id={routedChatKey(identity)}
-                                        text={chat.title}
-                                        description={`${machine?.name ?? 'Machine'}: ${status}`}
-                                    />
-                                );
-                            })}
                     </GridList>
                 </div>
             </PanelContent>
@@ -1274,7 +1423,13 @@ export function AgentList({
             <Show when={contextMenu.isOpen ? menuRun : null}>
                 {run => (
                     <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                        <SubagentMenu onClose={contextMenu.close} onArchive={() => onArchiveSubagent(run)} />
+                        <SubagentMenu
+                            onClose={contextMenu.close}
+                            onArchive={() => {
+                                const ownerState = loadedBindings.find(b => b.state.runs.has(run.id))?.state ?? project;
+                                void archiveRun(root, ownerState, ui, run, selection.draft ? undefined : selection.run);
+                            }}
+                        />
                     </Popover>
                 )}
             </Show>

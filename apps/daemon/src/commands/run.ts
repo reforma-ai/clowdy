@@ -1,3 +1,4 @@
+import { assertMachineOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { setRunArchived } from '../domain/runArchive';
 
 import type { Handlers } from './context';
@@ -49,7 +50,11 @@ export const runHandlers: Pick<
     },
 
     /** Decides an approval of the run (`RunService.decide`); the agent's request goes on as the decision says. */
-    'run.decide': ({ runs }, command) => {
+    'run.decide': ({ runs, actor = LOCAL_OWNER_ACTOR }, command) => {
+        if (command.decision === 'allow_always') {
+            assertMachineOwner(actor, 'Only the machine owner can allow tools always');
+        }
+
         runs.decide(command.runId, command.approvalId, command.decision);
 
         return { runId: command.runId };

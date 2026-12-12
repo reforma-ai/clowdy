@@ -20,7 +20,7 @@ export async function openDocument(
 ): Promise<boolean> {
     const [main] = project.project.folders;
     const folder = project.project.folders.find(candidate => candidate.id === folderId) ?? main;
-    const current = currentPlace(project, root.ui.forProject(project.id));
+    const current = currentPlace(project, root.projectUi(project.id));
 
     if (!folder || folder.id !== current.folder.id) {
         toast.error({ message: 'That document is in another folder of the space' });

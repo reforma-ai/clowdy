@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
+import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
+import { spaceBranchPrefix } from '../backend/worker/settings';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -20,7 +22,7 @@ import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { linkChatTask, requireStartableTask } from '../domain/tasks';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
-import { assertChatAvailable, placeOf, readRepository } from '../domain/workspaces';
+import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
 import { conflict, invalid } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
@@ -175,11 +177,13 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
     const task = taskOf(services, command);
     const { workspace, taskId: _, ...rest } = command;
     const worktree = worktreeOf(workspace);
+    const owner = actorChatOwner(services.actor ?? LOCAL_OWNER_ACTOR);
 
     const chat = createChat(
         store,
         {
             ...rest,
+            owner,
             ...(task && !command.title?.trim() && { title: titleFrom(task.title) }),
             ...(worktree && { workspace: worktree }),
             ...(repository && { repository }),
@@ -194,7 +198,8 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
             project.id,
             chat.id,
             command.annotationDraft.draftId,
-            command.annotationDraft.screenshotIds
+            command.annotationDraft.screenshotIds,
+            services.actor ?? LOCAL_OWNER_ACTOR
         );
     }
 
@@ -364,14 +369,26 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         taskOf(services, command);
 
         if (choice.mode !== 'main') {
+            const actor = services.actor ?? LOCAL_OWNER_ACTOR;
+            if (!actor.owner && choice.mode === 'existing') {
+                assertManagedWorkspacePath(services.config, project, choice.path);
+            }
             if (!existsSync(folder.path)) {
                 throw invalid(`The folder ${folder.path} is missing`);
             }
 
+            const resolvedPrefix =
+                choice.mode === 'new' && choice.branchPrefix === undefined && choice.branchName === undefined
+                    ? await spaceBranchPrefix(services.config.dataDir, project.id)
+                    : undefined;
+            const resolvedCommand =
+                resolvedPrefix !== undefined && choice.mode === 'new'
+                    ? { ...command, workspace: { ...choice, branchPrefix: resolvedPrefix } }
+                    : command;
             const repository = await readRepository(folder, choice.mode === 'new' ? choice.base : undefined);
 
             return () => {
-                const chat = makeChat(services, command, repository);
+                const chat = makeChat(services, resolvedCommand, repository);
                 return {
                     chat,
                     ...(choice.mode === 'new' &&

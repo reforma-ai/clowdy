@@ -38,6 +38,7 @@ export const SETTINGS_PAGES = [
     'providers',
     'delegation',
     'skills',
+    'mcp',
     'about',
 ] as const;
 
@@ -71,22 +72,14 @@ const FULL_TABS: readonly SidePanelTab[] = [];
 const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
-export interface RoutedChatIdentity {
-    connectionId: string;
-    backendId: string;
-    accountId: string;
-    spaceId: string;
-    chatId: string;
-    machineId: string;
-}
-
 export interface ProjectView {
-    routedChat?: RoutedChatIdentity | null;
     chatId: ChatId | null;
     runId: RunId | null;
     /** Agents: the new-chat row is selected, and no chat exists yet. */
     draft: boolean;
     draftId?: string | null;
+    /** Agents: the daemon owning the new chat draft (`null` for the project's primary daemon). Meaningful only with `draft`. */
+    draftDaemonId?: string | null;
     /** Agents: the folder the new chat is for, `null` for the main folder. Meaningful only with `draft`. */
     draftFolderId: FolderId | null;
     /** Agents: where the new chat works in its folder, `null` for the folder's own checkout. Meaningful only with `draft`. */
@@ -114,7 +107,6 @@ export interface PanelScopeResolvers {
 }
 
 interface StoredProjectUi {
-    routedChat?: RoutedChatIdentity | null;
     chatId: ChatId | null;
     taskId: TaskId | null;
     runId: RunId | null;
@@ -164,28 +156,6 @@ const uiKey = (projectId: ProjectId) => `clowdy:ui:${projectId}`;
 const completionsKey = (projectId: ProjectId) => `${uiKey(projectId)}:chat-completions`;
 
 const idOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
-/** Saved navigation is only a hint: the backend and the main process revalidate identity and access before use. */
-function storedRoutedChat(value: unknown): RoutedChatIdentity | null {
-    if (!value || typeof value !== 'object') return null;
-    const { connectionId, backendId, accountId, spaceId, chatId, machineId } = value as Record<string, unknown>;
-    if (
-        typeof connectionId !== 'string' ||
-        !connectionId ||
-        typeof backendId !== 'string' ||
-        !backendId ||
-        typeof accountId !== 'string' ||
-        !accountId ||
-        typeof spaceId !== 'string' ||
-        !spaceId ||
-        typeof chatId !== 'string' ||
-        !chatId ||
-        typeof machineId !== 'string' ||
-        !machineId
-    )
-        return null;
-    return { connectionId, backendId, accountId, spaceId, chatId, machineId };
-}
 
 function normalizeExpandedTabs(raw: unknown): Partial<Record<SidePanelTab, boolean>> {
     const result: Partial<Record<SidePanelTab, boolean>> = {};
@@ -290,12 +260,13 @@ export class ProjectUi {
     navigationVersion = 0;
     sidePanelPlace: Place | null = null;
     sidePanelPlaceVersion = 0;
-    routedChat: RoutedChatIdentity | null = null;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
     runId: RunId | null = null;
     /** Agents: the new-chat row is selected, and the chat it starts does not exist until its first message is sent. Not kept between sessions. */
     draft = false;
+    /** Agents: the daemon owning the new-chat page (`null` for default). Not kept between sessions. */
+    draftDaemonId: string | null = null;
     /** Agents: the folder the new-chat page is for, `null` for the main folder. Not kept between sessions. */
     draftFolderId: FolderId | null = null;
     /** The page the Browser tab shows now, not its new tab page or a blank one, for a message to carry; none while the tab is not mounted. Not kept between sessions. */
@@ -509,10 +480,9 @@ export class ProjectUi {
         const stored = readStored(storage, key) as Partial<Record<keyof StoredProjectUi, unknown>> | undefined;
 
         if (stored && typeof stored === 'object') {
-            this.routedChat = storedRoutedChat(stored.routedChat);
-            this.chatId = this.routedChat ? null : idOrNull(stored.chatId);
+            this.chatId = idOrNull(stored.chatId);
             this.taskId = idOrNull(stored.taskId);
-            this.runId = this.routedChat ? null : idOrNull(stored.runId);
+            this.runId = idOrNull(stored.runId);
             this.expandedChats = Array.isArray(stored.expandedChats)
                 ? stored.expandedChats.filter(id => typeof id === 'string')
                 : [];
@@ -579,7 +549,6 @@ export class ProjectUi {
         }
 
         Object.assign(this, initialView);
-        if (initialView.chatId !== undefined || initialView.runId !== undefined) this.routedChat = null;
         if (initialView.groupByFolder === false && initialView.groupByWorktree === undefined)
             this.groupByWorktree = false;
         if (this.groupByWorktree) this.groupByFolder = true;
@@ -600,7 +569,6 @@ export class ProjectUi {
         });
         reaction(
             (): StoredProjectUi => ({
-                routedChat: this.routedChat,
                 chatId: this.chatId,
                 taskId: this.taskId,
                 runId: this.runId,
@@ -709,11 +677,11 @@ export class ProjectUi {
     /** The place the window shows, as a value that can be kept and shown again with `show`. */
     get view(): ProjectView {
         return {
-            routedChat: this.routedChat,
             chatId: this.chatId,
             runId: this.runId,
             draft: this.draft,
             draftId: this.draftId,
+            ...(this.draftDaemonId !== null && { draftDaemonId: this.draftDaemonId }),
             draftFolderId: this.draftFolderId,
             draftWorkspace: this.draftWorkspace,
             draftEngine: this.draftEngine,
@@ -721,19 +689,27 @@ export class ProjectUi {
     }
 
     /** Shows a place kept from `view`, as one change. */
-    show({ routedChat, chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
-        this.routedChat = null;
+    show({
+        chatId,
+        runId,
+        draft,
+        draftId,
+        draftDaemonId,
+        draftFolderId,
+        draftWorkspace,
+        draftEngine,
+    }: ProjectView): void {
         this.navigationVersion++;
         this.sidePanelPlace = null;
         const changed = chatId !== this.chatId || runId !== this.runId || draft !== this.draft;
 
-        this.routedChat = routedChat ?? null;
         this.chatId = chatId;
         this.runId = runId;
         this.draft = draft;
         const saved = draftId ? this.newChatDrafts.get(draftId) : undefined;
         this.draftId = saved?.id ?? null;
         this.draft = draft && !!saved;
+        this.draftDaemonId = saved ? (saved.daemonId ?? null) : (draftDaemonId ?? null);
         this.draftFolderId = saved ? saved.folderId : draftFolderId;
         this.draftWorkspace = saved ? saved.workspace : draftWorkspace;
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
@@ -743,19 +719,14 @@ export class ProjectUi {
     }
 
     /** Shows the chat; `null` leaves none selected. */
-    openRoutedChat(identity: RoutedChatIdentity): void {
-        this.openChat(null);
-        this.routedChat = identity;
-    }
-
     openChat(chatId: ChatId | null): void {
-        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.chatId = chatId;
         this.runId = null;
         this.draft = false;
         this.draftId = null;
+        this.draftDaemonId = null;
         this.draftFolderId = null;
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;
@@ -773,23 +744,36 @@ export class ProjectUi {
         attach: readonly File[] = [],
         folderId: FolderId | null = null,
         workspace: ChatWorkspaceChoice | null = null,
-        engine: string | null = null
+        engine: string | null = null,
+        daemonId: string | null = null
     ): void {
-        this.#showDraft(this.newChatDrafts.createOrOpen(folderId, workspace).id, folderId, workspace, engine, attach);
+        this.#showDraft(
+            this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
+            folderId,
+            workspace,
+            engine,
+            attach,
+            daemonId
+        );
     }
 
     /**
      * Shows the new-chat row of a task's Start: a draft for a chat that is made for the task and starts on nothing until the person sends its first message. The draft that is
      * open for the task already is shown as it was left; otherwise a new one starts with `doc` and `workspace` (where the chat works: a new worktree, say).
      */
-    openTaskDraft(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null): void {
-        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace).id);
+    openTaskDraft(
+        taskId: string,
+        doc: ComposerDoc,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId?: string | null
+    ): void {
+        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId).id);
     }
 
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;
-        this.#showDraft(id, item.folderId, item.workspace, null, []);
+        this.#showDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
     }
 
     #showDraft(
@@ -797,14 +781,15 @@ export class ProjectUi {
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
         engine: string | null,
-        attach: readonly File[]
+        attach: readonly File[],
+        daemonId: string | null = null
     ): void {
-        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.runId = null;
         this.draft = true;
         this.draftId = id;
+        this.draftDaemonId = daemonId;
         if (engine) this.newChatDrafts.updateEngine(id, engine);
         this.draftFolderId = folderId;
         this.draftWorkspace = workspace;
@@ -813,6 +798,25 @@ export class ProjectUi {
 
         if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
         this.showChat();
+    }
+
+    /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
+    setDraftDaemon(daemonId: string | null): void {
+        if (this.draftPlaceLocked()) return;
+        if (!this.draft) {
+            if (this.chatId !== null || this.runId !== null) return;
+            this.draftDaemonId = daemonId;
+            return;
+        }
+        if (daemonId !== this.draftDaemonId) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
+            this.draftFolderId = null;
+            this.draftWorkspace = null;
+            this.draftWorkspaceRow = null;
+        }
+        this.draftDaemonId = daemonId;
+        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
     }
 
     /**
@@ -918,12 +922,12 @@ export class ProjectUi {
 
     /** Shows the run, below its chat; a root run is its chat. */
     openRun(runId: RunId | null): void {
-        this.routedChat = null;
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.runId = runId;
         this.draft = false;
         this.draftId = null;
+        this.draftDaemonId = null;
         this.draftFolderId = null;
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;

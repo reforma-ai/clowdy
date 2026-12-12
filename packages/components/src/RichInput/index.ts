@@ -1,5 +1,6 @@
 export {
     appendTextToDoc,
+    codeBlockFromText,
     docHasList,
     docHasMentions,
     docMentions,
@@ -10,6 +11,7 @@ export {
     plainTextToDoc,
     prependMentionInDoc,
     removeMentionsByIds,
+    singleBacktickCode,
     upsertMentionInDoc,
 } from './composerDoc';
 export { mentionAttrsFromNode } from './mentionRender';

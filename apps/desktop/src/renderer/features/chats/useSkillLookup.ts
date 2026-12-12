@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { skillName } from './mentionItems';
 
@@ -14,13 +15,14 @@ import type { StreamLinks } from '../../stream/StreamLinks';
 export function useSkillLookup(): NonNullable<StreamLinks['skillOfName']> {
     const root = useRootStore();
     const projectId = useProjectState().id;
+    const transport = usePlaceTransport();
     const { skillsRevision } = root;
     const [skills, setSkills] = useState<ReadonlyMap<string, SkillEntry>>(new Map());
 
     useEffect(() => {
         let current = true;
 
-        root.transport.getSkills(projectId).then(
+        transport.getSkills(projectId).then(
             catalog => {
                 if (!current) return;
 
@@ -38,7 +40,7 @@ export function useSkillLookup(): NonNullable<StreamLinks['skillOfName']> {
         return () => {
             current = false;
         };
-    }, [root, projectId, skillsRevision]);
+    }, [transport, projectId, skillsRevision]);
 
     return useCallback((name: string) => skills.get(name), [skills]);
 }

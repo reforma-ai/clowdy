@@ -1,12 +1,10 @@
-import { Text } from '@clowdy/components/Text';
 import { isBusyRunStatus } from '@clowdy/protocol';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { SidebarLayout } from '../../shared';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { linkedSpaceChoice } from '../backends/linkedSharedChats';
-import { matchesRoutedChoice } from '../backends/routedChats';
-import { SharedHistory } from '../backends/SharedHistory';
+import { Unreachable } from '../../shell/Unreachable';
+import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { ChatView } from '../chats/ChatView';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -19,29 +17,71 @@ import { ProjectSidebar } from './ProjectSidebar';
 import { RunDetail } from './RunDetail';
 import styles from './Screen.module.css';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
+import { useEnrolledBindingsData } from './useSpaceBindingsData';
+
+import type { FolderId, FolderWorktrees, ProjectInfo } from '@clowdy/protocol';
+import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 /**
  * Agents: the list of chats on the left, each with its threads below it, and beside it the selected one: a chat (a thread is one) with its
  * message box, a sub-agent of a chat on the same page with its box off, or the new-chat row.
  */
 export function Screen() {
-    const project = useProjectState();
+    const spaceProject = useProjectState();
     const ui = useProjectUi();
     const root = useRootStore();
-    const choice = linkedSpaceChoice(project.id, project.project.name);
-    const routed = ui.routedChat;
     const { settingsOpen } = root.ui;
-    const sidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree);
-    // The expanded side panel is drawn over the chat, which stays where it is: hidden, so it takes no click, no key and no reader.
+    const bindings = root.projectBindings(spaceProject.id);
+    const machineChoices = root.spaceMachineChoices(spaceProject.id);
+    const hasLocal = !spaceProject.backendOnly;
+    const localSidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree && hasLocal);
+    const enrolledData = useEnrolledBindingsData(root, bindings, ui.groupByWorktree);
+    const [ensuringMachine, setEnsuringMachine] = useState<string | null>(null);
+    const [machineError, setMachineError] = useState<string | null>(null);
+
+    const activeBinding: DaemonProjectBinding | undefined = (() => {
+        if (ui.draft) {
+            if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
+            return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+        }
+        return root.activePlaceBinding(spaceProject.id);
+    })();
+    const requestedUnavailableDaemonId = (() => {
+        if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') {
+            return activeBinding.daemonId;
+        }
+        if (!activeBinding) {
+            if (ui.draft && ui.draftDaemonId) return ui.draftDaemonId;
+            if (!ui.draft && (ui.chatId || ui.runId)) {
+                const resolved = root.resolveDaemonId({
+                    projectId: spaceProject.id,
+                    chatId: ui.chatId,
+                    runId: ui.runId,
+                });
+                if (resolved !== root.daemons.primaryId) return resolved;
+            }
+        }
+        return undefined;
+    })();
+    const activeProject = activeBinding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
+    const activeTransport =
+        activeBinding?.transport ??
+        (requestedUnavailableDaemonId ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);
+    const activeDaemonId =
+        ui.draft && ui.draftDaemonId ? ui.draftDaemonId : (activeBinding?.daemonId ?? machineChoices[0]?.daemonId);
+
     const panel = useSidePanel();
     const expanded = panel.expanded;
-    // A remembered chat or run may be gone: the chat that was open, or the first one listed, stands in.
-    const chats = visibleChats([...project.chats.values()], ui.chatOrder);
-    const selection = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+
+    const chats = activeProject ? visibleChats([...activeProject.chats.values()], ui.chatOrder) : [];
+    const selection = activeProject
+        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft)
+        : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
-    const chatRun = chat && orchestratorOf(chat, project.runs);
+    const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
+
     useEffect(() => {
-        if (routed || expanded || settingsOpen || run || !chat) return;
+        if (expanded || settingsOpen || run || !chat) return;
 
         const markSeen = () => {
             if (document.visibilityState === 'visible' && document.hasFocus()) {
@@ -62,34 +102,153 @@ export function Screen() {
             window.removeEventListener('focus', markSeen);
             document.removeEventListener('visibilitychange', markSeen);
         };
-    }, [routed, expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
+    }, [expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
 
     // The list and the new-chat page share the read that detects folders gone from disk.
-    const { info } = useProjectsInfo({ poll: false, refreshOnFocus: true, refreshProjectId: project.id });
-    const projectInfo = info.get(project.id);
-    const missing = new Set(projectInfo?.folders.filter(folder => !folder.exists).map(folder => folder.folderId));
+    const { info } = useProjectsInfo({
+        poll: false,
+        refreshOnFocus: hasLocal,
+        ...(hasLocal && { refreshProjectId: spaceProject.id }),
+    });
+    const localProjectInfo = hasLocal ? info.get(spaceProject.id) : undefined;
+    const worktreesByDaemon = new Map<string, readonly FolderWorktrees[]>(enrolledData.worktreesByDaemon);
+    const infoByDaemon = new Map<string, ProjectInfo>(enrolledData.infoByDaemon);
+    const missingByDaemon = new Map<string, ReadonlySet<FolderId>>();
+    if (hasLocal && localSidebarWorktrees) worktreesByDaemon.set(root.daemons.primaryId, localSidebarWorktrees);
+    if (hasLocal && localProjectInfo) infoByDaemon.set(root.daemons.primaryId, localProjectInfo);
+    for (const binding of bindings) {
+        const bInfo = binding.isLocal ? localProjectInfo : enrolledData.infoByDaemon.get(binding.daemonId);
+        missingByDaemon.set(
+            binding.daemonId,
+            new Set(bInfo?.folders.filter(folder => !folder.exists).map(folder => folder.folderId))
+        );
+    }
+    const localMissing = missingByDaemon.get(root.daemons.primaryId) ?? new Set<FolderId>();
+    const activeMissing = (activeBinding && missingByDaemon.get(activeBinding.daemonId)) ?? new Set<FolderId>();
+    const activeSidebarWorktrees = activeBinding
+        ? worktreesByDaemon.get(activeBinding.daemonId)
+        : localSidebarWorktrees;
 
     // The sidebar names the folder when its chats are grouped by folder.
-    const where = chat ? chatFolder(project.chats, project.project.folders, chat.id) : undefined;
+    const where =
+        chat && activeProject ? chatFolder(activeProject.chats, activeProject.project.folders, chat.id) : undefined;
 
     // An agent may have pushed, opened a pull request, or switched its worktree without using the panel.
     // Refresh the affected folders once when a turn finishes, even if its chat was not the selected one.
-    const busy = new Map(
-        [...project.runs.values()].flatMap(run =>
-            run.role === 'orchestrator' && isBusyRunStatus(run.status) && run.chatId
-                ? [[run.id, chatFolder(project.chats, project.project.folders, run.chatId)?.folder.id] as const]
-                : []
-        )
-    );
-    const previous = useRef({ projectId: project.id, busy });
+    const busy = new Map<string, { projectId: string; folderId: string }>();
+    for (const binding of bindings) {
+        if (!binding.state) continue;
+        for (const candidate of binding.state.runs.values()) {
+            if (candidate.role === 'orchestrator' && isBusyRunStatus(candidate.status) && candidate.chatId) {
+                const folderId = chatFolder(binding.state.chats, binding.state.project.folders, candidate.chatId)
+                    ?.folder.id;
+                if (folderId) busy.set(candidate.id, { projectId: binding.project.id, folderId });
+            }
+        }
+    }
+    const previous = useRef({ projectId: spaceProject.id, busy });
     useEffect(() => {
         const before = previous.current;
-        previous.current = { projectId: project.id, busy };
-        if (before.projectId !== project.id) return;
-        const endedFolders = new Set<string>();
-        for (const [id, folder] of before.busy) if (folder && !busy.has(id)) endedFolders.add(folder);
-        for (const folder of endedFolders) refreshFolderGit(project.id, folder);
+        previous.current = { projectId: spaceProject.id, busy };
+        if (before.projectId !== spaceProject.id) return;
+        for (const [id, entry] of before.busy) {
+            if (!busy.has(id)) refreshFolderGit(entry.projectId, entry.folderId);
+        }
     });
+
+    const handlePickMachine = useCallback(
+        async (choice: DaemonMachineChoice) => {
+            setMachineError(null);
+            if (choice.binding?.state) {
+                if (ui.draft) ui.setDraftDaemon(choice.isLocal ? null : choice.daemonId);
+                else if (!ui.chatId && !ui.runId) {
+                    ui.openDraft([], null, null, null, choice.isLocal ? null : choice.daemonId);
+                }
+                return;
+            }
+            if (!choice.connectionId || !choice.machineId || !choice.spaceId) return;
+            setEnsuringMachine(choice.daemonId);
+            try {
+                await root.ensureEnrolledSpace({
+                    connectionId: choice.connectionId,
+                    machineId: choice.machineId,
+                    backendId: choice.backendId,
+                    spaceId: choice.spaceId,
+                });
+                if (ui.draft) ui.setDraftDaemon(choice.daemonId);
+                else if (!ui.chatId && !ui.runId) ui.openDraft([], null, null, null, choice.daemonId);
+            } catch (error) {
+                setMachineError(error instanceof Error ? error.message : 'Couldn’t prepare this machine');
+            } finally {
+                setEnsuringMachine(current => (current === choice.daemonId ? null : current));
+            }
+        },
+        [root, ui]
+    );
+
+    const autoEnsureAttemptedRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (ensuringMachine || machineError) return;
+        const attemptKey = `${spaceProject.id}:${ui.draftDaemonId ?? ''}`;
+        if (autoEnsureAttemptedRef.current === attemptKey) return;
+        if (ui.draft && ui.draftDaemonId && !activeBinding) {
+            const targetChoice = machineChoices.find(
+                choice => choice.daemonId === ui.draftDaemonId && choice.online && choice.status !== 'revoked'
+            );
+            const entry = root.daemons.entryOf(ui.draftDaemonId);
+            if (targetChoice && entry?.status !== 'offline' && entry?.status !== 'revoked') {
+                autoEnsureAttemptedRef.current = attemptKey;
+                void handlePickMachine(targetChoice);
+                return;
+            }
+        }
+        if (bindings.length === 0 && machineChoices.length > 0 && spaceProject.backendOnly && !ui.draftDaemonId) {
+            const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
+            if (ready) {
+                autoEnsureAttemptedRef.current = attemptKey;
+                void handlePickMachine(ready);
+            }
+        }
+    }, [
+        root,
+        spaceProject.id,
+        spaceProject.backendOnly,
+        bindings.length,
+        activeBinding,
+        ui.draft,
+        ui.draftDaemonId,
+        ensuringMachine,
+        machineError,
+        machineChoices,
+        handlePickMachine,
+    ]);
+
+    const wrap = (content: React.ReactNode) => (
+        <ProjectUiProvider value={ui}>
+            <ProjectProvider value={activeProject ?? spaceProject}>
+                {activeTransport ? (
+                    <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                ) : (
+                    content
+                )}
+            </ProjectProvider>
+        </ProjectUiProvider>
+    );
+
+    const unavailableEntry = requestedUnavailableDaemonId
+        ? root.daemons.entryOf(requestedUnavailableDaemonId)
+        : undefined;
+    const unavailableBinding =
+        activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected'
+            ? activeBinding
+            : requestedUnavailableDaemonId
+              ? ({
+                    daemonId: requestedUnavailableDaemonId,
+                    isLocal: false,
+                    status: unavailableEntry?.status ?? 'offline',
+                    error: unavailableEntry?.error,
+                } as const)
+              : undefined;
 
     return (
         <SidebarLayout
@@ -101,10 +260,15 @@ export function Screen() {
                     <AgentList
                         selection={selection}
                         chats={chats}
-                        missing={missing}
+                        missing={localMissing}
                         isCovered={expanded}
-                        projectInfo={projectInfo}
-                        sidebarWorktrees={sidebarWorktrees}
+                        projectInfo={localProjectInfo}
+                        sidebarWorktrees={localSidebarWorktrees}
+                        bindings={bindings.length > 0 ? bindings : undefined}
+                        worktreesByDaemon={worktreesByDaemon}
+                        infoByDaemon={infoByDaemon}
+                        missingByDaemon={missingByDaemon}
+                        activeBinding={activeBinding}
                     />
                 </ProjectSidebar>
             }
@@ -114,41 +278,66 @@ export function Screen() {
                 aria-label={run ? 'Sub-agent' : 'Chat'}
                 data-covered={expanded || undefined}
             >
-                {routed ? (
-                    matchesRoutedChoice(routed, choice) && choice ? (
-                        <SharedHistory
-                            key={JSON.stringify(routed)}
-                            choice={choice}
-                            selectedChatId={routed.chatId}
-                            embedded
-                        />
-                    ) : (
-                        <Text>Chat unavailable for this backend account or Space</Text>
-                    )
-                ) : run ? (
-                    <RunDetail key={run.id} run={run} />
-                ) : chat ? (
-                    <ChatView
-                        key={chat.id}
-                        chat={chat}
-                        controls={
-                            where && (
-                                <ChatFolder
-                                    name={where.name}
-                                    folder={where.folder}
-                                    missing={missing.has(where.folder.id)}
-                                    workspace={chat.workspace}
-                                    showFolder={!ui.groupByFolder}
-                                />
-                            )
+                {unavailableBinding ? (
+                    <Unreachable
+                        message={
+                            ensuringMachine === unavailableBinding.daemonId ||
+                            unavailableBinding.status === 'connecting'
+                                ? `Preparing Space on ${root.daemonLabel(unavailableBinding.daemonId)}…`
+                                : (unavailableBinding.error ??
+                                  (unavailableBinding.status === 'revoked'
+                                      ? 'Workspace access was revoked'
+                                      : 'This remote machine is offline'))
                         }
+                        onRetry={() => {
+                            void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
+                        }}
+                    />
+                ) : run ? (
+                    wrap(<RunDetail key={run.id} run={run} />)
+                ) : chat ? (
+                    wrap(
+                        <ChatView
+                            key={chat.id}
+                            chat={chat}
+                            controls={
+                                where && (
+                                    <ChatFolder
+                                        name={where.name}
+                                        folder={where.folder}
+                                        missing={activeMissing.has(where.folder.id)}
+                                        workspace={chat.workspace}
+                                        showFolder={!ui.groupByFolder}
+                                    />
+                                )
+                            }
+                        />
+                    )
+                ) : !activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0 ? (
+                    <Unreachable
+                        message={
+                            ensuringMachine
+                                ? `Preparing Space on ${root.daemonLabel(ensuringMachine)}…`
+                                : (machineError ?? 'No machine is available for this Space yet')
+                        }
+                        onRetry={() => {
+                            const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
+                            if (ready) void handlePickMachine(ready);
+                        }}
                     />
                 ) : (
-                    <DraftChat
-                        key={`${ui.draftId}:${ui.navigationVersion}`}
-                        missing={missing}
-                        sidebarWorktrees={sidebarWorktrees}
-                    />
+                    wrap(
+                        <DraftChat
+                            key={`${ui.draftId}:${ui.navigationVersion}`}
+                            missing={activeMissing}
+                            sidebarWorktrees={activeSidebarWorktrees}
+                            machineChoices={machineChoices}
+                            selectedDaemonId={activeDaemonId}
+                            ensuringMachine={ensuringMachine}
+                            machineStatusError={machineError}
+                            onPickMachine={choice => void handlePickMachine(choice)}
+                        />
+                    )
                 )}
             </section>
         </SidebarLayout>

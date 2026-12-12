@@ -1,22 +1,36 @@
 import { createHash } from 'node:crypto';
 
-import { backendLinkOf, workerStoreFor } from '../backend/client';
+import { actorChatOwner, getChatOwner, isOwnerVisible, isWorkspaceVisible, LOCAL_OWNER_ACTOR } from '../actor';
+import { backendLinkOf } from '../backend/client';
+import { spaceBranchPrefix } from '../backend/worker/settings';
 import { getChat } from '../db/chats';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../db/workspaces';
 import { mergeFolderSettings } from '../domain/folderSettings';
 import { requireProject } from '../domain/projects';
 import { removeWorktree, worktreeRemovalSnapshot } from '../domain/workspaceRemoval';
-import { assertWorkspaceAvailable, createStandaloneWorktree, openWorkspace, samePlace } from '../domain/workspaces';
+import {
+    assertManagedWorkspacePath,
+    assertWorkspaceAvailable,
+    createStandaloneWorktree,
+    openWorkspace,
+    samePlace,
+} from '../domain/workspaces';
 import { NativeWorktreeRemovalJournal } from '../domain/worktreeRemovalJournal';
-import { invalid, notFound } from '../errors';
+import { conflict, invalid, notFound, unauthorized } from '../errors';
 import { cancelWorkflowsOfTrees } from './chat';
 
 import type { AsyncHandlers, Handlers } from './context';
 
 export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.setComparisonBase'> = {
-    'workspace.setComparisonBase': ({ store }, command) => {
+    'workspace.setComparisonBase': ({ store, actor = LOCAL_OWNER_ACTOR }, command) => {
         const workspace = getWorkspace(store.db, command.workspaceId);
-        if (!workspace || workspace.projectId !== command.projectId) throw notFound('Workspace', command.workspaceId);
+        if (
+            !workspace ||
+            workspace.projectId !== command.projectId ||
+            !isWorkspaceVisible(store.db, workspace.id, actor)
+        ) {
+            throw notFound('Workspace', command.workspaceId);
+        }
         requireProject(store, command.projectId);
         assertWorkspaceAvailable(store, workspace.path);
         const base = mergeFolderSettings(undefined, { baseBranch: command.baseBranch })!.baseBranch!;
@@ -28,28 +42,49 @@ export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.set
         return { baseBranch: base };
     },
     /** The row of a worktree that exists, for a page that shows its places before a chat works there: `chat.create` with the same path shares it. */
-    'workspace.open': ({ store }, command) => ({
-        workspace: openWorkspace(store, requireProject(store, command.projectId), command.folderId, command.path),
-    }),
+    'workspace.open': ({ store, config, actor = LOCAL_OWNER_ACTOR }, command) => {
+        const project = requireProject(store, command.projectId);
+        if (!actor.owner) assertManagedWorkspacePath(config, project, command.path);
+
+        return {
+            workspace: openWorkspace(store, project, command.folderId, command.path, undefined, actorChatOwner(actor)),
+        };
+    },
 };
 
 export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'workspace.remove'> = {
-    'workspace.create': async ({ store, config }, command) => {
+    'workspace.create': async ({ store, config, actor = LOCAL_OWNER_ACTOR }, command) => {
+        const resolvedPrefix =
+            command.branchPrefix === undefined && command.branchName === undefined
+                ? await spaceBranchPrefix(config.dataDir, command.projectId)
+                : undefined;
+        const resolved = resolvedPrefix !== undefined ? { ...command, branchPrefix: resolvedPrefix } : command;
         const created = await createStandaloneWorktree(
             store,
             config,
             requireProject(store, command.projectId),
-            command
+            resolved,
+            actorChatOwner(actor)
         );
 
         return () => created;
     },
     /** Waits for Git to remove the worktree and, when asked, its branch. The removal updates the store as it goes. */
     'workspace.remove': async (services, command) => {
-        const { store, config, attachments } = services;
+        const { store, config, attachments, actor = LOCAL_OWNER_ACTOR } = services;
+        const targetRecord = listWorkspacesOfProject(store.db, command.projectId).find(
+            workspace => workspace.folderId === command.folderId && samePlace(workspace.path, command.path)
+        );
+        if (
+            targetRecord &&
+            (!isWorkspaceVisible(store.db, targetRecord.id, actor) ||
+                chatsOfWorkspace(store.db, targetRecord.id).some(
+                    chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)
+                ))
+        ) {
+            throw conflict('Another member owns or has chats in this worktree');
+        }
         if (command.expectedOrigin) {
-            if (backendLinkOf(config.dataDir, command.projectId))
-                throw invalid('Origin deletion for a linked project requires the backend actor route');
             if (
                 !command.deleteBranch ||
                 !command.expectedBranch ||
@@ -61,6 +96,7 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
                 throw invalid('Origin deletion with chat disposition requires the exact confirmed chat set');
             const journal = new NativeWorktreeRemovalJournal({
                 ...services,
+                actor,
                 beforeChatDisposition: roots =>
                     cancelWorkflowsOfTrees(
                         services,
@@ -114,28 +150,57 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
                 );
             }
             const pinned = prepared;
-            const assertNativeAuthority = () => {
+            const assertOwnerAuthority = () => {
+                const pinnedWorkspace = getWorkspace(store.db, pinned.workspaceId);
                 if (
-                    backendLinkOf(config.dataDir, pinned.projectId) ||
-                    pinned.localChatIds.some(chatId => workerStoreFor(config.dataDir).chatOfLocal(chatId))
+                    (pinnedWorkspace && !isWorkspaceVisible(store.db, pinnedWorkspace.id, actor)) ||
+                    pinned.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor))
                 )
-                    throw invalid('Origin deletion for a routed chat requires the backend actor route');
+                    throw conflict('Another member owns or has chats in this worktree');
             };
-            assertNativeAuthority();
+            assertOwnerAuthority();
             const outcome = await journal.execute(
                 pinned,
-                async () => assertNativeAuthority,
-                (pin, beforeEffect) => {
+                async () => assertOwnerAuthority,
+                async (pin, beforeEffect) => {
                     const project = requireProject(store, pinned.projectId);
                     const folder = project.folders.find(candidate => candidate.id === pinned.folderId);
                     if (!folder || folder.path !== pinned.nativeSnapshot?.folderPath)
                         throw invalid('The pinned worktree folder changed');
+                    const linked = backendLinkOf(config.dataDir, pinned.projectId);
+                    if (linked) {
+                        if (services.deleteLinkedOrigin) {
+                            const status = await services.deleteLinkedOrigin({
+                                actor,
+                                project,
+                                folderId: pinned.folderId,
+                                record: {
+                                    operationId: pinned.operationId,
+                                    journalId: pinned.journalId,
+                                    fingerprint: pinned.fingerprint,
+                                    path: pinned.nativeSnapshot.folderPath,
+                                },
+                                origin: pin,
+                                beforeEffect: () => {
+                                    assertOwnerAuthority();
+                                    beforeEffect();
+                                },
+                            });
+                            if (status === 'deleted') return;
+                        }
+                        if (!actor.owner)
+                            throw unauthorized(
+                                'Team GitHub permission is required to delete remote branches on a shared machine'
+                            );
+                    } else if (!actor.owner) {
+                        throw unauthorized('Only the machine owner can delete remote branches');
+                    }
                     return services.gitSwitch.deleteConfirmedOriginBranch(
                         project,
                         { folder, path: folder.path },
                         pin,
                         () => {
-                            assertNativeAuthority();
+                            assertOwnerAuthority();
                             beforeEffect();
                         }
                     );
@@ -163,6 +228,7 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
             command,
             attachments,
             {
+                actor,
                 // The chats go with the worktree, and so do the workflows they started: their workers are stopped now, or the removal would refuse them as busy.
                 beforeChatDisposition: roots =>
                     cancelWorkflowsOfTrees(

@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Undo } from '@clowdy/icons/14';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { openDiscardDialog } from './DiscardDialog';
 import { discardChanges } from './discardChanges';
 import { discardSpot, keepFocusWhenGone } from './discardFocus';
@@ -19,7 +19,7 @@ export function DiscardButton({
     file: GitChangedFile;
     className?: string;
 }) {
-    const root = useRootStore();
+    const transport = usePlaceTransport();
 
     return (
         <Button
@@ -39,7 +39,7 @@ export function DiscardButton({
                 openDiscardDialog({
                     file,
                     discard: async () => {
-                        const result = await discardChanges(model, root.transport, file.path);
+                        const result = await discardChanges(model, transport, file.path);
 
                         if (spot) keepFocusWhenGone(spot);
 

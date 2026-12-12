@@ -28,7 +28,8 @@ export async function readOriginRemoval(
     tidy = false
 ) {
     if (!row.workspaceId || !row.branch || !row.headOid) return;
-    const preview = await root.transport.getWorktreeRemovalOptions?.(projectId, folderId, row.workspaceId, tidy);
+    const transport = root.transportFor({ projectId, workspaceId: row.workspaceId });
+    const preview = await transport.getWorktreeRemovalOptions?.(projectId, folderId, row.workspaceId, tidy);
     const pin = preview?.confirmation;
     if (
         preview?.removable &&
@@ -56,7 +57,10 @@ export async function runWorktreeRemoval(
     if (!result.ok && result.requestId !== 'unsent') return result;
     const data = result.ok
         ? result.data
-        : await root.transport.getWorktreeRemovalStatus?.(command.projectId, operationId).catch(() => undefined);
+        : await root
+              .transportFor({ projectId: command.projectId })
+              .getWorktreeRemovalStatus?.(command.projectId, operationId)
+              .catch(() => undefined);
     const outcome = data as { originOutcome?: string; error?: string } | undefined;
     if (outcome?.originOutcome !== 'deleted')
         throw new Error(outcome?.error ?? `Origin deletion could not be confirmed for operation ${operationId}`);
@@ -65,12 +69,13 @@ export async function runWorktreeRemoval(
 
 /** The worktree as git has it now (`fresh`: not what the daemon kept for the lists), for a removal to act on. */
 export async function readWorktree({ root, projectId, folderId, path, workspaceId }: WorktreeTarget) {
-    const folders = await root.transport.getProjectWorktrees(projectId, { fresh: true, folderId, path, workspaceId });
+    const transport = root.transportFor({ projectId, workspaceId });
+    const folders = await transport.getProjectWorktrees(projectId, { fresh: true, folderId, path, workspaceId });
     const rows = folders.find(group => group.folderId === folderId)?.worktrees ?? [];
     const worktree = workspaceId
         ? rows.find(row => row.workspaceId === workspaceId)
         : rows.find(row => samePath(row.path, path));
-    const snapshot = await root.transport.getProjectSnapshot(projectId);
+    const snapshot = await transport.getProjectSnapshot(projectId);
     if (worktree) return { worktree, snapshot, forgotten: false };
     const fallback: WorktreeInfo = {
         path,
@@ -208,18 +213,22 @@ export async function refreshWorktreeTarget(target: Omit<WorktreeTarget, 'path'>
     if (!target.deferRefresh) {
         refreshFolderGit(projectId, folderId);
         if (reload) await reload();
-        else if (!root.ui.forProject(projectId).groupByWorktree)
-            await root.transport.getProjectWorktrees(projectId).catch(() => undefined);
+        const ui = root.projectUi(projectId);
+        if (!ui.groupByWorktree)
+            await root
+                .transportFor({ projectId })
+                .getProjectWorktrees(projectId)
+                .catch(() => undefined);
     }
     // Read actual chat state after even a partial failure. Only clear the selection if it still
     // points to a chat that went away; never select a different project or override a new draft.
     if (!affected.length) return;
     try {
-        const snapshot = await root.transport.getProjectSnapshot(projectId);
-        const ui = root.ui.forProject(projectId);
+        const snapshot = await root.transportFor({ projectId }).getProjectSnapshot(projectId);
+        const ui = root.projectUi(projectId);
         const selected = ui.runId ? undefined : ui.chatId;
         if (
-            root.selectedProjectId === projectId &&
+            root.selectedProjectId === root.uiProjectIdFor(projectId) &&
             !ui.draft &&
             !ui.sidePanelCoversChat &&
             selected &&

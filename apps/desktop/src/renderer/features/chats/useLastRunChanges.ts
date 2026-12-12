@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { placeRef } from '../changes/gitFacts';
 
 import type { GitChanges, GitScope, ProjectId } from '@clowdy/protocol';
@@ -21,7 +21,7 @@ export function useLastRunChanges(
     place: Place,
     scope: GitScope | undefined
 ): GitChanges | undefined {
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const key = scope && `${projectId}/${place.folder.id}/${place.workspace?.id ?? ''}/${scope}`;
     const [answer, setAnswer] = useState<{ key: string; changes: GitChanges | undefined }>();
 

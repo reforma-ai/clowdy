@@ -1,14 +1,16 @@
 import { reaction } from 'mobx';
 import { useEffect, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { FETCH_DELAY_MS } from './useTaskArtifacts';
 
 import type { TaskAttachment, TaskId } from '@clowdy/protocol';
 
 export function useTaskAttachments(taskId: TaskId) {
-    const { transport } = useRootStore();
+    const root = useRootStore();
     const project = useProjectState();
+    const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
     const [revision, setRevision] = useState(0);
     useEffect(
         () =>

@@ -3,7 +3,6 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Plus } from '@clowdy/icons/14';
 
-import { EnrolledSelection } from './EnrolledSelection';
 import { EnvironmentCard, LocalCard } from './EnvironmentCard';
 import { openEnvironmentDialog } from './EnvironmentDialog';
 import styles from './EnvironmentsPage.module.css';
@@ -59,14 +58,13 @@ export function EnvironmentsPage({ hideLocal = false }: { hideLocal?: boolean })
         );
     }
 
-    if (hideLocal && environments.length === 0 && !state.enrolled) return null;
+    if (hideLocal && environments.length === 0) return null;
 
     // What changes the active environment reloads the window and shuts Settings; the note it writes first brings this page back once.
     const reopening = reopeningSettings(bridge);
 
     return (
         <>
-            <EnrolledSelection />
             <SettingsLayout.Section title="Remote servers">
                 <div className={styles.list}>
                     {!hideLocal && <LocalCard isActive={!remoteEnvironments.remote} />}

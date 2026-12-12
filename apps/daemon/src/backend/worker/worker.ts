@@ -3,9 +3,10 @@ import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { EphemeralGitReceiver } from '../githubChannel';
 import { defaultWorkerOps, refusal } from './ops';
-import { connectWorkspace, type WorkspaceLocalFetch } from './workspace';
+import { connectWorkspace, type WorkspaceLocalFetch, type WorkspaceSpaceEnsure } from './workspace';
 
 import type {
+    BackendChatActivityEntry,
     BackendMachineOp,
     BackendMachinePlatform,
     BackendRequestEnvelope,
@@ -13,8 +14,7 @@ import type {
     BackendWorkerMessage,
 } from '@clowdy/protocol';
 import type { WorkerOps } from './ops';
-import type { TranscriptRow, WorkerMembership, WorkerStore } from './store';
-import type { WorktreeRemovalReconcile } from './worktreeRemovals';
+import type { WorkerMembership, WorkerStore } from './store';
 
 export const MAX_WORKER_MESSAGE_BYTES = 1024 * 1024;
 export const MAX_WORKER_IN_FLIGHT = 32;
@@ -30,8 +30,7 @@ function validMessage(value: unknown): boolean {
     const m = value as Record<string, unknown>;
     const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 300;
     if (m.type === 'welcome') return text(m.backendId) && text(m.machineId);
-    if (m.type === 'result-ack') return text(m.id);
-    if (m.type === 'transcript-ack') return Number.isSafeInteger(m.seq) && Number(m.seq) >= 0;
+    if (m.type === 'result-ack' || m.type === 'chat-activity-ack') return text(m.id);
     // The ephemeral receiver validates its own scope and credentials before execution
     if (m.type === 'github.git') return text(m.id);
     if (m.type !== 'request') return false;
@@ -59,8 +58,9 @@ export function machinePlatform(platform: NodeJS.Platform = process.platform): B
 
 export interface BackendWorkerOptions {
     ops?: WorkerOps;
+    onConnected?: (backendId: string) => void;
     workspaceFetch?: WorkspaceLocalFetch;
-    removalReconcile?: WorktreeRemovalReconcile;
+    spaceEnsure?: WorkspaceSpaceEnsure;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
     version?: string;
     /** How often memberships are read again, so a pairing made by the CLI is picked up. */
@@ -78,8 +78,6 @@ class BackendConnection {
     private delay: number;
     private stopped = false;
     private stopWorkspace?: () => void;
-    private readonly removalAbort = new AbortController();
-    private removalRunning = false;
     /** Every running operation, Git included; kept across reconnects until each one settles. */
     private inFlight = 0;
     private gitInFlight = 0;
@@ -92,7 +90,11 @@ class BackendConnection {
     ) {
         this.delay = worker.options.backoffMs;
         this.open();
-        if (worker.workspaceFetch) this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch);
+        if (worker.workspaceFetch)
+            this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch, worker.spaceEnsure, {
+                backoffMs: worker.options.backoffMs,
+                maxBackoffMs: worker.options.maxBackoffMs,
+            });
     }
 
     private open(): void {
@@ -162,10 +164,10 @@ class BackendConnection {
         if (this.connected) this.send(result);
     }
 
-    /** Sent while connected; retained in the transcript outbox until acknowledgment. */
-    sendTranscript(row: TranscriptRow): void {
-        if (this.connected)
-            this.send({ type: 'transcript', seq: row.seq, chatId: row.chatId, entry: JSON.parse(row.entry) });
+    sendChatActivity(id: string, entries: BackendChatActivityEntry[]): boolean {
+        if (!this.connected || entries.length === 0) return false;
+        this.send({ type: 'chat-activity', id, entries });
+        return true;
     }
 
     private receive(message: BackendServerMessage | import('../githubChannel').EphemeralGitRequest): void {
@@ -179,7 +181,7 @@ class BackendConnection {
             this.connected = true;
             this.delay = this.worker.options.backoffMs;
             for (const result of this.store.outbox(backendId)) this.send(result);
-            for (const row of this.store.transcriptOutbox(backendId)) this.sendTranscript(row);
+            this.worker.onConnected?.(backendId);
             return;
         }
         if (!this.connected) return;
@@ -197,7 +199,7 @@ class BackendConnection {
             return;
         }
         if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
-        else if (message.type === 'transcript-ack') this.store.transcriptAcked(backendId, message.seq);
+        else if (message.type === 'chat-activity-ack') return;
         else if (message.type === 'request') this.request(message);
     }
 
@@ -254,24 +256,12 @@ class BackendConnection {
 
     stop(): void {
         this.stopped = true;
-        this.removalAbort.abort();
         this.stopWorkspace?.();
         this.github?.disconnect();
         if (this.timer) clearTimeout(this.timer);
         this.socket?.close(1000, 'Worker stopping');
         this.socket = null;
         this.connected = false;
-    }
-
-    reconcileRemovals(): void {
-        if (this.stopped || this.removalRunning || !this.worker.removalReconcile) return;
-        this.removalRunning = true;
-        void this.worker
-            .removalReconcile(this.membership, this.removalAbort.signal)
-            .catch(() => undefined)
-            .finally(() => {
-                this.removalRunning = false;
-            });
     }
 }
 
@@ -281,10 +271,11 @@ class BackendConnection {
  */
 export class BackendWorker {
     readonly workspaceFetch?: WorkspaceLocalFetch;
-    readonly removalReconcile?: WorktreeRemovalReconcile;
+    readonly spaceEnsure?: WorkspaceSpaceEnsure;
     readonly ops: WorkerOps;
+    readonly onConnected?: BackendWorkerOptions['onConnected'];
     readonly options: Required<
-        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'removalReconcile'>
+        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'spaceEnsure' | 'onConnected'>
     >;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
@@ -300,8 +291,9 @@ export class BackendWorker {
         if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
         this.platform = platform;
         this.githubResolve = options.githubResolve;
+        this.onConnected = options.onConnected;
         this.workspaceFetch = options.workspaceFetch;
-        this.removalReconcile = options.removalReconcile;
+        this.spaceEnsure = options.spaceEnsure;
         this.ops = options.ops ?? defaultWorkerOps;
         this.options = {
             version: options.version ?? '0.0.0',
@@ -337,7 +329,6 @@ export class BackendWorker {
         for (const [backendId, membership] of memberships)
             if (!this.connections.has(backendId))
                 this.connections.set(backendId, new BackendConnection(this.store, membership, this));
-        for (const connection of this.connections.values()) connection.reconcileRemovals();
     }
 
     finish(backendId: string, machineId: string, result: Extract<BackendWorkerMessage, { type: 'result' }>): void {
@@ -346,8 +337,9 @@ export class BackendWorker {
         this.connections.get(backendId)?.sendResult(result);
     }
 
-    transcript(row: TranscriptRow): void {
-        if (this.active) this.connections.get(row.backendId)?.sendTranscript(row);
+    chatActivity(backendId: string, entries: BackendChatActivityEntry[]): boolean {
+        if (!this.active || entries.length === 0) return false;
+        return this.connections.get(backendId)?.sendChatActivity(`act_${crypto.randomUUID()}`, entries) ?? false;
     }
 
     connected(backendId: string): boolean {

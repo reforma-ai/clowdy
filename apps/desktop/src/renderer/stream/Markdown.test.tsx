@@ -5,6 +5,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
 import { Markdown } from './Markdown';
 import { AttachmentReferences } from './markdown/AttachmentReferences';
+import { personMarkdown } from './personMarkdown';
 import { type StreamLinks, StreamLinksContext } from './StreamLinks';
 
 // A file chip knows the project's folders, so the text is drawn inside a window that has a project selected.
@@ -228,6 +229,61 @@ describe('Markdown', () => {
     });
 
     describe("a person's text", () => {
+        it('renders an unfenced JSON property as one compact block between the surrounding paragraphs', () => {
+            const snippet =
+                '"files": {\n\n        "includes": [\n\n            "**",\n\n            "!**/*.svg",\n\n            "]} @src/a.ts"\n\n        ]\n\n    }';
+            const rendered = personMarkdown(`Before\n\n${snippet}\n\nAfter`);
+            expect(rendered).toBe(
+                `Before\n\n\x60\x60\x60json\n${snippet.replaceAll('\n\n', '\n')}\n\x60\x60\x60\n\nAfter`
+            );
+
+            const out = html(rendered, {}, { fromPerson: true });
+            expect(out.match(/data-streamdown="code-block"/g)).toHaveLength(1);
+            expect(out).toMatch(/Before[\s\S]*data-streamdown="code-block"[\s\S]*files[\s\S]*includes[\s\S]*After/);
+        });
+
+        it('renders same-line triple backticks as a block and keeps spaced backticks literal', () => {
+            const message = '` ` ` and `inline`\n```this is a code block```\nAfter the block';
+            const out = html(personMarkdown(message), {}, { fromPerson: true });
+
+            expect(out).toContain('` ` ` and ');
+            expect(out.match(/data-streamdown="inline-code"/g)).toHaveLength(1);
+            expect(out.match(/data-streamdown="code-block"/g)).toHaveLength(1);
+            expect(out).toContain('this is a code block');
+            expect(out).toContain('After the block');
+        });
+
+        it('shows single-line code sent before the closing backticks were typed', () => {
+            const out = html(personMarkdown('```if I start code block, I dont see it'), {}, { fromPerson: true });
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).toContain('if I start code block, I dont see it');
+        });
+
+        it('keeps unmatched runs of backticks visible in prose and on their own line', () => {
+            const run = '`'.repeat(32);
+            const prose = `Prose \`\`\`dsf${run} continues`;
+            const out = html(
+                personMarkdown(`${prose}\n\n${run}\n\nMore **prose**\n\n${run.slice(1)}`),
+                {},
+                { fromPerson: true }
+            );
+
+            expect(out).toContain(prose);
+            expect(out).toContain(`>${run}<`);
+            expect(out).toContain(`>${run.slice(1)}<`);
+            expect(out).toContain('data-streamdown="strong">prose<');
+            expect(out).not.toContain('data-streamdown="code-block"');
+            expect(out).not.toContain('data-streamdown="inline-code"');
+        });
+
+        it('keeps longer matching fences as code blocks', () => {
+            const out = html(personMarkdown('````md\n```text\nexample\n```\n````'), {}, { fromPerson: true });
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).toContain('```text');
+        });
+
         it('keeps raw HTML as characters and single line breaks as they are', () => {
             const out = html('first\nsecond <b>x</b>', {}, { fromPerson: true });
 
@@ -237,7 +293,18 @@ describe('Markdown', () => {
         });
     });
 
-    it('closes Markdown that is still arriving', () => {
+    it('closes Markdown that is still arriving and keeps inline code chips intact while streaming', () => {
         expect(html('Half **bold', {}, { streaming: true })).toContain('data-streamdown="strong"');
+
+        const streamingChips = html(
+            'Edit `src/booking/price.ts` and `CAR-24` and run `bun test`.',
+            { taskOfKey: key => (key === 'CAR-24' ? { id: 't-24', key, title: 'Rebuild the form' } : undefined) },
+            { streaming: true }
+        );
+        expect(streamingChips).toContain('data-streamdown="inline-code-chip"');
+        expect(streamingChips).toContain('aria-label="Open src/booking/price.ts"');
+        expect(streamingChips).toContain('aria-label="CAR-24, In progress"');
+        expect(streamingChips).toContain('data-streamdown="inline-code"');
+        expect(streamingChips).not.toContain('--sd-delay:');
     });
 });

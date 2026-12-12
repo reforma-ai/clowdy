@@ -127,6 +127,15 @@ export type BackendResponse<T = unknown> =
     | { ok: true; status: number; body: T }
     | { ok: false; status: number; error: string; message?: string };
 
+export type BackendWorkspaceStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked';
+
+export interface BackendWorkspaceBinding {
+    daemonId: string;
+    url: string;
+    token: string;
+    status: BackendWorkspaceStatus;
+}
+
 /** `window.desktop.backends`. */
 export interface BackendsBridge {
     list: () => Promise<BackendConnection[]>;
@@ -176,6 +185,10 @@ export interface BackendsBridge {
      * connection.
      */
     signOut: (id: string) => Promise<BackendConnection>;
+    /** Ensures a local loopback proxy for an enrolled machine's daemon exists and returns its random loopback credential. */
+    ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
+    /** Reports status updates for open enrolled workspace proxies (`connected`, `offline`, `revoked`). */
+    onWorkspaceStatus?: (listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void) => () => void;
     /** The list or a status changed. Returns a function that stops listening. */
     onChange: (listener: (connections: BackendConnection[]) => void) => () => void;
 }
@@ -193,6 +206,9 @@ export const BACKEND_CHANNELS = {
     cancelSignIn: 'desktop:backends-cancel-sign-in',
     signOut: 'desktop:backends-sign-out',
     pendingSignIn: 'desktop:backends-pending-sign-in',
+    ensureWorkspace: 'desktop:backends-ensure-workspace',
+    /** Main to renderer: an open enrolled workspace proxy status changed. */
+    workspaceStatus: 'desktop:backends-workspace-status',
     /** Main to renderer: the `BackendSignInPending | null` changed. */
     signInChanged: 'desktop:backends-sign-in-changed',
     /** Main to renderer: the `BackendConnection[]` changed. */

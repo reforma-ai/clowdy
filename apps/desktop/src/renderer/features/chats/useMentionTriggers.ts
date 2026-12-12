@@ -1,5 +1,6 @@
 import { type RefObject, useMemo, useRef } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { MENTION_TRIGGER, SKILL_TRIGGER } from './composerMentions';
@@ -24,22 +25,32 @@ export function useMentionTriggers(
 ): readonly RichInputTrigger[] {
     const root = useRootStore();
     const project = useProjectState();
+    const transport = usePlaceTransport();
     // The ids and the state of the place, not the object, which is made again on every draw of the box.
     const folderId = place.folder.id;
     const workspaceId = place.workspace?.id;
     const ready = isPlaceReady(place);
-    // The catalog is read from disk by the daemon: once per change to the skills, not once per key.
-    const skills = useRef<{ revision: number; entries: Promise<SkillEntry[]> } | null>(null);
+    // The catalog is read from disk by the daemon: once per change to the skills, project, or transport.
+    const skills = useRef<{
+        revision: number;
+        projectId: string;
+        transport: typeof transport;
+        entries: Promise<SkillEntry[]>;
+    } | null>(null);
 
     return useMemo(() => {
         const projectId = project.project.id;
         const menu = { placement: 'top' as const, getAnchorRect: () => box.current?.getBoundingClientRect() ?? null };
 
         const catalog = () => {
-            if (skills.current?.revision !== root.skillsRevision) {
-                const entries = root.transport.getSkills(projectId).then(found => found.entries);
+            if (
+                skills.current?.revision !== root.skillsRevision ||
+                skills.current.projectId !== projectId ||
+                skills.current.transport !== transport
+            ) {
+                const entries = transport.getSkills(projectId).then(found => found.entries);
 
-                skills.current = { revision: root.skillsRevision, entries };
+                skills.current = { revision: root.skillsRevision, projectId, transport, entries };
                 // A catalog that could not be read is asked for again with the next key, not kept until the skills change.
                 entries.catch(() => {
                     if (skills.current?.entries === entries) skills.current = null;
@@ -60,12 +71,12 @@ export function useMentionTriggers(
                 const [docs, files] = ready
                     ? await Promise.all([
                           orNothing(
-                              root.transport
+                              transport
                                   .getDocsTree(projectId, workspaceId)
                                   .then(tree => docItems(tree, folders, query, folderId))
                           ),
                           orNothing(
-                              root.transport
+                              transport
                                   .getProjectFiles(projectId, query, FILES_SHOWN, workspaceId)
                                   .then(found => fileItems(found, folders, folderId))
                           ),
@@ -90,5 +101,5 @@ export function useMentionTriggers(
         };
 
         return [mention, skill];
-    }, [root, project, box, folderId, workspaceId, ready, currentChatId]);
+    }, [root, project, transport, box, folderId, workspaceId, ready, currentChatId]);
 }

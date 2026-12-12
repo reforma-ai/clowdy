@@ -1,0 +1,544 @@
+// @vitest-environment happy-dom
+import { GridList } from '@clowdy/components/List';
+import { runInAction } from 'mobx';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
+import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
+import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
+import { Backends } from '../backends/backendsStore';
+import { fixtureBackends } from '../backends/fixtureBackends';
+import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
+import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
+import { DraftChat } from './DraftChat';
+import { DraftMachineSelect } from './DraftMachineSelect';
+import { WorktreeCardHeader } from './WorktreeCardHeader';
+
+import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
+import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../../shared/backends';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeRemoteSnapshot(project: Project, home = '/home/build'): RootSnapshot {
+    return {
+        home,
+        projects: [project],
+        spaceLinks: [{ projectId: project.id, backendId: 'backend_team', spaceId: 'space_site' }],
+        cursor: 1,
+    };
+}
+
+describe('Enrolled machines in one Space', () => {
+    let container: HTMLDivElement;
+    let reactRoot: Root;
+    let localTransport: FixtureTransport;
+    let remoteTransport: FixtureTransport;
+    let ensureCalls: string[];
+
+    beforeEach(() => {
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        ensureCalls = [];
+        localTransport = new FixtureTransport({ data: createFixtureData() });
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_remote',
+                name: 'Remote Site',
+                folders: [{ id: 'fld_remote', path: '/home/build/site' }],
+                taskPrefix: 'REM',
+                settings: {},
+                createdAt: 100,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [
+            {
+                id: 'cht_remote_1',
+                projectId: 'prj_remote',
+                folderId: 'fld_remote',
+                title: 'Remote deploy check',
+                mode: 'default',
+                createdAt: 200,
+                updatedAt: 200,
+            },
+        ];
+        remoteData.runs = [];
+        remoteData.tasks = [];
+        remoteTransport = Object.assign(new FixtureTransport({ data: remoteData }), { isLocal: false });
+    });
+
+    afterEach(() => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        vi.restoreAllMocks();
+    });
+
+    function createMultiMachineSetup(opts?: { prelinked?: boolean }) {
+        const connection: BackendConnection = {
+            id: 'team',
+            kind: 'remote',
+            name: 'Design team',
+            url: 'https://backend.example:8443',
+            backendId: 'backend_team',
+            user: { id: 'user_max', name: 'Max' },
+            ca: null,
+            status: 'connected',
+        };
+        const remoteMachine: BackendMachineView = {
+            id: 'machine_build',
+            name: 'Build box',
+            ownerUserId: 'user_max',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: 'team_design',
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            spaceIds: ['space_site'],
+            workspace: { access: 'owner' },
+        };
+        const bridge: BackendsBridge = {
+            ...fixtureBackends(),
+            list: async () => [connection],
+            request: (async ({ method, path }) => {
+                if (method === 'GET' && path === '/v1/machines') {
+                    return { ok: true, status: 200, body: [remoteMachine] };
+                }
+                if (method === 'GET' && path === '/v1/teams') {
+                    return { ok: true, status: 200, body: [{ id: 'team_design', name: 'Design team' }] };
+                }
+                if (method === 'POST' && path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                    ensureCalls.push(path);
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: {
+                            projectId: 'prj_remote',
+                            folders: [{ id: 'fld_remote', backendFolderId: 'bf_1', name: 'site' }],
+                        },
+                    };
+                }
+                return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
+            }) as BackendsBridge['request'],
+        };
+
+        const backends = new Backends();
+        const remoteWrapped = overrideTransport(remoteTransport, {
+            isLocal: false,
+            getRootSnapshot: async () =>
+                makeRemoteSnapshot({
+                    id: 'prj_remote',
+                    name: 'Remote Site',
+                    folders: [{ id: 'fld_remote', path: '/home/build/site' }],
+                    taskPrefix: 'REM',
+                    settings: {},
+                    createdAt: 100,
+                    position: 0,
+                }),
+        });
+
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteWrapped,
+        });
+        if (!opts?.prelinked) {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        }
+        return { root, backends, bridge, remoteWrapped };
+    }
+
+    it('lists local and granted remote machines, ensures Space on selection, and routes active/panel bindings', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
+        expect(choices.map(choice => [choice.name, choice.isLocal, choice.linked])).toEqual([
+            ['This computer', true, true],
+            ['Build box', false, true],
+        ]);
+
+        const ensured = await root.ensureEnrolledSpace({
+            connectionId: 'team',
+            machineId: 'machine_build',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+        });
+        expect(ensureCalls).toEqual(['/v1/machines/machine_build/spaces/space_site/ensure']);
+        expect(ensured.project.id).toBe('prj_remote');
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        ui.openChat('cht_remote_1');
+        expect(root.activePlaceBinding(FIXTURE_PROJECT_ID)?.daemonId).toBe('enrolled:team:machine_build');
+        expect(root.panelPlaceBinding(FIXTURE_PROJECT_ID)?.project.id).toBe('prj_remote');
+        expect(root.projectUi('prj_remote')).toBe(ui);
+
+        // Fails closed when enrolled peer is revoked or goes offline — never falls back to local.
+        root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'revoked' });
+        const revokedBinding = root.activePlaceBinding(FIXTURE_PROJECT_ID);
+        expect(revokedBinding?.status).toBe('revoked');
+        expect(revokedBinding?.transport.isLocal).toBe(false);
+        await expect(revokedBinding?.transport.getRootSnapshot()).rejects.toThrow();
+
+        root.dispose();
+    });
+
+    it('renders the small machine marker badge only on non-local worktree groups and shows machine picker in DraftChat', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
+        const localFolder = root.selectedProject!.project.folders[0];
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectUiProvider value={ui}>
+                        <ProjectProvider value={root.selectedProject!}>
+                            <div>
+                                <GridList aria-label="Worktrees">
+                                    <WorktreeCardHeader
+                                        card={{
+                                            key: 'local-main',
+                                            main: true,
+                                            folder: localFolder,
+                                            folderName: 'car-rental',
+                                            path: localFolder.path,
+                                            missing: false,
+                                            pending: false,
+                                            used: true,
+                                            roots: [],
+                                            linkedChats: [],
+                                            daemonId: 'local',
+                                            isLocal: true,
+                                            machineName: 'This computer',
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                    <WorktreeCardHeader
+                                        card={{
+                                            key: 'remote-main',
+                                            main: true,
+                                            folder: { id: 'fld_remote', path: '/home/build/site' },
+                                            folderName: 'site',
+                                            path: '/home/build/site',
+                                            missing: false,
+                                            pending: false,
+                                            used: true,
+                                            roots: [],
+                                            linkedChats: [],
+                                            daemonId: 'enrolled:team:machine_build',
+                                            isLocal: false,
+                                            machineName: 'Build box',
+                                            daemonStatus: 'connected',
+                                            transport: remoteWrapped,
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                </GridList>
+                                <PlaceTransportProvider value={localTransport}>
+                                    <DraftMachineSelect
+                                        choices={choices}
+                                        selectedDaemonId="enrolled:team:machine_build"
+                                        onPick={() => {}}
+                                    />
+                                </PlaceTransportProvider>
+                                <DraftChat
+                                    missing={new Set()}
+                                    machineChoices={choices}
+                                    selectedDaemonId="local"
+                                    onPickMachine={() => {}}
+                                />
+                            </div>
+                        </ProjectProvider>
+                    </ProjectUiProvider>
+                </RootStoreProvider>
+            )
+        );
+
+        expect(container.querySelector('[data-machine-badge="local"]')).toBeNull();
+        expect(container.querySelector('[data-machine-badge="enrolled:team:machine_build"]')?.textContent).toBe(
+            'Build box'
+        );
+        expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
+
+        root.dispose();
+    });
+
+    it('useOptionalPlaceTransport respects active draftDaemonId even while ui.chatId retains a local chat', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        // Remember a local chat first, then open a draft targeting the enrolled peer (UiStore retains ui.chatId).
+        const localChatId = [...root.selectedProject!.chats.keys()][0]!;
+        ui.openChat(localChatId);
+        ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+        expect(ui.chatId).toBe(localChatId);
+        expect(ui.draft).toBe(true);
+        expect(ui.draftDaemonId).toBe('enrolled:team:machine_build');
+
+        let observed: unknown;
+        function Probe() {
+            observed = useOptionalPlaceTransport();
+            return null;
+        }
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={root.selectedProject!}>
+                        <Probe />
+                    </ProjectProvider>
+                </RootStoreProvider>
+            )
+        );
+        expect(observed).toBe(remoteWrapped);
+
+        // Switching the draft back to local resolves localTransport (not stale remote/local chatId or a peer sidePanelPlace).
+        root.rememberWorkspaceDaemon('ws_remote_panel', 'enrolled:team:machine_build');
+        await act(async () => {
+            ui.setDraftDaemon(null);
+            ui.setSidePanelPlace({
+                folder: { id: 'fld_remote', path: '/home/build/site' },
+                workspace: {
+                    id: 'ws_remote_panel',
+                    folderId: 'fld_remote',
+                    path: '/home/build/site-wt',
+                    branch: 'feat/remote',
+                    managed: true,
+                    ready: true,
+                },
+            });
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={root.selectedProject!}>
+                        <Probe />
+                    </ProjectProvider>
+                </RootStoreProvider>
+            );
+        });
+        expect(observed).toBe(localTransport);
+
+        root.dispose();
+    });
+
+    it('WindowGitHubPolicy gates enrolled peer projects using allProjectIds and spaceTargetFor', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.projectState('prj_remote')?.status).toBe('ready'));
+
+        expect(root.allProjectIds()).toContain('prj_remote');
+        expect(root.spaceTargetFor({ projectId: 'prj_remote' })).toMatchObject({
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            machineId: 'machine_build',
+        });
+
+        const policy = new WindowGitHubPolicy(backends, {
+            projectIds: () => root.allProjectIds(),
+            project: projectId => {
+                const state = root.projectState(projectId);
+                return (
+                    state && {
+                        folders: state.project.folders,
+                        chats: state.chats,
+                        space: root.spaceTargetFor({ projectId }),
+                        transport: root.transportFor({ projectId }),
+                        spaceForChat: chatId => root.spaceTargetFor({ projectId, chatId }),
+                    }
+                );
+            },
+        });
+
+        // Enrolled peer project is explicitly bound to its Space + peer machineId, so gateForChat produces a real gate (not un-gated undefined).
+        const gate = policy.gateForChat('prj_remote', 'cht_remote_1');
+        expect(gate).toBeDefined();
+        expect(gate?.kind).toBe('blocked');
+
+        root.dispose();
+    });
+
+    it('WindowGitHubPolicy gates unloaded enrolled peer projects even when workerStatus is ready', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.workerStatus = 'ready';
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        await root.openEnrolledDaemon({
+            connectionId: 'team',
+            machineId: 'machine_build',
+            backendId: 'backend_team',
+        });
+        // Ensure prj_remote is known in peer.projects / allProjectIds() but its ProjectState is unloaded.
+        const peer = root.enrolled.get('enrolled:team:machine_build')!;
+        runInAction(() => {
+            peer.states.delete('prj_remote');
+        });
+        expect(root.allProjectIds()).toContain('prj_remote');
+        expect(root.projectState('prj_remote')).toBeUndefined();
+        expect(root.projectById('prj_remote')?.id).toBe('prj_remote');
+
+        const policy = new WindowGitHubPolicy(backends, {
+            projectIds: () => root.allProjectIds(),
+            project: projectId => root.policyProject(projectId),
+        });
+
+        expect(policy.projectGate('prj_remote')?.kind).toBe('blocked');
+        expect(policy.gateForChat('prj_remote', 'cht_remote_1')?.kind).toBe('blocked');
+        root.dispose();
+    });
+
+    it('useProjectsInfo preserves cached ProjectInfo for a failed daemon during multi-daemon reload', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+
+        let failRemote = false;
+        const remoteInfoSpy = vi.spyOn(remoteWrapped, 'getProjectsInfo').mockImplementation(async () => {
+            if (failRemote) throw new Error('peer timed out');
+            return [
+                {
+                    projectId: 'prj_remote',
+                    chats: 0,
+                    tasks: 0,
+                    activeRuns: 0,
+                    folders: [{ folderId: 'fld_remote', exists: true, git: true, branch: 'main', chats: 0 }],
+                    workspaces: [],
+                },
+            ];
+        });
+
+        let latest: { info: ReadonlyMap<string, unknown>; failed: boolean } = { info: new Map(), failed: false };
+        function Probe({ reloadKey }: { reloadKey: string }) {
+            latest = useProjectsInfo({ poll: false, reloadKey });
+            return null;
+        }
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Probe reloadKey="1" />
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(latest.info.has('prj_remote')).toBe(true));
+        expect(latest.failed).toBe(false);
+
+        // Next full reload: local succeeds, remote fails -> cached remote ProjectInfo must stay intact and failed becomes true.
+        failRemote = true;
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Probe reloadKey="2" />
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(latest.failed).toBe(true));
+        expect(latest.info.has('prj_remote')).toBe(true);
+        expect(latest.info.has(FIXTURE_PROJECT_ID)).toBe(true);
+        expect(remoteInfoSpy).toHaveBeenCalledTimes(2);
+        root.dispose();
+    });
+});

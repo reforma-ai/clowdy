@@ -625,6 +625,93 @@ describe('ToolCard', () => {
         expect(container.querySelector('pre')?.textContent).toBe('$ bun install\n\ndone');
     });
 
+    it('renders Antigravity run_command with toolSummary title, CommandLine body and clowdy activity', async () => {
+        await draw({
+            name: 'run_command',
+            input: { CommandLine: 'git status', WaitMsBeforeAsync: 5000, toolSummary: 'Git status check' },
+            output: 'On branch main',
+        });
+
+        expect(header().textContent).toContain('Git status check');
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ git status\n\nOn branch main');
+        expect(container.textContent).not.toContain('WaitMsBeforeAsync');
+
+        await draw({
+            name: 'run_command',
+            input: { CommandLine: 'clowdy task list', toolSummary: 'List tasks' },
+            output: '{"tasks":[]}',
+        });
+        expect(container.textContent).toContain('Listed 0 tasks');
+
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ cwd: '/work/project' }}>
+                    <ToolCard
+                        call={call({ name: 'read_file', input: { Path: '/work/project/src/a.ts', StartLine: 1 } })}
+                    />
+                </StreamLinksContext>
+            )
+        );
+        expect(container.textContent).toContain('Reading file');
+        expect(container.querySelector('code')?.textContent).toBe('src/a.ts');
+    });
+
+    it('renders Codex MCP calls with MCP icon, formatted tool name, and unwrapped arguments list', async () => {
+        await draw({
+            name: 'Bash',
+            input: { server: 'codegraph', tool: 'codegraph_explore', arguments: { query: 'RichInput', maxFiles: 3 } },
+            output: '[]',
+        });
+        expect(header().textContent).toContain('Call');
+        expect(header().querySelector('code')?.textContent).toBe('codegraph explore');
+        await act(async () => header().click());
+        expect(container.textContent).not.toContain('"server"');
+        expect(container.textContent).not.toContain('"arguments"');
+        expect([...container.querySelectorAll('dt')].map(el => el.textContent)).toEqual(['query', 'maxFiles']);
+        expect([...container.querySelectorAll('dd')].map(el => el.textContent)).toEqual(['RichInput', '3']);
+    });
+
+    it('renders Antigravity call_mcp_tool calls with MCP icon, formatted tool name, and unwrapped arguments list', async () => {
+        await draw({
+            name: 'call_mcp_tool',
+            input: { ServerName: 'codegraph', ToolName: 'codegraph_explore', Arguments: { query: 'describeTool' } },
+            output: '[]',
+        });
+        expect(header().textContent).toContain('Call');
+        expect(header().querySelector('code')?.textContent).toBe('codegraph explore');
+        await act(async () => header().click());
+        expect(container.textContent).not.toContain('"ServerName"');
+        expect(container.textContent).not.toContain('"Arguments"');
+        expect([...container.querySelectorAll('dt')].map(el => el.textContent)).toEqual(['query']);
+        expect([...container.querySelectorAll('dd')].map(el => el.textContent)).toEqual(['describeTool']);
+    });
+
+    it('renders Claude mcp__ calls with MCP icon, Call verb, and arguments list', async () => {
+        await draw({
+            name: 'mcp__codegraph__codegraph_explore',
+            input: { query: 'describeTool', maxFiles: 6 },
+            output: '[]',
+        });
+        expect(header().textContent).toContain('Call');
+        expect(header().querySelector('code')?.textContent).toBe('codegraph explore');
+        await act(async () => header().click());
+        expect([...container.querySelectorAll('dt')].map(el => el.textContent)).toEqual(['query', 'maxFiles']);
+        expect([...container.querySelectorAll('dd')].map(el => el.textContent)).toEqual(['describeTool', '6']);
+    });
+
+    it('does not show an empty body for MCP calls with no arguments or output', async () => {
+        await draw({
+            name: 'call_mcp_tool',
+            input: { ServerName: 'codegraph', ToolName: 'list_projects', Arguments: {} },
+            state: 'running',
+            output: undefined,
+        });
+        expect(container.textContent).toContain('Call');
+        expect(container.querySelector('code')?.textContent).toBe('list projects');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
     it('shows the command in the header when the description is missing or blank', async () => {
         for (const description of [undefined, '   ']) {
             await draw({ name: 'Bash', input: { command: 'bun install', description } });

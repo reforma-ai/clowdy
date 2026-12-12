@@ -13,6 +13,7 @@ export class CommandError extends Error {
 }
 
 export const invalid = (message: string, details?: unknown) => new CommandError('invalid', message, details);
+export const unauthorized = (message: string) => new CommandError('unauthorized', message);
 export const notFound = (what: string, id: string) => new CommandError('not_found', `${what} ${id} does not exist`);
 export const conflict = (message: string, details?: unknown) => new CommandError('conflict', message, details);
 export const unavailable = (message: string) => new CommandError('unavailable', message);

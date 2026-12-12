@@ -22,10 +22,25 @@ import type {
     BackendGitHubGrant,
     BackendIdentity,
     BackendMachineView,
-    WorkerBackendChatLink,
+    ProjectId,
 } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { Backends } from '../backends/backendsStore';
 import type { GitHubGate, TeamPullRequest } from './gitHubIdentityGate';
+
+/** What the identity store needs to identify a native chat's Space folder and machine on a backend. */
+export interface ChatGitHubTarget {
+    chatId: string;
+    projectId: ProjectId;
+    backendId: string;
+    spaceId: string;
+    machineId: string;
+    folderId: string;
+    /** Explicit daemon transport for reading `getFolderGit`; falls back to `backends.transport`. */
+    transport?: Transport;
+    /** Known folder git remote URL when already resolved; when omitted, fetched from the daemon transport. */
+    remoteUrl?: string | null;
+}
 
 type Read<T> = { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; error: string };
 
@@ -49,16 +64,19 @@ export interface TeamOperationView {
 export class GitHubIdentity {
     folders: Read<BackendFolder[]> = { state: 'loading' };
     grants: Read<BackendGitHubGrant[]> = { state: 'loading' };
-    /** What the person picked on this device, over the creation identity. */
+    folderGit: Read<string | null>;
+    /** What the person picked on this device, over the default Space identity. */
     picked: GitHubIdentityChoice | undefined;
     #started = false;
 
     constructor(
-        readonly link: WorkerBackendChatLink,
+        readonly link: ChatGitHubTarget,
         private readonly backends: Backends,
         private readonly preferences: GitHubIdentityPreferences = new GitHubIdentityPreferences()
     ) {
         this.picked = preferences.read(link.backendId, link.chatId);
+        this.folderGit =
+            link.remoteUrl !== undefined ? { state: 'ready', value: link.remoteUrl } : { state: 'loading' };
         makeAutoObservable<GitHubIdentity, 'backends' | 'preferences'>(this, {
             link: false,
             backends: false,
@@ -71,37 +89,46 @@ export class GitHubIdentity {
     }
 
     get spaceId(): string | undefined {
-        return this.backends.linkOf(this.link.projectId)?.spaceId;
+        return this.link.spaceId || this.backends.linkOf(this.link.projectId)?.spaceId;
     }
 
-    /** This computer's machine on that backend: the one that runs the chat. */
+    /** The machine on that backend running this chat. */
     get machineId(): string | undefined {
-        return this.backends.worker.memberships.find(membership => membership.backendId === this.link.backendId)
-            ?.machineId;
+        return (
+            this.link.machineId ||
+            this.backends.worker.memberships.find(membership => membership.backendId === this.link.backendId)?.machineId
+        );
+    }
+
+    get #remoteRepository(): string | undefined {
+        return this.folderGit.state === 'ready' && this.folderGit.value
+            ? gitHubRepositoryOf(this.folderGit.value)
+            : undefined;
     }
 
     /**
-     * The chat's Space folder: undefined while the folders are read, null when the link names none or the Space has no such folder. A chat whose folder is
-     * unknown has no identity chosen: nothing reaches GitHub until the person picks one, and only this computer's own account can be picked.
+     * The chat's Space folder matched by its GitHub `owner/name`: undefined while the folders or folder git are read,
+     * null when no matching Space folder exists or the folder is not a GitHub repository.
      */
     get folder(): BackendFolder | null | undefined {
-        if (!this.link.folderId) return null;
-        if (this.folders.state !== 'ready') return undefined;
-        return this.folders.value.find(candidate => candidate.id === this.link.folderId) ?? null;
+        if (this.folders.state === 'loading' || this.folderGit.state === 'loading') return undefined;
+        if (this.folders.state !== 'ready' || this.folderGit.state !== 'ready') return null;
+        const repo = this.#remoteRepository;
+        if (!repo) return null;
+        return this.folders.value.find(candidate => gitHubRepositoryOf(candidate.git?.url) === repo) ?? null;
     }
 
     /** `owner/name` of the chat's folder on github.com; undefined until the folders are read, and for a folder that is no GitHub repository. */
     get repository(): string | undefined {
         const { folder } = this;
-        return folder ? gitHubRepositoryOf(folder.git?.url) : undefined;
+        return folder ? gitHubRepositoryOf(folder.git?.url) : this.#remoteRepository;
     }
 
-    /** Whether the selector applies: the chat's folder is a GitHub repository, or it is unknown. Unknown while the folders are read. */
+    /** Whether the selector applies: the chat's folder is a GitHub repository, or cannot be confirmed non-GitHub yet. */
     get applies(): boolean | undefined {
-        if (this.folder === null) return true;
-        if (this.folders.state === 'loading') return undefined;
-        if (this.folders.state === 'failed') return true;
-        return this.repository !== undefined;
+        if (this.folderGit.state === 'loading') return undefined;
+        if (this.folderGit.state === 'failed') return true;
+        return this.#remoteRepository !== undefined;
     }
 
     /** Whether the member signed in on this computer owns the machine that runs the chat; undefined until the machines are read. */
@@ -120,8 +147,11 @@ export class GitHubIdentity {
     }
 
     get selected(): GitHubIdentityChoice | null {
-        // The creation identity was chosen for a folder that cannot be found now: it stands for nothing until the person picks again.
-        return this.picked ?? (this.folder === null ? null : this.link.gitIdentity);
+        // Without a matching Space folder, only an explicit personal choice is valid.
+        if (this.folder === null) return this.picked === 'personal' ? 'personal' : null;
+        if (this.picked) return this.picked;
+        if (this.folder === undefined || this.grants.state !== 'ready') return null;
+        return this.grant ? 'team' : null;
     }
 
     get options(): GitHubIdentityOption[] {
@@ -165,8 +195,15 @@ export class GitHubIdentity {
             return { kind: 'blocked', reason: `Couldn't read the Space folder: ${this.folders.error}` };
         }
         const { selected, repository } = this;
+        if (this.folderGit.state === 'failed') {
+            return { kind: 'blocked', reason: `Couldn't read the folder repository: ${this.folderGit.error}` };
+        }
         if (this.folder === null && selected === null) return { kind: 'blocked', reason: FOLDER_UNKNOWN };
-        if (this.folder !== null && (this.applies === undefined || !repository))
+        if (
+            this.applies === undefined ||
+            this.folder === undefined ||
+            (!this.picked && this.grants.state === 'loading')
+        )
             return { kind: 'blocked', reason: 'Loading the GitHub identity' };
         if (selected === null) return { kind: 'blocked', reason: CHOOSE_IDENTITY };
         const reason = this.options.find(option => option.id === selected)?.disabledReason;
@@ -207,14 +244,31 @@ export class GitHubIdentity {
                 value => ({ state: 'ready', value }),
                 error => ({ state: 'failed', error: reasonOf(error) })
             );
-        const [folders, grants] = await Promise.all([
+        const transport = this.link.transport ?? this.backends.transport;
+        const readFolderGit: Promise<Read<string | null>> =
+            this.link.remoteUrl !== undefined
+                ? Promise.resolve({ state: 'ready', value: this.link.remoteUrl })
+                : transport
+                  ? transport.getProjectsInfo(this.link.projectId).then(
+                        ([info]) => {
+                            const folderInfo = info?.folders.find(
+                                candidate => candidate.folderId === this.link.folderId
+                            );
+                            return { state: 'ready', value: folderInfo?.remoteUrl ?? null };
+                        },
+                        error => ({ state: 'failed', error: reasonOf(error) })
+                    )
+                  : Promise.resolve({ state: 'ready', value: null });
+        const [folders, grants, folderGit] = await Promise.all([
             read<BackendFolder[]>(`/v1/spaces/${space}/folders`),
             read<BackendGitHubGrant[]>(`/v1/spaces/${space}/github`),
+            readFolderGit,
             this.backends.directories.has(connection.id) ? undefined : this.backends.refreshDirectory(connection),
         ]);
         runInAction(() => {
             this.folders = folders;
             this.grants = grants;
+            this.folderGit = folderGit;
         });
     }
 
@@ -249,8 +303,8 @@ export class GitHubIdentity {
 
     /** One request to the backend; a refusal becomes the words to show and is never repeated, nor run with this computer's account. */
     async execute(operation: TeamGitHubOperation, pullRequest?: TeamPullRequest): Promise<void> {
-        const { connection, spaceId, machineId, repository } = this;
-        if (!connection || !spaceId || !machineId || !repository || !this.link.folderId)
+        const { connection, spaceId, machineId, repository, folder } = this;
+        if (!connection || !spaceId || !machineId || !repository || !folder)
             throw new Error('Connect to the team backend first');
         try {
             await this.backends.request(
@@ -263,7 +317,7 @@ export class GitHubIdentity {
                     machineId,
                     operation,
                     chatId: this.link.chatId,
-                    folderId: this.link.folderId,
+                    folderId: folder.id,
                     ...(pullRequest && { pullRequest }),
                 }
             );
@@ -280,11 +334,16 @@ export class GitHubIdentity {
 
 const identities = new Map<string, GitHubIdentity>();
 
-/** The identity of a routed chat, kept for the window as long as the chat's link is the same. */
-export function gitHubIdentityOf(link: WorkerBackendChatLink, backends: Backends): GitHubIdentity {
-    const key = `${link.backendId}\u0000${link.chatId}`;
+/** The identity of a Space chat, kept for the window as long as its binding is the same. */
+export function gitHubIdentityOf(link: ChatGitHubTarget, backends: Backends): GitHubIdentity {
+    const key = `${link.backendId}\u0000${link.machineId}\u0000${link.chatId}\u0000${link.folderId}`;
     let identity = identities.get(key);
-    if (!identity || identity.link.folderId !== link.folderId || identity.link.gitIdentity !== link.gitIdentity) {
+    if (
+        !identity ||
+        identity.link.spaceId !== link.spaceId ||
+        identity.link.transport !== link.transport ||
+        (link.remoteUrl !== undefined && identity.link.remoteUrl !== link.remoteUrl)
+    ) {
         identity = new GitHubIdentity(link, backends);
         identities.set(key, identity);
     }

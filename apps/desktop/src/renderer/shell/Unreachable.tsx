@@ -4,7 +4,6 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 
 import { CopyField } from '../features/remote/CopyField';
-import { EnrolledSelection } from '../features/remote/EnrolledSelection';
 import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { thisComputerInSentence, thisComputerName, unreachableTextOf } from '../features/remote/remoteView';
@@ -15,6 +14,8 @@ export interface UnreachableProps {
     /** What went wrong, as the transport put it. */
     message: string;
     onRetry: () => void;
+    /** Offered when an unavailable remote/enrolled selection is held open fail-closed. */
+    onUseLocal?: () => void;
 }
 
 /**
@@ -22,7 +23,7 @@ export interface UnreachableProps {
  * made, waiting for the host key to be trusted, failed and why) and offers the ways out the person needs most, back to this computer and the Environments page, since nothing else
  * of the window is there to open Settings from. A connection that is up, or being brought back, only did not answer.
  */
-export function Unreachable({ message, onRetry }: UnreachableProps) {
+export function Unreachable({ message, onRetry, onUseLocal }: UnreachableProps) {
     const root = useRootStore();
     const environment = remoteEnvironments.active;
     const { bridge } = remoteEnvironments;
@@ -31,8 +32,6 @@ export function Unreachable({ message, onRetry }: UnreachableProps) {
     const known = environment ? unreachableTextOf(environment, status) : undefined;
     const run = (call: Promise<void>) => void call.catch((error: unknown) => toast.error({ message: reasonOf(error) }));
     const openEnvironments = () => root.ui.openSettings('machines');
-
-    if (remoteEnvironments.enrolled) return <EnrolledSelection onOpen={openEnvironments} />;
 
     if (environment && known) {
         return (
@@ -91,9 +90,14 @@ export function Unreachable({ message, onRetry }: UnreachableProps) {
                 <Button color="contrast" onPress={onRetry}>
                     Retry
                 </Button>
-                {remote && (
+                {onUseLocal && (
+                    <Button variant="bordered" onPress={onUseLocal}>
+                        {`Use ${thisComputerName()}`}
+                    </Button>
+                )}
+                {bridge && remote && (
                     <>
-                        <Button variant="bordered" onPress={() => run(remote.bridge.disconnect())}>
+                        <Button variant="bordered" onPress={() => run(bridge.disconnect())}>
                             {`Use ${thisComputerName()}`}
                         </Button>
                         <Button variant="bordered" onPress={openEnvironments}>

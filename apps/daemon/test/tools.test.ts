@@ -148,6 +148,7 @@ describe('the tool vocabulary', () => {
         const { orchestrator, toolsOf } = await setup();
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
+            'task_start',
             'thread_spawn',
             'thread_tell',
             'thread_stop',
@@ -257,6 +258,7 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
         ];
         const chatTools = [
+            'task_start',
             'thread_spawn',
             'thread_tell',
             'thread_stop',

@@ -5,6 +5,7 @@ import { cn } from '@clowdy/lib';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
 import { CommandHotkey } from '../hotkeys/CommandHotkey';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { tildePath } from '../shared/displayPath';
@@ -147,6 +148,9 @@ export function ProjectCard({
         };
     }, [row, anchor, placement]);
 
+    const transport = useOptionalPlaceTransport({ projectId: project.id });
+    const home = homeFolder.forTransport(transport);
+
     return createPortal(
         <div
             ref={cardRef}
@@ -170,7 +174,7 @@ export function ProjectCard({
                                 <Folder />
                             </span>
                             <Text variant="sm" color="secondary" className={styles.path}>
-                                <PathText path={tildePath(folder.path, homeFolder.path)} emphasizeName={false} />
+                                <PathText path={tildePath(folder.path, home)} emphasizeName={false} />
                             </Text>
                         </li>
                     ))}

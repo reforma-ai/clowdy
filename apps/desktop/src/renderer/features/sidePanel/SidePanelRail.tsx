@@ -28,8 +28,7 @@ export function SidePanelRail() {
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
     const changes = useChangesSummary();
-    const routed = root.selectedProjectUi?.routedChat;
-    const sideChats = available && !routed && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
+    const sideChats = available && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
     useFileDragHover(
         element => {
             const button = element.closest<HTMLElement>('[data-drag-hover-key]');
@@ -45,7 +44,7 @@ export function SidePanelRail() {
 
     return (
         <div className={styles.rail} data-mascot-chrome="" data-side-rail-compact={!railLabels.shown || undefined}>
-            {!routed && <CornerMascot />}
+            <CornerMascot />
             {available && (
                 <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
                     {panelOrder.order.map(tab => {

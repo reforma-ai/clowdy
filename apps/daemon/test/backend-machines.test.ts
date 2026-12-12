@@ -762,14 +762,6 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
             [id, b.alice.id, state, old, updated, Date.now() + 60_000]
         );
     }
-    store.db.run(
-        `INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,workspace,state,createdAt,updatedAt) VALUES ('retained-chat',?,'retention','private',?,'Test','test','ready',?,?)`,
-        [b.space.id, b.alice.id, old, old]
-    );
-    store.db.run("INSERT INTO chat_commands VALUES ('retained-chat',?,'command','create',NULL,'history',?)", [
-        b.alice.id,
-        old,
-    ]);
     new BackendMachines(store).createPairing(principal);
     expect(store.db.query("SELECT hash FROM pairings WHERE hash IN ('expired','active')").all()).toEqual([
         { hash: 'active' },
@@ -777,8 +769,48 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
     expect(store.db.query('SELECT id FROM machine_requests ORDER BY id').all()).toEqual([
         { id: 'accepted' },
         { id: 'delivered' },
-        { id: 'history' },
         { id: 'pending' },
         { id: 'recent' },
     ]);
+});
+
+test('exposes spaceIds filtered by user access when workspace access is granted to a member', async () => {
+    const b = backend();
+    const w = worker();
+    const { machine } = await pair(b, w);
+    w.start();
+    await until(
+        async () => (await machineOf(b, b.alice.token, machine.id)).body,
+        view => view.online
+    );
+    expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id })).status).toBe(200);
+    const alicePrincipal = b.store.authenticate(b.alice.token)!;
+    b.store.setMembership(b.admin.principal, b.team.id, b.alice.id, { role: 'admin', spaceAccess: 'all' });
+    const secondSpace = b.store.createSpace(alicePrincipal, b.team.id, 'Restricted space');
+    b.store.setMembership(b.admin.principal, b.team.id, b.bob.id, {
+        role: 'member',
+        spaceAccess: 'selected',
+        spaceIds: [b.space.id],
+    });
+    expect(
+        (await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, { spaceId: b.space.id, granted: true }))
+            .status
+    ).toBe(200);
+    expect(
+        (
+            await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, {
+                spaceId: secondSpace.id,
+                granted: true,
+            })
+        ).status
+    ).toBe(200);
+
+    // Without workspace grant, Bob still sees no spaceIds.
+    expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toBeUndefined();
+
+    // Once workspace access is granted, Bob sees only granted spaces he can use.
+    new BackendMachines(b.store).grantWorkspace(alicePrincipal, machine.id, b.bob.id, {
+        confirmation: 'machine-workspace-os-account-v1',
+    });
+    expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toEqual([b.space.id]);
 });

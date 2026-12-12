@@ -1,16 +1,18 @@
 import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
+import { openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
+import { useState } from 'react';
 
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
 import { Capabilities } from './Capabilities';
 import { CustomAgent } from './CustomAgent';
-import { InstallActions } from './InstallActions';
+import { MissingProviderDialog } from './MissingProviderDialog';
 import { OperationDialog } from './OperationDialog';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
@@ -45,8 +47,17 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
     const action = operation.operation?.action ?? agent.maintenance?.action ?? 'update';
     // From the press until the end: the command on its way, or the daemon says it runs.
     const running = !fresh || maintenance?.state === 'running';
+    const [configuringCustom, setConfiguringCustom] = useState(false);
+    const isCustom = agent.id === 'custom' && Boolean(agent.custom);
     const installed = agent.status !== 'missing' && agent.status !== 'needs-runtime';
     const isOn = agent.enabled && installed;
+    const showCustomForm = isCustom && (unconfigured ? configuringCustom : agent.enabled);
+    const switchSelected = isCustom ? (unconfigured ? configuringCustom : agent.enabled) : isOn;
+    const installing =
+        (agent.maintenance?.state === 'running' && agent.maintenance.action === 'install') ||
+        commands.pending.has('maintain:install') ||
+        watched?.action === 'install';
+    const canToggle = installed || isCustom || agent.status === 'missing';
     // A provider that is turned off says nothing of updates: they would only be noise on a card nobody uses.
     const showUpdates = agent.enabled;
     const usage = isOn ? agent.usage : undefined;
@@ -140,7 +151,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                     </header>
                     {unconfigured ? (
                         <Text variant="sm" color="secondary">
-                            Add a command to connect
+                            {configuringCustom ? 'Add a command to connect' : 'Turn on to add a command'}
                         </Text>
                     ) : (
                         <AccountLine agent={agent} />
@@ -161,18 +172,6 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                             </Button>
                         </Tooltip>
                     )}
-                    <InstallActions
-                        canInstall={!!agent.canInstall}
-                        canInstallGlobally={agent.canInstallGlobally}
-                        installCommand={agent.installCommand}
-                        installGuide={agent.installGuide}
-                        isRunning={agent.maintenance?.state === 'running'}
-                        isPending={commands.pending.has('maintain:install')}
-                        isChecking={rescanning}
-                        onInstall={() => void maintain('install')}
-                        onInstallGlobally={() => void maintain('install', 'global')}
-                        onCheckAgain={() => void commands.rescan()}
-                    />
                     {showUpdates &&
                         agent.updateGuide &&
                         !agent.canUpdate &&
@@ -191,28 +190,54 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                     <Switch
                         size="sm"
                         className={styles.switch}
-                        isSelected={isOn}
-                        isDisabled={!installed}
-                        isPending={commands.pending.has('enabled')}
+                        isSelected={switchSelected}
+                        isDisabled={!canToggle || installing}
+                        isPending={commands.pending.has('enabled') || installing}
                         aria-label={`Use ${agent.name} in Clowdy`}
-                        onChange={enabled => void commands.setEnabled(enabled)}
+                        onChange={enabled => {
+                            if (unconfigured && isCustom) {
+                                setConfiguringCustom(enabled);
+                                return;
+                            }
+                            if (installed || isCustom) {
+                                void commands.setEnabled(enabled);
+                                return;
+                            }
+                            if (!enabled) return;
+                            openFormDialog({
+                                width: 440,
+                                component: (
+                                    <MissingProviderDialog
+                                        agent={agent}
+                                        isChecking={rescanning}
+                                        onInstall={() => {
+                                            if (!agent.enabled) void commands.setEnabled(true);
+                                            void maintain('install');
+                                        }}
+                                        onInstallGlobally={() => {
+                                            if (!agent.enabled) void commands.setEnabled(true);
+                                            void maintain('install', 'global');
+                                        }}
+                                        onCheckAgain={() => void commands.rescan()}
+                                    />
+                                ),
+                            });
+                        }}
                     />
                 </div>
 
                 <AccountNotice agent={agent} className={styles.signIn} />
-                {agent.maintenanceNote && (
+                {installed && agent.maintenanceNote && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceNote}
                     </Text>
                 )}
-                {agent.maintenanceUnavailable && (
+                {installed && agent.maintenanceUnavailable && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceUnavailable}
                     </Text>
                 )}
-                {((agent.maintenance?.state === 'running' && agent.maintenance.action === 'install') ||
-                    commands.pending.has('maintain:install') ||
-                    watched?.action === 'install') && (
+                {installing && (
                     <Text as="div" variant="xs" color="secondary" className={styles.signIn} role="status">
                         <Button variant="inline" onPress={open}>
                             Installing
@@ -269,7 +294,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 </SettingsLayout.Block>
             )}
 
-            {agent.id === 'custom' && agent.custom && <CustomAgent agent={unconfigured ? undefined : agent} />}
+            {showCustomForm && <CustomAgent agent={unconfigured ? undefined : agent} />}
 
             {isOn && settings.length > 0 && (
                 <SettingsLayout.Block>

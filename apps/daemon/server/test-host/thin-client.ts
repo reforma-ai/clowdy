@@ -2,27 +2,28 @@
  * A thin client of the collaboration backend: HTTPS calls with member credentials, no daemon on this side. Run only against disposable
  * fixtures; stop machine A after setup and start it after offline:
  *
- *   bun thin-client.ts setup <state.json>     Space, machine sharing and grant, folder, task, a team chat with a fake agent, a second
- *                                             user's continuation, and the denials
- *   bun thin-client.ts offline <state.json>   machine A is stopped: history and tasks stay readable, a new message waits
- *   bun thin-client.ts reconnect <state.json> machine A is back: the waiting message runs once, nothing is duplicated
+ *   bun thin-client.ts setup <state.json>     Space, machine sharing and grant, folder, task, a native chat through the daemon tunnel
+ *                                             on machine A, and the actor isolation / permission denials
+ *   bun thin-client.ts offline <state.json>   machine A is stopped: Space tasks stay readable, tunnel calls return offline conflict (409)
+ *   bun thin-client.ts reconnect <state.json> machine A is back: the chat and its transcript are readable again for Alice, hidden from Bob
  *
  * The state file starts with `{ url, ca, teamId, alice, bob, eve }` (credentials of the three users) and gains the IDs it makes.
  * Create it in a private disposable folder; tokens are never printed.
  */
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import type {
-    BackendChat,
-    BackendChatCommand,
-    BackendChatItem,
     BackendFolder,
     BackendIdentity,
     BackendMachineView,
     BackendSpace,
     BackendTask,
     BackendTaskBoard,
-    BackendTaskDetail,
+    BackendTaskChatActivity,
+    Chat,
+    CommandResult,
+    StreamItem,
 } from '@clowdy/protocol';
 
 interface State {
@@ -36,10 +37,9 @@ interface State {
     machineA?: string;
     machineB?: string;
     folderId?: string;
+    projectId?: string;
     taskId?: string;
     chatId?: string;
-    pendingCommand?: string;
-    usersBeforeOffline?: number;
     aliceId?: string;
     bobId?: string;
     firstMessage?: string;
@@ -93,61 +93,38 @@ async function ok<T>(who: Who, method: string, path: string, body?: unknown): Pr
     return result.body;
 }
 
-async function until<T>(what: string, check: () => Promise<T | undefined | false>, ms = 90_000): Promise<T> {
+async function command<T = Record<string, unknown>>(
+    who: Who,
+    machineId: string,
+    body: Record<string, unknown>
+): Promise<T> {
+    const result = await ok<CommandResult>(who, 'POST', `machines/${machineId}/daemon/v1/commands`, {
+        requestId: crypto.randomUUID(),
+        ...body,
+    });
+    if (!result.ok) throw new Error(`${who} command ${String(body.type)} failed: ${result.error.message}`);
+    return result.data as T;
+}
+
+async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 90_000): Promise<T> {
     const deadline = Date.now() + ms;
     for (;;) {
-        const value = await check();
+        const value = await fn();
         if (value) return value;
         if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
         await Bun.sleep(500);
     }
 }
 
-const textOf = (row: BackendChatItem): string => {
-    const body = row.item?.body;
-    return body?.kind === 'user' || body?.kind === 'assistant' ? body.text : '';
-};
+const textOf = (row: StreamItem): string =>
+    row.body.kind === 'user' || row.body.kind === 'assistant' ? row.body.text : '';
 
-async function items(who: Who) {
-    return (
-        await ok<{ seq: number; items: BackendChatItem[] }>(
-            who,
-            'GET',
-            `spaces/${state.spaceId}/chats/${state.chatId}/items`
-        )
-    ).items;
+async function items(who: Who, machineId: string, chatId: string): Promise<StreamItem[]> {
+    return ok<StreamItem[]>(who, 'GET', `machines/${machineId}/daemon/v1/chats/${chatId}/items`);
 }
 
-const users = (rows: BackendChatItem[]) =>
-    rows.filter(row => row.item?.body.kind === 'user' && row.actorUserId !== null);
-const replies = (rows: BackendChatItem[]) =>
-    rows.filter(row => row.item?.body.kind === 'assistant' && row.item.body.done && textOf(row).length > 0);
-
-async function command(who: Who, id: string) {
-    const detail = await ok<{ commands: BackendChatCommand[] }>(
-        who,
-        'GET',
-        `spaces/${state.spaceId}/chats/${state.chatId}`
-    );
-    return detail.commands.find(command => command.id === id);
-}
-
-async function settled(who: Who, id: string) {
-    return until(`command ${id}`, async () => {
-        const found = await command(who, id);
-        return found && ['completed', 'failed', 'expired'].includes(found.state) ? found : undefined;
-    });
-}
-
-async function waitForTurn(who: Who): Promise<void> {
-    await until('the chat turn to finish', async () => {
-        const { chat } = await ok<{ chat: BackendChat }>(who, 'GET', `spaces/${state.spaceId}/chats/${state.chatId}`);
-        if (['failed', 'cancelled', 'interrupted'].includes(chat.runStatus ?? '')) {
-            throw new Error(`The turn ended as ${chat.runStatus}`);
-        }
-        return chat.runStatus === 'succeeded';
-    });
-}
+const replies = (rows: StreamItem[]) =>
+    rows.filter(row => row.body.kind === 'assistant' && row.body.done && textOf(row).length > 0);
 
 async function setup(): Promise<void> {
     const identities = await Promise.all(
@@ -161,7 +138,7 @@ async function setup(): Promise<void> {
     state.bobId = ids[1]!;
     check('three users have distinct identities on one backend', true);
 
-    const space = await ok<BackendSpace>('alice', 'POST', 'spaces', { teamId: state.teamId, name: 'Stage nine' });
+    const space = await ok<BackendSpace>('alice', 'POST', 'spaces', { teamId: state.teamId, name: 'Unified tunnel' });
     state.spaceId = space.id;
 
     const aliceMachines = await ok<BackendMachineView[]>('alice', 'GET', 'machines');
@@ -189,6 +166,9 @@ async function setup(): Promise<void> {
 
     await ok('alice', 'PATCH', `machines/${state.machineA}`, { teamId: state.teamId });
     await ok('alice', 'POST', `machines/${state.machineA}/spaces`, { spaceId: state.spaceId, granted: true });
+    await ok('alice', 'PUT', `machines/${state.machineA}/workspace-grants/${state.bobId}`, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
     check(
         'Bob sees machine A once it is shared with the team',
         (await api('bob', 'GET', `machines/${state.machineA}`)).status === 200
@@ -208,93 +188,58 @@ async function setup(): Promise<void> {
     });
     state.taskId = task.id;
 
-    state.firstMessage = `Complete task ${task.key}: ${task.title}`;
-    const created = await ok<{ chat: BackendChat; command: BackendChatCommand }>(
+    const ensured = await ok<{ projectId: string }>(
         'alice',
         'POST',
-        `spaces/${state.spaceId}/chats`,
-        {
-            commandId: crypto.randomUUID(),
-            machineId: state.machineA,
-            gitIdentities: { [state.folderId!]: 'personal' },
-            visibility: 'team',
-            mode: 'autopilot',
-            taskId: state.taskId,
-            // The fake engine recognizes this explicit bound-task prompt; it does not recognize the backend's default wording.
-            text: state.firstMessage,
-        }
+        `machines/${state.machineA}/spaces/${state.spaceId}/ensure`
     );
+    state.projectId = ensured.projectId;
+    const created = await command<{ chat: Chat }>('alice', state.machineA, {
+        type: 'chat.create',
+        projectId: state.projectId,
+        mode: 'autopilot',
+        taskId: state.taskId,
+    });
     state.chatId = created.chat.id;
-    const creation = await settled('alice', created.command.id);
-    check(
-        'the chat is made on machine A',
-        creation.state === 'completed' && created.chat.machineId === state.machineA,
-        creation.error ?? creation.state
-    );
-    const detail = await ok<BackendTaskDetail>('alice', 'GET', `spaces/${state.spaceId}/tasks/${state.taskId}`);
-    check(
-        'the task start is claimed by the chat',
-        detail.task.claim?.state === 'accepted' &&
-            detail.task.claim.chatId === state.chatId &&
-            detail.task.claim.machineId === state.machineA
-    );
+    state.firstMessage = `Complete task ${task.key}: ${task.title}`;
+    await command('alice', state.machineA, {
+        type: 'chat.send',
+        chatId: state.chatId,
+        text: state.firstMessage,
+    });
 
-    await waitForTurn('alice');
-    await until('the first reply', async () => replies(await items('alice')).length >= 1);
+    await until(
+        'the first reply',
+        async () => replies(await items('alice', state.machineA!, state.chatId!)).length >= 1
+    );
     check('the fake agent answered Alice', true);
 
-    const sent = await ok<BackendChatCommand>('bob', 'POST', `spaces/${state.spaceId}/chats/${state.chatId}/messages`, {
-        commandId: crypto.randomUUID(),
-        text: 'Bob continues',
-    });
-    const continuation = await settled('bob', sent.id);
-    check(
-        'Bob continues the team chat on machine A',
-        continuation.state === 'completed',
-        continuation.error ?? continuation.state
+    const chats = await ok<BackendTaskChatActivity[]>(
+        'alice',
+        'GET',
+        `spaces/${state.spaceId}/tasks/${state.taskId}/chats`
     );
-    const rows = await until('Bob’s continuation and a new reply', async () => {
-        const all = await items('bob');
-        const message = users(all).find(row => textOf(row) === 'Bob continues');
-        return message && replies(all).some(row => row.seq > message.seq) && all;
-    });
-    await waitForTurn('bob');
-    const bobRow = users(rows).find(row => textOf(row) === 'Bob continues');
-    check('the transcript records Bob as the author of his message', bobRow?.actorUserId === state.bobId);
-
+    check(
+        'the task activity shows Alice local chat without revealing it to teammates',
+        chats.some(c => !c.readable && c.localChat?.localChatId === state.chatId)
+    );
+    check(
+        'Bob cannot read Alice private chat through the daemon tunnel',
+        (await api('bob', 'GET', `machines/${state.machineA}/daemon/v1/chats/${state.chatId}/items`)).status === 404
+    );
     check(
         'Eve cannot read the Space',
         [403, 404].includes((await api('eve', 'GET', `spaces/${state.spaceId}`)).status)
     );
-    check(
-        'Eve cannot read the chat',
-        [403, 404].includes((await api('eve', 'GET', `spaces/${state.spaceId}/chats/${state.chatId}/items`)).status)
-    );
-    const onB = await api('bob', 'POST', `spaces/${state.spaceId}/chats`, {
-        commandId: crypto.randomUUID(),
-        machineId: state.machineB,
-        gitIdentities: { [state.folderId!]: 'personal' },
-        text: 'On a machine without the Space',
-    });
-    check('a chat on machine B, not granted the Space, is refused', onB.status === 403, `${onB.status}`);
-    const personalOnA = await api('bob', 'POST', `spaces/${state.spaceId}/chats`, {
-        commandId: crypto.randomUUID(),
-        machineId: state.machineA,
-        gitIdentities: { [state.folderId!]: 'personal' },
-        text: 'Personal Git identity on Alice machine',
-    });
-    check(
-        'Bob cannot use a personal Git identity on Alice machine',
-        personalOnA.status === 403,
-        `${personalOnA.status}`
-    );
+    const onB = await api('bob', 'POST', `machines/${state.machineB}/spaces/${state.spaceId}/ensure`);
+    check('ensuring a Space on machine B, not granted the Space, is refused', onB.status === 403, `${onB.status}`);
     const generic = await api('bob', 'POST', `machines/${state.machineA}/requests`, {
         requestId: crypto.randomUUID(),
         op: 'chat.send',
         payload: {},
         spaceId: state.spaceId,
     });
-    check('chat operations cannot be sent as generic machine requests', generic.status === 403, `${generic.status}`);
+    check('removed chat machine requests are rejected', [400, 403].includes(generic.status), `${generic.status}`);
 }
 
 async function offline(): Promise<void> {
@@ -303,27 +248,13 @@ async function offline(): Promise<void> {
         async () => (await ok<BackendMachineView>('bob', 'GET', `machines/${state.machineA}`)).online === false
     );
     check('the backend reports machine A offline', true);
-    const rows = await items('bob');
-    state.usersBeforeOffline = users(rows).length;
-    const alice = users(rows).find(row => textOf(row) === state.firstMessage && row.actorUserId === state.aliceId);
-    const bob = users(rows).find(row => textOf(row) === 'Bob continues' && row.actorUserId === state.bobId);
-    check(
-        'history stays readable while the machine is offline',
-        !!alice && !!bob && replies(rows).some(row => row.seq > bob.seq)
-    );
     const board = await ok<BackendTaskBoard>('bob', 'GET', `spaces/${state.spaceId}/tasks`);
     check(
         'tasks stay readable while the machine is offline',
         board.tasks.some(task => task.id === state.taskId && task.title === 'Say hello from the server')
     );
-    const sent = await ok<BackendChatCommand>('bob', 'POST', `spaces/${state.spaceId}/chats/${state.chatId}/messages`, {
-        commandId: crypto.randomUUID(),
-        text: 'Sent while the machine is down',
-    });
-    state.pendingCommand = sent.id;
-    await Bun.sleep(2000);
-    const waiting = await command('bob', sent.id);
-    check('a message to an offline machine waits as pending', waiting?.state === 'pending', waiting?.state);
+    const tunneled = await api('alice', 'GET', `machines/${state.machineA}/daemon/v1/chats/${state.chatId}/items`);
+    check('tunnel refuses while machine A is offline', tunneled.status === 409, `${tunneled.status}`);
 }
 
 async function reconnect(): Promise<void> {
@@ -332,27 +263,8 @@ async function reconnect(): Promise<void> {
         async () => (await ok<BackendMachineView>('bob', 'GET', `machines/${state.machineA}`)).online === true
     );
     check('machine A reconnects', true);
-    const done = await settled('bob', state.pendingCommand!);
-    check('the waiting message is delivered after reconnect', done.state === 'completed', done.error ?? done.state);
-    await until('the reply after reconnect', async () => {
-        const all = await items('alice');
-        const message = users(all).find(row => textOf(row) === 'Sent while the machine is down');
-        return message && replies(all).some(row => row.seq > message.seq) && all;
-    });
-    await waitForTurn('bob');
-    const rows = await items('alice');
-    const texts = users(rows).map(row => textOf(row));
-    check(
-        'each message appears once in the transcript',
-        texts.length === (state.usersBeforeOffline ?? -1) + 1 &&
-            texts.filter(text => text === state.firstMessage).length === 1 &&
-            texts.filter(text => text === 'Sent while the machine is down').length === 1 &&
-            texts.filter(text => text === 'Bob continues').length === 1 &&
-            users(rows).some(
-                row => textOf(row) === 'Sent while the machine is down' && row.actorUserId === state.bobId
-            ),
-        texts.join(' | ')
-    );
+    const rows = await items('alice', state.machineA!, state.chatId!);
+    check('Alice transcript is readable again after reconnect', replies(rows).length >= 1);
 }
 
 try {

@@ -12,6 +12,7 @@ import type { DaemonAddress } from './connection';
 
 export { RemoteService } from './service';
 export { daemonSource } from './source';
+export { KnownHosts } from './trust';
 
 export type { DaemonAddress } from './connection';
 export type { RemoteActions } from './service';
@@ -24,6 +25,8 @@ export interface RemoteOptions {
     daemonChanged: (address: DaemonAddress) => void;
     log?: (message: string) => void;
     platform?: NodeJS.Platform;
+    /** Shared known_hosts store; defaults to `<dir>/known_hosts`. */
+    known?: KnownHosts;
     /** For tests and the manual check: replaces what the service builds from the system. */
     overrides?: Partial<RemoteServiceDeps>;
 }
@@ -38,9 +41,12 @@ export async function createRemoteService({
     daemonChanged,
     log = () => undefined,
     platform = process.platform,
+    known: sharedKnown,
     overrides,
 }: RemoteOptions): Promise<RemoteService> {
-    await sweepLeftoverTunnels(path.join(dir, 'known_hosts'), { log });
+    const known = overrides?.known ?? sharedKnown ?? new KnownHosts(path.join(dir, 'known_hosts'));
+
+    await sweepLeftoverTunnels(known.file, { log });
 
     const store = new EnvironmentStore(dir, { platform, home: homedir(), log });
 
@@ -48,9 +54,9 @@ export async function createRemoteService({
 
     return new RemoteService({
         store,
-        known: new KnownHosts(path.join(dir, 'known_hosts')),
+        known,
         runner: nodeSshRunner(),
-        paths: sshPaths(path.join(dir, 'known_hosts'), platform),
+        paths: sshPaths(known.file, platform),
         get: getLoopback,
         freePort: freeLoopbackPort,
         hold: holdLoopbackPort,

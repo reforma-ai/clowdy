@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { branchNameProblem } from '@clowdy/protocol';
 
 import { BackendError } from './store';
 
 import type { RemovalGitScope } from './github';
+
+/** Validates a full git remote branch ref name (which may contain `/` prefixes unlike leaf `branchNameProblem`). */
+export function validRemoteBranchName(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        value.length <= 255 &&
+        !value.startsWith('-') &&
+        !value.startsWith('/') &&
+        !value.endsWith('/') &&
+        !value.endsWith('.') &&
+        !value.includes('..') &&
+        !value.includes('@{') &&
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: reject control characters and git ref metacharacters
+        !/[\x00-\x20\x7f~^:?*[\\]/.test(value)
+    );
+}
 
 export interface EphemeralGitScope {
     backendId: string;
@@ -12,6 +28,8 @@ export interface EphemeralGitScope {
     chatId: string;
     folderId: string;
     actorUserId: string;
+    /** True only when the backend verified that `actorUserId` is the owner of `machineId`. */
+    actorOwner?: boolean;
     repository: string;
     operation: 'clone' | 'fetch' | 'push' | 'delete_branch';
     /** Backend-only pre-chat fetch into the explicitly mapped portable folder */
@@ -41,6 +59,7 @@ function validScope(input: EphemeralGitScope): boolean {
         [input.backendId, input.machineId, input.spaceId, input.chatId, input.folderId, input.actorUserId].every(
             text
         ) &&
+        (input.actorOwner === undefined || typeof input.actorOwner === 'boolean') &&
         typeof input.repository === 'string' &&
         /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(input.repository) &&
         !['.', '..'].includes(input.repository.split('/')[1]) &&
@@ -60,8 +79,7 @@ function validRemoval(value: RemovalGitScope | undefined): boolean {
         /^[a-f0-9]{64}$/.test(value.fingerprint) &&
         !!value.origin &&
         Object.keys(value.origin).every(key => ['branch', 'commit', 'url'].includes(key)) &&
-        typeof value.origin.branch === 'string' &&
-        !branchNameProblem(value.origin.branch) &&
+        validRemoteBranchName(value.origin.branch) &&
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.origin.commit) &&
         typeof value.origin.url === 'string' &&
         value.origin.url.length > 0 &&
@@ -69,6 +87,9 @@ function validRemoval(value: RemovalGitScope | undefined): boolean {
         !/[\r\n\0]/.test(value.origin.url)
     );
 }
+export const DEFAULT_EPHEMERAL_GIT_TIMEOUT_MS = 130_000;
+export const MAX_EPHEMERAL_GIT_TIMEOUT_MS = 150_000;
+
 /** One already-authenticated socket session. Never persist send payloads, queue offline, retry, or copy them into durable envelopes. */
 export class EphemeralGitChannel {
     private readonly pending = new Map<string, Pending>();
@@ -76,9 +97,10 @@ export class EphemeralGitChannel {
     constructor(
         private readonly scope: { backendId: string; machineId: string },
         private readonly send: (message: EphemeralGitRequest) => boolean,
-        private readonly timeoutMs = 60_000
+        private readonly timeoutMs = DEFAULT_EPHEMERAL_GIT_TIMEOUT_MS
     ) {
-        if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120_000) throw new BackendError('invalid');
+        if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_EPHEMERAL_GIT_TIMEOUT_MS)
+            throw new BackendError('invalid');
     }
     execute(scope: EphemeralGitScope, token: string): Promise<void> {
         if (
@@ -141,6 +163,7 @@ export class EphemeralGitChannel {
  * The returned built-in operation alone may receive the token; never pass it to a generic WorkerOp or receipt/outbox.
  */
 export class EphemeralGitReceiver {
+    private static readonly MAX_SEEN = 1024;
     private readonly seen = new Set<string>();
     private readonly stop = new AbortController();
     constructor(
@@ -173,6 +196,7 @@ export class EphemeralGitReceiver {
                         'chatId',
                         'folderId',
                         'actorUserId',
+                        'actorOwner',
                         'repository',
                         'operation',
                         'token',
@@ -182,8 +206,12 @@ export class EphemeralGitReceiver {
             )
         )
             return;
-        // Retain IDs for the lifetime of the socket; never replay writes, even after a failed result or timeout.
-        if (this.seen.has(input.id) || this.seen.size >= 1024) return;
+        // Deduplicate recent IDs with bounded FIFO eviction so long-lived sockets keep working past 1,024 calls.
+        if (this.seen.has(input.id)) return;
+        if (this.seen.size >= EphemeralGitReceiver.MAX_SEEN) {
+            const oldest = this.seen.values().next().value;
+            if (oldest !== undefined) this.seen.delete(oldest);
+        }
         this.seen.add(input.id);
         let ok = false;
         try {
@@ -195,6 +223,7 @@ export class EphemeralGitReceiver {
                 chatId,
                 folderId,
                 actorUserId,
+                ...(input.actorOwner !== undefined && { actorOwner: input.actorOwner }),
                 repository,
                 operation,
                 ...(input.initial && { initial: true as const }),

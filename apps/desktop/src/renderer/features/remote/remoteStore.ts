@@ -1,7 +1,5 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 
-import { backends } from '../backends/backendsStore';
-
 import type { RemoteBridge, RemoteEnvironment, RemoteState, RemoteStatus } from '../../../shared/remote';
 
 const IDLE: RemoteStatus = { state: 'idle' };
@@ -36,39 +34,18 @@ export class RemoteEnvironments {
 
     /** The environment the window works on, or nothing for this machine's own daemon. */
     get active(): RemoteEnvironment | undefined {
-        if (this.enrolled) return undefined;
         const id = this.state?.activeId;
 
         return id == null ? undefined : this.state?.environments.find(environment => environment.id === id);
     }
 
-    /** Enrolled identity stays separate from SSH host configuration. */
-    get enrolled() {
-        return this.state?.enrolled;
-    }
-
-    get enrolledMachine() {
-        const selected = this.enrolled;
-        if (!selected) return undefined;
-        const connection = backends.connectionOf(selected.connectionId);
-        if (
-            connection?.status !== 'connected' ||
-            connection.backendId !== selected.backendId ||
-            connection.user?.id !== selected.userId
-        )
-            return undefined;
-        const directory = backends.directories.get(selected.connectionId);
-        if (directory?.error) return undefined;
-        return directory?.machines.find(machine => machine.id === selected.machineId);
-    }
-
     get environmentName(): string | undefined {
-        return this.enrolled ? (this.enrolledMachine?.name ?? 'Enrolled machine') : this.active?.name;
+        return this.active?.name;
     }
 
     /** The daemon is on another machine: paths are the server's, and what needs this machine's disk or programs does not apply. */
     get remote(): boolean {
-        return this.enrolled !== undefined || this.state?.activeId != null;
+        return this.state?.activeId != null;
     }
 
     /** The connection to the active environment is not up (lost and being retried, or given up): the window still shows what it had, and says so. */
@@ -90,7 +67,7 @@ export class RemoteEnvironments {
 
     /** The status of one environment: the active one has the state's, the others are idle. */
     statusOf(id: string): RemoteStatus {
-        return !this.enrolled && this.state?.activeId === id ? this.status : IDLE;
+        return this.state?.activeId === id ? this.status : IDLE;
     }
 
     /**

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { Modal } from '@clowdy/components/Modal';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -103,7 +104,8 @@ beforeEach(() => {
     transport = new FixtureTransport();
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
@@ -178,6 +180,7 @@ describe('the cards', () => {
         await start(overrideTransport(transport, { getAgentModels }));
         const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
         const custom = card('Custom');
+        await press(switchOf(custom, 'Use Custom in Clowdy'));
         const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -206,6 +209,7 @@ describe('the cards', () => {
         });
         const command = vi.spyOn(store, 'command').mockReturnValueOnce(pending);
         const custom = card('Custom');
+        await press(switchOf(custom, 'Use Custom in Clowdy'));
         const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'hermes acp');
@@ -250,6 +254,7 @@ describe('the cards', () => {
     it('keeps the custom card and its input when the agent is added', async () => {
         await start();
         const previousCard = card('Custom');
+        await press(switchOf(previousCard, 'Use Custom in Clowdy'));
         const previousInput = previousCard.querySelector<HTMLInputElement>('input[type="text"]')!;
         runInAction(() => {
             store.agents = [
@@ -418,7 +423,40 @@ describe('the cards', () => {
         expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
     });
 
-    it('offers the supplied installation guide for a missing provider', async () => {
+    it('hides the custom command input when custom is unconfigured or disabled, while keeping Advanced', async () => {
+        await start();
+        const unconfiguredCustom = card('Custom');
+        expect(unconfiguredCustom.textContent).toContain('Turn on to add a command');
+        expect(unconfiguredCustom.querySelector('input[type="text"]')).toBeNull();
+        expect(switchOf(unconfiguredCustom, 'Use Custom in Clowdy').checked).toBe(false);
+
+        const data = createFixtureData();
+        data.agents.push({
+            id: 'custom',
+            name: 'Custom',
+            custom: true,
+            enabled: false,
+            status: 'disabled',
+            launch: 'hermes acp',
+            customCommand: { command: 'hermes', args: ['acp'] },
+        });
+        await start(new FixtureTransport({ data }));
+        const disabledCustom = card('Custom');
+        expect(disabledCustom.textContent).toContain('Turned off in Clowdy');
+        expect(disabledCustom.querySelector('input[type="text"]')).toBeNull();
+        expect(button(disabledCustom, 'Save')).toBeUndefined();
+        expect(button(disabledCustom, 'Advanced')).toBeDefined();
+
+        const command = vi.spyOn(store, 'command');
+        await press(switchOf(disabledCustom, 'Use Custom in Clowdy'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'custom', enabled: true });
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'custom')?.enabled).toBe(true));
+        await draw();
+        expect(card('Custom').querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe('hermes acp');
+        expect(button(card('Custom'), 'Save')).toBeDefined();
+    });
+
+    it('offers the supplied installation guide when turning on a missing provider', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.status = 'missing';
@@ -428,30 +466,38 @@ describe('the cards', () => {
             })
         );
 
-        expect(button(card('Codex'), 'Open installation guide')?.getAttribute('href')).toBe(
-            'https://example.org/setup'
-        );
-        expect(card('Codex').textContent).not.toContain('Install in the selected environment');
+        expect(card('Codex').textContent).toContain('Not installed, turn on to install');
+        expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(button(dialog, 'Open installation guide')?.getAttribute('href')).toBe('https://example.org/setup');
+        expect(dialog.textContent).not.toContain('Install in the selected environment');
         const command = vi.spyOn(store, 'command');
-        await press(button(card('Codex'), 'Check again'));
+        await press(button(dialog, 'Check again'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
     });
 
-    it('starts installation and refreshes after the managed client is ready', async () => {
+    it('confirms installation when turning on a missing provider and refreshes when ready', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.status = 'missing';
+                agent.enabled = false;
                 agent.canInstall = true;
                 delete agent.path;
             })
         );
         const command = vi.spyOn(store, 'command');
-        await press(button(card('Codex'), 'Install'));
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(command).not.toHaveBeenCalled();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.textContent).toContain('Would you like to install Codex?');
+        await press(button(dialog, 'Install'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', enabled: true });
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'install' });
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
     });
 
-    it('installs with the vendor`s installer by one press, with the command on the button and no question first', async () => {
+    it('confirms before installing a missing provider with the vendor installer and shows the command', async () => {
         await start(
             withAgent('cursor', agent => {
                 agent.status = 'missing';
@@ -463,7 +509,11 @@ describe('the cards', () => {
             })
         );
         const command = vi.spyOn(store, 'command');
-        await press(button(card('Cursor'), 'Install'));
+        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        expect(command).not.toHaveBeenCalled();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.textContent).toContain('Runs curl -fsSL https://example.org/install.sh | bash');
+        await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledTimes(1);
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
@@ -487,7 +537,7 @@ describe('the cards', () => {
         expect(button(card('Cursor'), 'Install')).toBeUndefined();
     });
 
-    it('shows a provider-declared managed installation consequence', async () => {
+    it('shows a provider-declared managed installation consequence in the install dialog', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.status = 'missing';
@@ -495,7 +545,11 @@ describe('the cards', () => {
                 agent.maintenanceNote = 'Managed installation changes plugin updates';
             })
         );
-        expect(card('Codex').textContent).toContain('Managed installation changes plugin updates');
+        expect(card('Codex').textContent).not.toContain('Managed installation changes plugin updates');
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+            'Managed installation changes plugin updates'
+        );
     });
 
     it('starts an update only when the daemon offers a managed update', async () => {
@@ -763,7 +817,8 @@ describe('the cards', () => {
         expect(cursor.querySelector('[role=note]')).toBeNull();
         expect(cursor.querySelector('[role="progressbar"]')).toBeNull();
         expect(button(cursor, 'Sign in')).toBeUndefined();
-        expect(switchOf(cursor, 'Use Cursor in Clowdy').disabled).toBe(true);
+        expect(switchOf(cursor, 'Use Cursor in Clowdy').disabled).toBe(false);
+        expect(button(cursor, 'Advanced')).toBeDefined();
     });
 });
 
@@ -1391,6 +1446,7 @@ describe('before and without the agents', () => {
     it('offers a custom agent when the daemon lists no agents', async () => {
         await start(overrideTransport(transport, { getAgents: async () => [] }));
 
+        await press(switchOf(card('Custom'), 'Use Custom in Clowdy'));
         expect(button(card('Custom'), 'Save')).toBeDefined();
     });
 });
@@ -1646,7 +1702,9 @@ describe('Node.js for the clients npm installs', () => {
     it('does not offer to install Node.js or block a provider install', async () => {
         await start(waiting('old'));
         expect(button(container, 'Install Node.js')).toBeUndefined();
-        expect(button(card('Cursor'), 'Install')!.hasAttribute('disabled')).toBe(false);
+        expect(switchOf(card('Cursor'), 'Use Cursor in Clowdy').disabled).toBe(false);
+        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        expect(button(document.querySelector('[role="dialog"]')!, 'Install')!.hasAttribute('disabled')).toBe(false);
         expect(container.textContent).not.toContain('Needs Node.js');
     });
 
@@ -2047,7 +2105,8 @@ describe('install and update operations', () => {
             agent.canInstall = false;
         });
         await start(transport);
-        await press(button(card('Cursor'), 'Install'));
+        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        await press(button(document.querySelector('[role="dialog"]')!, 'Install'));
         expect(modal('cursor')?.textContent).toContain('Install Cursor');
         expect(modal('cursor')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         await act(async () => release());
@@ -2059,7 +2118,7 @@ describe('install and update operations', () => {
     });
 });
 
-describe('the Install button', () => {
+describe('the missing provider dialog', () => {
     const missing = () =>
         withAgent('codex', agent => {
             agent.status = 'missing';
@@ -2070,25 +2129,7 @@ describe('the Install button', () => {
             delete agent.usage;
         });
 
-    it('draws Install and its menu button as a secondary split button, with or without the global option', async () => {
-        for (const global of [false, true]) {
-            await start(
-                withAgent('codex', agent => {
-                    agent.status = 'missing';
-                    agent.canInstall = true;
-                    if (global) agent.canInstallGlobally = true;
-                    delete agent.path;
-                })
-            );
-            for (const name of ['Install', 'More installation actions']) {
-                const part = button(card('Codex'), name)!;
-                expect(part.getAttribute('data-variant')).toBe('filled');
-                expect(part.getAttribute('data-color')).toBe('secondary');
-            }
-        }
-    });
-
-    it('starts the global installation from the menu when supported', async () => {
+    it('hides standalone install buttons on the card and offers global installation in the confirmation dialog', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.status = 'missing';
@@ -2097,12 +2138,13 @@ describe('the Install button', () => {
                 delete agent.path;
             })
         );
+        expect(button(card('Codex'), 'Install')).toBeUndefined();
+        expect(button(card('Codex'), 'Advanced')).toBeDefined();
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(button(dialog, 'Install')).toBeDefined();
         const command = vi.spyOn(store, 'command');
-        await press(button(card('Codex'), 'More installation actions'));
-        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row =>
-            row.textContent?.includes('Install globally')
-        );
-        await press(item);
+        await press(button(dialog, 'Install globally'));
         expect(command).toHaveBeenCalledWith({
             type: 'agent.maintain',
             id: 'codex',
@@ -2111,17 +2153,16 @@ describe('the Install button', () => {
         });
     });
 
-    it('is called Install, with a menu of the installation guide and Check again, and no hint under the row', async () => {
+    it('offers the installation guide and Check again inside the confirmation dialog', async () => {
         await start(missing());
-        expect(button(card('Codex'), 'Install')).toBeDefined();
+        expect(button(card('Codex'), 'Install')).toBeUndefined();
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
         expect(card('Codex').textContent).not.toContain('Install in the selected environment');
-        await press(button(card('Codex'), 'More installation actions'));
-        const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-        expect(items.map(item => item.textContent?.trim())).toEqual(['Open installation guide', 'Check again']);
-        expect(items[0]!.getAttribute('href')).toBe('https://example.org/setup');
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(button(dialog, 'Open installation guide')?.getAttribute('href')).toBe('https://example.org/setup');
         const command = vi.spyOn(store, 'command');
-        await press(items[1]);
+        await press(button(dialog, 'Check again'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
     });
 });

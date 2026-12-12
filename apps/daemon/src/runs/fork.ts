@@ -1,5 +1,6 @@
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
+import { getChatOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings';
 import { upsertChat } from '../db/chats';
@@ -159,7 +160,7 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
         };
 
         // The chat's row comes first, since the run and the files point at it; it is announced last, when everything it names is there.
-        upsertChat(store.db, chat);
+        upsertChat(store.db, chat, getChatOwner(store.db, source.id));
         const snapshot = getDelegationSnapshot(store.db, source.id);
         if (snapshot) setDelegationSnapshot(store.db, chatId, snapshot);
         upsertRun(store.db, run);

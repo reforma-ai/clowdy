@@ -86,7 +86,7 @@ export async function readBackendResponse(response: Response): Promise<unknown> 
 export class BackendTaskClient {
     constructor(
         private readonly link: BackendTaskLink,
-        private readonly execution: { chatId?: string; runId?: string } = {}
+        private readonly execution: { chatId?: string; runId?: string; ownerUserId?: string } = {}
     ) {}
 
     get spaceId(): string {
@@ -98,7 +98,7 @@ export class BackendTaskClient {
         return this.execution.chatId;
     }
 
-    async request<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+    async request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
         let response: Response;
         try {
             response = await fetch(`${this.link.url}/v1/spaces/${encodeURIComponent(this.link.spaceId)}${path}`, {
@@ -110,6 +110,7 @@ export class BackendTaskClient {
                     'content-type': 'application/json',
                     ...(this.execution.chatId && { 'x-clowdy-chat': this.execution.chatId }),
                     ...(this.execution.runId && { 'x-clowdy-run': this.execution.runId }),
+                    ...(this.execution.ownerUserId && { 'x-clowdy-chat-owner': this.execution.ownerUserId }),
                 },
                 body: body === undefined ? undefined : JSON.stringify(body),
                 signal: AbortSignal.timeout(15_000),

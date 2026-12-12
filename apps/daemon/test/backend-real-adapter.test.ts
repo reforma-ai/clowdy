@@ -9,6 +9,7 @@ import {
 } from '@clowdy/protocol';
 
 import { WorkspaceConnection } from '../../desktop/src/main/backends/workspaceConnection';
+import { memberActor } from '../src/actor';
 import { cleanup, closeFixtures, fixture, frames } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
 import { cleanTempDirs } from './helpers';
@@ -30,11 +31,11 @@ test.each(['owner', 'granted member'])(
         let token = f.client.token;
         let userId = f.user.id;
         let grantPath = '';
+        let spaceId = f.space.id;
         if (role === 'granted member') {
             const member = f.store.createUser(f.admin.principal, 'Adapter member');
-            const team = f.store.createTeam(f.admin.principal, 'Adapter team', f.user.id);
-            f.store.setMembership(f.admin.principal, team.id, member.user.id, 'member');
-            f.machines.update(f.client.principal, f.machine.id, { teamId: team.id }, false);
+            f.store.setMembership(f.admin.principal, f.team.id, member.user.id, 'member');
+            f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
             grantPath = `/v1/machines/${f.machine.id}/workspace-grants/${member.user.id}`;
             expect(
                 (
@@ -44,11 +45,19 @@ test.each(['owner', 'granted member'])(
                     })
                 ).status
             ).toBe(200);
+            expect(
+                (
+                    await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                        body: JSON.stringify({ spaceId, granted: true }),
+                        headers: { 'content-type': 'application/json' },
+                    })
+                ).status
+            ).toBe(200);
             token = member.credential.token;
             userId = member.user.id;
         }
         const adapter = new WorkspaceConnection({
-            selection: { connectionId: 'disposable', backendId: f.session.backendId, userId, machineId: f.machine.id },
+            selection: { connectionId: 'disposable', backendId: f.backendId, userId, machineId: f.machine.id },
             resolve: async () => ({ url: f.url, token }),
         });
         cleanup.push(() => adapter.stop());
@@ -61,9 +70,26 @@ test.each(['owner', 'granted member'])(
                 headers: { authorization: `Bearer ${address.token}`, origin: 'app://clowdy', ...init.headers },
             });
         const folder = openFolder(f.h, { 'fixture.txt': 'original fixture' });
+        if (role === 'granted member') {
+            expect(
+                (
+                    await f.h.fetch(`/v1/backend-worker/links/${folder.project.id}`, {
+                        method: 'PUT',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ backendId: f.backendId, spaceId }),
+                    })
+                ).status
+            ).toBe(200);
+        }
         const snapshot = await request('snapshot');
         expect(snapshot.status).toBe(200);
-        expect(await snapshot.json()).toEqual(await (await f.h.fetch('/v1/snapshot')).json());
+        const snapshotBody = (await snapshot.json()) as { home?: string; projects: { id: string }[] };
+        if (role === 'owner') {
+            expect(snapshotBody).toEqual(await (await f.h.fetch('/v1/snapshot')).json());
+        } else {
+            expect(snapshotBody.home).toBeUndefined();
+            expect(snapshotBody.projects.map(p => p.id)).toEqual([folder.project.id]);
+        }
         const path = `projects/${folder.project.id}/fs/file?folderId=${folder.folderId}&path=fixture.txt`;
         const read = await request(path);
         expect(read.status).toBe(200);
@@ -87,6 +113,30 @@ test.each(['owner', 'granted member'])(
         const events = frames(eventsResponse.body!);
         cleanup.push(() => events.cancel());
         const another = openFolder(f.h, { 'event.txt': 'event fixture' });
+        if (role === 'granted member') {
+            expect(
+                (
+                    await f.h.fetch(`/v1/backend-worker/links/${another.project.id}`, {
+                        method: 'PUT',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ backendId: f.backendId, spaceId }),
+                    })
+                ).status
+            ).toBe(200);
+            expect(
+                (
+                    await request('commands', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({
+                            requestId: 'adapter-member-event',
+                            type: 'chat.create',
+                            projectId: another.project.id,
+                        }),
+                    })
+                ).status
+            ).toBe(200);
+        }
         await events.until(frame => frame.includes(another.project.id));
         const created = await request('terminals', {
             method: 'POST',
@@ -148,9 +198,18 @@ test.each(['owner', 'granted member'])(
         else expect((await f.call(token, '/v1/session/revoke', 'POST')).status).toBe(200);
         await until(() => second.socket.readyState === WebSocket.CLOSED);
         expect(await events.closedWithin(2000)).toBe(true);
-        expect((await (await f.h.fetch(`/v1/terminals?projectId=${folder.project.id}`)).json())[0].state).toBe(
-            'running'
-        );
+        if (role === 'owner') {
+            expect((await (await f.h.fetch(`/v1/terminals?projectId=${folder.project.id}`)).json())[0].state).toBe(
+                'running'
+            );
+        } else {
+            expect(await (await f.h.fetch(`/v1/terminals?projectId=${folder.project.id}`)).json()).toEqual([]);
+            const listed = f.h.daemon.services.terminals.list(
+                folder.project.id,
+                memberActor(f.backendId, userId, new Set([folder.project.id]))
+            );
+            expect(listed[0]?.state).toBe('running');
+        }
         await adapter.stop();
         expect(adapter.address).toBeUndefined();
         expect(adapter.status).toBe('idle');

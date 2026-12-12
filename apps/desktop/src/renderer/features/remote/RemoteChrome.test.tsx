@@ -170,24 +170,6 @@ describe('RemoteBanner', () => {
         expect(store.ui.settingsPage).toBe('machines');
     });
 
-    it('shows enrolled access loss in the shell banner and opens Machines', async () => {
-        store.bannerVisible = true;
-        await draw({
-            ...stateOf(null, { state: 'failed', failure: 'auth', message: 'Workspace access is unavailable' }),
-            enrolled: { connectionId: 'conn', backendId: 'backend', userId: 'user', machineId: 'machine' },
-        });
-
-        expect(banner()?.getAttribute('role')).toBe('status');
-        expect(banner()?.getAttribute('data-state')).toBe('failed');
-        expect(banner()?.textContent).toContain('Enrolled machine: Workspace access is unavailable');
-        expect(container.querySelector('[role="dialog"], [aria-modal]')).toBeNull();
-        expect(container.textContent).not.toContain("Can't reach the daemon");
-
-        await press(buttonNamed(container, 'Open machines'));
-
-        expect(store.ui.settingsPage).toBe('machines');
-    });
-
     it('says what a restart of the server interrupted, until it is dismissed', async () => {
         const bridge = await draw(
             stateOf('env_build', {

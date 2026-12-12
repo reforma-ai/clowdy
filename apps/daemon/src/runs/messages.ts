@@ -1,3 +1,4 @@
+import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
 import { taskIdsOfChat } from '../db/chats';
@@ -56,6 +57,8 @@ export interface MessageInput {
      * Only the path of an orchestrator at rest reads it: the first message of a chat has the prefix anyway, and a busy one has a session.
      */
     fresh?: boolean;
+    /** Keeps a stopped queue paused when rewriting a stream message (`chat.edit`). */
+    preservePaused?: boolean;
     /** For the first message of a chat: the folder its orchestrator works in and the tasks it is assigned to. A later message ignores it. */
     start?: { cwd?: string; assigned?: Task[] };
 }
@@ -110,7 +113,11 @@ export function sendMessage(
 
     requireEnabled(agents, engine);
 
-    const files = attachments.claim(chat.projectId, attachmentIds);
+    const chatOwner = getChatOwner(store.db, chat.id);
+    const chatActor = chatOwner
+        ? memberActor(chatOwner.backendId, chatOwner.userId, new Set([chat.projectId]))
+        : LOCAL_OWNER_ACTOR;
+    const files = attachments.claim(chat.projectId, attachmentIds, undefined, chatActor);
     if (
         draftAnnotations.some(
             annotation => annotation.owner.projectId !== chat.projectId || annotation.owner.draftId !== chatId
@@ -127,18 +134,25 @@ export function sendMessage(
     if (
         input.annotationRevision === undefined &&
         (draftAnnotations.length ||
-            (!input.from && attachments.annotationDraftState(chat.projectId, chatId).annotations.length))
+            (!input.from && attachments.annotationDraftState(chat.projectId, chatId, chatActor).annotations.length))
     )
         throw conflict('Browser comments must be sent from the current draft');
     const copied = draftAnnotations.length
         ? attachments.copyAnnotationsForSend(
               chat.projectId,
               chatId,
-              draftAnnotations.map(annotation => annotation.screenshotId)
+              draftAnnotations.map(annotation => annotation.screenshotId),
+              chatActor
           )
         : undefined;
     if (input.annotationRevision !== undefined)
-        attachments.acceptAnnotationDraft(chat.projectId, chatId, input.annotationRevision, draftAnnotations);
+        attachments.acceptAnnotationDraft(
+            chat.projectId,
+            chatId,
+            input.annotationRevision,
+            draftAnnotations,
+            chatActor
+        );
     const images = copied?.files ?? [];
     const annotations = draftAnnotations.map(annotation => ({
         ...annotation,
@@ -247,10 +261,14 @@ export function sendMessage(
         return { chatId, runId: run.id, delivery: 'queued' };
     }
 
-    // A paused queue stays paused: this message is its writer's own next turn, not one of those the person held back.
+    // Sending a message as the person from a stopped chat resumes the conversation, so any held queue continues after this turn; failed queues stay held until resumed explicitly.
+    const { queuePaused: _paused, ...unpaused } = chat;
     attachments.markSent([...images, ...files], chatId, run.id);
     const message = appendItem(store, run.id, body);
-    saveChat(store, { ...chat, updatedAt: now });
+    saveChat(store, {
+        ...(!input.from && !input.preservePaused && chat.queuePaused === 'stopped' ? unpaused : chat),
+        updatedAt: now,
+    });
     // A turn that never reached an agent (its worktree could not be made, say) leaves what it was going to say unsent, and no session has it: it goes first, so a
     // thread told to try again still has its brief.
     const unsentWork = run.sessionId === undefined ? getRunWork(store.db, run.id) : undefined;

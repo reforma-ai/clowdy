@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyTool, describeTool, inputText, relativeToolPath } from './toolView';
+import { classifyTool, describeTool, inputText, mcpArguments, relativeToolPath } from './toolView';
 
 describe('waiting tools', () => {
     it('uses a clock for agent waits and blocking Claude task output', () => {
@@ -20,6 +20,24 @@ describe('Claude tool activity', () => {
         });
         expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
         expect(describeTool('TaskStop', { task_id: 'task-1' })).toMatchObject({ icon: 'stop', target: 'task-1' });
+        expect(
+            describeTool('NotebookEdit', { notebook_path: 'notebooks/analyze.ipynb', new_source: 'x = 1' })
+        ).toMatchObject({ icon: 'edit', verb: 'Editing file', target: 'notebooks/analyze.ipynb', fileOperation: true });
+        expect(describeTool('PowerShell', { command: 'Get-ChildItem', description: 'List files' })).toEqual({
+            icon: 'terminal',
+            verb: 'List files',
+            target: 'Get-ChildItem',
+        });
+        expect(describeTool('ListMcpResourcesTool', { server: 'codegraph' })).toEqual({
+            icon: 'mcp',
+            verb: 'Listing resources',
+            target: 'codegraph',
+        });
+        expect(describeTool('ReadMcpResourceTool', { server: 'codegraph', uri: 'file://index' })).toEqual({
+            icon: 'mcp',
+            verb: 'Reading resource',
+            target: 'file://index',
+        });
     });
 });
 
@@ -150,6 +168,49 @@ describe('describeTool', () => {
 
     it('recognizes provider commands, web pages, file operations and skills', () => {
         expect(describeTool('exec_command', { cmd: 'pwd' })).toMatchObject({ icon: 'terminal', target: 'pwd' });
+        expect(
+            describeTool('run_command', {
+                CommandLine: 'git status',
+                WaitMsBeforeAsync: 5000,
+                toolSummary: 'Git status check',
+            })
+        ).toEqual({
+            icon: 'terminal',
+            verb: 'Git status check',
+            target: 'git status',
+        });
+        expect(describeTool('run_command', { CommandLine: 'pwd' })).toMatchObject({
+            icon: 'terminal',
+            verb: '',
+            target: 'pwd',
+        });
+        expect(describeTool('read_file', { Path: 'src/a.ts', StartLine: 1, EndLine: 5 })).toEqual({
+            icon: 'file',
+            verb: 'Reading file',
+            target: 'src/a.ts',
+            fileOperation: true,
+        });
+        expect(describeTool('edit_file', { Path: 'src/a.ts' })).toMatchObject({
+            icon: 'edit',
+            verb: 'Editing file',
+            target: 'src/a.ts',
+            fileOperation: true,
+        });
+        expect(describeTool('search_web', { query: 'clowdy acp' })).toMatchObject({
+            icon: 'search',
+            verb: 'Searching',
+            target: 'clowdy acp',
+        });
+        expect(describeTool('custom_action', { toolSummary: 'Check background queue', targetId: 'q-1' })).toEqual({
+            icon: 'tool',
+            verb: 'Check background queue',
+            target: 'q-1',
+            shownKeys: ['toolSummary', 'targetId'],
+        });
+        expect(classifyTool('read_file', { Path: 'a.ts' })).toEqual({ activity: 'read', target: 'a.ts' });
+        expect(classifyTool('write_file', { Path: 'b.ts' })).toEqual({ activity: 'edit', target: 'b.ts' });
+        expect(classifyTool('run_command', { CommandLine: 'ls' })).toEqual({ activity: 'command' });
+        expect(classifyTool('search_web', { query: 'clowdy' })).toEqual({ activity: 'search' });
         expect(classifyTool('exec_command', {})).toEqual({ activity: 'command' });
         expect(describeTool('WebFetch', { url: 'https://example.com' })).toMatchObject({
             icon: 'web',
@@ -157,7 +218,70 @@ describe('describeTool', () => {
         });
         expect(describeTool('Delete', { path: 'old.ts' })).toMatchObject({ icon: 'file', target: 'old.ts' });
         expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
-        expect(describeTool('mcp__docs__read', {})).toMatchObject({ icon: 'mcp' });
+        expect(describeTool('mcp__docs__read', {})).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'read',
+        });
+        expect(describeTool('mcp__codegraph__codegraph_explore', { query: 'describeTool' })).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'codegraph explore',
+        });
+        expect(classifyTool('mcp__codegraph__codegraph_explore', { query: 'describeTool' })).toEqual({
+            activity: 'other',
+        });
+        expect(
+            describeTool('Bash', {
+                server: 'codegraph',
+                tool: 'codegraph_explore',
+                arguments: { query: 'RichInput', maxFiles: 6 },
+            })
+        ).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'codegraph explore',
+            shownKeys: ['server', 'tool', 'ServerName', 'ToolName'],
+        });
+        expect(
+            describeTool('call_mcp_tool', {
+                ServerName: 'codegraph',
+                ToolName: 'codegraph_explore',
+                Arguments: { query: 'describeTool' },
+            })
+        ).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'codegraph explore',
+            shownKeys: ['server', 'tool', 'ServerName', 'ToolName'],
+        });
+        expect(classifyTool('call_mcp_tool', { ServerName: 'codegraph', ToolName: 'codegraph_explore' })).toEqual({
+            activity: 'other',
+        });
+        expect(classifyTool('Bash', { server: 'codegraph', tool: 'codegraph_explore' })).toEqual({
+            activity: 'other',
+        });
+        expect(
+            mcpArguments('Bash', {
+                server: 'codegraph',
+                tool: 'codegraph_explore',
+                arguments: { query: 'RichInput', maxFiles: 6, empty: '' },
+            })
+        ).toEqual([
+            ['query', 'RichInput'],
+            ['maxFiles', 6],
+        ]);
+        expect(
+            mcpArguments('call_mcp_tool', {
+                ServerName: 'codegraph',
+                ToolName: 'codegraph_explore',
+                Arguments: { query: 'describeTool' },
+            })
+        ).toEqual([['query', 'describeTool']]);
+        expect(mcpArguments('mcp__codegraph__codegraph_explore', { query: 'describeTool' })).toEqual([
+            ['query', 'describeTool'],
+        ]);
+        expect(mcpArguments('Read', { file_path: 'a.ts' })).toBeUndefined();
     });
 
     it('keeps missing commands readable and does not claim failed edits changed lines', () => {

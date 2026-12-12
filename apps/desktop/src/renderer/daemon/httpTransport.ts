@@ -11,7 +11,6 @@ import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
 import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
 import { scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
-import { SseFeed } from './sseFeed';
 import { TerminalSocket } from './terminalStream';
 import {
     type CommandInput,
@@ -103,6 +102,7 @@ import type {
     Health,
     InteractiveLane,
     InteractiveMethod,
+    McpCatalog,
     PowerSettings,
     ProjectFileMatch,
     ProjectId,
@@ -133,14 +133,12 @@ import type {
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
-export type RendererTransportMode = 'interactive' | 'enrolled-http-sse';
-
 export interface HttpTransportOptions {
-    /** Selected only by trusted main configuration, never URL switches. */
-    mode?: RendererTransportMode;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
+    /** Whether this daemon runs on this computer (false for SSH/enrolled remote daemons); defaults to true. */
+    isLocal?: boolean;
     /** For tests. */
     fetch?: typeof fetch;
     /** For tests: how long a retry waits. */
@@ -295,6 +293,7 @@ export class HttpTransport implements Transport {
     #base: string;
     #token: string;
     #headers: Record<string, string>;
+    #isLocal: boolean;
     readonly #fetch: typeof fetch;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -307,8 +306,6 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, Promise<string>>();
-    readonly #mode: RendererTransportMode;
-    readonly #feed: SseFeed;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #git: InteractiveSocket;
@@ -316,15 +313,15 @@ export class HttpTransport implements Transport {
     constructor({
         url,
         token,
+        isLocal = true,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
-        mode = 'interactive',
     }: HttpTransportOptions) {
-        this.#mode = mode;
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
+        this.#isLocal = isLocal;
         const address = () => ({ url: this.#base, token: this.#token });
         const diagnose = async () => {
             const response = await fetchImpl(this.#base + INTERACTIVE_SOCKET_PATH, {
@@ -432,12 +429,9 @@ export class HttpTransport implements Transport {
             if (method !== 'GET') this.#underWay.clear();
             // Streams (clone and sync progress) are expected to stay open. Their connection status has its own indicator.
             if (accept === 'text/event-stream') return http(input, init);
-            return this.#mode === 'interactive' && interactiveLane(method, url.pathname, accept)
-                ? overSocket(input, init)
-                : overHttp(input, init);
+            return interactiveLane(method, url.pathname, accept) ? overSocket(input, init) : overHttp(input, init);
         };
         this.#sleep = sleep;
-        this.#feed = new SseFeed(() => ({ url: this.#base + ROUTES.events, headers: this.#headers }), http, sleep);
     }
 
     /**
@@ -523,40 +517,6 @@ export class HttpTransport implements Transport {
         };
     }
 
-    #observeRequest<T>(
-        request: CommunicationStatus['requests'][number],
-        run: (progress: () => void) => Promise<T>
-    ): Promise<T> {
-        const tracker = this.#tracker(request);
-        tracker.begin('bridge');
-        let active = true;
-        let result: Promise<T>;
-        try {
-            // Register IPC reads before a synchronous disposal can cancel them.
-            result = Promise.resolve(
-                run(() => {
-                    if (!active) return;
-                    tracker.end('progress');
-                    tracker.begin('bridge');
-                })
-            );
-        } catch (error) {
-            result = Promise.reject(error);
-        }
-        return result.then(
-            value => {
-                active = false;
-                tracker.end('completed');
-                return value;
-            },
-            error => {
-                active = false;
-                tracker.end('failed');
-                throw error;
-            }
-        );
-    }
-
     subscribeCommunication(listener: (status: CommunicationStatus) => void): () => void {
         this.#communicationListeners.add(listener);
         listener(this.#communicationStatus());
@@ -600,11 +560,15 @@ export class HttpTransport implements Transport {
      * The daemon was replaced and listens elsewhere now. Requests made from here on go there. The sockets close (what they carried ends
      * `unknown`) and open again to the new address; the event feed resumes from its cursor.
      */
-    setAddress({ url, token }: { url: string; token: string }): void {
+    get isLocal(): boolean {
+        return this.#isLocal;
+    }
+
+    setAddress({ url, token, isLocal }: { url: string; token: string; isLocal?: boolean }): void {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
-        this.#feed.reset();
+        if (isLocal !== undefined) this.#isLocal = isLocal;
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
         this.#foreground.reset();
@@ -614,7 +578,6 @@ export class HttpTransport implements Transport {
 
     /** Closes all sockets for good: the window or the target goes away. */
     close(): void {
-        this.#feed.close();
         this.#foreground.close();
         this.#background.close();
         this.#git.close();
@@ -635,256 +598,6 @@ export class HttpTransport implements Transport {
     getFolderGit(projectId: ProjectId, folderId: FolderId): Promise<FolderGit> {
         // The daemon says why it cannot read a folder (git is not there, the folder is gone) and the new-chat page tells the person.
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
-    }
-
-    async chatStashInspect(
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatStashInspect
-    ): Promise<GitStashResult> {
-        return this.#chatStash(spaceId, chatId, 'inspect', request);
-    }
-
-    async chatStashMutate(
-        spaceId: string,
-        chatId: string,
-        action: 'restore' | 'delete',
-        request: import('@clowdy/protocol').BackendChatStashMutation
-    ): Promise<void> {
-        await this.#chatStash(spaceId, chatId, action, request);
-    }
-
-    async #chatStash(
-        spaceId: string,
-        chatId: string,
-        action: 'inspect' | 'restore' | 'delete',
-        request: unknown
-    ): Promise<GitStashResult> {
-        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/stash-${action}`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as GitStashResult;
-    }
-
-    chatWorktreeRemoval(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatWorktreeRemoval']>> {
-        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/worktree`;
-        const request = async <T>(method: 'GET' | 'POST', route: string, body?: unknown): Promise<T> => {
-            const response = await this.#fetch(this.#base + route, {
-                method,
-                headers: { ...this.#headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-                ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-            });
-            if (!response.ok) throw await refusal(this.#body(response), route);
-            return (await this.#body(response).json()) as T;
-        };
-        return {
-            preview: (expectedPlace, mode) =>
-                request('POST', `${base}/removal-${mode ? `${mode}-` : ''}preview`, {
-                    expectedPlace,
-                }),
-            confirm: body => request('POST', `${base}/removals`, body),
-            status: operationId => request('GET', `/v1/worktree-removals/${encodeURIComponent(operationId)}`),
-        };
-    }
-
-    async chatComparisonBase(
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatComparisonBase
-    ): Promise<CommandResult> {
-        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/worktree/comparison-base`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as CommandResult;
-    }
-
-    async chatSwitchDirty(
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatSwitchDirty
-    ): Promise<import('@clowdy/protocol').GitSwitchResult> {
-        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/switch-dirty`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as import('@clowdy/protocol').GitSwitchResult;
-    }
-
-    async chatSwitchLocal(
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatSwitchLocal
-    ): Promise<import('@clowdy/protocol').GitSwitchResult> {
-        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/switch-local`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as import('@clowdy/protocol').GitSwitchResult;
-    }
-
-    chatBranchWrites(
-        spaceId: string,
-        chatId: string,
-        place: import('@clowdy/protocol').BackendChatExpectedPlace,
-        expectedHead: string
-    ): ReturnType<NonNullable<Transport['chatBranchWrites']>> {
-        const expectedPlace = {
-            projectId: place.projectId,
-            chatId: place.chatId,
-            folderId: place.folderId,
-            workspaceId: place.workspaceId,
-        };
-        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
-        const post = async <T>(name: string, body: unknown): Promise<T> => {
-            const route = `${base}/${name}`;
-            const response = await this.#fetch(this.#base + route, {
-                method: 'POST',
-                headers: { ...this.#headers, 'content-type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            if (!response.ok) throw await refusal(this.#body(response), route);
-            return (await this.#body(response).json()) as T;
-        };
-        return {
-            createGitBranch: (_project, _place, branch, create) =>
-                post('branch-create', { expectedPlace, expectedHead, branch, create }),
-            deleteGitBranch: (_project, _place, request) => {
-                if (
-                    ('remote' in request && request.remote) ||
-                    ('originCommit' in request && request.originCommit) ||
-                    ('switchTo' in request && request.switchTo) ||
-                    ('originUnmerged' in request && request.originUnmerged)
-                )
-                    return Promise.reject(new Error('Only local branch deletion is available'));
-                if (request.action === 'preview')
-                    return post('branch-delete-preview', { expectedPlace, branch: request.branch });
-                return post('branch-delete', {
-                    expectedPlace,
-                    branch: request.branch,
-                    localCommit: request.localCommit,
-                    ...(request.localUnmerged && { localUnmerged: true }),
-                });
-            },
-        };
-    }
-
-    chatServers(
-        spaceId: string,
-        chatId: string,
-        place: import('@clowdy/protocol').BackendChatExpectedPlace
-    ): ReturnType<NonNullable<Transport['chatServers']>> {
-        const expectedPlace = {
-            projectId: place.projectId,
-            chatId: place.chatId,
-            folderId: place.folderId,
-            workspaceId: place.workspaceId,
-        };
-        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/servers`;
-        const mutate = async (action: 'start' | 'stop', name: string): Promise<ServerInfo> => {
-            const route = `${base}/${action}`;
-            const response = await this.#fetch(this.#base + route, {
-                method: 'POST',
-                headers: { ...this.#headers, 'content-type': 'application/json' },
-                body: JSON.stringify({ expectedPlace, name }),
-            });
-            if (!response.ok) throw await refusal(this.#body(response), route);
-            return (await this.#body(response).json()) as ServerInfo;
-        };
-        return {
-            listServers: () => this.#read(base),
-            startServer: (_project, _place, name) => mutate('start', name),
-            stopServer: (_project, _place, name) => mutate('stop', name),
-        };
-    }
-
-    chatGitSelectedWrites(
-        spaceId: string,
-        chatId: string,
-        place: import('@clowdy/protocol').BackendChatExpectedPlace
-    ): ReturnType<NonNullable<Transport['chatGitSelectedWrites']>> {
-        const expectedPlace = {
-            projectId: place.projectId,
-            chatId: place.chatId,
-            folderId: place.folderId,
-            workspaceId: place.workspaceId,
-        };
-        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
-        const write = async <T>(name: 'commit' | 'discard', body: unknown): Promise<T> => {
-            const route = `${base}/${name}`;
-            const response = await this.#fetch(this.#base + route, {
-                method: 'POST',
-                headers: { ...this.#headers, 'content-type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            if (!response.ok) throw await refusal(this.#body(response), route);
-            return (await this.#body(response).json()) as T;
-        };
-        return {
-            commitGit: (_project, _place, paths, message, options) => {
-                if (options?.conclude) return Promise.reject(new Error('Completing a merge is unavailable'));
-                return write('commit', { expectedPlace, paths: [...paths], message });
-            },
-            discardGit: (_project, _place, paths) => write('discard', { expectedPlace, paths: [...paths] }),
-        };
-    }
-
-    chatGitViewedWrites(
-        spaceId: string,
-        chatId: string,
-        place: import('@clowdy/protocol').BackendChatExpectedPlace
-    ): ReturnType<NonNullable<Transport['chatGitViewedWrites']>> {
-        const expectedPlace = {
-            projectId: place.projectId,
-            chatId: place.chatId,
-            folderId: place.folderId,
-            workspaceId: place.workspaceId,
-        };
-        const route = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git/viewed`;
-        const write = async <T>(method: 'POST' | 'DELETE', body: unknown): Promise<T> => {
-            const response = await this.#fetch(this.#base + route, {
-                method,
-                headers: { ...this.#headers, 'content-type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            if (!response.ok) throw await refusal(this.#body(response), route);
-            return (method === 'DELETE' ? undefined : await this.#body(response).json()) as T;
-        };
-        return {
-            setGitViewed: (_project, _place, scope, path, revision) =>
-                write('POST', { expectedPlace, scope, path, revision }),
-            clearGitViewed: (_project, _place, scope, path) => write('DELETE', { expectedPlace, scope, path }),
-        };
-    }
-
-    chatGitReads(spaceId: string, chatId: string): ReturnType<NonNullable<Transport['chatGitReads']>> {
-        const base = `/v1/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(chatId)}/git`;
-        const read = <T>(suffix: string, values: Record<string, string | undefined> = {}): Promise<T> => {
-            const query = new URLSearchParams();
-            for (const [key, value] of Object.entries(values)) if (value !== undefined) query.set(key, value);
-            return this.#read(`${base}/${suffix}${query.size ? `?${query}` : ''}`);
-        };
-        return {
-            getGitHead: () => read('head'),
-            getGitStatus: () => read('status'),
-            getGitChanges: (_project, _place, scope) => read('changes', { scope }),
-            getGitBranches: () => read('branches'),
-            getGitFile: (_project, _place, scope, path, oldPath, from) => read('file', { scope, path, oldPath, from }),
-            getGitViewed: (_project, _place, scope) => read('viewed', { scope }),
-        };
     }
 
     getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
@@ -1406,10 +1119,7 @@ export class HttpTransport implements Transport {
             folderId,
             ...(workspaceId !== undefined && { workspaceId }),
             sleep: this.#sleep,
-            watchTransport: this.#mode === 'enrolled-http-sse' ? 'sse' : 'socket',
             watchStatus: (id, status) => this.#watchStatus(id, status),
-            observeRead: run =>
-                this.#observeRequest({ kind: 'files', method: 'GET', operation: 'file-read', background: false }, run),
             observeResponse: response => this.#body(response),
         });
     }
@@ -1580,6 +1290,20 @@ export class HttpTransport implements Transport {
         return this.#get(
             projectId === undefined ? ROUTES.skills : `${ROUTES.skills}?projectId=${encodeURIComponent(projectId)}`
         );
+    }
+
+    getMcp(projectId?: ProjectId): Promise<McpCatalog> {
+        return this.#get(
+            projectId === undefined ? ROUTES.mcp : `${ROUTES.mcp}?projectId=${encodeURIComponent(projectId)}`
+        );
+    }
+
+    createMcpProviderConfig(input: {
+        providerId: string;
+        projectId?: ProjectId;
+        folderId?: string;
+    }): Promise<{ path: string }> {
+        return this.#write(ROUTES.mcpProviderConfig, input);
     }
 
     getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {
@@ -1796,9 +1520,7 @@ export class HttpTransport implements Transport {
         onEvent: (event: ClowdyEvent) => void,
         onStatus: (status: FeedStatus) => void
     ): () => void {
-        return this.#mode === 'enrolled-http-sse'
-            ? this.#feed.subscribe(cursor, onEvent, onStatus)
-            : this.#background.subscribe(cursor, onEvent, onStatus);
+        return this.#background.subscribe(cursor, onEvent, onStatus);
     }
 
     /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */

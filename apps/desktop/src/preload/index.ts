@@ -6,6 +6,7 @@ import {
     type BackendConnection,
     type BackendSignInPending,
     type BackendsBridge,
+    type BackendWorkspaceStatus,
 } from '../shared/backends';
 import {
     type DesktopBridge,
@@ -17,9 +18,8 @@ import {
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
 import { parseNativeActivityTarget } from '../shared/nativeActivity';
-import { isEnrolledEnvironment, REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
+import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
-import { ROUTED_WORKSPACE_CHANNELS, type RoutedWorkspaceBridge } from '../shared/routedWorkspace';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
 
 // Synchronous, so the field exists before the page's first script runs. The main process answers only the app's own top frame.
@@ -35,8 +35,6 @@ const remote: RemoteBridge = {
     },
     save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
     remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
-    connectEnrolled: (connectionId, machineId) =>
-        ipcRenderer.invoke(REMOTE_CHANNELS.connectEnrolled, connectionId, machineId),
     connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
     disconnect: () => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
@@ -54,17 +52,6 @@ const remote: RemoteBridge = {
         ipcRenderer.on(REMOTE_CHANNELS.changed, handler);
 
         return () => void ipcRenderer.removeListener(REMOTE_CHANNELS.changed, handler);
-    },
-};
-
-const routedWorkspace: RoutedWorkspaceBridge = {
-    check: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.check, requestId),
-    open: (requestId, selection) => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.open, requestId, selection),
-    close: requestId => ipcRenderer.invoke(ROUTED_WORKSPACE_CHANNELS.close, requestId),
-    onStatus: listener => {
-        const handler = (_event: unknown, result: Parameters<typeof listener>[0]) => listener(result);
-        ipcRenderer.on(ROUTED_WORKSPACE_CHANNELS.status, handler);
-        return () => void ipcRenderer.removeListener(ROUTED_WORKSPACE_CHANNELS.status, handler);
     },
 };
 
@@ -90,6 +77,21 @@ const backends: BackendsBridge = {
         ipcRenderer.on(BACKEND_CHANNELS.signInChanged, handler);
 
         return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.signInChanged, handler);
+    },
+    ensureWorkspace: input => invokePlain(BACKEND_CHANNELS.ensureWorkspace, input),
+    onWorkspaceStatus: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            if (
+                typeof value === 'object' &&
+                value !== null &&
+                typeof (value as { daemonId?: unknown }).daemonId === 'string' &&
+                typeof (value as { status?: unknown }).status === 'string'
+            ) {
+                listener(value as { daemonId: string; status: BackendWorkspaceStatus });
+            }
+        };
+        ipcRenderer.on(BACKEND_CHANNELS.workspaceStatus, handler);
+        return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.workspaceStatus, handler);
     },
     onChange: listener => {
         const handler = (_event: unknown, value: unknown) => {
@@ -149,22 +151,6 @@ const desktop: DesktopBridge = {
         open: kind => ipcRenderer.invoke(IPC_CHANNELS.systemAccessOpen, kind),
     },
     reportCommunication: status => ipcRenderer.send(IPC_CHANNELS.communicationStatus, status),
-    legacyWatch: {
-        open: input => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchOpen, input),
-        read: id => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchRead, id),
-        close: id => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchClose, id),
-        request: async (input, onProgress) => {
-            const handler = (_event: unknown, id: unknown) => {
-                if (id === input.id) onProgress?.();
-            };
-            ipcRenderer.on(IPC_CHANNELS.legacyWatchProgress, handler);
-            try {
-                return await ipcRenderer.invoke(IPC_CHANNELS.legacyWatchRequest, input);
-            } finally {
-                ipcRenderer.removeListener(IPC_CHANNELS.legacyWatchProgress, handler);
-            }
-        },
-    },
     askOverlay: {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
         cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),
@@ -275,8 +261,14 @@ const desktop: DesktopBridge = {
     onNotificationClick: listener => {
         const handler = (_event: unknown, value: unknown) => {
             if (typeof value !== 'object' || value === null) return;
-            const { projectId, chatId } = value as Record<string, unknown>;
-            if (typeof projectId === 'string' && typeof chatId === 'string') listener({ projectId, chatId });
+            const { projectId, chatId, daemonId } = value as Record<string, unknown>;
+            if (typeof projectId === 'string' && typeof chatId === 'string') {
+                listener({
+                    projectId,
+                    chatId,
+                    ...(typeof daemonId === 'string' && { daemonId }),
+                });
+            }
         };
 
         ipcRenderer.on(IPC_CHANNELS.notificationClicked, handler);
@@ -309,8 +301,8 @@ const desktop: DesktopBridge = {
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     backends,
-    routedWorkspace,
     speech,
+    resolveDaemon: daemonId => invokePlain(IPC_CHANNELS.resolveDaemon, daemonId),
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (
@@ -319,26 +311,11 @@ const desktop: DesktopBridge = {
                 typeof (address as { url?: unknown }).url === 'string' &&
                 typeof (address as { token?: unknown }).token === 'string'
             ) {
-                const value = address as { url: string; token: string; mode?: unknown; selection?: unknown };
-                if (
-                    value.mode !== undefined &&
-                    (value.mode !== 'enrolled-http-sse' || !isEnrolledEnvironment(value.selection))
-                )
-                    return;
-                const selected = isEnrolledEnvironment(value.selection) ? value.selection : undefined;
+                const value = address as { url: string; token: string; daemonId?: unknown };
                 listener({
                     url: value.url,
                     token: value.token,
-                    ...(value.mode === 'enrolled-http-sse' &&
-                        selected && {
-                            mode: value.mode,
-                            selection: {
-                                connectionId: selected.connectionId,
-                                backendId: selected.backendId,
-                                userId: selected.userId,
-                                machineId: selected.machineId,
-                            },
-                        }),
+                    ...(typeof value.daemonId === 'string' && { daemonId: value.daemonId }),
                 });
             }
         };

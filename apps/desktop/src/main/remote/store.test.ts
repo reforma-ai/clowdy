@@ -306,6 +306,25 @@ describe('the store', () => {
         expect(store.activeId).toBeNull();
     });
 
+    test('retiring enrolled window selection preserves saved SSH environments', async () => {
+        const dir = newFolder();
+        const before = new EnvironmentStore(dir);
+        const saved = await before.save(GOOD);
+        const existing = JSON.parse(readFileSync(before.file, 'utf8')) as Record<string, unknown>;
+        writeFileSync(
+            before.file,
+            JSON.stringify({
+                ...existing,
+                enrolled: { connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' },
+            })
+        );
+
+        const store = new EnvironmentStore(dir);
+        await store.load();
+        expect(store.activeId).toBeNull();
+        expect(store.list()).toEqual([saved]);
+    });
+
     test('changes made at once are all kept', async () => {
         const dir = newFolder();
         const store = new EnvironmentStore(dir);

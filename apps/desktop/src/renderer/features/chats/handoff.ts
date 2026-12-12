@@ -98,7 +98,7 @@ export async function startHandoff({
     handingOff.add(chat.id);
 
     try {
-        const stream = root.streams.of(chat.orchestratorRunId);
+        const stream = root.streamsFor({ projectId: chat.projectId, chatId: chat.id }).of(chat.orchestratorRunId);
 
         await stream.load();
 
@@ -132,9 +132,14 @@ export async function startHandoff({
         const checkpoint = await historyCheckpoint(items);
         if (!stillOpen()) return false;
         const engine = chatProvider(chat, run);
+        const rawDaemonId =
+            typeof root.resolveDaemonId === 'function'
+                ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
+                : undefined;
+        const daemonId = rawDaemonId && rawDaemonId !== root.daemons?.primaryId ? rawDaemonId : undefined;
         const folderId = chat.folderId ?? null;
         const workspace = chat.workspace?.ready ? { mode: 'existing' as const, path: chat.workspace.path } : null;
-        const matches = ui.newChatDrafts.findPlaces(folderId, workspace);
+        const matches = ui.newChatDrafts.findPlaces(folderId, workspace, daemonId);
         if (matches.length > 1) {
             toast.error({ message: 'Multiple drafts use this location. Finish or move one before handing off' });
             return false;
@@ -151,7 +156,7 @@ export async function startHandoff({
             toast.error({ message: 'Finish sending the existing draft before handing off' });
             return false;
         }
-        const draft = existing ?? ui.newChatDrafts.createOrOpen(folderId, workspace);
+        const draft = existing ?? ui.newChatDrafts.createOrOpen(folderId, workspace, daemonId);
         const destination = startOn ?? engine;
         const sameAgent = destination === engine;
         ui.newChatDrafts.updateHandoffChoice(
@@ -165,7 +170,7 @@ export async function startHandoff({
         saveDraft(draftKey, doc);
         ui.newChatDrafts.updateDoc(draft.id, doc);
         // A chat in a worktree hands over to a chat in the same worktree, which is made and the folder the chat is pinned to. One whose worktree is not made yet has none to share.
-        ui.openDraft([], folderId, workspace, destination ?? null);
+        ui.openDraft([], folderId, workspace, destination ?? null, daemonId ?? null);
 
         return true;
     } finally {

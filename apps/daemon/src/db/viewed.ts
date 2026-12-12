@@ -8,15 +8,18 @@ export interface ViewedPlace {
     projectId: string;
     folderId: string;
     workspaceId: string;
+    actorKey?: string;
 }
+
+const actorOf = (place: ViewedPlace): string => place.actorKey ?? 'owner';
 
 /** The marks of one scope of a place, in path order (by bytes, as the changes list is). */
 export function listViewed(db: Database, place: ViewedPlace, scopeKey: string): GitViewedMark[] {
     return db
         .query(`
-        SELECT path, revision FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND scope_key = ? ORDER BY path COLLATE BINARY
+        SELECT path, revision FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND actor_key = ? AND scope_key = ? ORDER BY path COLLATE BINARY
     `)
-        .all(place.projectId, place.folderId, place.workspaceId, scopeKey) as GitViewedMark[];
+        .all(place.projectId, place.folderId, place.workspaceId, actorOf(place), scopeKey) as GitViewedMark[];
 }
 
 /**
@@ -31,22 +34,25 @@ export function setViewed(
     now: number,
     limit = MAX_GIT_VIEWED_MARKS
 ): void {
+    const actor = actorOf(place);
     db.query(`
-        INSERT INTO viewed_files (project_id, folder_id, workspace_id, scope_key, path, revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(project_id, folder_id, workspace_id, scope_key, path) DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at
-    `).run(place.projectId, place.folderId, place.workspaceId, scopeKey, mark.path, mark.revision, now);
+        INSERT INTO viewed_files (project_id, folder_id, workspace_id, actor_key, scope_key, path, revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(project_id, folder_id, workspace_id, actor_key, scope_key, path) DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at
+    `).run(place.projectId, place.folderId, place.workspaceId, actor, scopeKey, mark.path, mark.revision, now);
     // Marks made in the same millisecond are told apart by their row: the later one has the higher `rowid`, unless it replaced a mark (it keeps that row), which is rare and harmless.
     db.query(`
-        DELETE FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND rowid NOT IN (
-            SELECT rowid FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?
+        DELETE FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND actor_key = ? AND rowid NOT IN (
+            SELECT rowid FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND actor_key = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?
         )
     `).run(
         place.projectId,
         place.folderId,
         place.workspaceId,
+        actor,
         place.projectId,
         place.folderId,
         place.workspaceId,
+        actor,
         limit
     );
 }
@@ -54,8 +60,8 @@ export function setViewed(
 /** Clears the mark of one file in a scope; a file with none is left as it is. */
 export function clearViewed(db: Database, place: ViewedPlace, scopeKey: string, path: string): void {
     db.query(
-        'DELETE FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND scope_key = ? AND path = ?'
-    ).run(place.projectId, place.folderId, place.workspaceId, scopeKey, path);
+        'DELETE FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND actor_key = ? AND scope_key = ? AND path = ?'
+    ).run(place.projectId, place.folderId, place.workspaceId, actorOf(place), scopeKey, path);
 }
 
 /** How many marks a place holds over all its scopes. */
@@ -63,9 +69,9 @@ export function countViewed(db: Database, place: ViewedPlace): number {
     return (
         db
             .query(
-                'SELECT COUNT(*) AS count FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ?'
+                'SELECT COUNT(*) AS count FROM viewed_files WHERE project_id = ? AND folder_id = ? AND workspace_id = ? AND actor_key = ?'
             )
-            .get(place.projectId, place.folderId, place.workspaceId) as { count: number }
+            .get(place.projectId, place.folderId, place.workspaceId, actorOf(place)) as { count: number }
     ).count;
 }
 

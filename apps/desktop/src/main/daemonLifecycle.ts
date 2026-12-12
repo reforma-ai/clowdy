@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION } from '@clowdy/protocol';
 import { app, BrowserWindow } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
+import { LOCAL_DAEMON_ID } from '../shared/daemons';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk } from './bundle';
 import { daemonAddress, ensureDaemon, environmentRuntime, findRunning } from './daemon';
 import { fromOlderBundle, keepDaemonFresh, newestSourceTime, sourcesChangedSince } from './daemonKeeper';
@@ -102,11 +103,10 @@ export function startKeeper(
 
             onWaitingChange(false);
 
-            if (!windowsOnRemote()) {
-                BrowserWindow.getAllWindows().forEach(window =>
-                    window.webContents.send(IPC_CHANNELS.daemonChanged, address)
-                );
-            }
+            BrowserWindow.getAllWindows().forEach(window =>
+                window.webContents.send(IPC_CHANNELS.daemonChanged, { ...address, daemonId: LOCAL_DAEMON_ID })
+            );
+            void windowsOnRemote;
 
             onReplaced();
         },

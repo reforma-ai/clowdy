@@ -2,6 +2,7 @@ import { Text } from '@clowdy/components/Text';
 import { cn } from '@clowdy/lib';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
+import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
 import { pathVariants, tildePath } from './displayPath';
 import { homeFolder } from './homeFolder';
 import styles from './PathText.module.css';
@@ -23,7 +24,8 @@ export interface PathTextProps {
  * It must stand where its width is set from outside (a flex item, or a block): a row that grows with its text has no too narrow.
  */
 export function PathText({ path, variant, color, className }: PathTextProps) {
-    const home = homeFolder.path;
+    const transport = useOptionalPlaceTransport();
+    const home = homeFolder.forTransport(transport);
     const line = useRef<HTMLSpanElement>(null);
     const forms = useMemo(() => pathVariants(tildePath(path, home)), [path, home]);
 

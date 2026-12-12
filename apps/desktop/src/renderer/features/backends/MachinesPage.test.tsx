@@ -208,30 +208,6 @@ describe('Machines page', () => {
         expect(buttonNamed(document.body, 'Revoke workspace access for Unavailable member (missing)')).toBeUndefined();
     });
 
-    it('offers workspace activation only for explicit authority and reports bridge failure', async () => {
-        const connectEnrolled = vi.fn(async () => {
-            throw new Error('Peer does not support workspaces');
-        });
-        const previous = remoteEnvironments.bridge;
-        remoteEnvironments.bridge = { connectEnrolled } as unknown as NonNullable<typeof previous>;
-        try {
-            await draw(
-                [TEAM_BACKEND],
-                [
-                    { ...SHARED, online: true, workspace: { access: 'owner' } },
-                    { ...THEIRS, workspace: { access: 'none' } },
-                ]
-            );
-            expect(buttonNamed(group('Ana laptop'), 'Open workspace')).toBeUndefined();
-            await press(buttonNamed(group('Build box'), 'Open workspace'));
-            await settle();
-            expect(connectEnrolled).toHaveBeenCalledExactlyOnceWith(TEAM_BACKEND.id, SHARED.id);
-            expect(toasts.error).toHaveBeenCalledWith({ message: 'Peer does not support workspaces' });
-        } finally {
-            remoteEnvironments.bridge = previous;
-        }
-    });
-
     it('does not offer unpair for this computer on its local backend', async () => {
         await draw([LOCAL], [MINE], {
             memberships: [{ backendId: LOCAL.backendId!, url: 'u', machineId: MINE.id, pinnedCa: false }],

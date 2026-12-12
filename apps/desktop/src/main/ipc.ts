@@ -17,11 +17,10 @@ import {
     TEST_NOTIFICATION_ID,
     type UpdateStatus,
 } from '../shared/bridge';
+import { isValidDaemonId } from '../shared/daemons';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { registerBackendsIpc } from './backends/ipc';
-import { registerRoutedWorkspaceIpc } from './backends/routedWorkspace';
 import { computerIssue } from './computer/diagnostics';
-import { LegacyReads, LegacyWatches } from './legacyWatch';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
@@ -29,7 +28,6 @@ import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
 import type { MicrophoneAccess } from '../shared/speech';
-import type { BackendService } from './backends/service';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
@@ -39,9 +37,10 @@ const activeNotifications = new Set<Notification>();
 
 function parseNotification(value: unknown): DesktopNotification {
     if (typeof value !== 'object' || value === null) throw new Error('Invalid notification');
-    const { title, body, projectId, chatId, kind } = value as Record<string, unknown>;
+    const { title, body, projectId, chatId, kind, daemonId } = value as Record<string, unknown>;
     if (
         (kind !== undefined && kind !== 'completion' && kind !== 'attention' && kind !== 'failure') ||
+        (daemonId !== undefined && !isValidDaemonId(daemonId)) ||
         typeof title !== 'string' ||
         title.length === 0 ||
         title.length > 512 ||
@@ -56,7 +55,14 @@ function parseNotification(value: unknown): DesktopNotification {
     )
         throw new Error('Invalid notification');
 
-    return { title, body, projectId, chatId, ...(kind === undefined ? {} : { kind }) };
+    return {
+        title,
+        body,
+        projectId,
+        chatId,
+        ...(kind === undefined ? {} : { kind }),
+        ...(daemonId === undefined ? {} : { daemonId }),
+    };
 }
 
 function isTrustedSender({ sender, senderFrame }: Sender, trustedOrigin: string): boolean {
@@ -101,8 +107,8 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
 
 export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
-    /** Where the daemon is, or `undefined` when none answers. */
-    getDaemon: () => Promise<DesktopBridge['daemon']>;
+    /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
+    getDaemon: (daemonId?: string) => Promise<DesktopBridge['daemon']>;
     /** The page rendered: an OTA bundle on its first launch stays. */
     ready: () => Promise<void>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
@@ -125,7 +131,6 @@ export interface IpcActions {
     remote?: RemoteActions;
     /** The collaboration backends; each call checks what the page sent. Absent: the bridge has no `backends`. */
     backends?: BackendsBridge;
-    routedWorkspace?: BackendService;
     /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
 }
@@ -147,14 +152,13 @@ export function registerIpc(
         pasteClipboardFiles,
         remote,
         backends,
-        routedWorkspace,
         speech,
     }: IpcActions
 ): void {
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         if (!input || typeof input !== 'object') throw new Error('Invalid attachment');
-        const { taskId, attachmentId, name, action } = input as Record<string, unknown>;
+        const { taskId, attachmentId, name, action, daemonId } = input as Record<string, unknown>;
         if (
             typeof taskId !== 'string' ||
             typeof attachmentId !== 'string' ||
@@ -165,10 +169,11 @@ export function registerIpc(
             name.includes('\0') ||
             basename(name) !== name ||
             name.includes('\\') ||
-            (action !== 'open' && action !== 'download')
+            (action !== 'open' && action !== 'download') ||
+            (daemonId !== undefined && !isValidDaemonId(daemonId))
         )
             throw new Error('Invalid attachment');
-        const daemon = await getDaemon();
+        const daemon = await getDaemon(daemonId);
         if (!daemon) throw new Error('No daemon is configured');
         const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
             headers: { authorization: `Bearer ${daemon.token}` },
@@ -221,8 +226,6 @@ export function registerIpc(
                 : `x-apple.systempreferences:com.apple.preference.security?${panes[kind]}`;
         await shell.openExternal(url);
     });
-    const legacyWatches = new LegacyWatches(getDaemon);
-    const legacyReads = new LegacyReads(getDaemon);
     // Keep only categories we have already reported during this window's current outage.
     const reportedCommunication = new WeakMap<object, { categories: Set<string>; watches: boolean }>();
     ipcMain.on(IPC_CHANNELS.communicationStatus, (event, value: unknown) => {
@@ -277,25 +280,6 @@ export function registerIpc(
         previous.watches = watches;
         reportedCommunication.set(event.sender, previous);
     });
-    ipcMain.handle(IPC_CHANNELS.legacyWatchRequest, (event, input: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        return legacyReads.request(event.sender, input, id => {
-            if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.legacyWatchProgress, id);
-        });
-    });
-    ipcMain.handle(IPC_CHANNELS.legacyWatchOpen, (event, input: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        return legacyWatches.open(event.sender, input);
-    });
-    ipcMain.handle(IPC_CHANNELS.legacyWatchRead, (event, id: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        return legacyWatches.read(event.sender, id);
-    });
-    ipcMain.handle(IPC_CHANNELS.legacyWatchClose, (event, id: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        legacyWatches.close(event.sender, id);
-        legacyReads.close(event.sender, id);
-    });
     ipcMain.on(IPC_CHANNELS.nativeScrollAvailable, event => {
         event.returnValue = isTrustedSender(event, trustedOrigin) && nativeScrollAvailable(event.sender.id);
     });
@@ -318,6 +302,15 @@ export function registerIpc(
             .then(daemon => {
                 event.returnValue = daemon ?? null;
             });
+    });
+
+    ipcMain.handle(IPC_CHANNELS.resolveDaemon, async (event, daemonId: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (daemonId !== undefined && !isValidDaemonId(daemonId)) throw new Error('Invalid daemon identifier');
+        const resolved = await getDaemon(daemonId);
+        return resolved
+            ? { daemonId: resolved.daemonId ?? 'local', url: resolved.url, token: resolved.token }
+            : undefined;
     });
 
     ipcMain.handle(IPC_CHANNELS.titlePointer, event => {
@@ -344,7 +337,7 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.showNotification, (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         const details = parseNotification(input);
-        const { title, body, projectId, chatId } = details;
+        const { title, body, projectId, chatId, daemonId } = details;
         if (!Notification.isSupported()) throw new Error('Notifications unavailable');
 
         const notification = new Notification({ title, body, silent: true });
@@ -368,7 +361,11 @@ export function registerIpc(
             window.show();
             window.focus();
             if (projectId !== TEST_NOTIFICATION_ID || chatId !== TEST_NOTIFICATION_ID) {
-                event.sender.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+                event.sender.send(IPC_CHANNELS.notificationClicked, {
+                    projectId,
+                    chatId,
+                    ...(daemonId !== undefined && { daemonId }),
+                });
             }
         });
         try {
@@ -462,8 +459,6 @@ export function registerIpc(
 
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
 
-    if (routedWorkspace)
-        registerRoutedWorkspaceIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), routedWorkspace);
     if (backends) registerBackendsIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), backends);
 
     if (speech)
@@ -514,12 +509,6 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         assertTrustedSender(event, trustedOrigin);
 
         return remote.connect(id);
-    });
-
-    ipcMain.handle(REMOTE_CHANNELS.connectEnrolled, (event, connectionId: unknown, machineId: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        if (!remote.selectEnrolled) throw new Error('Enrolled workspaces are unavailable');
-        return remote.selectEnrolled(connectionId, machineId);
     });
 
     ipcMain.handle(REMOTE_CHANNELS.disconnect, event => {

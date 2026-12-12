@@ -1,5 +1,6 @@
 import { Folder, Globe, TerminalSquare } from '@clowdy/icons/14';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
 import { tildePath } from '../../shared/displayPath';
 import { HoverCard } from '../../shared/HoverCard';
@@ -40,6 +41,8 @@ function Detail({ icon, children }: { icon: ReactNode; children: ReactNode }) {
  * started, why it cannot start), that is the last line, whole, also when the row itself is too short to say it. Put anywhere inside the row.
  */
 export function ServerPreview({ row, folder, caption }: { row: ServerRow; folder?: string; caption?: string }) {
+    const transport = useOptionalPlaceTransport();
+    const home = homeFolder.forTransport(transport);
     const { server } = row;
     const link = server.kind === 'link';
     const address = serverAddress(server);
@@ -74,7 +77,7 @@ export function ServerPreview({ row, folder, caption }: { row: ServerRow; folder
                 </Detail>
             )}
             {runs && folder !== undefined && (
-                <Detail icon={<Folder />}>{tildePath(serverDirectory(folder, server.cwd), homeFolder.path)}</Detail>
+                <Detail icon={<Folder />}>{tildePath(serverDirectory(folder, server.cwd), home)}</Detail>
             )}
             {note !== undefined && <p className={styles.note}>{note}</p>}
         </HoverCard>

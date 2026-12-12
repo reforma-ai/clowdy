@@ -1,5 +1,5 @@
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { annotationDraftOf, subscribeAnnotations } from '../features/chats/composerAnnotations';
 import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
@@ -45,8 +45,18 @@ interface ActivityContext {
     projects: () => readonly Project[];
     projectUi: (projectId: ProjectId) => ProjectUi;
     projectState: (projectId: ProjectId) => ProjectState | undefined;
+    uiProjectId?: (projectId: ProjectId) => ProjectId;
     connected: () => boolean;
+    peerConnected?: () => boolean;
     open: (projectId: ProjectId, chatId: string, runId?: string) => void;
+}
+
+interface PeerActivitySource {
+    supported: boolean;
+    chatCompletions: boolean;
+    cursor: number;
+    chats: Set<string>;
+    runs: Set<string>;
 }
 
 /** A compact view of work in every space. The cursor belongs to the root snapshot and feed. */
@@ -60,6 +70,9 @@ export class ActivityStore {
     cursor = 0;
     draftRevision = 0;
     readonly #announcedCompletions = new Set<string>();
+    readonly #primaryChats = new Set<string>();
+    readonly #primaryRuns = new Set<string>();
+    readonly #peers = observable.map<string, PeerActivitySource>({}, { deep: false });
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
     readonly #unsubscribeQuotes: () => void;
@@ -77,15 +90,39 @@ export class ActivityStore {
     }
 
     get status(): 'loading' | 'ready' | 'unavailable' {
-        if (!this.loaded) return 'loading';
+        const primaryReady = this.supported && !this.resyncing && this.context.connected();
+        const peerSupported = [...this.#peers.values()].some(peer => peer.supported);
+        if (!this.loaded && !peerSupported) return 'loading';
 
-        return this.supported && !this.resyncing && this.context.connected() ? 'ready' : 'unavailable';
+        if (primaryReady) return 'ready';
+        if (peerSupported && this.context.peerConnected?.()) return 'ready';
+        return 'unavailable';
+    }
+
+    /** Whether the given daemon (or primary when omitted/unknown) reports chat-level completions. */
+    chatCompletionsForDaemon(daemonId?: string): boolean {
+        if (!daemonId) return this.chatCompletions;
+        return this.#peers.get(daemonId)?.chatCompletions ?? this.chatCompletions;
+    }
+
+    #uiProjectId(projectId: ProjectId): ProjectId {
+        return this.context.uiProjectId?.(projectId) ?? projectId;
+    }
+
+    #chatCompletionsFor(chatId: string): boolean {
+        if (this.#primaryChats.has(chatId)) return this.chatCompletions;
+        for (const peer of this.#peers.values()) {
+            if (peer.chats.has(chatId)) return peer.chatCompletions;
+        }
+        return this.chatCompletions;
     }
 
     /** Replace the view at the root snapshot's cursor; events after it are replayed by the root feed. */
     applySnapshot(snapshot: ActivitySnapshot | undefined, projects: readonly Project[], cursor: number): void {
-        this.chats.clear();
-        this.runs.clear();
+        for (const id of this.#primaryChats) this.chats.delete(id);
+        for (const id of this.#primaryRuns) this.runs.delete(id);
+        this.#primaryChats.clear();
+        this.#primaryRuns.clear();
         this.cursor = cursor;
         this.supported = snapshot !== undefined;
         this.chatCompletions = snapshot?.chatCompletions === true;
@@ -94,9 +131,58 @@ export class ActivityStore {
 
         // Start tracking completions even for spaces the window has not opened yet.
         for (const project of projects) this.context.projectUi(project.id);
+        this.#ingestSnapshot(snapshot, this.chatCompletions, this.#primaryChats, this.#primaryRuns);
+    }
+
+    /** Replace an enrolled peer's activity view at its snapshot cursor without disturbing the primary or other peers. */
+    applyPeerSnapshot(
+        daemonId: string,
+        snapshot: ActivitySnapshot | undefined,
+        projects: readonly Project[],
+        cursor: number
+    ): void {
+        this.dropPeer(daemonId);
+        const chats = new Set<string>();
+        const runs = new Set<string>();
+        const source: PeerActivitySource = {
+            supported: snapshot !== undefined,
+            chatCompletions: snapshot?.chatCompletions === true,
+            cursor,
+            chats,
+            runs,
+        };
+        this.#peers.set(daemonId, source);
+        if (!snapshot) return;
+
+        for (const project of projects) this.context.projectUi(project.id);
+        this.#ingestSnapshot(snapshot, source.chatCompletions, chats, runs);
+    }
+
+    /** Removes all activity entries belonging to an enrolled peer (when it disconnects, is revoked, or is replaced). */
+    dropPeer(daemonId: string): void {
+        const previous = this.#peers.get(daemonId);
+        if (!previous) return;
+        for (const id of previous.chats) this.chats.delete(id);
+        for (const id of previous.runs) this.runs.delete(id);
+        this.#peers.delete(daemonId);
+    }
+
+    /** Whether a peer's activity event is newer than its last applied cursor and ready for notifications. */
+    peerAcceptsEvent(daemonId: string, cursor: number): boolean {
+        const source = this.#peers.get(daemonId);
+        return Boolean(source?.supported && cursor > source.cursor);
+    }
+
+    #ingestSnapshot(
+        snapshot: ActivitySnapshot,
+        chatCompletions: boolean,
+        chatIds: Set<string>,
+        runIds: Set<string>
+    ): void {
         for (const chat of snapshot.chats) {
             this.chats.set(chat.id, chat);
-            if (this.chatCompletions && chat.archivedAt === undefined) {
+            chatIds.add(chat.id);
+            if (chatCompletions && chat.archivedAt === undefined) {
                 this.context.projectUi(chat.projectId).observeChatCompletion(chat);
             }
             if (chat.completion) this.#announcedCompletions.add(chat.completion.id);
@@ -106,34 +192,58 @@ export class ActivityStore {
             ui.observeChatCompletion(reply);
             if (!notificationPreferences.intermediateReply) ui.markChatCompletionSeen(reply, undefined, true);
         }
-        for (const run of snapshot.runs) this.runs.set(run.id, run);
+        for (const run of snapshot.runs) {
+            this.runs.set(run.id, run);
+            runIds.add(run.id);
+        }
     }
 
     applyEvent(event: ClowdyEvent): void {
         if (!this.supported || event.cursor <= this.cursor) return;
         this.cursor = event.cursor;
+        this.#applyEventToSource(event, this.chatCompletions, this.#primaryChats, this.#primaryRuns);
+    }
+
+    applyPeerEvent(daemonId: string, event: ClowdyEvent): void {
+        const source = this.#peers.get(daemonId);
+        if (!source?.supported || event.cursor <= source.cursor) return;
+        source.cursor = event.cursor;
+        this.#applyEventToSource(event, source.chatCompletions, source.chats, source.runs);
+    }
+
+    #applyEventToSource(event: ClowdyEvent, chatCompletions: boolean, chatIds: Set<string>, runIds: Set<string>): void {
         const { data } = event;
         switch (data.type) {
             case 'project.upserted':
                 this.context.projectUi(data.project.id);
                 break;
             case 'project.deleted':
-                for (const [id, chat] of this.chats) if (chat.projectId === event.projectId) this.chats.delete(id);
-                for (const [id, run] of this.runs) if (run.projectId === event.projectId) this.runs.delete(id);
+                for (const id of [...chatIds]) {
+                    if (this.chats.get(id)?.projectId === event.projectId) {
+                        this.chats.delete(id);
+                        chatIds.delete(id);
+                    }
+                }
+                for (const id of [...runIds]) {
+                    if (this.runs.get(id)?.projectId === event.projectId) {
+                        this.runs.delete(id);
+                        runIds.delete(id);
+                    }
+                }
                 break;
             case 'chat.upserted': {
                 const before = this.chats.get(data.chat.id);
                 if (
                     before &&
                     before.archivedAt === undefined &&
-                    this.chatCompletions &&
+                    chatCompletions &&
                     data.chat.completion &&
                     data.chat.completion.legacyFinishedAt === undefined &&
                     data.chat.completion.id !== before.completion?.id
                 ) {
                     this.context.projectUi(event.projectId).noteChatCompletion(data.chat.id, data.chat.completion.id);
                 }
-                if (this.chatCompletions && data.chat.archivedAt === undefined) {
+                if (chatCompletions && data.chat.archivedAt === undefined) {
                     if (!data.chat.completion)
                         this.context.projectUi(event.projectId).clearKnownChatCompletion(data.chat.id);
                     else if (!before || before.archivedAt !== undefined) {
@@ -148,17 +258,26 @@ export class ActivityStore {
                     if (!notificationPreferences.intermediateReply) ui.markChatCompletionSeen(reply, undefined, true);
                 }
                 this.chats.set(data.chat.id, data.chat);
+                chatIds.add(data.chat.id);
                 break;
             }
             case 'run.upserted':
                 this.runs.set(data.run.id, data.run);
+                runIds.add(data.run.id);
                 break;
             case 'chat.deleted':
                 this.chats.delete(data.chatId);
-                for (const id of data.runIds) this.runs.delete(id);
+                chatIds.delete(data.chatId);
+                for (const id of data.runIds) {
+                    this.runs.delete(id);
+                    runIds.delete(id);
+                }
                 break;
             case 'stream.truncated':
-                for (const id of data.removedRunIds) this.runs.delete(id);
+                for (const id of data.removedRunIds) {
+                    this.runs.delete(id);
+                    runIds.delete(id);
+                }
                 break;
         }
     }
@@ -201,7 +320,7 @@ export class ActivityStore {
 
         for (const chat of chats) {
             const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
-            const space = byProject.get(chat.projectId);
+            const space = byProject.get(this.#uiProjectId(chat.projectId));
             if (!run || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
             if (working(run) || (run.archivedAt === undefined && shownRunStatus(run) === 'waiting_user')) {
@@ -224,7 +343,7 @@ export class ActivityStore {
         for (const run of this.runs.values()) {
             if (run.parentRunId === undefined || run.archivedAt !== undefined) continue;
             const chat = byRoot.get(run.rootRunId);
-            const space = chat && byProject.get(chat.projectId);
+            const space = chat && byProject.get(this.#uiProjectId(chat.projectId));
             if (!chat || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, true);
             if (working(run) || shownRunStatus(run) === 'waiting_user')
@@ -239,7 +358,8 @@ export class ActivityStore {
         }
         for (const chat of chats) {
             const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
-            const space = byProject.get(chat.projectId);
+            const space = byProject.get(this.#uiProjectId(chat.projectId));
+            const completions = this.#chatCompletionsFor(chat.id);
             const comments = annotationDraftOf(chat.id);
             const draft =
                 messageOf(draftOf(chat.id)) !== '' ||
@@ -267,7 +387,7 @@ export class ActivityStore {
                 run &&
                 !draft &&
                 !busyBelow.has(chat.id) &&
-                this.context.projectUi(chat.projectId).hasUnreadChatCompletion(chat, run, this.chatCompletions)
+                this.context.projectUi(chat.projectId).hasUnreadChatCompletion(chat, run, completions)
             ) {
                 if (chat.parentChatId) continue;
                 space.unread = true;
@@ -281,14 +401,14 @@ export class ActivityStore {
                         this.context.projectState(chat.projectId)?.chats.get(chat.id)?.engine ??
                         run.engine,
                     unread: true,
-                    finishedAt: this.chatCompletions ? chat.completion?.at : run.finishedAt,
+                    finishedAt: completions ? chat.completion?.at : run.finishedAt,
                     completionId: chat.completion?.id,
                 });
             }
         }
         for (const chat of chats) {
             const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
-            const space = byProject.get(chat.projectId);
+            const space = byProject.get(this.#uiProjectId(chat.projectId));
             const reply = chat.intermediateReply;
             if (
                 !run ||
@@ -337,7 +457,7 @@ export class ActivityStore {
             const selected = new Map(space.entries.map(entry => [entry.id, entry]));
             const nodes = new Map<string, { entry: ActivityEntry; parent?: string }>();
             for (const chat of chats) {
-                if (chat.projectId !== space.projectId) continue;
+                if (this.#uiProjectId(chat.projectId) !== space.projectId) continue;
                 const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
                 const id = run?.id ?? `chat:${chat.id}`;
                 nodes.set(`chat:${chat.id}`, {
@@ -355,7 +475,7 @@ export class ActivityStore {
             for (const run of this.runs.values()) {
                 if (
                     !run.parentRunId ||
-                    run.projectId !== space.projectId ||
+                    this.#uiProjectId(run.projectId) !== space.projectId ||
                     run.archivedAt !== undefined ||
                     isTerminalRunStatus(run.status)
                 )
@@ -498,8 +618,11 @@ export class ActivityStore {
 
     markSeen(projectId: ProjectId, runId: string, finishedAt: number | undefined, completionId?: string): void {
         const run = this.runs.get(runId);
+        const targetUiId = this.#uiProjectId(projectId);
         const chat = [...this.chats.values()].find(
-            chat => chat.projectId === projectId && chat.orchestratorRunId === runId
+            chat =>
+                (chat.projectId === projectId || this.#uiProjectId(chat.projectId) === targetUiId) &&
+                chat.orchestratorRunId === runId
         );
         if (
             chat &&
@@ -508,7 +631,7 @@ export class ActivityStore {
             finishedAt === chat.intermediateReply.at
         ) {
             this.context
-                .projectUi(projectId)
+                .projectUi(chat.projectId)
                 .markChatCompletionSeen(
                     { id: `reply:${chat.id}`, completion: chat.intermediateReply },
                     undefined,
@@ -516,12 +639,13 @@ export class ActivityStore {
                 );
             return;
         }
+        const completions = chat ? this.#chatCompletionsFor(chat.id) : this.chatCompletions;
         if (
             chat &&
             finishedAt !== undefined &&
-            (this.chatCompletions ? chat.completion?.id === completionId : run?.finishedAt === finishedAt)
+            (completions ? chat.completion?.id === completionId : run?.finishedAt === finishedAt)
         ) {
-            this.context.projectUi(projectId).markChatCompletionSeen(chat, run, this.chatCompletions);
+            this.context.projectUi(chat.projectId).markChatCompletionSeen(chat, run, completions);
         }
     }
 

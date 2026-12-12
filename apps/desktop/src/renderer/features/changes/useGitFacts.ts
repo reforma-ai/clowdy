@@ -1,15 +1,16 @@
 import { useEffect, useRef } from 'react';
 
-import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { type GitFacts, type GitPlaceKey, gitFactsOf, type PlaceFacts } from './gitFacts';
 
 import type { ProjectId } from '@clowdy/protocol';
-import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
+import type { Transport } from '../../daemon/transport';
 
 /** The git facts of the app. */
-export function useGitFactsStore(workspace?: ChatWorkspaceScope): GitFacts {
-    return gitFactsOf(useWorkspaceTransport(workspace));
+export function useGitFactsStore(transport?: Transport): GitFacts {
+    const contextTransport = usePlaceTransport();
+    return gitFactsOf(transport ?? contextTransport);
 }
 
 /**
@@ -23,9 +24,9 @@ export function useGitFactsStore(workspace?: ChatWorkspaceScope): GitFacts {
 export function useGitFacts(
     projectId: ProjectId | undefined,
     place: Place | undefined,
-    workspace?: ChatWorkspaceScope
+    transport?: Transport
 ): PlaceFacts | undefined {
-    const store = useGitFactsStore(workspace);
+    const store = useGitFactsStore(transport);
     const key: GitPlaceKey | undefined =
         projectId && place && isPlaceReady(place)
             ? { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) }

@@ -3,6 +3,9 @@ import { folderNames } from '@clowdy/protocol';
 import { folderById } from './agentTree';
 
 import type { Chat, ChatWorkspace, FolderWorktrees, ProjectFolder, ProjectInfo, WorktreeInfo } from '@clowdy/protocol';
+import type { DaemonEntryStatus } from '../../daemon/registry';
+import type { Transport } from '../../daemon/transport';
+import type { ProjectState } from '../../stores/ProjectState';
 
 /** A path-based key survives a workspace record being created for an external worktree. */
 export function worktreeKey(folderId: string, path: string): string {
@@ -40,6 +43,13 @@ export interface WorktreeCard {
     actual?: WorktreeInfo;
     group?: FolderWorktrees;
     orderAliases?: string[];
+    daemonId?: string;
+    isLocal?: boolean;
+    machineName?: string;
+    daemonStatus?: DaemonEntryStatus;
+    daemonError?: string;
+    transport?: Transport;
+    projectState?: ProjectState;
 }
 
 /** A pending workspace path may differ from the canonical path reported by Git. */

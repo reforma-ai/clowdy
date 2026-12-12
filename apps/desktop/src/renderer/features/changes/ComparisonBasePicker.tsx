@@ -2,32 +2,29 @@ import { Text } from '@clowdy/components/Text';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useMemo, useState } from 'react';
 
-import { useWorkspaceTransport } from '../../daemon/useWorkspaceTransport';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { PickerList, PickerPopover } from '../../shared/PickerPopover';
 import styles from './BranchPicker.module.css';
 import { baseDisplayName } from './baseName';
 import { type BranchListing, branchOptions } from './branchChoices';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 
-import type { ChatWorkspaceScope } from '../sidePanel/workspaceTarget';
 import type { PlaceFacts } from './gitFacts';
 
 export function ComparisonBasePicker({
     facts,
-    workspace,
     selected,
     anchor,
     onClose,
     onPick,
 }: {
-    workspace?: ChatWorkspaceScope;
     facts: PlaceFacts;
     selected?: string;
     anchor: Element | null;
     onClose: () => void;
     onPick: (base: string) => void;
 }) {
-    const transport = useWorkspaceTransport(workspace);
+    const transport = usePlaceTransport();
     const [listing, setListing] = useState<BranchListing | undefined>(() => {
         const cached = cachedBranchListing(transport, facts.key);
         return cached?.isRepository ? cached : undefined;

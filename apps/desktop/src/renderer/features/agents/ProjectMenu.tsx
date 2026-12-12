@@ -33,7 +33,10 @@ export function ProjectMenu() {
     const filters = CHAT_LIST_OPTIONS.filter(option => option.isOn()).map(option => option.id);
 
     const addFolder = () => {
-        openAddFolderDialog(root.transport, paths => void addFolders(root, project, paths));
+        openAddFolderDialog(
+            root.transportFor({ projectId: project.id }),
+            paths => void addFolders(root, project, paths)
+        );
     };
 
     return (

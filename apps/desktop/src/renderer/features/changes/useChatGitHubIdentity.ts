@@ -1,10 +1,10 @@
 import { autorun, runInAction } from 'mobx';
 import { createContext, use, useEffect } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { backends as windowBackends } from '../backends/backendsStore';
 import { gitFactsOf } from './gitFacts';
-import { gitHubIdentityOf } from './gitHubIdentity';
+import { type ChatGitHubTarget, gitHubIdentityOf } from './gitHubIdentity';
 import { type GitHubGate, gitHubGateForChat, gitHubGateOf, withIssuingChat } from './gitHubIdentityGate';
 
 import type { Backends } from '../backends/backendsStore';
@@ -32,20 +32,34 @@ const shapeOf = (gate: GitHubGate | undefined) =>
     !gate || gate.kind === 'personal' ? 'native' : gate.kind === 'team' ? `team:${gate.repository}` : 'blocked';
 
 /**
- * The GitHub identity of the open chat when it is a chat of a Space that this computer runs. The place's facts are read again whenever what its shared reads
- * may ask `gh` changes, so nothing read under one answer is kept under another.
+ * The GitHub identity of the open chat when it belongs to a Space-linked project. The place's facts are read again whenever
+ * what its shared reads may ask `gh` changes, so nothing read under one answer is kept under another.
  */
 export function useChatGitHubIdentity(
     projectId: string,
     chatId: string | undefined,
     place: Place,
-    backends: Backends = windowBackends
+    backends: Backends = windowBackends,
+    binding?: { backendId: string; spaceId: string; machineId: string }
 ): GitHubIdentity | undefined {
-    const { transport } = useRootStore();
-    const link = chatId
-        ? backends.worker.chats?.find(chat => chat.localChatId === chatId && chat.projectId === projectId)
-        : undefined;
-    const identity = link ? gitHubIdentityOf(link, backends) : undefined;
+    const transport = usePlaceTransport();
+    const link = binding ?? backends.linkOf(projectId);
+    const machineId =
+        binding?.machineId ??
+        (link ? backends.worker.memberships.find(m => m.backendId === link.backendId)?.machineId : undefined);
+    const target: ChatGitHubTarget | undefined =
+        chatId && link && machineId !== undefined
+            ? {
+                  chatId,
+                  projectId,
+                  backendId: link.backendId,
+                  spaceId: link.spaceId,
+                  machineId,
+                  folderId: place.folder.id,
+                  transport,
+              }
+            : undefined;
+    const identity = target ? gitHubIdentityOf(target, backends) : undefined;
     const folderId = place.folder.id;
     const workspaceId = place.workspace?.id;
 

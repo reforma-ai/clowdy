@@ -28,7 +28,7 @@ export function EmptyAsk() {
     const project = useProjectState();
     const ui = useProjectUi();
     const [drafts] = useState(() => draftsOf(project.id));
-    const side = sideChatsOf(project.id);
+    const side = sideChatsOf(ui.projectId);
     const selectionVersion = useRef<number | undefined>(undefined);
     const [source] = useState(() => {
         const chats = visibleChats([...project.chats.values()], ui.chatOrder);

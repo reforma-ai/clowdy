@@ -4,8 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-11
 
-- Enrolled-machine workspaces follow the selected chat: shared Files, Docs, Terminal and Changes panels, explicit per-member machine workspace grants, remote server controls and direct links to reachable development servers (implemented on the development branch, awaiting integration; full Git and worktree parity remain in progress).
-- Drop files and screenshots into replies on enrolled machines, with the same attachment limits as local replies (implemented on the development branch, awaiting integration).
+- Unified enrolled machine workspaces onto the native daemon API over a multiplexed backend tunnel, giving enrolled chats and worktrees the standard Desktop chat composer, Files, Docs, Terminal, Changes, Cmd+K search, full-size attachments, and dev server controls (implemented on the development branch, awaiting integration).
+- Added per-worktree daemon binding in the desktop app, a machine selector when starting drafts, a small machine badge on non-local worktree groups, Space provisioning on first use, and direct opening of your own chats from shared tasks while teammates' chats stay private (implemented on the development branch, awaiting integration).
 - Worktree removal can also delete the branch from origin through an explicit switch, including in bulk cleanup. An enrolled workspace with Personal identity uses the machine’s configured GitHub or GitLab credentials. Team identity uses the authorized GitHub App (implemented on the development branch, awaiting integration).
 - Automatic Personal organizations and browser profile settings, with editable names, uploaded avatars, Gaze and optional Gravatar, appearance and session management (implemented, awaiting integration).
 - Per-chat fast mode on supported models, with a lightning toggle in the model picker (implemented, awaiting integration).

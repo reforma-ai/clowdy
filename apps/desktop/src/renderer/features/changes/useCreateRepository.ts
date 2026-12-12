@@ -2,7 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import { errorMessage } from '@clowdy/lib';
 import { useRef, useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { CREATE_REPOSITORY_TEXT } from './changesActions';
 import { createRepository } from './createRepository';
 
@@ -13,7 +13,7 @@ import type { PlaceFacts } from './gitFacts';
  * does nothing. A failure is a toast with the daemon's reason, and the sync button offers it again, unless the facts then say the folder is a repository after all.
  */
 export function useCreateRepository(facts: PlaceFacts): { creating: boolean; create: () => Promise<void> } {
-    const { transport } = useRootStore();
+    const transport = usePlaceTransport();
     const [creating, setCreating] = useState(false);
     const running = useRef(false);
 

@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 
-import { EphemeralGitChannel, EphemeralGitReceiver } from '../src/backend/githubChannel';
+import {
+    DEFAULT_EPHEMERAL_GIT_TIMEOUT_MS,
+    EphemeralGitChannel,
+    EphemeralGitReceiver,
+    MAX_EPHEMERAL_GIT_TIMEOUT_MS,
+} from '../src/backend/githubChannel';
 
 import type { EphemeralGitRequest, EphemeralGitScope } from '../src/backend/githubChannel';
 
@@ -136,7 +141,6 @@ test('real authenticated worker socket executes without durable credential envel
     const { BackendGitHub } = await import('../src/backend/github');
     const { BackendMachines } = await import('../src/backend/machines');
     const { startBackend } = await import('../src/backend/server');
-    const { BackendChats } = await import('../src/backend/chats');
     const { BackendTasks } = await import('../src/backend/tasks');
     const { WorkerStore } = await import('../src/backend/worker/store');
     const { BackendWorker } = await import('../src/backend/worker/worker');
@@ -177,29 +181,14 @@ test('real authenticated worker socket executes without durable credential envel
             code: machines.createPairing(b.client.principal).code,
         });
         machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
-        const chats = new BackendChats(store, machines, new BackendTasks(store));
-        const folder = chats.createFolder(b.client.principal, space.id, {
+        const tasks = new BackendTasks(store);
+        const folder = tasks.createFolder(b.client.principal, space.id, {
             name: 'Repo',
             gitUrl: 'https://github.com/org/repo.git',
         });
         store.db.run(
-            'INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,folderId,workspace,state,error,runStatus,seq,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [
-                'chat',
-                space.id,
-                paired.machine.id,
-                'private',
-                b.user.id,
-                'Chat',
-                folder.id,
-                JSON.stringify({ mode: 'root' }),
-                'ready',
-                null,
-                null,
-                0,
-                Date.now(),
-                Date.now(),
-            ]
+            'INSERT INTO machine_chats (id,spaceId,machineId,projectId,ownerUserId,runStatus,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?)',
+            ['chat', space.id, paired.machine.id, '', b.user.id, null, Date.now(), Date.now()]
         );
         const github = new BackendGitHub(store);
         github.bindInstallation(b.admin.principal, 1, b.team.id);
@@ -274,4 +263,32 @@ test('real authenticated worker socket executes without durable credential envel
         store.close();
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test('EphemeralGitReceiver evicts old seen IDs past 1024 calls and channel timeout aligns with Team Git', async () => {
+    expect(DEFAULT_EPHEMERAL_GIT_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+    expect(() => new EphemeralGitChannel(scope, () => true, 120_000)).not.toThrow();
+    expect(() => new EphemeralGitChannel(scope, () => true, MAX_EPHEMERAL_GIT_TIMEOUT_MS)).not.toThrow();
+    expect(() => new EphemeralGitChannel(scope, () => true, MAX_EPHEMERAL_GIT_TIMEOUT_MS + 1)).toThrow();
+
+    let operations = 0;
+    const responses: { id: string; ok: boolean }[] = [];
+    const receiver = new EphemeralGitReceiver(
+        scope,
+        async () => async () => {
+            operations++;
+        },
+        response => responses.push({ id: response.id, ok: response.ok })
+    );
+    const base = { ...scope, type: 'github.git' as const, token: 'fixture-secret' };
+    for (let i = 0; i < 1030; i++) {
+        await receiver.receive({ ...base, id: `req-${i}` });
+    }
+    expect(operations).toBe(1030);
+    expect(responses).toHaveLength(1030);
+    expect(responses.every(r => r.ok)).toBe(true);
+    // Recent duplicate IDs remain deduplicated.
+    await receiver.receive({ ...base, id: 'req-1029' });
+    expect(operations).toBe(1030);
+    receiver.disconnect();
 });

@@ -10,8 +10,24 @@ import type { ClowdyEvent } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
 /** Notify only about new transitions, using the activity snapshot before this event is applied. */
-export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
+export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string): void {
     const { data } = event;
+    const sourceDaemonId =
+        daemonId ??
+        (typeof root.resolveDaemonId === 'function'
+            ? root.resolveDaemonId({
+                  projectId: event.projectId,
+                  ...(data.type === 'chat.upserted'
+                      ? { chatId: data.chat.id }
+                      : data.type === 'run.upserted'
+                        ? { runId: data.run.id, ...(data.run.chatId && { chatId: data.run.chatId }) }
+                        : {}),
+              })
+            : undefined);
+    const chatCompletions =
+        typeof root.activity.chatCompletionsForDaemon === 'function'
+            ? root.activity.chatCompletionsForDaemon(sourceDaemonId)
+            : root.activity.chatCompletions;
     let kind: 'completion' | 'attention';
     let chatId: string | undefined;
     let failed = false;
@@ -26,7 +42,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
             kind = 'completion';
             chatId = data.chat.id;
         } else {
-            if (!root.activity.chatCompletions || !completion || completion.legacyFinishedAt !== undefined) return;
+            if (!chatCompletions || !completion || completion.legacyFinishedAt !== undefined) return;
             // Restores and ordinary saves can carry an already completed generation. Remember it so a later update cannot announce it.
             if (!before || before.archivedAt !== undefined || before.completion?.id === completion.id) {
                 root.activity.claimCompletion(completion.id);
@@ -40,7 +56,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
         const run = data.run;
         const before = root.activity.runs.get(run.id);
         if (
-            !root.activity.chatCompletions &&
+            !chatCompletions &&
             run.chatId &&
             !run.parentRunId &&
             before &&
@@ -77,14 +93,24 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
 
     if (!eligible) return;
 
+    const uiProjectId =
+        typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(event.projectId) : event.projectId;
     const ui = root.selectedProjectUi;
-    const project = root.selectedProject;
-    const side = sideChatsOf(event.projectId);
-    const sideChat = project?.chats.get(chatId)?.sideChat;
+    const eventProject =
+        (typeof root.projectState === 'function' ? root.projectState(event.projectId) : undefined) ??
+        root.selectedProject;
+    const activeBinding =
+        typeof root.activePlaceBinding === 'function' ? root.activePlaceBinding(uiProjectId) : undefined;
+    const activeProject = activeBinding
+        ? activeBinding.state
+        : typeof root.projectBindings === 'function' && root.projectBindings(uiProjectId).length > 0
+          ? undefined
+          : root.selectedProject;
+    const side = sideChatsOf(uiProjectId);
+    const sideChat = eventProject?.chats.get(chatId)?.sideChat;
     const visible =
-        root.selectedProjectId === event.projectId &&
+        root.selectedProjectId === uiProjectId &&
         !!ui &&
-        !!project &&
         root.showsProjectScreen &&
         (sideChat ? side.focused : document.visibilityState === 'visible' && document.hasFocus()) &&
         (sideChat
@@ -92,12 +118,13 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
               side.selected === chatId &&
               side.tabs.includes(chatId) &&
               (!side.docked || (ui.sidePanelOpen && ui.sidePanelTab === 'sideChats'))
-            : !ui.sidePanelCoversChat &&
+            : !!activeProject &&
+              !ui.sidePanelCoversChat &&
               !ui.draft &&
               resolveSelection(
-                  project.chats,
-                  visibleChats([...project.chats.values()], ui.chatOrder),
-                  project.runs,
+                  activeProject.chats,
+                  visibleChats([...activeProject.chats.values()], ui.chatOrder),
+                  activeProject.runs,
                   ui.chatId,
                   ui.runId,
                   ui.draft
@@ -116,6 +143,11 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
                     : 'Chat finished',
             projectId: event.projectId,
             chatId,
+            daemonId:
+                sourceDaemonId ??
+                (typeof root.resolveDaemonId === 'function'
+                    ? root.resolveDaemonId({ projectId: event.projectId, chatId })
+                    : 'local'),
         };
         if (
             notificationPreferences.delivery === 'toast' ||

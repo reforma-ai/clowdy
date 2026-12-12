@@ -7,8 +7,8 @@ import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import './markdown/markdown.css';
 
-/** Let each arriving character fade in, with a short cascade across larger chunks. */
-const STREAM_FADE = { animation: 'fadeIn', sep: 'char', duration: 700, stagger: 12 } as const satisfies AnimateOptions;
+/** Fade each arriving chunk together without per-character delays that leave inline code pills blank. */
+const STREAM_FADE = { animation: 'fadeIn', sep: 'word', duration: 150, stagger: 0 } as const satisfies AnimateOptions;
 
 export interface MarkdownProps {
     text: string;

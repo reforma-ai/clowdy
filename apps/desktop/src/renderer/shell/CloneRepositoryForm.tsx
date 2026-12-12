@@ -64,12 +64,15 @@ function comparable(path: string): string {
 }
 
 /** The folder the repository lands in, split for the line that shows it: the part the person already has, and the last name when the repository gets a folder of its own. */
-export function targetParts(target: GitCloneTarget & { path: string }): {
+export function targetParts(
+    target: GitCloneTarget & { path: string },
+    home: string | undefined = homeFolder.path
+): {
     head: string;
     name: string;
     inside: boolean;
 } {
-    const path = tildePath(target.path, homeFolder.path);
+    const path = tildePath(target.path, home);
     const inside = comparable(target.path) !== comparable(target.folder);
     const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
 
@@ -84,6 +87,7 @@ export function targetParts(target: GitCloneTarget & { path: string }): {
  * and the line says which. Clone closes the dialog and runs with a cancellable progress notification.
  */
 export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps) {
+    const home = homeFolder.forTransport(transport);
     const { modal } = useModalContext();
     const [url, setUrl] = useState('');
     const [folder, setFolder] = useState('');
@@ -94,7 +98,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
     const asked = useRef<string>(undefined);
     const starting = useRef(false);
     const chooseButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
-    const choose = nativeFolderDialog();
+    const choose = nativeFolderDialog(transport);
     const address = url.trim();
     const chosen = folder.trim();
     const inputs = `${address}\n${chosen}`;
@@ -177,6 +181,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
                 chosen={chosen}
                 typed={folder}
                 shown={known}
+                home={home}
                 isLocked={false}
                 onPick={choose ? pick : undefined}
                 onType={setFolder}
@@ -188,7 +193,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
                 chooseRef={chooseButton}
             />
 
-            <SaveTo answer={answer} isStale={current === undefined} />
+            <SaveTo answer={answer} home={home} isStale={current === undefined} />
 
             {failure && (
                 <div className={styles.failure} role="alert">
@@ -217,6 +222,7 @@ interface FolderChoiceProps {
     typed: string;
     /** The default folder as the daemon last named it. */
     shown: string | undefined;
+    home?: string;
     isLocked: boolean;
     /** Opens the system dialog; absent in a plain browser, which has a field instead. */
     onPick?: () => void;
@@ -229,7 +235,7 @@ interface FolderChoiceProps {
  * The folder the repository goes to, which the person may choose: with the system dialog in the desktop app, in a field in a plain browser. With none chosen it is the
  * projects folder, which the line says in so many words.
  */
-function FolderChoice({ chosen, typed, shown, isLocked, onPick, onType, onReset, chooseRef }: FolderChoiceProps) {
+function FolderChoice({ chosen, typed, shown, home, isLocked, onPick, onType, onReset, chooseRef }: FolderChoiceProps) {
     const where = chosen || shown;
 
     if (!onPick) {
@@ -242,7 +248,7 @@ function FolderChoice({ chosen, typed, shown, isLocked, onPick, onType, onReset,
                     aria-label="Folder"
                     value={typed}
                     onChange={onType}
-                    placeholder={shown ? tildePath(shown, homeFolder.path) : '/Users/you/code'}
+                    placeholder={shown ? tildePath(shown, home) : '/Users/you/code'}
                     isDisabled={isLocked}
                 />
             </FormField>
@@ -259,7 +265,7 @@ function FolderChoice({ chosen, typed, shown, isLocked, onPick, onType, onReset,
                     </Text>
                     {where ? (
                         <Text variant="sm" className={styles.value} title={where}>
-                            {tildePath(where, homeFolder.path)}
+                            {tildePath(where, home)}
                         </Text>
                     ) : (
                         <Text variant="sm" color="secondary">
@@ -294,10 +300,10 @@ interface SaveToProps {
  * `~`, never shortened in the middle): it is what the person decides by. The default folder is where repositories go, so a repository there always gets a folder of its own, and the words
  * do not claim the folder has files, which the daemon did not say. A refused target says why in the danger colour, with the path when there is one.
  */
-function SaveTo({ answer, isStale }: SaveToProps) {
+function SaveTo({ answer, home, isStale }: SaveToProps & { home?: string }) {
     const target = answer?.target;
     const path = target?.path;
-    const parts = target && path ? targetParts({ ...target, path }) : undefined;
+    const parts = target && path ? targetParts({ ...target, path }, home) : undefined;
     const subject = answer?.chosen ? 'The folder' : 'The default folder';
 
     return (

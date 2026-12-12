@@ -3,6 +3,13 @@ import { stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, sep } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 
+import {
+    type ActorContext,
+    assertProjectAccess,
+    canAccessProject,
+    isWorkspaceVisible,
+    LOCAL_OWNER_ACTOR,
+} from '../actor';
 import { chatCountsByFolder, clearChatFolders } from '../db/chats';
 import {
     deleteProjectRow,
@@ -42,6 +49,7 @@ import type {
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { WorkspaceUse } from '../db/workspaces';
+import type { McpService } from '../mcp/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
 import type { FolderSettingsPatch } from './folderSettings';
@@ -317,6 +325,7 @@ export interface ProjectPatch {
 /** What a project's removal or move must tell the services that watch its folder. */
 export interface ProjectWatchers {
     skills: SkillsService;
+    mcp?: McpService;
 }
 
 function mergeSettings(current: ProjectSettings, patch: SettingsPatch = {}): ProjectSettings {
@@ -464,6 +473,7 @@ export function updateProject(
 
             // The project's skills come from its folders, so a catalog read before is out of date.
             store.emit(projectId, { type: 'skills.changed' });
+            store.emit(projectId, { type: 'mcp.changed' });
             // The skills watchers hold the old folders; the next request for skills watches the new ones.
             store.afterCommit(() => skills.forgetProject(current));
         }
@@ -523,7 +533,7 @@ export function updateProjectFolder(
 export function deleteProject(
     store: Store,
     projectId: string,
-    { attachments, skills }: ProjectWatchers & { attachments: AttachmentsService }
+    { attachments, skills, mcp }: ProjectWatchers & { attachments: AttachmentsService }
 ): void {
     store.tx(() => {
         const project = requireProject(store, projectId);
@@ -541,7 +551,10 @@ export function deleteProject(
         attachments.removeOfProject(projectId);
         deleteProjectRow(store.db, projectId);
         store.emit(projectId, { type: 'project.deleted' });
-        store.afterCommit(() => skills.forgetProject(project));
+        store.afterCommit(() => {
+            skills.forgetProject(project);
+            mcp?.forgetProject(project);
+        });
     });
 }
 
@@ -614,19 +627,34 @@ async function workspaceInfo(
  * few seconds, so nothing here may stop the daemon: the folders are read asynchronously, one project after another, and a project's worktrees a few at a time, so a long list never
  * starts a crowd of processes. With a `projectId` only that project is read (`notFound` when there is none), for a screen that wants one folder's git facts.
  */
-export async function projectsInfo(store: Store, projectId?: string): Promise<ProjectInfo[]> {
-    if (projectId !== undefined) requireProject(store, projectId);
+export async function projectsInfo(
+    store: Store,
+    projectId?: string,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): Promise<ProjectInfo[]> {
+    if (projectId !== undefined) {
+        assertProjectAccess(actor, projectId);
+        requireProject(store, projectId);
+    }
 
     const { projects, counts, chatsIn, workspacesOf } = store.read(() => {
         const wanted = listProjects(store.db).filter(
-            candidate => projectId === undefined || candidate.id === projectId
+            candidate =>
+                canAccessProject(actor, candidate.id) && (projectId === undefined || candidate.id === projectId)
         );
 
         return {
             projects: wanted,
-            counts: projectCounts(store.db),
-            chatsIn: chatCountsByFolder(store.db),
-            workspacesOf: new Map(wanted.map(project => [project.id, listWorkspaceUses(store.db, project.id)])),
+            counts: projectCounts(store.db, actor),
+            chatsIn: chatCountsByFolder(store.db, actor),
+            workspacesOf: new Map(
+                wanted.map(project => [
+                    project.id,
+                    listWorkspaceUses(store.db, project.id).filter(use =>
+                        isWorkspaceVisible(store.db, use.record.id, actor)
+                    ),
+                ])
+            ),
         };
     });
     const info: ProjectInfo[] = [];

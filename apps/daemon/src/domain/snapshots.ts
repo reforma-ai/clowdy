@@ -1,5 +1,14 @@
 import { homedir } from 'node:os';
 
+import {
+    type ActorContext,
+    assertProjectAccess,
+    canAccessProject,
+    getRunOwner,
+    isOwnerVisible,
+    LOCAL_OWNER_ACTOR,
+    sqlChatOwnerCondition,
+} from '../actor';
 import { toTaskAttachment } from '../attachments/service';
 import { readBranchPrefix, readDelegation, readWorktreeStart } from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
@@ -26,12 +35,12 @@ import type {
 import type { Store } from '../store';
 
 /** The cursor and the state are read in one transaction, so a client resuming at `cursor` misses and repeats nothing. */
-export function rootSnapshot(store: Store): RootSnapshot {
+export function rootSnapshot(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): RootSnapshot {
     return store.read(() => ({
         cursor: store.headCursor(),
-        projects: listProjects(store.db),
-        activity: activitySnapshot(store),
-        home: homedir(),
+        projects: listProjects(store.db).filter(project => canAccessProject(actor, project.id)),
+        activity: activitySnapshot(store, actor),
+        ...(actor.owner && { home: homedir() }),
         branchPrefix: readBranchPrefix(store.db),
         worktreeStart: readWorktreeStart(store.db),
         delegation: readDelegation(store.db),
@@ -39,35 +48,60 @@ export function rootSnapshot(store: Store): RootSnapshot {
 }
 
 /** Only the chat and run fields needed for the cross-space activity view. */
-function activitySnapshot(store: Store): ActivitySnapshot {
+function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
+    const chatOwner = sqlChatOwnerCondition(actor, 'chats');
+    const visibleProjectFilter = actor.owner
+        ? ''
+        : (() => {
+              const ids = [...(actor.visibleProjectIds ?? [])];
+              return ids.length > 0 ? ` AND chats.project_id IN (${ids.map(() => '?').join(', ')})` : ' AND 0';
+          })();
+    const visibleProjectParams = actor.owner ? [] : [...(actor.visibleProjectIds ?? [])];
     const chats = store.db
         .query(`
         WITH RECURSIVE visible(id) AS (
-            SELECT id FROM chats WHERE archived_at IS NULL
+            SELECT id FROM chats WHERE archived_at IS NULL AND ${chatOwner.sql}${visibleProjectFilter}
             UNION
             SELECT c.parent_chat_id FROM chats c JOIN visible v ON v.id = c.id
             WHERE c.parent_chat_id IS NOT NULL
         )
-        SELECT id, project_id AS projectId, title, engine, orchestrator_run_id AS orchestratorRunId,
-               parent_chat_id AS parentChatId, side_chat AS sideChat, archived_at AS archivedAt, completion, intermediate_reply AS intermediateReply
-        FROM chats WHERE id IN (SELECT id FROM visible)
+        SELECT chats.id, chats.project_id AS projectId, chats.title, chats.engine, chats.orchestrator_run_id AS orchestratorRunId,
+               chats.parent_chat_id AS parentChatId, chats.side_chat AS sideChat, chats.archived_at AS archivedAt,
+               chats.completion, chats.intermediate_reply AS intermediateReply
+        FROM chats WHERE chats.id IN (SELECT id FROM visible) AND ${chatOwner.sql}${visibleProjectFilter}
     `)
-        .all() as (Omit<ActivityChat, 'completion' | 'intermediateReply' | 'sideChat'> & {
+        .all(...chatOwner.params, ...visibleProjectParams, ...chatOwner.params, ...visibleProjectParams) as (Omit<
+        ActivityChat,
+        'completion' | 'intermediateReply' | 'sideChat'
+    > & {
         sideChat: number;
         completion: string | null;
         intermediateReply: string | null;
     })[];
+    const runOwner = sqlChatOwnerCondition(actor, 'c');
+    const runCond = actor.owner ? `(c.id IS NULL OR ${runOwner.sql})` : runOwner.sql;
+    const runProjectFilter = actor.owner
+        ? ''
+        : (() => {
+              const ids = [...(actor.visibleProjectIds ?? [])];
+              return ids.length > 0 ? ` AND runs.project_id IN (${ids.map(() => '?').join(', ')})` : ' AND 0';
+          })();
     const runs = store.db
         .query(`
-        SELECT id, project_id AS projectId, root_run_id AS rootRunId, parent_run_id AS parentRunId,
-               chat_id AS chatId, name, summary, engine, status, awaiting_user AS awaitingUser,
-               archived_at AS archivedAt, finished_at AS finishedAt
-        FROM runs WHERE archived_at IS NULL AND (
-            id IN (SELECT orchestrator_run_id FROM chats WHERE archived_at IS NULL)
-            OR (parent_run_id IS NOT NULL AND status IN ('running', 'waiting_background', 'waiting_user', 'queued', 'blocked'))
-        )
+        SELECT runs.id, runs.project_id AS projectId, runs.root_run_id AS rootRunId, runs.parent_run_id AS parentRunId,
+               runs.chat_id AS chatId, runs.name, runs.summary, runs.engine, runs.status, runs.awaiting_user AS awaitingUser,
+               runs.archived_at AS archivedAt, runs.finished_at AS finishedAt
+        FROM runs
+        LEFT JOIN runs root ON root.id = runs.root_run_id
+        LEFT JOIN chats c ON c.id = COALESCE(runs.chat_id, root.chat_id)
+        WHERE runs.archived_at IS NULL
+          AND (
+              runs.id IN (SELECT orchestrator_run_id FROM chats WHERE archived_at IS NULL)
+              OR (runs.parent_run_id IS NOT NULL AND runs.status IN ('running', 'waiting_background', 'waiting_user', 'queued', 'blocked'))
+          )
+          AND ${runCond}${runProjectFilter}
     `)
-        .all() as ActivityRun[];
+        .all(...runOwner.params, ...visibleProjectParams) as ActivityRun[];
 
     return {
         chatCompletions: true,
@@ -83,48 +117,69 @@ function activitySnapshot(store: Store): ActivitySnapshot {
     };
 }
 
-export function projectSnapshot(store: Store, projectId: string): ProjectSnapshot {
-    return store.read(() => ({
-        cursor: store.headCursor(),
-        project: requireProject(store, projectId),
-        statuses: listStatuses(store.db, projectId),
-        labels: listLabels(store.db, projectId),
-        chats: listChats(store.db, projectId),
-        tasks: listTasks(store.db, projectId),
-        runs: listRuns(store.db, projectId),
-        chatTaskLinks: listChatTaskLinks(store.db, projectId),
-        runTaskLinks: listRunTaskLinks(store.db, projectId),
-    }));
+export function projectSnapshot(
+    store: Store,
+    projectId: string,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): ProjectSnapshot {
+    return store.read(() => {
+        assertProjectAccess(actor, projectId);
+
+        return {
+            cursor: store.headCursor(),
+            project: requireProject(store, projectId),
+            statuses: listStatuses(store.db, projectId),
+            labels: listLabels(store.db, projectId),
+            chats: listChats(store.db, projectId, actor),
+            tasks: listTasks(store.db, projectId),
+            runs: listRuns(store.db, projectId, actor),
+            chatTaskLinks: listChatTaskLinks(store.db, projectId, actor),
+            runTaskLinks: listRunTaskLinks(store.db, projectId, actor),
+        };
+    });
 }
 
 /** A task with its chats, runs and artifacts. The task is read whether or not it is archived: the snapshot has no archived tasks, and this is how a client opens one. */
-export function taskDetail(store: Store, taskId: string): TaskDetail {
-    return store.read(() => detailOf(store, requireTask(store, taskId)));
+export function taskDetail(store: Store, taskId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): TaskDetail {
+    return store.read(() => {
+        const task = requireTask(store, taskId);
+        assertProjectAccess(actor, task.projectId);
+
+        return detailOf(store, task, actor);
+    });
 }
 
 /**
  * `taskDetail` for the task a key such as `CAR-12` names in the project, the archived one too: how a client reads a task it met as a key in a message, with no id to ask
  * for. `not_found` for a project that does not exist and for anything that is not a key of that project (`findTaskByKey`), never `invalid`: a client reads it as "no such task".
  */
-export function taskDetailByKey(store: Store, projectId: string, key: string): TaskDetail {
+export function taskDetailByKey(
+    store: Store,
+    projectId: string,
+    key: string,
+    actor: ActorContext = LOCAL_OWNER_ACTOR
+): TaskDetail {
     return store.read(() => {
+        assertProjectAccess(actor, projectId);
         const task = findTaskByKey(store, requireProject(store, projectId), key);
 
         if (!task) {
             throw notFound('Task', key);
         }
 
-        return detailOf(store, task);
+        return detailOf(store, task, actor);
     });
 }
 
-function detailOf(store: Store, task: Task): TaskDetail {
+function detailOf(store: Store, task: Task, actor: ActorContext): TaskDetail {
     return {
         taskId: task.id,
         task,
-        chatIds: chatIdsOfTask(store.db, task.id),
-        runIds: runIdsOfTask(store.db, task.id),
-        artifacts: listArtifactsOfTask(store.db, task.id),
+        chatIds: chatIdsOfTask(store.db, task.id, actor),
+        runIds: runIdsOfTask(store.db, task.id, actor),
+        artifacts: listArtifactsOfTask(store.db, task.id).filter(
+            artifact => !artifact.runId || isOwnerVisible(getRunOwner(store.db, artifact.runId), actor)
+        ),
         attachments: listTaskAttachments(store.db, task.id).map(toTaskAttachment),
     };
 }

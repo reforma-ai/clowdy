@@ -12,7 +12,6 @@ import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { backends } from '../backends/backendsStore';
-import { linkedSharedChats, openSharedChat } from '../backends/linkedSharedChats';
 import { localChatResolver } from '../backends/taskChatActivity';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { AssigneeProperty } from './AssigneeProperty';
@@ -100,8 +99,22 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
     const { source } = project;
-    // The backend's words for what a Space of it cannot do yet; the local project can do everything.
-    const whyNotStart = source?.whyNot('start');
+    const machineChoices = source && project.backendOnly ? root.spaceMachineChoices(project.id) : [];
+    const directoryLoaded = Boolean(
+        source?.target &&
+            root.backends?.directories?.has(
+                source.target.connectionId ?? root.backends.connectionOfBackend?.(source.target.backendId)?.id ?? ''
+            )
+    );
+    const whyNotStart = source
+        ? !source.supports('start')
+            ? source.whyNot('start')
+            : project.backendOnly &&
+                (directoryLoaded || machineChoices.length > 0) &&
+                !machineChoices.some(c => c.online && c.status !== 'revoked')
+              ? 'No machine is available for this Space yet'
+              : undefined
+        : undefined;
     const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
@@ -110,7 +123,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const update = async (changes: TaskChanges) =>
         (await sendWithUndo(root, project, [{ type: 'task.update', taskId: task.id, ...changes }]))[0].ok;
 
-    const start = () => startTask(project, ui, task.id);
+    const start = () => startTask(project, ui, task.id, root);
     const canArchive = source?.supports('archive') ?? true;
     const canDelete = source?.supports('delete') ?? true;
 
@@ -249,25 +262,71 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                             backends.worker.memberships,
                             project.chats
                         )}
+                        remoteChatOf={(machineId, localChatId) => {
+                            const binding = root
+                                .projectBindings(project.id)
+                                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                            if (binding?.state && binding.state.status === 'ready') {
+                                const chat = binding.state.chats.get(localChatId);
+                                if (!chat) return undefined;
+                                return {
+                                    title: chat.title,
+                                    canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
+                                };
+                            }
+                            if (binding?.state) {
+                                return {
+                                    canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
+                                };
+                            }
+                            const choice = root
+                                .spaceMachineChoices(project.id)
+                                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                            return choice?.online && choice.status !== 'revoked' ? { canOpen: true } : undefined;
+                        }}
                         onOpenLocal={localChatId => {
                             // The member's own local chat lives in the linked project's local chats, not in the shared ones.
                             if (project.backendOnly) return;
-                            linkedSharedChats.hide(project.id);
                             void openChat(root, project, ui, localChatId);
                         }}
-                        onOpen={chatId => {
-                            if (
-                                !openSharedChat(
-                                    { id: project.id, name: project.project.name, backendOnly: project.backendOnly },
-                                    chatId
-                                )
-                            )
-                                toast.error({ message: 'Sign in to the backend of this Space to open its chats' });
+                        onOpenRemote={(machineId, chatId) => {
+                            void (async () => {
+                                const existing = root
+                                    .projectBindings(project.id)
+                                    .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                                if (existing?.state && existing.status !== 'offline' && existing.status !== 'revoked') {
+                                    await openChat(root, existing.state, ui, chatId);
+                                    return;
+                                }
+                                const choice = root
+                                    .spaceMachineChoices(project.id)
+                                    .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                                if (!choice?.connectionId || !choice.online || choice.status === 'revoked') {
+                                    toast.error({ message: 'This remote machine is unavailable' });
+                                    return;
+                                }
+                                try {
+                                    const ensured = await root.ensureEnrolledSpace({
+                                        connectionId: choice.connectionId,
+                                        machineId,
+                                        backendId: choice.backendId,
+                                        spaceId: source.target.spaceId,
+                                    });
+                                    await openChat(root, ensured.state, ui, chatId);
+                                } catch (error) {
+                                    toast.error({
+                                        message:
+                                            error instanceof Error
+                                                ? error.message
+                                                : 'This remote machine is unavailable',
+                                    });
+                                }
+                            })();
                         }}
                     />
                 ) : (
                     !project.backendOnly &&
-                    !root.sharedChatsShown && (
+                    !root.backendOnlySelected && (
                         <TaskChats
                             rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
                             onOpen={chatId => void openChat(root, project, ui, chatId)}

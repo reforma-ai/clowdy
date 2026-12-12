@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
+import { type ActorContext, getChatOwner, sameChatOwner } from '../actor';
 import { readClowdyWorkflowsEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
@@ -208,7 +209,10 @@ export class WorkflowService {
         }
 
         const folder = this.originFolderOf(input.originChatId);
-        const old = input.resume === undefined ? undefined : this.resumable(input.resume, origin.projectId, folder);
+        const old =
+            input.resume === undefined
+                ? undefined
+                : this.resumable(input.resume, origin.projectId, folder, input.originChatId);
         const source = await this.sourceOf(input, folder, old);
         const args = (input.args ?? old?.args ?? null) as JsonValue;
 
@@ -386,10 +390,17 @@ export class WorkflowService {
         return { ...parsed, errors };
     }
 
-    private resumable(runId: string, projectId: string, folder: string): WorkflowRun {
+    private resumable(runId: string, projectId: string, folder: string, originChatId?: string): WorkflowRun {
         const old = getWorkflowRun(this.store.db, runId);
 
         if (!old) {
+            throw notFound('Workflow run', runId);
+        }
+
+        if (
+            originChatId !== undefined &&
+            !sameChatOwner(getChatOwner(this.store.db, old.originChatId), getChatOwner(this.store.db, originChatId))
+        ) {
             throw notFound('Workflow run', runId);
         }
 
@@ -426,7 +437,13 @@ export class WorkflowService {
         return callDetail(this.store.db, requireWorkflowRun(this.store, runId), index);
     }
 
-    list(query: { chatId?: string; projectId?: string; limit?: number; cursor?: string }): RunsPage {
+    list(query: {
+        chatId?: string;
+        projectId?: string;
+        actor?: ActorContext;
+        limit?: number;
+        cursor?: string;
+    }): RunsPage {
         return runsPage(this.store.db, query);
     }
 

@@ -7,14 +7,21 @@ import type { ChatWorkspace, FolderId, ProjectFolder } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi } from '../../stores';
 
 /** A folder action starts in its checkout; the shortcut uses the open chat's place. */
-export function openNewChat(project: ProjectState | undefined, ui: ProjectUi, folderId?: FolderId): void {
+export function openNewChat(
+    project: ProjectState | undefined,
+    ui: ProjectUi,
+    folderId?: FolderId,
+    daemonId: string | null = null
+): void {
     if (!project) {
         if (ui.draft && folderId === undefined) ui.showChat();
         else
             ui.openDraft(
                 [],
                 null,
-                folderId === undefined && newChatDefaults.worktree === 'new' ? { mode: 'new' } : null
+                folderId === undefined && newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
+                null,
+                daemonId
             );
         return;
     }
@@ -22,7 +29,7 @@ export function openNewChat(project: ProjectState | undefined, ui: ProjectUi, fo
     const { chats, runs } = project;
     const main = mainFolder(project.project).id;
     if (folderId !== undefined) {
-        ui.openDraft([], folderId === main ? null : folderId);
+        ui.openDraft([], folderId === main ? null : folderId, null, null, daemonId);
         return;
     }
     // Reopening the new-chat page must keep its chosen place, including when
@@ -50,7 +57,9 @@ export function openNewChat(project: ProjectState | undefined, ui: ProjectUi, fo
             ? { mode: 'new' }
             : newChatDefaults.worktree === 'current' && workspace?.folderId === target
               ? { mode: 'existing', path: workspace.path }
-              : null
+              : null,
+        null,
+        daemonId
     );
 }
 
@@ -62,11 +71,14 @@ export function openNewChatIn(
     project: Pick<ProjectState, 'project'>,
     ui: Pick<ProjectUi, 'openDraft'>,
     folder: ProjectFolder,
-    workspace: Pick<ChatWorkspace, 'path'> | undefined
+    workspace: Pick<ChatWorkspace, 'path'> | undefined,
+    daemonId: string | null = null
 ): void {
     ui.openDraft(
         [],
         folder.id === mainFolder(project.project).id ? null : folder.id,
-        workspace ? { mode: 'existing', path: workspace.path } : null
+        workspace ? { mode: 'existing', path: workspace.path } : null,
+        null,
+        daemonId
     );
 }

@@ -1,9 +1,7 @@
-import { PanelLoadingState } from '@clowdy/components/Panel';
-import { Text } from '@clowdy/components/Text';
 import { FileManagerView } from '@clowdy/file-manager/react';
 import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -25,7 +23,6 @@ import {
     placePath,
 } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
-import { useChatWorkspace } from '../sidePanel/workspaceTarget';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { docsScopeOf } from './docsScope';
 import styles from './FilesTab.module.css';
@@ -40,25 +37,12 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const project = useProjectState();
     const ui = useProjectUi();
     const files = useFilesStore();
-    const scope = useChatWorkspace();
-    const projectId = scope?.target.projectId ?? project.project.id;
-    const manager = files.managerOf(projectId, place, variant);
-    const [hydrated, setHydrated] = useState<typeof manager>();
-    useEffect(() => {
-        if (!scope) return;
-        let current = true;
-        void files.startedManagerOf(projectId, place, variant).then(ready => {
-            if (current) setHydrated(ready);
-        });
-        return () => {
-            current = false;
-        };
-    }, [scope, files, projectId, place, variant, manager]);
+    const manager = files.managerOf(project.project.id, place, variant);
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
     const apps = useOpenApps();
-    const git = useFolderGit(project.id, place.folder.id, place.workspace, !scope);
+    const git = useFolderGit(project.id, place.folder.id, place.workspace);
     // Add to chat over words selected in the open file's source; the file is read when the words are quoted, since the one editor shows every tab.
     const addToChat = useAddToChat(() => {
         const path = manager.tabs.active?.path;
@@ -96,9 +80,6 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     useHotkeyScope(FILES_SCOPE);
     useCommands(FILES_SCOPE, filesCommands({ toggleHidden: () => treeLayout.setShowHidden(!treeLayout.showHidden) }));
 
-    // Restore authorized dirty buffers before the replacement view can accept input.
-    if (scope && hydrated !== manager) return <PanelLoadingState />;
-
     return (
         <FileManagerView
             className={styles.view}
@@ -108,9 +89,9 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
             scope={variant === 'docs' ? docsScopeOf(manager) : undefined}
             filterPlaceholder={variant === 'docs' ? 'Filter documents' : undefined}
             emptyText={variant === 'docs' ? 'No documents yet' : 'No files yet'}
-            editorExtensions={scope ? undefined : addToChat}
+            editorExtensions={addToChat}
             menuItems={targets => [
-                ...(!scope && canMentionFiles && targets.length > 0
+                ...(canMentionFiles && targets.length > 0
                     ? [
                           {
                               id: 'add-to-chat',
@@ -123,10 +104,10 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                           },
                       ]
                     : []),
-                ...(scope ? [] : openItems(targets)),
+                ...openItems(targets),
             ]}
             onEntryDragStart={
-                !scope && canMentionFiles
+                canMentionFiles
                     ? (targets, transfer) => {
                           transfer.setData(FILE_REFERENCE_DRAG_TYPE, JSON.stringify(fileReferences(place, targets)));
                           transfer.effectAllowed = 'copyMove';
@@ -157,9 +138,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
 export default function FilesTab({ variant = 'files' }: { variant?: 'files' | 'docs' }) {
     const project = useProjectState();
     const ui = useProjectUi();
-    const scope = useChatWorkspace();
-    if (scope === null || (!scope && ui.routedChat)) return <Text>Workspace unavailable for this chat</Text>;
-    const place = scope?.target.place ?? panelPlace(project, ui);
+    const place = panelPlace(project, ui);
 
     return isPlaceReady(place) ? <PlaceFiles place={place} variant={variant} /> : <PlaceWaiting />;
 }

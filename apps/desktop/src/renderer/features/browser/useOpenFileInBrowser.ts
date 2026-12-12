@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 
 import { fileUrl } from '../../../shared/browser';
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi } from '../../stores';
 import { useBrowserEnabled } from '../../stores/useBrowserEnabled';
 import { useRemoteMode } from '../remote/useRemoteMode';
@@ -13,7 +14,7 @@ import { useRemoteMode } from '../remote/useRemoteMode';
  */
 export function useOpenFileInBrowser(): ((path: string) => void) | undefined {
     const ui = useProjectUi();
-    const { remote } = useRemoteMode();
+    const { remote } = useRemoteMode(useOptionalPlaceTransport());
     const enabled = useBrowserEnabled();
     // Drawn on a server in a test, where there is no window.
     const browser = typeof window === 'undefined' ? undefined : window.desktop?.browser;

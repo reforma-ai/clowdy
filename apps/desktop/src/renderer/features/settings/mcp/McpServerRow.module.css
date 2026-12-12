@@ -1,0 +1,41 @@
+.row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xl);
+}
+
+.body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+    transition: opacity 150ms ease-out;
+}
+
+.row[data-off] .body {
+    opacity: 0.55;
+}
+
+.titleLine {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.name {
+    min-width: 0;
+}
+
+.summary {
+    overflow-wrap: anywhere;
+}
+
+.side {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-sm);
+}

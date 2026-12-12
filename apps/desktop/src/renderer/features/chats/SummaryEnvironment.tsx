@@ -7,6 +7,7 @@ import { Copy, Folder, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14
 import { Github } from '@clowdy/icons/logo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { useProjectState, useProjectUi } from '../../stores';
@@ -183,6 +184,8 @@ export function BranchRow({
 /** The folder the chat works in and where it is: its name, and its path cut at its start. A press opens the menu of a path (`PathMenu`), the same as elsewhere. */
 export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean }) {
     const project = useProjectState();
+    const transport = useOptionalPlaceTransport();
+    const home = homeFolder.forTransport(transport);
     const { place } = git;
     // A worktree that is not made yet has no path to show: the folder is what the chat stands in until its first turn.
     const path = pending ? place.folder.path : placePath(place);
@@ -191,8 +194,8 @@ export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean 
     return (
         <SummaryRow
             icon={place.workspace && !pending ? <WorktreeFolder /> : <Folder />}
-            detail={<PathText className={styles.path} path={tildePath(path, homeFolder.path)} emphasizeName={false} />}
-            pressLabel={`Folder ${git.folderName}, ${tildePath(path, homeFolder.path)}`}
+            detail={<PathText className={styles.path} path={tildePath(path, home)} emphasizeName={false} />}
+            pressLabel={`Folder ${git.folderName}, ${tildePath(path, home)}`}
             menu={
                 pending
                     ? undefined

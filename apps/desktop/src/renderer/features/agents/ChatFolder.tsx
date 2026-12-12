@@ -86,7 +86,16 @@ export function ChatFolder({ name, folder, missing, workspace, showFolder = true
                     missing={gone}
                     repair={repair}
                     git={git}
-                    onNewChat={() => openNewChatIn(project, ui, folder, workspace)}
+                    onNewChat={() => {
+                        const daemonId = root.resolveDaemonId({ projectId: project.id });
+                        openNewChatIn(
+                            project,
+                            ui,
+                            folder,
+                            workspace,
+                            daemonId === root.daemons.primaryId ? null : daemonId
+                        );
+                    }}
                     extra={
                         workspace
                             ? worktreeMenuExtras({

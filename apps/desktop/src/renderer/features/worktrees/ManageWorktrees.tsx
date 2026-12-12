@@ -1,6 +1,7 @@
 import { openFormDialog } from '@clowdy/components/modals';
 import { folderNames } from '@clowdy/protocol';
 
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { RootStoreProvider } from '../../stores';
 import { openFolderWorkspace } from '../settings/projects/FolderWorkspaceDialog';
 import { FolderWorktreesList } from './FolderWorktreesList';
@@ -11,6 +12,7 @@ import type { RootStore } from '../../stores';
 export interface ManageWorktreesProps {
     root: RootStore;
     projectId: ProjectId;
+    daemonId?: string;
     folderId?: FolderId;
     initialTab?: 'settings' | 'worktrees';
     initialTidy?: boolean;
@@ -20,11 +22,14 @@ export interface ManageWorktreesProps {
 export function openManageWorktrees({
     root,
     projectId,
+    daemonId,
     folderId,
     initialTab = 'worktrees',
     initialTidy = false,
 }: ManageWorktreesProps): void {
-    const project = root.projects.find(candidate => candidate.id === projectId);
+    const resolvedDaemonId = daemonId ?? root.resolveDaemonId({ projectId });
+    const project =
+        root.navigationProjects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project;
     const index = folderId ? project?.folders.findIndex(folder => folder.id === folderId) : 0;
     const folder = index === undefined || index < 0 ? undefined : project?.folders[index];
     if (!folder || !project) return;
@@ -38,11 +43,14 @@ export function openManageWorktrees({
         });
         return;
     }
+    const transport = root.transportFor({ projectId, daemonId: resolvedDaemonId });
     openFormDialog({
         width: 540,
         component: (
             <RootStoreProvider value={root}>
-                <FolderWorktreesList projectId={projectId} initialTidy={initialTidy} />
+                <PlaceTransportProvider value={transport}>
+                    <FolderWorktreesList projectId={projectId} daemonId={resolvedDaemonId} initialTidy={initialTidy} />
+                </PlaceTransportProvider>
             </RootStoreProvider>
         ),
     });

@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } fro
 import { join } from 'node:path';
 import { isTerminalSize, MAX_TERMINALS } from '@clowdy/protocol';
 
+import { type ActorContext, actorKey, canAccessProject, LOCAL_OWNER_ACTOR } from '../actor';
 import { ownsPlace } from '../domain/places';
 import { CommandError, conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { isBelow, normalizeFsPath, outside } from '../fs/paths';
@@ -73,7 +74,8 @@ export class TerminalService {
         request: TerminalCreate,
         place?: Place,
         typed?: (shell: Shell) => string,
-        server?: ServerTerminal
+        server?: ServerTerminal,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): TerminalInfo {
         if (!isTerminalSize(request.cols, request.rows)) {
             throw invalid('The size of the terminal is not one a terminal can have');
@@ -105,6 +107,7 @@ export class TerminalService {
         // Before anything is started: a line that cannot be typed safely refuses the terminal.
         const line = typed?.(shell);
         const session = new TerminalSession(id, {
+            ownerKey: actorKey(actor),
             projectId: project.id,
             folderId: folder.id,
             ...(place?.workspace && { workspaceId: place.workspace.id }),
@@ -161,6 +164,7 @@ export class TerminalService {
         if (!project.folders.some(folder => folder.id === request.folderId)) throw notFound('Folder', request.folderId);
         const id = newId('trm');
         const session = new TerminalSession(id, {
+            ownerKey: 'owner',
             projectId: project.id,
             folderId: request.folderId,
             cwd: operation.cwd,
@@ -183,18 +187,29 @@ export class TerminalService {
     }
 
     /** Running terminals and recently exited ones, oldest first; those of one project when it is named. */
-    list(projectId?: string): TerminalInfo[] {
+    list(projectId?: string, actor: ActorContext = LOCAL_OWNER_ACTOR): TerminalInfo[] {
+        const callerKey = actorKey(actor);
         return [...this.#sessions.values()]
-            .filter(session => projectId === undefined || session.spec.projectId === projectId)
+            .filter(
+                session =>
+                    (session.spec.ownerKey ?? 'owner') === callerKey &&
+                    canAccessProject(actor, session.spec.projectId) &&
+                    (projectId === undefined || session.spec.projectId === projectId)
+            )
             .map(session => this.#info(session));
     }
 
-    find(id: string): TerminalSession | undefined {
-        return this.#sessions.get(id);
+    find(id: string, actor?: ActorContext): TerminalSession | undefined {
+        const session = this.#sessions.get(id);
+        if (!session || !actor) return session;
+
+        return (session.spec.ownerKey ?? 'owner') === actorKey(actor) && canAccessProject(actor, session.spec.projectId)
+            ? session
+            : undefined;
     }
 
-    require(id: string): TerminalSession {
-        const session = this.find(id);
+    require(id: string, actor?: ActorContext): TerminalSession {
+        const session = this.find(id, actor);
 
         if (!session) {
             throw notFound('Terminal', id);
@@ -204,8 +219,8 @@ export class TerminalService {
     }
 
     /** Ends the shell and forgets the terminal. */
-    remove(id: string): void {
-        this.require(id).dispose();
+    remove(id: string, actor?: ActorContext): void {
+        this.require(id, actor).dispose();
         this.#sessions.delete(id);
         this.#servers.delete(id);
     }

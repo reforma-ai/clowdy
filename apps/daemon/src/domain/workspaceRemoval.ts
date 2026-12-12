@@ -4,6 +4,7 @@ import { lstat, open, readdir, readlink, rm, rmdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
+import { type ActorContext, getChatOwner, isOwnerVisible, isWorkspaceVisible } from '../actor';
 import { getChat, listChatDescendants, runsOfChat } from '../db/chats';
 import { getProject, listProjects } from '../db/projects';
 import { getRunWork, listActiveRuns } from '../db/runs';
@@ -1028,6 +1029,8 @@ export interface WorktreeRemoval {
 
 /** What a caller adds to a removal by path without the domain knowing about it. */
 export interface WorktreeRemovalHooks {
+    /** Actor invoking the removal: checked before mutating state and re-verified inside the exclusive lock. */
+    actor?: ActorContext;
     /** Internal durable admission while the exact native path and chat set are reserved. */
     beforeEffects?: () => Promise<void>;
     beforeTreeRemoval?: () => void | (() => void) | Promise<void | (() => void)>;
@@ -1157,6 +1160,14 @@ export async function removeWorktree(
         }
     };
     assertIdle(first);
+    if (
+        hooks.actor &&
+        first &&
+        (!isWorkspaceVisible(store.db, first.id, hooks.actor) ||
+            chatsOfWorkspace(store.db, first.id).some(id => !isOwnerVisible(getChatOwner(store.db, id), hooks.actor)))
+    ) {
+        throw conflict('Another member owns or has chats in this worktree');
+    }
     if (request.expectedChatIds !== undefined && !sameIds(new Set(request.expectedChatIds), initial.ids)) {
         throw conflict('The chats linked to this worktree changed. Try again');
     }
@@ -1227,6 +1238,15 @@ export async function removeWorktree(
                 throw conflict('A chat in this worktree is still working');
             }
 
+            // Re-verify ownership inside the exclusive lock to close TOCTOU windows with concurrent worktree/chat ops.
+            if (
+                hooks.actor &&
+                current.record &&
+                (!isWorkspaceVisible(store.db, current.record.id, hooks.actor) ||
+                    [...affected.ids].some(id => !isOwnerVisible(getChatOwner(store.db, id), hooks.actor)))
+            ) {
+                throw conflict('Another member owns or has chats in this worktree');
+            }
             // Other projects may use the same physical directory; their chats are not in this command's preview.
             if (otherWorkspaceChatUse(store, request.path, current.record?.id)) {
                 throw conflict('Another space or folder has chats in this worktree');

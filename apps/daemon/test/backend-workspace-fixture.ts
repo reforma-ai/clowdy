@@ -8,7 +8,6 @@ import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { startHarness } from './helpers';
 
-import type { BackendWorkspaceSession } from '@clowdy/protocol';
 import type { DaemonOptions } from '../src/daemon';
 
 /** What a test opened, closed by `closeFixtures`. Each importing test file registers its own hooks (`afterEach`). */
@@ -20,9 +19,10 @@ export async function closeFixtures(): Promise<void> {
 
 /** A disposable backend and a disposable native daemon enrolled in it as a machine. */
 export async function fixture(daemon: DaemonOptions = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'workspace-sessions-'));
+    const dir = mkdtempSync(join(tmpdir(), 'workspace-tunnel-'));
     const store = new BackendStore(dir);
     const { admin, client, user, team } = store.bootstrap()!;
+    const space = store.createSpace(client.principal, team.id, 'Main');
     const server = startBackend(store);
     const url = `http://127.0.0.1:${server.port}`;
     const h = await startHarness({}, daemon);
@@ -51,20 +51,33 @@ export async function fixture(daemon: DaemonOptions = {}) {
                 ...(init.headers as Record<string, string>),
             },
         });
-    const open = (token: string) => call(token, `/v1/machines/${machine.id}/workspace-sessions`, 'POST');
-    const connect = async (token: string) => {
+    const remote = (token: string, target: string, method = 'GET', init: RequestInit = {}) =>
+        call(token, `/v1/machines/${machine.id}/daemon/v1/${target}`, method, init);
+    const waitReady = async (token = client.token) => {
         for (let i = 0; i < 150; i++) {
-            const response = await open(token);
-            if (response.ok) return (await response.json()) as BackendWorkspaceSession;
+            const response = await remote(token, 'health');
+            if (response.ok) return;
             await Bun.sleep(20);
         }
         throw new Error('Workspace worker did not connect');
     };
-    const session = await connect(client.token);
-    /** A native request through a session: `target` is the daemon's own path after `/v1/`. */
-    const remote = (token: string, id: string, target: string, method = 'GET', init: RequestInit = {}) =>
-        call(token, `/v1/workspace-sessions/${id}/${target}`, method, init);
-    return { store, machines, machine, client, admin, user, team, h, url, call, open, connect, session, remote };
+    await waitReady();
+    return {
+        store,
+        machines,
+        machine,
+        client,
+        admin,
+        user,
+        team,
+        space,
+        backendId: store.backendId,
+        h,
+        url,
+        call,
+        remote,
+        waitReady,
+    };
 }
 
 /** Reads Server-Sent Events frames as they arrive. */

@@ -73,6 +73,8 @@ describe('personMarkdown', () => {
 
     it('does not take ```code``` on one line for a fence', () => {
         expect(personMarkdown('```code``` then @src/a.ts', { taskOfKey })).toBe('```code``` then `src/a.ts`');
+        const spans = '```first``` then ```second```';
+        expect(personMarkdown(spans)).toBe(spans);
     });
 
     it('turns a skill of the person, asked for as /name or $name, into inline code with the name as it was picked', () => {

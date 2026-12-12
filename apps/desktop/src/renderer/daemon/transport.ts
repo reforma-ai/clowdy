@@ -60,6 +60,7 @@ import type {
     GitSyncTarget,
     GitViewedMark,
     Health,
+    McpCatalog,
     PowerSettings,
     ProjectFileMatch,
     ProjectId,
@@ -167,6 +168,8 @@ export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state
 
 /** The only way the UI talks to a daemon. */
 export interface Transport {
+    /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
+    readonly isLocal?: boolean;
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
@@ -181,74 +184,6 @@ export interface Transport {
      * pushed: a folder's branches and worktrees change in a terminal or by an agent. `unavailable` for a folder gone from the disk.
      */
     getFolderGit: (projectId: ProjectId, folderId: FolderId) => Promise<FolderGit>;
-    /** Finite read-only Git adapter addressed by backend chat, never by a local project route */
-    chatStashInspect?: (
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatStashInspect
-    ) => Promise<GitStashResult>;
-    chatStashMutate?: (
-        spaceId: string,
-        chatId: string,
-        action: 'restore' | 'delete',
-        request: import('@clowdy/protocol').BackendChatStashMutation
-    ) => Promise<void>;
-    chatWorktreeRemoval?: (
-        spaceId: string,
-        chatId: string
-    ) => {
-        preview: (
-            expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace,
-            mode?: 'options' | 'origin' | 'personal-origin'
-        ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalPreview>;
-        confirm: (
-            request: import('@clowdy/protocol').BackendChatWorktreeRemovalConfirm
-        ) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalStatus>;
-        status: (operationId: string) => Promise<import('@clowdy/protocol').BackendChatWorktreeRemovalStatus>;
-    };
-    chatComparisonBase?: (
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatComparisonBase
-    ) => Promise<CommandResult>;
-    chatSwitchDirty?: (
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatSwitchDirty
-    ) => Promise<import('@clowdy/protocol').GitSwitchResult>;
-    chatSwitchLocal?: (
-        spaceId: string,
-        chatId: string,
-        request: import('@clowdy/protocol').BackendChatSwitchLocal
-    ) => Promise<import('@clowdy/protocol').GitSwitchResult>;
-    chatBranchWrites?: (
-        spaceId: string,
-        chatId: string,
-        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace,
-        expectedHead: string
-    ) => Pick<Transport, 'createGitBranch' | 'deleteGitBranch'>;
-    chatServers?: (
-        spaceId: string,
-        chatId: string,
-        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
-    ) => Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>;
-    chatGitSelectedWrites?: (
-        spaceId: string,
-        chatId: string,
-        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
-    ) => Pick<Transport, 'commitGit' | 'discardGit'>;
-    chatGitViewedWrites?: (
-        spaceId: string,
-        chatId: string,
-        expectedPlace: import('@clowdy/protocol').BackendChatExpectedPlace
-    ) => Pick<Transport, 'setGitViewed' | 'clearGitViewed'>;
-    chatGitReads?: (
-        spaceId: string,
-        chatId: string
-    ) => Pick<
-        Transport,
-        'getGitHead' | 'getGitStatus' | 'getGitChanges' | 'getGitBranches' | 'getGitFile' | 'getGitViewed'
-    >;
     getGitHead: (projectId: ProjectId, place: PlaceRef) => Promise<{ branch?: string; detached?: boolean }>;
     /**
      * What git says of a place: its branch (or detached or unborn HEAD), its upstream, the files that are not committed and how far the branch is from its base
@@ -656,6 +591,14 @@ export interface Transport {
     getProjectIcon: (projectId: ProjectId) => Promise<Blob | undefined>;
     /** The skills agents get: system and user ones, and with a project also that project's. */
     getSkills: (projectId?: ProjectId) => Promise<SkillCatalog>;
+    /** Clowdy-managed MCP servers and provider config file paths for global scope or one Space. */
+    getMcp: (projectId?: ProjectId) => Promise<McpCatalog>;
+    /** Ensures a provider's MCP config file exists so the desktop app can open it. */
+    createMcpProviderConfig: (input: {
+        providerId: string;
+        projectId?: ProjectId;
+        folderId?: string;
+    }) => Promise<{ path: string }>;
     getBriefbackStatus: () => Promise<import('@clowdy/protocol').BriefbackStatus>;
     checkBriefbackUpdate: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackUpdateStatus>;
     installBriefback: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackStatus>;

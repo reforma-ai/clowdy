@@ -27,7 +27,8 @@ export function SideChatsView({
 }) {
     const project = useProjectState();
     const root = useRootStore();
-    const store = sideChatsOf(project.id);
+    const uiProjectId = typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(project.id) : project.id;
+    const store = sideChatsOf(uiProjectId);
     const chat = store.selected ? project.chats.get(store.selected) : undefined;
     const closed = [...project.chats.values()].filter(
         item => isSideChat(item) && item.archivedAt === undefined && !store.tabs.includes(item.id)
@@ -36,7 +37,7 @@ export function SideChatsView({
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const ui = root.selectedProjectUi;
     const visible =
-        root.selectedProjectId === project.id &&
+        root.selectedProjectId === uiProjectId &&
         store.visible &&
         root.showsProjectScreen &&
         !root.ui.settingsOpen &&

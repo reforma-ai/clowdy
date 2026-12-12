@@ -1,0 +1,249 @@
+import { makeAutoObservable, observable, runInAction } from 'mobx';
+
+import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId, parseRemoteDaemonId } from '../../shared/daemons';
+import { createUnavailableTransport } from './config';
+import { HttpTransport } from './httpTransport';
+
+import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../../shared/backends';
+import type { Transport } from './transport';
+
+export type DaemonEntryKind = 'local' | 'remote' | 'enrolled';
+export type DaemonEntryStatus = 'connecting' | 'connected' | 'offline' | 'revoked' | 'unavailable' | 'failed';
+
+export interface DaemonEntry {
+    readonly daemonId: string;
+    readonly kind: DaemonEntryKind;
+    readonly connectionId?: string;
+    readonly machineId?: string;
+    readonly backendId?: string;
+    transport: Transport;
+    status: DaemonEntryStatus;
+    error?: string;
+}
+
+export interface DaemonRegistryOptions {
+    primaryId?: string;
+    ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
+    wrapTransport?: (transport: Transport) => Transport;
+    createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
+}
+
+function statusMessage(status: DaemonEntryStatus, error?: string): string {
+    if (error) return error;
+    switch (status) {
+        case 'revoked':
+            return 'Workspace access was revoked';
+        case 'offline':
+            return 'This machine is offline';
+        case 'connecting':
+            return 'Connecting to this machine';
+        case 'failed':
+            return "Couldn't reach this machine";
+        default:
+            return 'This machine is unavailable';
+    }
+}
+
+/**
+ * Pool of daemon transports in the renderer, keyed by canonical daemon ID (`local`, `remote:<env>`, `enrolled:<connectionId>:<machineId>`).
+ * Enrolled/remote daemons never silently fall back to the local daemon when offline, revoked, or unregistered.
+ */
+export class DaemonRegistry {
+    readonly entries = observable.map<string, DaemonEntry>({}, { deep: false });
+    readonly primaryId: string;
+    readonly primary: Transport;
+    readonly #ensureWorkspace?: DaemonRegistryOptions['ensureWorkspace'];
+    readonly #wrap: (transport: Transport) => Transport;
+    readonly #createEnrolledTransport: (binding: BackendWorkspaceBinding) => Transport;
+    readonly #pending = new Map<string, Promise<DaemonEntry>>();
+    readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
+    readonly #unavailableOwners = new WeakMap<Transport, string>();
+    #disposed = false;
+
+    constructor(primary: Transport, options: DaemonRegistryOptions = {}) {
+        const primaryId = options.primaryId ?? LOCAL_DAEMON_ID;
+        this.primary = primary;
+        this.primaryId = primaryId;
+        this.#ensureWorkspace = options.ensureWorkspace;
+        this.#wrap = options.wrapTransport ?? (t => t);
+        this.#createEnrolledTransport =
+            options.createEnrolledTransport ??
+            (binding => new HttpTransport({ url: binding.url, token: binding.token, isLocal: false }));
+        const remoteId = parseRemoteDaemonId(primaryId);
+        this.entries.set(primaryId, {
+            daemonId: primaryId,
+            kind: remoteId ? 'remote' : 'local',
+            transport: primary,
+            status: 'connected',
+        });
+        makeAutoObservable<DaemonRegistry, 'primary' | 'primaryId'>(this, {
+            primary: false,
+            primaryId: false,
+            entries: observable,
+        });
+    }
+
+    /** Returns the transport bound to `daemonId`, or a fail-closed unavailable transport for unknown/inactive non-local IDs. */
+    transportOf(daemonId: string | undefined): Transport {
+        const key = daemonId ?? this.primaryId;
+        const entry = this.entries.get(key);
+        if (entry) {
+            if (entry.kind !== 'local' && entry.status !== 'connected') {
+                return this.#unavailableTransport(key, statusMessage(entry.status, entry.error));
+            }
+            return entry.transport;
+        }
+        if (key === LOCAL_DAEMON_ID) return this.primary;
+        return this.#unavailableTransport(key, 'This machine is unavailable');
+    }
+
+    entryOf(daemonId: string | undefined): DaemonEntry | undefined {
+        return this.entries.get(daemonId ?? this.primaryId);
+    }
+
+    /** Returns the canonical daemon ID owning `transport` (including unavailable transports), or `undefined` when unknown. */
+    daemonIdOf(transport: Transport | undefined): string | undefined {
+        if (!transport) return undefined;
+        if (transport === this.primary) return this.primaryId;
+        for (const [daemonId, entry] of this.entries) {
+            if (entry.transport === transport) return daemonId;
+        }
+        return this.#unavailableOwners.get(transport);
+    }
+
+    register(entry: DaemonEntry): DaemonEntry {
+        this.entries.set(entry.daemonId, entry);
+        return entry;
+    }
+
+    /** Opens or reuses an enrolled daemon connection through the main-process loopback proxy without leaking raw backend credentials. */
+    openEnrolled({
+        connectionId,
+        machineId,
+        backendId,
+    }: {
+        connectionId: string;
+        machineId: string;
+        backendId?: string;
+    }): Promise<DaemonEntry> {
+        const daemonId = enrolledDaemonId(connectionId, machineId);
+        const existing = this.entries.get(daemonId);
+        if (existing && existing.status === 'connected') {
+            return Promise.resolve(existing);
+        }
+        const inflight = this.#pending.get(daemonId);
+        if (inflight) return inflight;
+
+        const open = this.#openEnrolled(daemonId, connectionId, machineId, backendId).finally(() => {
+            if (this.#pending.get(daemonId) === open) this.#pending.delete(daemonId);
+        });
+        this.#pending.set(daemonId, open);
+        return open;
+    }
+
+    async #openEnrolled(
+        daemonId: string,
+        connectionId: string,
+        machineId: string,
+        backendId?: string
+    ): Promise<DaemonEntry> {
+        if (!this.#ensureWorkspace) {
+            throw new Error('Enrolled daemon transport bridge is unavailable');
+        }
+        const binding = await this.#ensureWorkspace({ connectionId, machineId });
+        if (this.#disposed) throw new Error('DaemonRegistry is disposed');
+        const transport = this.#wrap(this.#createEnrolledTransport(binding));
+        const status: DaemonEntryStatus =
+            binding.status === 'connected'
+                ? 'connected'
+                : binding.status === 'revoked'
+                  ? 'revoked'
+                  : binding.status === 'offline'
+                    ? 'offline'
+                    : 'connecting';
+        const entry: DaemonEntry = {
+            daemonId: binding.daemonId || daemonId,
+            kind: 'enrolled',
+            connectionId,
+            machineId,
+            ...(backendId && { backendId }),
+            transport,
+            status,
+        };
+        runInAction(() => {
+            this.entries.set(entry.daemonId, entry);
+        });
+        return entry;
+    }
+
+    /** Updates an existing daemon's loopback address (e.g., daemon replacement or reconnect) without reloading the window. */
+    applyDaemonChange(payload: { daemonId?: string; url: string; token: string }): void {
+        const key = payload.daemonId ?? this.primaryId;
+        const entry = this.entries.get(key);
+        if (!entry) return;
+        const raw = entry.transport;
+        if (raw instanceof HttpTransport) {
+            raw.setAddress({ url: payload.url, token: payload.token });
+        }
+        if (entry.status !== 'connected') {
+            runInAction(() => {
+                this.entries.set(key, { ...entry, status: 'connected', error: undefined });
+            });
+        }
+    }
+
+    /** Updates enrolled workspace status (`open` | `connecting` | `revoked` | `closed`) from main-process lifecycle events. */
+    applyWorkspaceStatus({
+        daemonId,
+        status,
+        error,
+    }: {
+        daemonId: string;
+        status: BackendWorkspaceStatus;
+        error?: string;
+    }): void {
+        const entry = this.entries.get(daemonId);
+        const parsed = parseEnrolledDaemonId(daemonId);
+        const mapped: DaemonEntryStatus =
+            status === 'connected'
+                ? 'connected'
+                : status === 'revoked'
+                  ? 'revoked'
+                  : status === 'offline'
+                    ? 'offline'
+                    : 'connecting';
+        runInAction(() => {
+            if (entry) {
+                this.entries.set(daemonId, { ...entry, status: mapped, error });
+            } else if (parsed) {
+                this.entries.set(daemonId, {
+                    daemonId,
+                    kind: 'enrolled',
+                    connectionId: parsed.connectionId,
+                    machineId: parsed.machineId,
+                    transport: this.#unavailableTransport(daemonId, statusMessage(mapped, error)),
+                    status: mapped,
+                    error,
+                });
+            }
+        });
+    }
+
+    #unavailableTransport(key: string, message: string): Transport {
+        // Return a deterministic fail-closed non-local transport; replace only when the failure reason changes.
+        let cached = this.#unavailable.get(key);
+        if (!cached || cached.message !== message) {
+            const transport = createUnavailableTransport(message, false);
+            this.#unavailableOwners.set(transport, key);
+            cached = { message, transport };
+            this.#unavailable.set(key, cached);
+        }
+        return cached.transport;
+    }
+
+    dispose(): void {
+        this.#disposed = true;
+        this.#pending.clear();
+        this.#unavailable.clear();
+    }
+}

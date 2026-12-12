@@ -1,7 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
 
-import { remoteEnvironments } from '../remote/remoteStore';
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { openWithPreferences } from './openWithPreferences';
 
 import type { OpenApp, OpenApps, OpenPathApp } from '../../../shared/bridge';
@@ -33,7 +34,7 @@ export const canOpenPaths = () => window.desktop?.openPath !== undefined;
  */
 export function useOpenApps(): OpenApps {
     const [apps, setApps] = useState<OpenApps>(NONE);
-    const { remote } = remoteEnvironments;
+    const remote = isRemoteDaemon(useOptionalPlaceTransport());
 
     useEffect(() => {
         if (remote || !window.desktop?.getOpenApps) return;

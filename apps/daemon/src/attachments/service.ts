@@ -25,6 +25,15 @@ import {
 } from '@clowdy/protocol';
 
 import {
+    type ActorContext,
+    actorChatOwner,
+    type ChatOwner,
+    getChatOwner,
+    isOwnerVisible,
+    LOCAL_OWNER_ACTOR,
+    memberActor,
+} from '../actor';
+import {
     allAttachmentIds,
     countTaskAttachments,
     deleteAttachment,
@@ -181,22 +190,121 @@ export class AttachmentsService {
     }
 
     /** Annotation images are scoped to one existing chat or one new-chat draft. */
-    private requireDraft(projectId: string, draftId: string): string {
+    private draftRowOwner(row: {
+        owner_backend_id: string | null;
+        owner_user_id: string | null;
+    }): ChatOwner | undefined {
+        return row.owner_backend_id && row.owner_user_id
+            ? { backendId: row.owner_backend_id, userId: row.owner_user_id }
+            : undefined;
+    }
+
+    private recordOwner(record: Pick<AttachmentRecord, 'ownerBackendId' | 'ownerUserId'>): ChatOwner | undefined {
+        return record.ownerBackendId && record.ownerUserId
+            ? { backendId: record.ownerBackendId, userId: record.ownerUserId }
+            : undefined;
+    }
+
+    private canAccessAttachment(record: AttachmentRecord, actor: ActorContext): boolean {
+        if (record.chatId) {
+            return isOwnerVisible(getChatOwner(this.store.db, record.chatId), actor);
+        }
+
+        return isOwnerVisible(this.recordOwner(record), actor);
+    }
+
+    private unboundDraftOwner(projectId: string, draftId: string): ChatOwner | undefined {
+        const row = this.store.db
+            .query(
+                `SELECT owner_backend_id, owner_user_id FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?
+                 UNION ALL
+                 SELECT owner_backend_id, owner_user_id FROM annotation_capture_pins WHERE project_id = ? AND draft_id = ?
+                 UNION ALL
+                 SELECT owner_backend_id, owner_user_id FROM attachments WHERE project_id = ? AND annotation_draft_id = ?
+                 LIMIT 1`
+            )
+            .get(projectId, draftId, projectId, draftId, projectId, draftId) as {
+            owner_backend_id: string | null;
+            owner_user_id: string | null;
+        } | null;
+
+        return row ? this.draftRowOwner(row) : undefined;
+    }
+
+    private hasUnboundDraftRows(projectId: string, draftId: string): boolean {
+        return (
+            this.store.db
+                .query(
+                    `SELECT 1 FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?
+                     UNION ALL
+                     SELECT 1 FROM annotation_capture_pins WHERE project_id = ? AND draft_id = ?
+                     UNION ALL
+                     SELECT 1 FROM attachments WHERE project_id = ? AND annotation_draft_id = ?
+                     LIMIT 1`
+                )
+                .get(projectId, draftId, projectId, draftId, projectId, draftId) !== null
+        );
+    }
+
+    private draftSweepActor(projectId: string, draftId: string): ActorContext {
         if (isNewAnnotationDraft(projectId, draftId)) {
             const binding = this.store.db
-                .query('SELECT chat_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?')
-                .get(projectId, draftId) as { chat_id: string } | null;
-            if (!binding) return draftId;
+                .query(
+                    'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
+                )
+                .get(projectId, draftId) as {
+                chat_id: string;
+                owner_backend_id: string | null;
+                owner_user_id: string | null;
+            } | null;
+            const owner =
+                (binding?.chat_id ? getChatOwner(this.store.db, binding.chat_id) : undefined) ??
+                (binding ? this.draftRowOwner(binding) : this.unboundDraftOwner(projectId, draftId));
+            return owner ? memberActor(owner.backendId, owner.userId, new Set([projectId])) : LOCAL_OWNER_ACTOR;
+        }
+        const owner = getChatOwner(this.store.db, draftId);
+        return owner ? memberActor(owner.backendId, owner.userId, new Set([projectId])) : LOCAL_OWNER_ACTOR;
+    }
+
+    private requireDraft(projectId: string, draftId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): string {
+        if (isNewAnnotationDraft(projectId, draftId)) {
+            const binding = this.store.db
+                .query(
+                    'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
+                )
+                .get(projectId, draftId) as {
+                chat_id: string;
+                owner_backend_id: string | null;
+                owner_user_id: string | null;
+            } | null;
+            if (!binding) {
+                if (
+                    this.hasUnboundDraftRows(projectId, draftId) &&
+                    !isOwnerVisible(this.unboundDraftOwner(projectId, draftId), actor)
+                ) {
+                    throw notFound('Draft', draftId);
+                }
+                return draftId;
+            }
             if (!binding.chat_id) throw notFound('Draft', draftId);
             draftId = binding.chat_id;
         }
-        if (getChat(this.store.db, draftId)?.projectId !== projectId) throw notFound('Draft', draftId);
+        if (
+            getChat(this.store.db, draftId)?.projectId !== projectId ||
+            !isOwnerVisible(getChatOwner(this.store.db, draftId), actor)
+        ) {
+            throw notFound('Draft', draftId);
+        }
         return draftId;
     }
 
     /** Read the daemon's version of the annotations for one draft. */
-    annotationDraftState(projectId: string, draftId: string): { revision: number; annotations: BrowserAnnotation[] } {
-        draftId = this.requireDraft(projectId, draftId);
+    annotationDraftState(
+        projectId: string,
+        draftId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): { revision: number; annotations: BrowserAnnotation[] } {
+        draftId = this.requireDraft(projectId, draftId, actor);
         const row = this.store.db
             .query('SELECT revision, annotations FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?')
             .get(projectId, draftId) as { revision: number; annotations: string } | null;
@@ -210,11 +318,12 @@ export class AttachmentsService {
         projectId: string,
         draftId: string,
         revision: number,
-        annotations: readonly BrowserAnnotation[]
+        annotations: readonly BrowserAnnotation[],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): { revision: number; annotations: BrowserAnnotation[] } {
         return this.store.tx(() => {
-            const owner = this.requireDraft(projectId, draftId);
-            const current = this.annotationDraftState(projectId, owner);
+            const owner = this.requireDraft(projectId, draftId, actor);
+            const current = this.annotationDraftState(projectId, owner, actor);
             if (!Number.isSafeInteger(revision) || revision !== current.revision) throw conflict('Draft changed');
             if (
                 annotations.length > MAX_BROWSER_COMMENTS ||
@@ -224,22 +333,31 @@ export class AttachmentsService {
                     item =>
                         !browserAnnotationSchema.safeParse(item).success ||
                         item.owner.projectId !== projectId ||
-                        this.requireDraft(projectId, item.owner.draftId) !== owner
+                        this.requireDraft(projectId, item.owner.draftId, actor) !== owner
                 )
             )
                 throw invalid('Invalid browser comments');
             this.annotationRecords(
                 projectId,
                 owner,
-                annotations.map(item => item.screenshotId)
+                annotations.map(item => item.screenshotId),
+                actor
             );
             const saved = annotations.map(item => ({ ...item, owner: { projectId, draftId: owner } }));
             const next = revision + 1;
+            const chatOwner = actorChatOwner(actor);
             this.store.db
-                .query(`INSERT INTO annotation_draft_state (project_id, draft_id, revision, annotations)
-                    VALUES (?, ?, ?, ?) ON CONFLICT(project_id, draft_id)
+                .query(`INSERT INTO annotation_draft_state (project_id, draft_id, revision, annotations, owner_backend_id, owner_user_id)
+                    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, draft_id)
                     DO UPDATE SET revision = excluded.revision, annotations = excluded.annotations`)
-                .run(projectId, owner, next, JSON.stringify(saved));
+                .run(
+                    projectId,
+                    owner,
+                    next,
+                    JSON.stringify(saved),
+                    chatOwner?.backendId ?? null,
+                    chatOwner?.userId ?? null
+                );
             const referenced = new Set(saved.map(item => item.screenshotId));
             // Referenced captures no longer need a separate pin, even if the renderer loses the response.
             for (const id of referenced)
@@ -251,7 +369,7 @@ export class AttachmentsService {
                 const held = this.store.db
                     .query('SELECT 1 FROM annotation_capture_pins WHERE project_id = ? AND image_id = ? AND active = 1')
                     .get(projectId, item.screenshotId);
-                if (!held) this.removeAnnotation(projectId, owner, item.screenshotId);
+                if (!held) this.removeAnnotation(projectId, owner, item.screenshotId, actor);
             }
             return { revision: next, annotations: saved };
         });
@@ -262,21 +380,23 @@ export class AttachmentsService {
         projectId: string,
         chatId: string,
         revision: number,
-        submitted: readonly BrowserAnnotation[]
+        submitted: readonly BrowserAnnotation[],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): void {
-        const current = this.annotationDraftState(projectId, chatId);
+        const current = this.annotationDraftState(projectId, chatId, actor);
         if (current.revision !== revision || JSON.stringify(current.annotations) !== JSON.stringify(submitted))
             throw conflict('Browser comments changed; review the draft before sending');
-        if (submitted.length) this.replaceAnnotationDraft(projectId, chatId, revision, []);
+        if (submitted.length) this.replaceAnnotationDraft(projectId, chatId, revision, [], actor);
     }
 
     /** Queue removal returns the immutable images to the authoritative draft transactionally. */
     restoreQueuedAnnotations(projectId: string, chatId: string, annotations: readonly BrowserAnnotation[]): void {
         if (!annotations.length) return;
-        const current = this.annotationDraftState(projectId, chatId);
+        const actor = this.draftSweepActor(projectId, chatId);
+        const current = this.annotationDraftState(projectId, chatId, actor);
         const ids = new Set(current.annotations.map(item => item.id));
         const restored = annotations.map(item => (ids.has(item.id) ? { ...item, id: crypto.randomUUID() } : item));
-        this.replaceAnnotationDraft(projectId, chatId, current.revision, [...restored, ...current.annotations]);
+        this.replaceAnnotationDraft(projectId, chatId, current.revision, [...restored, ...current.annotations], actor);
     }
 
     private pinKey(projectId: string, pinId: string): string {
@@ -286,26 +406,39 @@ export class AttachmentsService {
     private pin(
         projectId: string,
         draftId: string,
-        pinId: string
+        pinId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): { active: number; image_id: string | null; touched_at: number } | undefined {
-        const owner = this.requireDraft(projectId, draftId);
+        const owner = this.requireDraft(projectId, draftId, actor);
         const row = this.store.db
             .query(
-                'SELECT draft_id, active, image_id, touched_at FROM annotation_capture_pins WHERE project_id = ? AND pin_id = ?'
+                'SELECT draft_id, active, image_id, touched_at, owner_backend_id, owner_user_id FROM annotation_capture_pins WHERE project_id = ? AND pin_id = ?'
             )
             .get(projectId, pinId) as {
             draft_id: string;
             active: number;
             image_id: string | null;
             touched_at: number;
+            owner_backend_id: string | null;
+            owner_user_id: string | null;
         } | null;
-        if (row && this.requireDraft(projectId, row.draft_id) !== owner) throw notFound('Capture pin', pinId);
+        if (
+            row &&
+            (!isOwnerVisible(this.draftRowOwner(row), actor) ||
+                this.requireDraft(projectId, row.draft_id, actor) !== owner)
+        )
+            throw notFound('Capture pin', pinId);
         return row ?? undefined;
     }
 
     /** Distinguish a consumed or expired pin from an acquisition whose outcome is not yet known. */
-    annotationPinStatus(projectId: string, draftId: string, pinId: string): 'active' | 'inactive' | 'missing' {
-        const pin = this.pin(projectId, draftId, pinId);
+    annotationPinStatus(
+        projectId: string,
+        draftId: string,
+        pinId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): 'active' | 'inactive' | 'missing' {
+        const pin = this.pin(projectId, draftId, pinId, actor);
         if (!pin) return 'missing';
         if (
             pin.active &&
@@ -319,17 +452,30 @@ export class AttachmentsService {
     }
 
     /** The image attached to this live capture, within its draft. */
-    annotationPinImage(projectId: string, draftId: string, pinId: string): Attachment | undefined {
-        const pin = this.pin(projectId, draftId, pinId);
+    annotationPinImage(
+        projectId: string,
+        draftId: string,
+        pinId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Attachment | undefined {
+        const pin = this.pin(projectId, draftId, pinId, actor);
         if (!pin?.active) throw conflict('An active capture pin is required');
-        return pin.image_id ? toAttachment(this.readAnnotation(projectId, draftId, pin.image_id).record) : undefined;
+        return pin.image_id
+            ? toAttachment(this.readAnnotation(projectId, draftId, pin.image_id, actor).record)
+            : undefined;
     }
 
-    acquireAnnotationPin(projectId: string, draftId: string, pinId: string): void {
+    acquireAnnotationPin(
+        projectId: string,
+        draftId: string,
+        pinId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): void {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pinId))
             throw invalid('Invalid capture pin');
+        const chatOwner = actorChatOwner(actor);
         this.store.tx(() => {
-            const row = this.pin(projectId, draftId, pinId);
+            const row = this.pin(projectId, draftId, pinId, actor);
             if (row && !row.active) throw conflict('This capture pin was released');
             if (row)
                 this.store.db
@@ -338,17 +484,31 @@ export class AttachmentsService {
             if (!row)
                 this.store.db
                     .query(
-                        'INSERT INTO annotation_capture_pins (project_id, pin_id, draft_id, active, touched_at) VALUES (?, ?, ?, 1, ?)'
+                        'INSERT INTO annotation_capture_pins (project_id, pin_id, draft_id, active, touched_at, owner_backend_id, owner_user_id) VALUES (?, ?, ?, 1, ?, ?, ?)'
                     )
-                    .run(projectId, pinId, draftId, Date.now());
+                    .run(
+                        projectId,
+                        pinId,
+                        draftId,
+                        Date.now(),
+                        chatOwner?.backendId ?? null,
+                        chatOwner?.userId ?? null
+                    );
         });
     }
 
-    releaseAnnotationPin(projectId: string, draftId: string, pinId: string, onlyEmpty = false): void {
+    releaseAnnotationPin(
+        projectId: string,
+        draftId: string,
+        pinId: string,
+        onlyEmpty = false,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): void {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pinId))
             throw invalid('Invalid capture pin');
+        const chatOwner = actorChatOwner(actor);
         this.store.tx(() => {
-            const row = this.pin(projectId, draftId, pinId);
+            const row = this.pin(projectId, draftId, pinId, actor);
             if (this.annotationUploads.has(this.pinKey(projectId, pinId)))
                 throw conflict('This capture is still uploading');
             if (onlyEmpty && row?.image_id) throw conflict('This capture already has an image');
@@ -359,9 +519,9 @@ export class AttachmentsService {
             else
                 this.store.db
                     .query(
-                        'INSERT INTO annotation_capture_pins (project_id, pin_id, draft_id, active) VALUES (?, ?, ?, 0)'
+                        'INSERT INTO annotation_capture_pins (project_id, pin_id, draft_id, active, owner_backend_id, owner_user_id) VALUES (?, ?, ?, 0, ?, ?)'
                     )
-                    .run(projectId, pinId, draftId);
+                    .run(projectId, pinId, draftId, chatOwner?.backendId ?? null, chatOwner?.userId ?? null);
         });
     }
 
@@ -371,31 +531,38 @@ export class AttachmentsService {
         draftId: string,
         pinId: string,
         onlyEmpty: boolean,
-        discard: boolean
+        discard: boolean,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): void {
         this.store.tx(() => {
-            const pin = this.pin(projectId, draftId, pinId);
+            const pin = this.pin(projectId, draftId, pinId, actor);
             if (pin?.active && pin.image_id) {
                 if (onlyEmpty || !discard) throw conflict('This capture already has an image');
-                this.releaseAnnotationPin(projectId, draftId, pinId);
-                this.removeAnnotation(projectId, draftId, pin.image_id);
+                this.releaseAnnotationPin(projectId, draftId, pinId, false, actor);
+                this.removeAnnotation(projectId, draftId, pin.image_id, actor);
             } else {
-                this.releaseAnnotationPin(projectId, draftId, pinId, onlyEmpty);
+                this.releaseAnnotationPin(projectId, draftId, pinId, onlyEmpty, actor);
             }
         });
     }
 
-    async uploadAnnotation(project: Project, draftId: string, upload: Upload, pinId: string): Promise<Attachment> {
-        const pin = this.pin(project.id, draftId, pinId);
+    async uploadAnnotation(
+        project: Project,
+        draftId: string,
+        upload: Upload,
+        pinId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<Attachment> {
+        const pin = this.pin(project.id, draftId, pinId, actor);
         if (!pin?.active) throw conflict('An active capture pin is required');
-        if (pin.image_id) return this.verifyAnnotationRetry(project.id, draftId, pin.image_id, upload);
+        if (pin.image_id) return this.verifyAnnotationRetry(project.id, draftId, pin.image_id, upload, actor);
         const key = this.pinKey(project.id, pinId);
         const existing = this.annotationUploads.get(key);
         if (existing) {
             const previous = await existing;
-            return this.verifyAnnotationRetry(project.id, draftId, previous.id, upload);
+            return this.verifyAnnotationRetry(project.id, draftId, previous.id, upload, actor);
         }
-        const pending = this.upload(project, upload, draftId, pinId);
+        const pending = this.upload(project, upload, draftId, pinId, undefined, actor);
         this.annotationUploads.set(key, pending);
         try {
             return await pending;
@@ -409,9 +576,10 @@ export class AttachmentsService {
         projectId: string,
         draftId: string,
         id: string,
-        upload: Upload
+        upload: Upload,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): Promise<Attachment> {
-        const { record, path } = this.readAnnotation(projectId, draftId, id);
+        const { record, path } = this.readAnnotation(projectId, draftId, id, actor);
         if (
             !upload.body ||
             !upload.name?.trim() ||
@@ -432,27 +600,43 @@ export class AttachmentsService {
         return toAttachment(record);
     }
 
-    readAnnotation(projectId: string, draftId: string, id: string): { record: AttachmentRecord; path: string } {
-        draftId = this.requireDraft(projectId, draftId);
+    readAnnotation(
+        projectId: string,
+        draftId: string,
+        id: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): { record: AttachmentRecord; path: string } {
+        draftId = this.requireDraft(projectId, draftId, actor);
         const record = this.require(projectId, id);
-        if (record.annotationDraftId !== draftId || !existsSync(this.pathOf(record))) throw notFound('Attachment', id);
+        if (
+            record.annotationDraftId !== draftId ||
+            !this.canAccessAttachment(record, actor) ||
+            !existsSync(this.pathOf(record))
+        )
+            throw notFound('Attachment', id);
         return { record, path: this.pathOf(record) };
     }
 
-    readAnnotationContent(projectId: string, draftId: string, id: string): { record: AttachmentRecord; bytes: Buffer } {
-        const { record, path } = this.readAnnotation(projectId, draftId, id);
+    readAnnotationContent(
+        projectId: string,
+        draftId: string,
+        id: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): { record: AttachmentRecord; bytes: Buffer } {
+        const { record, path } = this.readAnnotation(projectId, draftId, id, actor);
         const bytes = readAnnotationBytes(path, record.size);
         if (!bytes || !validAnnotationImage(bytes, record.mediaType)) throw notFound('Attachment', id);
         return { record, bytes };
     }
 
-    removeAnnotation(projectId: string, draftId: string, id: string): void {
+    removeAnnotation(projectId: string, draftId: string, id: string, actor: ActorContext = LOCAL_OWNER_ACTOR): void {
         this.store.tx(() => {
-            draftId = this.requireDraft(projectId, draftId);
+            draftId = this.requireDraft(projectId, draftId, actor);
             const record = this.require(projectId, id);
-            if (record.annotationDraftId !== draftId) throw notFound('Attachment', id);
+            if (record.annotationDraftId !== draftId || !this.canAccessAttachment(record, actor))
+                throw notFound('Attachment', id);
             if (record.chatId) throw conflict('This image belongs to a message');
-            if (this.annotationDraftState(projectId, draftId).annotations.some(item => item.screenshotId === id))
+            if (this.annotationDraftState(projectId, draftId, actor).annotations.some(item => item.screenshotId === id))
                 throw conflict('This comment image is still in use');
             if (
                 this.store.db
@@ -466,28 +650,67 @@ export class AttachmentsService {
     }
 
     /** Read the exact draft's durable binding, including a deleted chat's historic ID. */
-    annotationDraftBinding(projectId: string, draftId: string): AnnotationDraftBinding {
+    annotationDraftBinding(
+        projectId: string,
+        draftId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): AnnotationDraftBinding {
         if (!isNewAnnotationDraft(projectId, draftId)) throw invalid('Invalid new chat draft');
         const binding = this.store.db
-            .query('SELECT chat_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?')
-            .get(projectId, draftId) as { chat_id: string } | null;
-        return !binding
-            ? { state: 'unbound' }
-            : binding.chat_id
-              ? { state: 'bound', chatId: binding.chat_id }
-              : { state: 'discarded' };
+            .query(
+                'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
+            )
+            .get(projectId, draftId) as {
+            chat_id: string;
+            owner_backend_id: string | null;
+            owner_user_id: string | null;
+        } | null;
+        if (binding) {
+            const owner =
+                (binding.chat_id ? getChatOwner(this.store.db, binding.chat_id) : undefined) ??
+                this.draftRowOwner(binding);
+            if (!isOwnerVisible(owner, actor)) throw notFound('Draft', draftId);
+            return binding.chat_id ? { state: 'bound', chatId: binding.chat_id } : { state: 'discarded' };
+        }
+        if (
+            this.hasUnboundDraftRows(projectId, draftId) &&
+            !isOwnerVisible(this.unboundDraftOwner(projectId, draftId), actor)
+        ) {
+            throw notFound('Draft', draftId);
+        }
+        return { state: 'unbound' };
     }
 
     /** Permanently discards an unstarted draft; the tombstone refuses late uploads and later binding. */
-    discardAnnotationDraft(projectId: string, draftId: string): void {
+    discardAnnotationDraft(projectId: string, draftId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): void {
         if (!isNewAnnotationDraft(projectId, draftId)) throw invalid('Invalid new chat draft');
+        const chatOwner = actorChatOwner(actor);
         this.store.tx(() => {
             const binding = this.store.db
-                .query('SELECT chat_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?')
-                .get(projectId, draftId) as { chat_id: string } | null;
-            if (binding?.chat_id) throw conflict('This draft belongs to a chat');
-            if (binding) return;
-            if (this.annotationDraftState(projectId, draftId).annotations.length)
+                .query(
+                    'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
+                )
+                .get(projectId, draftId) as {
+                chat_id: string;
+                owner_backend_id: string | null;
+                owner_user_id: string | null;
+            } | null;
+            if (binding?.chat_id) {
+                const owner = getChatOwner(this.store.db, binding.chat_id) ?? this.draftRowOwner(binding);
+                if (!isOwnerVisible(owner, actor)) throw notFound('Draft', draftId);
+                throw conflict('This draft belongs to a chat');
+            }
+            if (binding) {
+                if (!isOwnerVisible(this.draftRowOwner(binding), actor)) throw notFound('Draft', draftId);
+                return;
+            }
+            if (
+                this.hasUnboundDraftRows(projectId, draftId) &&
+                !isOwnerVisible(this.unboundDraftOwner(projectId, draftId), actor)
+            ) {
+                throw notFound('Draft', draftId);
+            }
+            if (this.annotationDraftState(projectId, draftId, actor).annotations.length)
                 throw conflict('This draft has browser comments');
             if (
                 this.store.db
@@ -496,8 +719,10 @@ export class AttachmentsService {
             )
                 throw conflict('This draft has an active comment capture');
             this.store.db
-                .query('INSERT INTO annotation_draft_bindings (project_id, draft_id, chat_id) VALUES (?, ?, ?)')
-                .run(projectId, draftId, '');
+                .query(
+                    'INSERT INTO annotation_draft_bindings (project_id, draft_id, chat_id, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?)'
+                )
+                .run(projectId, draftId, '', chatOwner?.backendId ?? null, chatOwner?.userId ?? null);
             this.store.db
                 .query('DELETE FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?')
                 .run(projectId, draftId);
@@ -514,33 +739,45 @@ export class AttachmentsService {
     }
 
     /** Call in the transaction creating the new chat, before its first message. */
-    bindAnnotationDraft(projectId: string, chatId: string, draftId: string, ids: readonly string[]): void {
+    bindAnnotationDraft(
+        projectId: string,
+        chatId: string,
+        draftId: string,
+        ids: readonly string[],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): void {
         if (
             ![`@new-chat:${projectId}:`, `@new-chat:ask-${projectId}:`].some(prefix => draftId.startsWith(prefix)) ||
-            this.requireDraft(projectId, draftId) !== draftId ||
-            getChat(this.store.db, chatId)?.projectId !== projectId
+            this.requireDraft(projectId, draftId, actor) !== draftId ||
+            getChat(this.store.db, chatId)?.projectId !== projectId ||
+            !isOwnerVisible(getChatOwner(this.store.db, chatId), actor)
         )
             throw invalid('The annotation draft does not belong to the new chat');
-        this.annotationRecords(projectId, draftId, ids);
-        const draft = this.annotationDraftState(projectId, draftId);
-        const destination = this.annotationDraftState(projectId, chatId);
+        this.annotationRecords(projectId, draftId, ids, actor);
+        const draft = this.annotationDraftState(projectId, draftId, actor);
+        const destination = this.annotationDraftState(projectId, chatId, actor);
         if (destination.revision !== 0) throw conflict('The chat already has browser comments');
+        const chatOwner = getChatOwner(this.store.db, chatId) ?? actorChatOwner(actor);
         this.store.db
-            .query('INSERT INTO annotation_draft_bindings (project_id, draft_id, chat_id) VALUES (?, ?, ?)')
-            .run(projectId, draftId, chatId);
+            .query(
+                'INSERT INTO annotation_draft_bindings (project_id, draft_id, chat_id, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?)'
+            )
+            .run(projectId, draftId, chatId, chatOwner?.backendId ?? null, chatOwner?.userId ?? null);
         if (draft.revision !== 0) {
             this.store.db
                 .query('DELETE FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?')
                 .run(projectId, draftId);
             this.store.db
                 .query(
-                    'INSERT INTO annotation_draft_state (project_id, draft_id, revision, annotations) VALUES (?, ?, ?, ?)'
+                    'INSERT INTO annotation_draft_state (project_id, draft_id, revision, annotations, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?)'
                 )
                 .run(
                     projectId,
                     chatId,
                     draft.revision + 1,
-                    JSON.stringify(draft.annotations.map(item => ({ ...item, owner: { projectId, draftId: chatId } })))
+                    JSON.stringify(draft.annotations.map(item => ({ ...item, owner: { projectId, draftId: chatId } }))),
+                    chatOwner?.backendId ?? null,
+                    chatOwner?.userId ?? null
                 );
         }
         this.store.db
@@ -551,21 +788,27 @@ export class AttachmentsService {
     }
 
     /** Validate within the send transaction, then markSent with the rest of the message. */
-    claimAnnotations(projectId: string, chatId: string, ids: readonly string[]): AttachmentRecord[] {
-        this.requireDraft(projectId, chatId);
-        return this.annotationRecords(projectId, chatId, ids);
+    claimAnnotations(
+        projectId: string,
+        chatId: string,
+        ids: readonly string[],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): AttachmentRecord[] {
+        this.requireDraft(projectId, chatId, actor);
+        return this.annotationRecords(projectId, chatId, ids, actor);
     }
 
     /** Copies each draft image for a message, leaving the draft's original available to concurrent edits. */
     copyAnnotationsForSend(
         projectId: string,
         chatId: string,
-        ids: readonly string[]
+        ids: readonly string[],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): {
         files: AttachmentRecord[];
         copies: Map<string, string>;
     } {
-        const originals = this.claimAnnotations(projectId, chatId, ids);
+        const originals = this.claimAnnotations(projectId, chatId, ids, actor);
         const folders: string[] = [];
         const copies = new Map<string, string>();
         this.store.afterRollback(() => folders.forEach(id => this.removeFolder(id)));
@@ -592,11 +835,16 @@ export class AttachmentsService {
         }
     }
 
-    private annotationRecords(projectId: string, draftId: string, ids: readonly string[]): AttachmentRecord[] {
+    private annotationRecords(
+        projectId: string,
+        draftId: string,
+        ids: readonly string[],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): AttachmentRecord[] {
         if (ids.length > MAX_BROWSER_COMMENTS || new Set(ids).size !== ids.length)
             throw invalid('Invalid comment image list');
         const records = ids.map(id => {
-            const { record } = this.readAnnotation(projectId, draftId, id);
+            const { record } = this.readAnnotation(projectId, draftId, id, actor);
             if (record.chatId) throw conflict('The comment image is already in use');
             const bytes = readAnnotationBytes(this.pathOf(record), record.size);
             if (!bytes || bytes.length !== record.size || !validAnnotationImage(bytes, record.mediaType))
@@ -618,11 +866,12 @@ export class AttachmentsService {
         { name: rawName, contentType, body, declaredLength }: Upload,
         annotationDraftId?: string,
         pinId?: string,
-        task?: TaskUploadTarget
+        task?: TaskUploadTarget,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): Promise<Attachment> {
         if (annotationDraftId && !pinId) throw conflict('An active capture pin is required');
         if (annotationDraftId && task) throw invalid('A browser comment image cannot go to a task');
-        if (annotationDraftId) this.requireDraft(project.id, annotationDraftId);
+        if (annotationDraftId) this.requireDraft(project.id, annotationDraftId, actor);
         const maxBytes = annotationDraftId ? MAX_BROWSER_COMMENT_IMAGE_BYTES : MAX_ATTACHMENT_BYTES;
         if (rawName === null || !rawName.trim()) {
             throw invalid('The file needs a name: pass it as ?name=');
@@ -673,6 +922,7 @@ export class AttachmentsService {
                 throw invalid('The file is empty');
             }
 
+            const chatOwner = actorChatOwner(actor);
             const record: AttachmentRecord = {
                 id,
                 name,
@@ -682,6 +932,7 @@ export class AttachmentsService {
                 createdAt: Date.now(),
                 ...(annotationDraftId && { annotationDraftId }),
                 ...(task && { taskId: task.taskId, taskCreatedBy: task.createdBy }),
+                ...(chatOwner && { ownerBackendId: chatOwner.backendId, ownerUserId: chatOwner.userId }),
             };
 
             if (annotationDraftId) {
@@ -692,9 +943,9 @@ export class AttachmentsService {
             }
             this.store.tx(() => {
                 if (annotationDraftId) {
-                    const pin = this.pin(project.id, annotationDraftId, pinId!);
+                    const pin = this.pin(project.id, annotationDraftId, pinId!, actor);
                     if (!pin?.active || pin.image_id) throw conflict('This capture pin is unavailable');
-                    record.annotationDraftId = this.requireDraft(project.id, annotationDraftId);
+                    record.annotationDraftId = this.requireDraft(project.id, annotationDraftId, actor);
                     const used = this.store.db
                         .query(`SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes,
                             COALESCE(SUM(CASE WHEN annotation_retained = 0 THEN 1 ELSE 0 END), 0) AS active_n,
@@ -742,9 +993,15 @@ export class AttachmentsService {
     }
 
     /** A file of the project and where its bytes are; `not_found` for an unknown id, for another project's file and for one whose bytes are gone. */
-    read(projectId: string, attachmentId: string): { record: AttachmentRecord; path: string } {
+    read(
+        projectId: string,
+        attachmentId: string,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): { record: AttachmentRecord; path: string } {
         const record = this.require(projectId, attachmentId);
-        if (record.annotationDraftId) throw notFound('Attachment', attachmentId);
+        if (record.annotationDraftId || !this.canAccessAttachment(record, actor)) {
+            throw notFound('Attachment', attachmentId);
+        }
         const path = this.pathOf(record);
 
         if (!existsSync(path)) {
@@ -755,11 +1012,13 @@ export class AttachmentsService {
     }
 
     /** Removes a file that no message has claimed. */
-    remove(projectId: string, attachmentId: string): void {
+    remove(projectId: string, attachmentId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): void {
         this.store.tx(() => {
             const record = this.require(projectId, attachmentId);
 
-            if (record.annotationDraftId) throw notFound('Attachment', attachmentId);
+            if (record.annotationDraftId || !isOwnerVisible(this.recordOwner(record), actor)) {
+                throw notFound('Attachment', attachmentId);
+            }
 
             if (record.chatId) {
                 throw conflict('This file was sent with a message and stays with it');
@@ -780,7 +1039,12 @@ export class AttachmentsService {
      * within `MAX_ATTACHMENTS_BYTES_PER_MESSAGE`. A file already sent is refused, unless its id is in `reusable`: the files of messages that an edit is
      * about to drop, which the edited message may carry on (the caller gives them back with `release` before it claims them for real).
      */
-    claim(projectId: string, ids: readonly string[], reusable: ReadonlySet<string> = new Set()): AttachmentRecord[] {
+    claim(
+        projectId: string,
+        ids: readonly string[],
+        reusable: ReadonlySet<string> = new Set(),
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): AttachmentRecord[] {
         if (ids.length > MAX_ATTACHMENTS_PER_MESSAGE) {
             throw invalid(`A message may carry at most ${MAX_ATTACHMENTS_PER_MESSAGE} files`);
         }
@@ -792,7 +1056,7 @@ export class AttachmentsService {
         const records = ids.map(id => {
             const record = getAttachment(this.store.db, id);
 
-            if (record?.projectId !== projectId) {
+            if (record?.projectId !== projectId || !isOwnerVisible(this.recordOwner(record), actor)) {
                 throw notFound('Attachment', id);
             }
 
@@ -1035,14 +1299,17 @@ export class AttachmentsService {
     }
 
     private expireAnnotationPin(projectId: string, draftId: string, pinId: string, imageId: string | null): void {
+        const actor = this.draftSweepActor(projectId, draftId);
         this.store.tx(() => {
-            this.releaseAnnotationPin(projectId, draftId, pinId);
+            this.releaseAnnotationPin(projectId, draftId, pinId, false, actor);
             if (
                 imageId &&
-                !this.annotationDraftState(projectId, draftId).annotations.some(item => item.screenshotId === imageId)
+                !this.annotationDraftState(projectId, draftId, actor).annotations.some(
+                    item => item.screenshotId === imageId
+                )
             ) {
                 const record = getAttachment(this.store.db, imageId);
-                if (record && !record.chatId) this.removeAnnotation(projectId, draftId, imageId);
+                if (record && !record.chatId) this.removeAnnotation(projectId, draftId, imageId, actor);
             }
         });
     }
@@ -1065,7 +1332,13 @@ export class AttachmentsService {
             }[];
             for (const pin of abandoned) {
                 if (this.annotationUploads.has(this.pinKey(pin.project_id, pin.pin_id))) continue;
-                this.expireAnnotationPin(pin.project_id, pin.draft_id, pin.pin_id, pin.image_id);
+                try {
+                    this.expireAnnotationPin(pin.project_id, pin.draft_id, pin.pin_id, pin.image_id);
+                } catch {
+                    this.store.db
+                        .query('UPDATE annotation_capture_pins SET active = 0 WHERE project_id = ? AND pin_id = ?')
+                        .run(pin.project_id, pin.pin_id);
+                }
             }
             const stale = unsentAttachmentIdsBefore(this.store.db, now - STALE_AFTER_MS);
 

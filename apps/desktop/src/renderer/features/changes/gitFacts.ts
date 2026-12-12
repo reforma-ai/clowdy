@@ -90,9 +90,9 @@ export class Fact<T> {
         makeAutoObservable<Fact<T>, 'read'>(this, { read: false, value: observableRef });
     }
 
-    /** Reads again. Never rejects: a failure is `stale` and `error`. A `quiet` read does not say it is loading, so what disables itself while a read is on its way does not blink at a read made on a timer. */
-    async refresh(quiet = false): Promise<void> {
-        if (quiet && this.pending) return;
+    /** Reads again. Never rejects: a failure is `stale` and `error`. A `quiet` read does not say it is loading, so what disables itself while a read is on its way does not blink at a read made on a timer. Pass `force` to supersede an in-flight read even when `quiet`. */
+    async refresh(quiet = false, force = false): Promise<void> {
+        if (quiet && !force && this.pending) return;
 
         const request = ++this.#request;
         this.pending = true;

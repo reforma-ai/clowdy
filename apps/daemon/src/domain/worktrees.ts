@@ -2,6 +2,14 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { folderNames } from '@clowdy/protocol';
 
+import {
+    type ActorContext,
+    getChatOwner,
+    getRunOwner,
+    isOwnerVisible,
+    isWorkspaceVisible,
+    LOCAL_OWNER_ACTOR,
+} from '../actor';
 import { getChat } from '../db/chats';
 import { getRunWork, listActiveRuns } from '../db/runs';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../db/workspaces';
@@ -63,6 +71,7 @@ export interface WorktreeOwner {
     sibling?: boolean;
     active?: boolean;
     otherSpace?: boolean;
+    otherActor?: boolean;
     record?: WorkspaceRecord;
     chats?: WorktreeChat[];
 }
@@ -170,7 +179,7 @@ function blockOf(owner: WorktreeOwner, locked: boolean, chats: readonly Worktree
     if (locked) return 'locked';
     if (owner.otherSpace) return 'other-space';
 
-    return chats.some(chat => !chat.archived) ? 'chats' : undefined;
+    return owner.otherActor || chats.some(chat => !chat.archived) ? 'chats' : undefined;
 }
 
 /**
@@ -228,22 +237,33 @@ export async function inspectWorktree(
 /** What the database says of the project's worktrees: the records, and the chats that point at each (archived ones too, oldest first). */
 function readWorkspaces(
     store: Store,
-    projectId: string
-): { records: WorkspaceRecord[]; chatsOf: Map<string, WorktreeChat[]> } {
+    projectId: string,
+    actor: ActorContext
+): { records: WorkspaceRecord[]; chatsOf: Map<string, WorktreeChat[]>; foreignRecords: WorkspaceRecord[] } {
     return store.read(() => {
-        const records = listWorkspacesOfProject(store.db, projectId);
-        const chatsOf = new Map(
-            records.map(record => [
+        const all = listWorkspacesOfProject(store.db, projectId);
+        const records: WorkspaceRecord[] = [];
+        const chatsOf = new Map<string, WorktreeChat[]>();
+        const foreignRecords: WorkspaceRecord[] = [];
+
+        for (const record of all) {
+            if (!isWorkspaceVisible(store.db, record.id, actor)) {
+                foreignRecords.push(record);
+                continue;
+            }
+            records.push(record);
+            chatsOf.set(
                 record.id,
                 chatsOfWorkspace(store.db, record.id).flatMap(id => {
+                    if (!isOwnerVisible(getChatOwner(store.db, id), actor)) return [];
                     const chat = getChat(store.db, id);
 
                     return chat ? [{ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined }] : [];
-                }),
-            ])
-        );
+                })
+            );
+        }
 
-        return { records, chatsOf };
+        return { records, chatsOf, foreignRecords };
     });
 }
 
@@ -288,6 +308,7 @@ async function folderWorktrees(
     chatsOf: ReadonlyMap<string, WorktreeChat[]>,
     activePaths: readonly string[],
     usedPaths: readonly { id: string; path: string }[],
+    foreignRecords: readonly WorkspaceRecord[],
     targetPath?: string,
     targetWorkspaceId?: string,
     fresh?: boolean
@@ -358,6 +379,11 @@ async function folderWorktrees(
             : []),
     ];
 
+    const hidden = foreignRecords.filter(record => record.folderId === folder.id);
+    const hiddenIds = new Set(hidden.map(record => record.id));
+    const foreignPaths = new Set(await Promise.all(hidden.map(record => keyOf(record.path))));
+    const folderUsedPaths = usedPaths.filter(use => !hiddenIds.has(use.id));
+
     for (let start = 0; start < others.length; start += INSPECTIONS) {
         worktrees.push(
             ...(await Promise.all(
@@ -370,7 +396,8 @@ async function folderWorktrees(
                         sibling,
                         // Use the already-resolved Git row key, not a synchronous realpath for every pair.
                         active: activePaths.some(cwd => isBelow(key, cwd, { allowSelf: true })),
-                        otherSpace: otherWorkspaceAt(key, record?.id, usedPaths),
+                        otherSpace: otherWorkspaceAt(key, record?.id, folderUsedPaths),
+                        otherActor: foreignPaths.has(key),
                         ...(record && { record, chats: chatsOf.get(record.id) }),
                     });
                 })
@@ -389,11 +416,13 @@ async function folderWorktrees(
 export async function projectWorktrees(
     store: Store,
     project: Project,
-    target?: { folderId: string; path: string; workspaceId?: string; fresh?: boolean }
+    target?: { folderId: string; path: string; workspaceId?: string; fresh?: boolean },
+    actor: ActorContext = LOCAL_OWNER_ACTOR
 ): Promise<FolderWorktrees[]> {
-    const { records, chatsOf } = readWorkspaces(store, project.id);
+    const { records, chatsOf, foreignRecords } = readWorkspaces(store, project.id, actor);
     const activePaths = store.read(() =>
         listActiveRuns(store.db).flatMap(run => {
+            if (!isOwnerVisible(getRunOwner(store.db, run.id), actor)) return [];
             const { cwd } = getRunWork(store.db, run.id);
             return cwd === undefined ? [] : [realPlace(cwd)];
         })
@@ -414,6 +443,7 @@ export async function projectWorktrees(
                 chatsOf,
                 activePaths,
                 usedPaths,
+                foreignRecords,
                 target ? await keyOf(target.path) : undefined,
                 target?.workspaceId,
                 target?.fresh

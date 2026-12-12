@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
@@ -61,7 +62,10 @@ function textFields(value: unknown, path = ''): { path: string; text: string }[]
 function historyTarget(store: ToolDeps['store'], run: Run, chat: string, through?: string) {
     const id = chat.startsWith('chat:') ? chat.slice(5) : chat;
     const target = getChat(store.db, id);
-    if (!target || target.projectId !== run.projectId) throw notFound('Chat', id);
+    const runOwner = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
+    if (!target || target.projectId !== run.projectId || !sameChatOwner(getChatOwner(store.db, target.id), runOwner)) {
+        throw notFound('Chat', id);
+    }
     const boundary =
         through && target.orchestratorRunId ? itemSeqOf(store.db, target.orchestratorRunId, through) : undefined;
     if (through && boundary === undefined) throw conflict('The selected chat history is no longer available');
@@ -344,13 +348,18 @@ export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDe
             ({ query = '', task, after = '', limit = DEFAULT_LIMIT }) =>
                 store.read(() => {
                     const taskId = task ? resolveTask(store, run.projectId, task).id : undefined;
+                    const runOwner = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
+                    const actor = runOwner
+                        ? memberActor(runOwner.backendId, runOwner.userId, new Set([run.projectId]))
+                        : LOCAL_OWNER_ACTOR;
                     const { chats, nextAfter } = searchChats(
                         store.db,
                         run.projectId,
                         query.trim(),
                         taskId,
                         after,
-                        limit
+                        limit,
+                        actor
                     );
                     return {
                         chats: chats.map(chat => {

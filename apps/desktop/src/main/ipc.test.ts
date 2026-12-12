@@ -227,6 +227,25 @@ describe('the daemon address for the preload', () => {
     });
 });
 
+describe('resolveDaemon', () => {
+    test('resolves a requested daemonId and rejects invalid daemon identifiers or untrusted frames', async () => {
+        const getDaemon = vi.fn(async (daemonId?: string) =>
+            daemonId ? { daemonId, url: 'http://127.0.0.1:4100', token: 'tok' } : ADDRESS
+        );
+        const handler = register({ getDaemon }).handlers.get(IPC_CHANNELS.resolveDaemon)! as (
+            event: unknown,
+            daemonId: unknown
+        ) => Promise<unknown>;
+        expect(await handler(callFrom({ url: `${TRUSTED}/` }), 'enrolled:c1:m1')).toEqual({
+            daemonId: 'enrolled:c1:m1',
+            url: 'http://127.0.0.1:4100',
+            token: 'tok',
+        });
+        await expect(handler(callFrom({ url: `${TRUSTED}/` }), '../bad')).rejects.toThrow('Invalid daemon identifier');
+        await expect(handler(callFrom({ url: 'https://evil.test/' }), 'local')).rejects.toThrow('Untrusted sender');
+    });
+});
+
 describe('title bar pointer', () => {
     test('returns coordinates only within the focused window title bar and rejects untrusted frames', () => {
         const handler = register().handlers.get(IPC_CHANNELS.titlePointer)!;

@@ -1,11 +1,7 @@
-import {
-    BACKEND_PROTOCOL_VERSION,
-    type BackendIdentity,
-    type BackendUser,
-    MAX_ATTACHMENT_BYTES,
-} from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
 
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
+import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
@@ -27,6 +23,8 @@ import type {
     BackendSignInPending,
     BackendSsh,
     BackendsBridge,
+    BackendWorkspaceBinding,
+    BackendWorkspaceStatus,
 } from '../../shared/backends';
 import type { BackendCall } from './client';
 import type { DaemonCall, LocalBackendResult } from './localBackend';
@@ -186,6 +184,10 @@ export class BackendService implements BackendsBridge {
     readonly #workspaceStops = new Map<string, Set<Promise<void>>>();
     readonly #contextStops = new Map<string | symbol, Set<Promise<void>>>();
     readonly #workspaceMutations = new Map<string, number>();
+    readonly #workspaceStatusListeners = new Set<
+        (event: { daemonId: string; status: BackendWorkspaceStatus }) => void
+    >();
+    readonly #ensuringWorkspaces = new Map<string, Promise<BackendWorkspaceBinding>>();
     readonly #store: ConnectionStore;
     readonly #secrets: BackendSecrets;
     readonly #startLocal: () => Promise<LocalBackendResult>;
@@ -209,7 +211,6 @@ export class BackendService implements BackendsBridge {
     readonly #abort = new AbortController();
     #credentialQueue: Promise<unknown> = Promise.resolve();
     readonly #shared = new Set<Promise<void>>();
-    #uploads = 0;
     #local: Entry & { url: string; token: string | null; networkUrl?: string } = {
         status: 'starting',
         backendId: null,
@@ -353,6 +354,95 @@ export class BackendService implements BackendsBridge {
                 this.#openWorkspace(key, selection, status, requiredOperations),
             stop: () => this.#stopWorkspaceContext(key),
         } satisfies WorkspaceContext);
+    }
+
+    /** Returns the active loopback proxy address of an open enrolled daemon, or `undefined` if closed or revoked. */
+    workspaceAddress(daemonId: string): { url: string; token: string } | undefined {
+        if (!parseEnrolledDaemonId(daemonId)) return undefined;
+        const connection = this.#workspaces.get(daemonId);
+        if (!connection || connection.status === 'revoked') return undefined;
+        return connection.address;
+    }
+
+    onWorkspaceStatus(listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void): () => void {
+        this.#workspaceStatusListeners.add(listener);
+        return () => void this.#workspaceStatusListeners.delete(listener);
+    }
+
+    #emitWorkspaceStatus(daemonId: string, status: BackendWorkspaceStatus): void {
+        for (const listener of this.#workspaceStatusListeners) {
+            try {
+                listener({ daemonId, status });
+            } catch {
+                this.#log('A workspace status listener failed');
+            }
+        }
+    }
+
+    /** Idempotently opens or reuses a per-machine loopback proxy (`enrolled:<connectionId>:<machineId>`). */
+    async ensureWorkspace(input: { connectionId: string; machineId: string }): Promise<BackendWorkspaceBinding> {
+        this.#assertOpen();
+        if (
+            typeof input !== 'object' ||
+            input === null ||
+            typeof input.connectionId !== 'string' ||
+            typeof input.machineId !== 'string'
+        ) {
+            throw new BackendInputError('Select a saved connection and a machine');
+        }
+        const key = enrolledDaemonId(input.connectionId, input.machineId);
+        const existing = this.#workspaces.get(key);
+        if (existing?.address && existing.status !== 'revoked') {
+            if (existing.status === 'offline' || existing.status === 'connecting') {
+                await existing.reconnect();
+            }
+            if (existing.address) {
+                return {
+                    daemonId: key,
+                    url: existing.address.url,
+                    token: existing.address.token,
+                    status: existing.status,
+                };
+            }
+            this.#assertOpen();
+        }
+        const inflight = this.#ensuringWorkspaces.get(key);
+        if (inflight) return inflight;
+
+        const opening = (async (): Promise<BackendWorkspaceBinding> => {
+            if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID && !this.#local.backendId) {
+                await this.prepareLocalWorkspace();
+            }
+            this.#assertOpen();
+            const local = input.connectionId === LOCAL_BACKEND_CONNECTION_ID;
+            const backendId = local ? this.#local.backendId : this.#remote(input.connectionId).backendId;
+            const userId = local ? this.#local.user?.id : this.#remote(input.connectionId).userId;
+            if (!backendId || !userId) {
+                throw new BackendInputError('The workspace backend is not connected');
+            }
+            const connection = await this.#openWorkspace(
+                key,
+                {
+                    connectionId: input.connectionId,
+                    backendId,
+                    userId,
+                    machineId: input.machineId,
+                },
+                status => this.#emitWorkspaceStatus(key, status)
+            );
+            const address = connection.address;
+            if (!address) throw new BackendInputError('The workspace proxy stopped before connecting');
+            return {
+                daemonId: key,
+                url: address.url,
+                token: address.token,
+                status: connection.status,
+            };
+        })().finally(() => {
+            if (this.#ensuringWorkspaces.get(key) === opening) this.#ensuringWorkspaces.delete(key);
+        });
+        this.#ensuringWorkspaces.set(key, opening);
+        return opening;
     }
 
     /** Main-only composition seam; no bridge/IPC exposes this incomplete workspace transport. */
@@ -522,6 +612,9 @@ export class BackendService implements BackendsBridge {
         this.#workspaceVersions.delete(key);
         const connection = this.#workspaces.get(key);
         this.#workspaces.delete(key);
+        if (typeof key === 'string' && parseEnrolledDaemonId(key) && connection) {
+            this.#emitWorkspaceStatus(key, 'revoked');
+        }
         const contextStops = this.#contextStops.get(key) ?? new Set<Promise<void>>();
         if (!connectionId) return Promise.all(contextStops).then(() => undefined);
         const stops = this.#workspaceStops.get(connectionId) ?? new Set<Promise<void>>();
@@ -844,20 +937,8 @@ export class BackendService implements BackendsBridge {
 
         if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
 
-        if (
-            binary !== undefined &&
-            (!binary ||
-                method !== 'POST' ||
-                !/^\/v1\/spaces\/[\w-]+\/chats\/[\w-]+\/uploads\?name=[^&]+$/.test(path) ||
-                body !== undefined ||
-                !(binary.bytes instanceof ArrayBuffer) ||
-                binary.bytes.byteLength === 0 ||
-                binary.bytes.byteLength > MAX_ATTACHMENT_BYTES ||
-                typeof binary.mediaType !== 'string' ||
-                binary.mediaType.length > 200 ||
-                !/^[\w.+-]+\/[\w.+-]+$/.test(binary.mediaType))
-        ) {
-            throw new BackendInputError('The attachment upload is not valid');
+        if (binary !== undefined) {
+            throw new BackendInputError('The attachment upload is not supported');
         }
 
         if (body !== undefined && JSON.stringify(body)?.length > MAX_BODY_BYTES) {
@@ -866,25 +947,19 @@ export class BackendService implements BackendsBridge {
 
         if (typeof connectionId !== 'string') throw new BackendInputError('The connection is not valid');
 
-        if (binary && this.#uploads >= 2) throw new BackendInputError('Too many attachment uploads are running');
-        if (binary) this.#uploads++;
-        try {
-            const resolved = await this.#target(connectionId);
+        const resolved = await this.#target(connectionId);
 
-            if ('failure' in resolved) return resolved.failure as BackendResponse<T>;
+        if ('failure' in resolved) return resolved.failure as BackendResponse<T>;
 
-            const response = await this.#call(resolved.target, {
-                method,
-                path,
-                ...(binary ? { binary, timeoutMs: 70_000 } : { body }),
-            });
+        const response = await this.#call(resolved.target, {
+            method,
+            path,
+            body,
+        });
 
-            this.#observe(connectionId, response);
+        this.#observe(connectionId, response);
 
-            return response as BackendResponse<T>;
-        } finally {
-            if (binary) this.#uploads--;
-        }
+        return response as BackendResponse<T>;
     }
 
     // ---- browser sign-in

@@ -81,6 +81,7 @@ describe('Settings', () => {
             'Providers',
             'Delegation',
             'Skills',
+            'MCPs',
             'System Access',
             'About',
         ]);
@@ -95,7 +96,7 @@ describe('Settings', () => {
         expect(text.indexOf('Workspace')).toBeLessThan(text.indexOf('Spaces'));
         expect(text.indexOf('Agents')).toBeLessThan(text.indexOf('Providers'));
         // Clowdy follows Agents and contains System Access before About.
-        expect(text.indexOf('Skills')).toBeLessThan(text.indexOf('Clowdy'));
+        expect(text.indexOf('MCPs')).toBeLessThan(text.indexOf('Clowdy'));
         expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
         expect(text.indexOf('System Access')).toBeLessThan(text.indexOf('About'));
     });

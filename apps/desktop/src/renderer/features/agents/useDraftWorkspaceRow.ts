@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
 import { samePath } from './workspaceChoice';
 
 import type { ChatWorkspace, ChatWorkspaceChoice, FolderId, ProjectId } from '@clowdy/protocol';
@@ -18,7 +19,8 @@ export function useDraftWorkspaceRow(
     folderId: FolderId,
     choice: ChatWorkspaceChoice | undefined
 ): void {
-    const root = useRootStore();
+    const root = useOptionalRootStore();
+    const transport = usePlaceTransport({ projectId });
     const ui = useProjectUi();
     const { chats } = useProjectState();
     const path = choice?.mode === 'existing' ? choice.path : undefined;
@@ -50,14 +52,22 @@ export function useDraftWorkspaceRow(
 
         let stale = false;
 
-        void root.command({ type: 'workspace.open', projectId, folderId, path }).then(result => {
-            const { workspace } = (result.ok ? result.data : {}) as { workspace?: ChatWorkspace };
+        void transport
+            .command({ type: 'workspace.open', projectId, folderId, path })
+            .then(result => {
+                const { workspace } = (result.ok ? result.data : {}) as { workspace?: ChatWorkspace };
 
-            if (!stale && workspace) ui.setDraftWorkspaceRow(workspace);
-        });
+                if (!stale && workspace) {
+                    if (root && typeof root.rememberWorkspaceDaemon === 'function') {
+                        root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId }));
+                    }
+                    ui.setDraftWorkspaceRow(workspace);
+                }
+            })
+            .catch(() => undefined);
 
         return () => {
             stale = true;
         };
-    }, [root, ui, projectId, folderId, path, asked]);
+    }, [root, transport, ui, projectId, folderId, path, asked]);
 }

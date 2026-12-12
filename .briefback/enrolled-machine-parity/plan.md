@@ -1,148 +1,184 @@
-# Enrolled-machine workspace parity
+# Enrolled-machine workspace parity & unified daemon API
 
-> Update each stage after verification, independent review and commit. Record actual checks and remaining gaps.
+> Keep this plan current during implementation.
+> Check off tasks as their outcomes are completed.
+> Check a stage only after done-when, verification, review, and commit.
+> Record landed commits and their checks under the stage they implement.
 
-**Goal:** Choose an execution machine when creating a chat. The chat and its worktree live on that machine; selecting the chat automatically routes the existing side panels to its workspace, without requiring SSH or switching the whole window.
+**Goal:** Give local, SSH, and enrolled daemons one identical application API (`POST /v1/commands`, `GET /v1/events`, `/v1/interactive`, `/v1/projects/:id/*`, `/v1/terminals*`, `/v1/servers*`), bound per chat and worktree at Desktop's transport boundary, so selecting any chat routes the standard composer, transcript, Files, Docs, Terminal, Changes, server controls, and `Cmd+K` search to that chat's daemon without reloading the window or falling back to localhost.
 
-**Approach:** Reuse the existing daemon workspace services and authenticated enrolled transport. The chat/worktree determines the machine and the relevant workspace context. Local and remote chats can be selected in the same window. Keep backend-scoped shared chats distinct from full machine access. The previous whole-window activation is a transport proof, not the primary user flow.
+**Approach:** Migrate from the dual-plane backend (`BackendChats` / `BackendWorktreeRemovals` + `WorkspaceSessions` `chat-*` alias routes) to one authenticated backend-to-daemon tunnel (`/v1/machines/:machineId/daemon/v1/*`) backed by actor-scoped native daemon services (`clowdy.db` `owner_backend_id` + `owner_user_id`), while preserving backend authority (`BackendAccess`, shared-machine chat isolation, `authorizeWorkspace` + epoch revocation, Team GitHub App keys, canonical Space tasks/claims, and privacy-safe `taskActivity`). In Desktop, delete dormant `12b941251`/`514c9adf6` leftovers, keep and generalize the main-process loopback proxy (`WorkspaceConnection`, required by renderer CSP restricting connections to `127.0.0.1`), and build a renderer `DaemonRegistry` (`root.transportFor`) binding every chat and worktree cleanly to its daemon.
 
 **Tasks:** `CLO-757`
 
+**Execution order:** `A (CLO-768) → B1 → C1 → B2 (CLO-769) → C2 (CLO-770 part 1) → D1 → D2a → C3 (CLO-770 part 2) → D2b → D3 (CLO-760) → E (CLO-767, CLO-761) → F (CLO-762)`
+
 ## Decisions
 
-- Machines are private to their enrolling account by default. An active owner can use their own machine. Sharing full workspace access is explicit for each authorized member; existing scoped team sharing never upgrades automatically. A member grant is separate from Space access and requires owner confirmation. Removing the encompassing share, membership, account or enrollment invalidates the full grant; restoring scoped access does not restore the full grant.
-- The confirmation explains that interactive work runs as the machine's OS account and may expose its files and credentials. Use a dedicated trusted environment for shared machines. There is no isolated OS account per member; application-specific owner-only controls are not OS isolation.
-- Preserve the existing scoped backend chat and permission model; full-workspace sessions have a recorded backend actor and cannot borrow the enrolling account's backend authentication. Keep backend membership and administrative APIs separate from workspace access. Do not imply private machine-local data is protected from an explicitly trusted collaborator.
-- Reuse the desktop's existing workspace views and transport rather than recreating file, terminal and Git screens. The workspace connection is bound to the chat's machine and authenticated account; side panels bind to the chat's actual worktree. Switching chats changes panel context without changing the window or another chat. Retain managed SSH and local behavior. Never silently fall back to another machine.
-- Include remote development commands and managed previews in the completed feature; implement and review those separately from the workspace connection. Browser/device-local operations still run on their actual device; no claim of cross-platform OS-native parity where unavailable.
-- Do not create a general network forwarding service, expose a daemon listener publicly, share credentials with the renderer, or relax existing backend authorization. Bound resource use and close revoked workspace sessions promptly. No production deployment or restart of the running app.
+- **One daemon application API everywhere:** Local, SSH, and enrolled clients all speak the native daemon HTTP/SSE/WS contract (`/v1/commands`, `/v1/events`, `/v1/interactive`, `/v1/chats/:id/items`, `/v1/runs/:id/items`, `/v1/projects/:id/*`, `/v1/terminals*`, `/v1/servers*`, `/v1/worktree-removal*`). Eliminate duplicate `BackendChat` / `chat-*` endpoints and protocol models; a future web client targets `/v1/machines/:machineId/daemon/v1/*` directly (without opening browser CORS/Origin before browser session auth is designed separately).
+- **Per-owner chat scoping is app-level isolation, not OS-account sandboxing:** A team member granted `machine_workspace_grants` runs shells/files under the machine's OS account and can access its local storage. Keep that trust warning explicit on grant, key daemon chat ownership by `(owner_backend_id, owner_user_id)` (`NULL` = local owner chat), and hide teammates' backend chats even from the machine owner's local `Agents` list (teammates' work appears only as privacy-safe task activity).
+- **Drop backend shadow transcript/offline chat mailbox:** Enrolled chats live on their chosen daemon (`clowdy.db`); offline transcript reads (`items?after=`), the 1-hour offline command queue, and offline task start are dropped in favor of the one live daemon API + explicit offline status when unreachable (matching SSH behavior). Revisit only if a pure store-and-forward cache is needed without reintroducing a separate API.
+- **Keep main-process loopback proxy for Electron CSP:** Renderer CSP allows only `http://127.0.0.1:*` / `ws://127.0.0.1:*` (`apps/desktop/src/main/protocol.ts`), and backend secrets + custom CA + SSH tunnels stay in main. Keep `WorkspaceConnection` as the loopback proxy base for Stage D1, evolving it from 30 s `/v1/workspace-sessions` rewrites to `/v1/machines/:machineId/daemon/v1/*` forwarding with an ephemeral local secret. Never expose raw backend member tokens to the renderer.
+- **No silent fallback to laptop:** Remove `legacyWatch` global `getDaemon()` resolution (`LegacyReads` and `LegacyWatches`), persist UI project selection with its daemon key (failing closed when unknown), and show explicit offline/revoked state per machine cleanly.
+- **Standard UI only:** Existing `AgentsScreen`, `WorktreeCardHeader` (with a small machine marker badge for non-local machines), `DraftChat`, `Composer`, `SidePanel`, `SharedTaskChats`, and `Cmd+K` quick search.
 
-**Reuse:** `apps/desktop/src/renderer/daemon/transport.ts`, `apps/desktop/src/main/remote/`, `apps/daemon/src/http/`, `packages/protocol/src/api.ts`, `apps/daemon/src/backend/machines.ts`, `apps/daemon/src/backend/worker/`, and the existing backend access and audit services.
+**Reuse:** `apps/daemon/src/http/{routes.ts,fs-routes.ts,terminals.ts,servers.ts,worktreeRemoval.ts,interactive-socket.ts,interactive-session.ts}`, `apps/daemon/src/backend/{access.ts,machines.ts,tasks.ts,github.ts,githubChannel.ts,githubOperations.ts,settings.ts}`, `apps/daemon/src/backend/worker/{github.ts,settings.ts,store.ts}`, `apps/desktop/src/main/backends/workspaceConnection.ts`, `apps/desktop/src/renderer/daemon/{transport.ts,httpTransport.ts,httpFileSystem.ts}`.
 
-**Research:** `research/index.md`, `research/transport-and-data-ownership.md`, `research/backend-machine-permissions.md`, `research/surface-parity-matrix.md`, `research/trust-model-and-contract.md`. This plan supersedes the suggested open decisions in those research notes.
+## Out of scope
 
-## Stage 1 — Grant model
+- Building workspace UI inside `apps/web` or enabling browser CORS on `/v1/*`.
+- Reverse-proxying or port-forwarding remote dev server HTTP traffic (`514c9adf6` retired `worker/preview.ts`).
+- OS-level multi-user filesystem isolation on shared hosts.
+
+## Landed foundations
+
+- **Stage 1 — Grant model (`CLO-758`, Done):** `3927a1bcf`
+- **Stage 2 — Baseline workspace transport (`CLO-759`, Done):** `1efebb793` .. `dcc99c52d`, plus `514c9adf6` & `12b941251`
+
+---
+
+## Stage A — Retire dead enrolled UI/proxy leftovers and unify panel hook (`CLO-768`)
 
 **Depends on:** None.
-**Tasks:** `CLO-758`
+
+**This stage:** Remove dead code orphaned by `12b941251` and `514c9adf6`, replace all dormant `useChatWorkspace()`/`useWorkspaceTransport()` callers with a single `usePlaceTransport()` hook (returning `root.transport` until Stage D2 binds it per worktree), remove `LegacyReads` (`legacyWatch.request`) and `LegacyWatches` (`getDaemon()` diversion — routing `fs/file` via `HttpTransport`'s `bulk` pool and `fs/watch` via `/fs/watch-socket` or SSE on `this.#options.fetch`), while **keeping `WorkspaceConnection` core (`main/backends/workspaceConnection.ts`) intact** for Stage D1 and `backend-real-adapter.test.ts`.
 
 - [x] Complete
-  - [x] Model active owner access and explicit per-member grants, with stable identities and migration preserving existing scoped access
-  - [x] Owner-only authorization, audit and grant lifecycle; no escalation via scoped sharing
-  - [x] Test revocation, persistence, unavailable members, re-grant and existing scoped chat behavior
+  - [x] Remove `routedWorkspace` bridge (`shared/routedWorkspace.ts`, `main/backends/routedWorkspace.ts`, `main/ipc.ts` registration, `preload/index.ts` `routedWorkspace`)
+  - [x] Remove `PreviewConnection` (`main/backends/previewConnection.{ts,test.ts}`) and `main/browser/previewOrigin.ts` (and its callers in `main/`), plus `chat-preview-http` from `packages/protocol/src/backendWorkspace.ts`
+  - [x] Remove `Transport.chat*` side-adapters (`transport.ts`, `httpTransport.ts`), `selectedWorkspaceTransport.{ts,test.ts}`, `useWorkspaceTransport.ts`, `workspaceTarget.{tsx,test.tsx}`, `SseFeed` (`sseFeed.ts`), `'enrolled-http-sse'` mode (`config.ts`, `daemonSelection.ts`, `remoteStore.ts`, `main/remote/{service,store,index}.ts`, `shared/remote.ts`, `REMOTE_CHANNELS.connectEnrolled`, `Unreachable.tsx`, `RemoteBanner.tsx`, `enrolledTransport.test.ts`)
+  - [x] Add `usePlaceTransport()` (in `apps/desktop/src/renderer/daemon/usePlaceTransport.ts`) and replace `useChatWorkspace` / `useWorkspaceTransport` / `scope` branches across `FilesTab.tsx`, `useFilesStore.ts`, `TerminalTab.tsx`, `useTerminalsStore.ts`, `TerminalHost.tsx`, `TerminalCommands.tsx`, `ChangesTab.tsx`, `ChangesSidebar.tsx`, `ChangesView.tsx`, `CommitBox.tsx`, `BranchPicker.tsx`, `BranchStash.tsx`, `ComparisonBasePicker.tsx`, `useBranchSwitch.ts`, `useGitFacts.ts`, `useServers.ts`, `BrowserTab.tsx`, `BrowserServers.tsx`, plus clean/migrate their workspace test files
+  - [x] Remove `LegacyReads` & `LegacyWatches` (`main/legacyWatch.{ts,test.ts}`, `main/ipc.ts`, `preload/index.ts`, `shared/bridge.ts`, `httpFileSystem.ts`) so all file reads/lists go through `this.#options.fetch` and file watches use `/fs/watch-socket` or SSE `fetch`
 
-**Read:** `apps/daemon/src/backend/README.md`, `apps/daemon/src/backend/access.ts`, `apps/daemon/src/backend/machineSchema.ts`, `apps/daemon/src/backend/store.ts`, `apps/daemon/src/backend/machines.ts`, `packages/protocol/src/backend.ts`.
+**Done when:** `rg` shows zero references to `ChatWorkspace`, `selectedWorkspaceTransport`, `useWorkspaceTransport`, `RoutedWorkspaces`, `PreviewConnection`, `previewOrigin`, `chat-preview-http`, `enrolled-http-sse`, `SseFeed`, or `legacyWatch` / `getDaemon` in `httpFileSystem.ts`; `WorkspaceConnection` and `backend-real-adapter.test.ts` remain green.
+**Verify:** `bunx turbo run typecheck test --filter=@clowdy/protocol --filter=@clowdy/desktop`, `cd apps/daemon && bun test test/backend-real-adapter.test.ts test/backend-chats.test.ts`, and Biome `bun run lint` on touched files.
+**Commits:** Pending commit on `clowdy/dev` (checked: `@clowdy/protocol` 14 files/410 tests, Stage A affected `@clowdy/desktop` 64 files/1384 tests, `@clowdy/daemon` `backend-chats` + `backend-real-adapter` 17 tests, `typecheck` & `bun run lint`).
 
-**Files:** machine schema/store migration and authorization in `apps/daemon/src/backend/`; member-facing contract in `packages/protocol/src/backend.ts`; focused existing/new machine and access tests in `apps/daemon/test/`. No workspace transport yet.
+---
 
-**Done when:** prior scoped shares grant no new authority; owner and explicitly granted active members are correctly distinguished, and access removal does not silently restore full grants.
-**Verify:** focused backend machine/access/auth and schema migration suites, daemon and protocol typecheck, scoped lint.
-**Commits:** `3927a1bcf` — explicit workspace grants; independent review found no in-scope defect. Workspace and migration tests passed; protocol typecheck and scoped lint passed. Known pre-existing invitation fixture and daemon typecheck failures remain. No live workspace transport yet.
+## Stage B1 — Daemon Actor Model & Native Scoping (`CLO-769` part 1)
 
-## Stage 2 — Workspace connection
+**Depends on:** None (can start alongside or right after Stage A).
 
-**Depends on:** Stage 1.
-**Tasks:** `CLO-759`
+**This stage:** Introduce app-level actor ownership natively in the daemon without needing a backend connection yet. Add migration v66 (`db/migrations.ts`) adding `owner_backend_id` + `owner_user_id` to `chats` (indexed), key `store.commandResult` cache by `(actorKey, requestId)` (`store.ts`, `commands/index.ts`), thread `ActorContext` (`{ backendId, userId, owner }` or local owner) in-process through `executeCommand` and HTTP/interactive handlers (never via HTTP headers), inherit ownership onto forks/threads/sideChats/workflows, and filter `domain/snapshots.ts`, `storeFeed`/`eventStream`, `/v1/chats/:id/items`, `/v1/runs/:id/items`, `/v1/terminals`, `/v1/servers`, and `/v1/projects/:id/worktrees` by actor (hiding teammates' backend chats from the owner's local UI too). Verify with standalone daemon unit tests.
 
 - [x] Complete
-  - [x] Authenticated workspace connection for authorized enrolled machines using current daemon services
-  - [x] Worker-side policy, actor identity, lifecycle, streaming and resource bounds
-  - [x] Revocation, offline, reconnect and cross-account/machine separation; no arbitrary destination access
+  - [x] Migration v66 (`apps/daemon/src/db/migrations.ts`, `db/chats.ts`, `db/runs.ts`, `db/workflowRuns.ts`, `db/projects.ts`) adding `owner_backend_id`/`owner_user_id` on `chats`, `owner_scoped`/`owner_backend_id`/`owner_user_id` on `events`, and composite `(actor_key, request_id)` PK on `commands`
+  - [x] Scope command idempotency cache (`store.ts`, `commands/index.ts`) and in-flight async commands by `(actorKey, requestId)` and propagate actor ownership across `chat.create`, `task.start`, `chat.fork`, threads, side chats, workflows, and `chat.deleted` events
+  - [x] Filter snapshots (`domain/snapshots.ts`), feeds (`http/interactive-socket.ts`, `http/interactive-session.ts`, `http/sse.ts`), items, terminals, servers, HTTP routes (`http/routes.ts`, `fs-routes.ts`, `fs-watch-socket.ts`, `terminals.ts`, `servers.ts`, `backendWorker.ts`, `worktreeRemoval.ts`), agent `chat_tools`, and worktree chats by actor (`owner` sees unowned local only; members see only own backend chats and accessible projects; omit `home` for non-owners; `run.decide` `allow_always` and configuration routes owner-only)
 
-**Read:** `research/transport-and-data-ownership.md`, `research/trust-model-and-contract.md`, `packages/protocol/src/api.ts`, `apps/daemon/src/http/server.ts`, `apps/daemon/src/backend/server.ts`, `apps/daemon/src/backend/worker/worker.ts`, `apps/desktop/src/main/backends/service.ts`, `apps/desktop/src/main/remote/connection.ts`.
+**Done when:** Standalone daemon tests verify two actors on the same daemon project/Space only see and command their own chats/runs/streams/terminals/worktrees and never hit another user's cached command result.
+**Verify:** `cd apps/daemon && bun test` on new/affected daemon actor tests + `bunx turbo run typecheck --filter=@clowdy/protocol`.
+**Commits:** Committed on `clowdy/dev` (checked: `actor-isolation`, `storage`, `event-prune`, `database-compact`, `backend-chats`, `interactive-session` 133/133 pass; `commands`, `fork`, `terminals`, `servers-service`, `fs-http`, `worktrees` + `threads` 340 pass / 2 pre-existing `task_assignees` assertion failures; `bun run lint` clean across 12 packages).
 
-**Files:** protocol and separately organized backend/worker workspace connection feature, existing daemon service integration; Electron main connection adapter under `apps/desktop/src/main/remote/` and `apps/desktop/src/main/backends/`. Tests alongside each owner.
+---
 
-**Done when:** disposable enrolled daemon requests and live streams operate under the selected authorized session, are closed on revocation and recover safely from disconnect; unauthorized users cannot open the workspace.
-**Verify:** focused daemon/backend transport and desktop connection suites, typecheck and scoped lint; real disposable worker round trip.
-**Commits:** `1efebb793` — read-only health/snapshot pilot with transactional session invalidation; independent review and parent integration: 53 focused daemon and migration tests, 25 protocol tests, protocol typecheck and lint passed. Existing unrelated daemon typecheck errors remain. Packaged acceptance remains outstanding.
+## Stage C1 — Migrate Backend Task Claims, Folders, Settings & GitHub Leases Before Deletion (`CLO-770` part 1)
 
-- `18fae4378` — live event streams, versioned file reads/writes, listing and watch with bounded streaming. Independent review fixed six defects; final workspace suite 14 pass, broader focused backend 61 pass before the final test, protocol 50 pass; typecheck (protocol) and lint pass. Remaining: wider workspace operations, terminal streams, desktop integration.
-- `45763c2a2` — main-owned authenticated workspace adapter; independent review verified 80 desktop tests, desktop typecheck and lint. Not yet composed with the live BackendService or activated in the UI.
-- `1d07eb8b8` — BackendService composition and account/credential lifecycle; independent review fixed bounded cleanup and malformed selection handling, 80 focused desktop tests, typecheck and lint passed. Not yet integrated with the window/renderer.
-- `ab051d6a5` — remaining file operations, workspace/Git reads and compatible desktop JSON/deadline handling; 71 focused daemon, 139 protocol and 86 desktop tests passed, protocol/desktop typecheck and lint passed. Known baseline daemon failures remain. Terminal streams, typed workspace mutations and UI integration are outstanding.
-- `59decc72d` — local-backend workspace resolution and trusted status callback, with refresh/identity lifecycle; 94 focused desktop tests, desktop typecheck and lint passed. Live enrollment acceptance and remote selection still outstanding.
-- `5de08170b` — backend/worker native terminal management and stream; independent review found no in-scope defect. 27 focused daemon and 140 protocol tests passed, protocol typecheck and lint passed. Desktop terminal adapter and sustained terminal/congestion acceptance remain.
-- `2892ab5a5` — desktop main native terminal attachment, independently reviewed; parent reran 41 desktop terminal/adapter/service tests, desktop typecheck and lint passed. Actual combined adapter/worker acceptance: `7220f3226`, 2 tests / 67 assertions passed using real adapter under Bun against disposable backend/worker, owner and granted member; no Electron or packaged platform check.
+**Depends on:** Stage B1 (`CLO-769` part 1).
 
-- `dcc99c52d` — typed native project/worktree/chat/task actions and ordinary scripted turn/queue/edit/fork; independent review, 106 focused daemon tests and 151 protocol tests passed; parent reran 7 actions tests after routed-context scope correction. Daemon typecheck retains 18 baseline errors. Core authenticated transport verified; full surface parity proceeds in Stage 4.
+**This stage:** Prepare all surviving backend features so Stage B2 and Stage C2 can cleanly switch off `BackendChats`, `BackendWorktreeRemovals`, and `WorkspaceSessions` without breaking task claims, Space folders, resolved settings, GitHub operations, or existing data.
 
-## Stage 3 — Workspace UI and sharing
+- [x] Complete
+  - [x] Add lightweight backend chat registry (`machine_chats` table storing `{ id, spaceId, machineId, projectId, ownerUserId, runStatus, updatedAt }` — no messages/transcripts/titles for teammates), worker status/activity sync over `/v1/worker/connect` (replacing `local:` entries in `transcript_outbox`), and DB migration backfilling `owner_backend_id`/`owner_user_id` onto daemon `chats` and migrating active claims/rows
+  - [x] Lift `local chat holds no claim` refusal (`backend/tasks.ts`, `runs/backend-task-tools.ts`, `runs/tools.ts`, `backend/client.ts`) and point `claim`, `requireOwnChat`, `taskChats`, and `taskActivity` at the lightweight chat registry
+  - [x] Extract `space_folders` out of `chatSchema.ts` (`taskSchema.ts` or `spaceSchema.ts`), and move Space `branchPrefix` + `archiveRetention` reads into native `chat.create` and `retention.ts` hooks
+  - [x] Re-key `POST /v1/spaces/:s/github/execute`, `EphemeralGitChannel`/`EphemeralGitScope`, `worker/github.ts`, and `delete_branch` leases (`NativeWorktreeRemovalJournal` / `commands/workspace.ts`) onto native daemon chats + backend registry instead of `BackendChats` / `BackendWorktreeRemovals`
 
-**Product correction (2026-12-11):** The user clarified that machine selection happens when creating a chat, and all side panels follow the selected chat and its remote worktree. No manual whole-machine selection is required. The earlier whole-window proof remains evidence for the transport; the stage is incomplete until the chat-scoped routing contract and implementation are verified. Research: `chat-scoped-routing-research.md` (complete).
+**Done when:** Backend tasks, claims, task activity, Space settings, Team GitHub leases, and native worktree origin deletion all work using native daemon chats registered in `machine_chats`.
+**Verify:** `cd apps/daemon && bun test` on `backend-tasks`, `backend-local-task-status`, `backend-github*`, `backend-settings`, `workspace-provisioning`.
+**Commits:** Pending commit on `clowdy/dev` (`@clowdy/protocol` 14 files/441 tests, `stage-c1-survivors` + `backend-settings` + `backend-github` + `workspace-provisioning` + `backend-worktree-removal-foundation` 29/29, `backend-chats` retention filter 1/1, `backend-tasks` 14 pass / 1 pre-existing `9387817f2` `GET chats/cht_a/tasks` fail, `bun run lint` clean).
 
-**Architecture correction (2026-12-11):** The user confirmed that Git, Files, Docs and Terminal should use the same workspace services regardless of machine. Stop expanding separate routed panels and per-feature adapters. Resolve an authorized canonical chat workspace once, give existing panels the selected native-shaped transport, and centralize machine/session and place authorization at the connection and daemon boundaries. Preserve the existing backend actor checks for shared chats, credentials and administration, and the finite destination policy for managed previews. The existing tested routes remain compatibility infrastructure while the shared transport replaces duplicated caller wiring. Final Electron verification is deferred at the user's request. Reuse existing checks and group subsequent reviews; run only affected checks after fixes.
+---
 
-**Preview decision (2026-12-11):** Match local behavior: a configured loopback development endpoint on the authorized selected machine may be opened when an external process already owns the port. No process-ownership proof is required. Resolve the endpoint from the chat's canonical worktree configuration, pin it for the preview connection and retain the full-trust/session authorization and destination limits. See `chat-scoped-managed-preview-contract.md` for the updated decision and lifecycle constraints.
+## Stage B2 & B3 — Unified Backend-to-Daemon Tunnel & `space.ensure` (`CLO-769` part 2)
 
-**Depends on:** Stage 1 for the machine sharing controls (the grant contract is complete); Stage 2 for connection selection and activation. The grant UI is independently implementable while the transport is being finished.
-**Tasks:** `CLO-760`
+**Depends on:** Stage B1, Stage C1.
 
-- [ ] Complete
-  - [x] Explicit grant and revoke controls in Settings > Machines; plain sharing warning
-  - [ ] Select machine when creating a chat, provision its worktree on that machine, select any local or remote chat in the same window, and bind all side panels to the correct workspace
-  - [ ] Preserve chat/machine/account identity in navigation, show remote workspace offline and removed access without fallback
-  - [ ] Existing local and SSH paths unchanged
+**This stage:** Expose `/v1/machines/:machineId/daemon/v1/*` (HTTP, SSE, `/v1/interactive`, `/v1/terminals/:id/stream`, `/v1/projects/:id/fs/watch-socket`) through the Backend, guarded by `BackendAccess`, `authorizeWorkspace`, revocation epochs checked on every request/socket, per-actor quotas, Host/Origin guards (preserving web path compatibility without widening CORS), and a strict deny-by-default method/route/command allowlist on both backend and worker (refusing owner-only routes like `/v1/shutdown`, `/v1/power`, `/v1/database*`, `/v1/backend-worker/*`, `/v1/github/*`, `/v1/gitlab/*`, `/v1/agents/:id/sign-in-terminal`, settings/skills, remote push/publish/clone/PR-create, paths with `~`/drive letters, and restricting `allow_always` / `personal` Git / host-path `workspace.open` to `actor.owner`). Implement `space.ensure` as a worker operation (`/v1/worker/connect` or tunnel hook using `space_folders` + Team clone lease, serialized per Space, idempotent on `project_links`). Dispatch tunneled requests cleanly **in-process** inside the worker daemon (`Worker` -> `routes.ts`/`interactiveHost`/`terminals`) passing verified actor context via `WeakMap`/parameter rather than loopback HTTP or headers. **Delete `WorkspaceSessions`, `chat-*` alias routes, `http/workspaceDispatch.ts`, `backend/workspace/commands.ts`, and their alias tests in this step.**
 
-**Read:** `apps/desktop/src/renderer/features/backends/MachinesPage.tsx`, `apps/desktop/src/renderer/features/backends/MachineRow.tsx`, `apps/desktop/src/renderer/features/remote/`, `apps/desktop/src/renderer/root.ts`, `apps/desktop/src/main/remote/service.ts`.
+- [x] Complete
+  - [x] Expose `/v1/machines/:machineId/daemon/v1/*` (HTTP + SSE + WS `/v1/interactive`, `/v1/terminals/:id/stream`, `/v1/projects/:id/fs/watch-socket`) using multiplexed worker WS channel with allowlist, signed/verified actor context, per-request epoch check, stream lifetime/concurrency caps, and `space.ensure` provisioning operation
+  - [x] Wire in-process worker dispatch directly to daemon `routes`, `fsRoutes`, `terminalRoutes`, `serverRoutes`, `worktreeRemovalRoutes`, and `daemonInteractiveHost` with actor parameter/`WeakMap` (no loopback `fetch`, no `x-clowdy-machine-workspace`, no `x-clowdy-local-workspace-command`)
+  - [x] Delete `WorkspaceSessions` (`/v1/workspace-sessions*`), `chat-*` alias operations/routes, `http/workspaceDispatch.ts`, `backend/workspace/commands.ts`, and `machineRefusal` / `localWorkspaceProject` blockers
 
-**Files:** existing backends and remote features, their bridge contracts and main IPC as needed; use shared design components and existing views; tests and fixtures.
+**Done when:** Authenticated requests through `/v1/machines/:machineId/daemon/v1/*` execute all allowed native API operations (`Command`, `/v1/events`, `/v1/interactive`, `/v1/projects/:id/*`, `/v1/terminals*`, `/v1/servers*`, `worktreeRemoval`) with full multi-user isolation, instant epoch revocation, `space.ensure` auto-provisioning, and zero `chat-*` alias routes.
+**Verify:** Verified `@clowdy/protocol` (`tsc --noEmit`, 14 test files / 415 tests), `@clowdy/desktop` (`typecheck`, 3 main backend connection test files / 50 tests), `apps/daemon` (23 tests across `backend-daemon-tunnel`, `backend-real-adapter`, `backend-terminal-wire`, `backend-machine-workspace`, `actor-isolation`), and repo-wide `bun run lint`.
+**Commits:** Pending Stage B2+B3 commit.
 
-**Done when:** a signed-in owner or explicitly trusted member selects a machine for a chat and the resulting workspace tools follow that chat and worktree when selected, including local/remote and remote/remote switches. Scoped members retain only their authorized chat functionality. Offline and revoked access never fall back to another workspace.
-**Verify:** focused desktop backends/remote/transport and UI suites, disposable visual check, typecheck and scoped lint.
-**Commits:** `88b0fbaf6` — explicit per-member grant/revoke UI and confirmation; independent review, 55 focused tests, desktop typecheck and scoped lint passed. Visual check and workspace activation remain outstanding.
-- `ccf0eedbd` — renderer enrolled HTTP/SSE transport, independent review fixed stale feed/watch deliveries; 179 focused tests, desktop typecheck and lint passed. Requires trusted mode and same-machine-only address wiring.
-- `d27404d4d` — main enrolled environment lifecycle/persistence, independent review fixed six lifecycle defects. 341 focused remote tests, desktop typecheck and lint passed. Canonical backend/IPC composition still in progress.
-- `0401b3160` — renderer enrolled machine status/guard/recovery UI; independent review plus parent banner regression, 205 scoped tests, desktop typecheck and lint passed. Connect action and trusted mode/identity checks underway.
+---
 
+## Stage C2 — Delete Duplicate Backend Chat, Upload & Removal Planes (`CLO-770` part 2)
 
-### Chat-scoped delivery sequence
+**Depends on:** Stage B2 (`CLO-769` part 2).
 
-The existing backend chat creation already pins a chat to a machine and provisions its worktree. Window-level enrollment is only a transport proof. The normal flow must not reload or change the window daemon when selecting a chat.
+**This stage:** Delete the obsolete duplicate backend chat/upload/worktree-removal planes in clean dependency order: worktree removal plane -> dispatch helpers -> uploads -> `worker/chats.ts` -> `chats.ts` & `chatSchema.ts` -> `BackendChatRoutes` protocol types -> `transcript_outbox` and chat coupling in `machines.ts` (`machine_requests` cleanup). Also delete/rewrite `http/worktreeRemoval.ts` & `commands/workspace.ts` linked-project blockers so all local and enrolled worktree removals run through the unified `NativeWorktreeRemovalJournal` + backend registry/Team origin hook.
 
-- [x] Resolve a readable routed chat's canonical worker place through an authorized full-machine session. Bind backend/account/Space/chat/machine identity to the actual project, folder and worktree; do not trust client-local IDs. Pending, offline and revoked cases remain explicit.
-- [x] Main-owned independent workspace adapters for different chat contexts under the same backend connection, with connection-wide invalidation and isolated cleanup.
-- [ ] Bind a renderer transport and scoped panel state to the selected chat's canonical place. Keep local transport active for local chats and backend actor-aware operations for routed chat messages/tasks.
-- [ ] Use the existing new-chat machine and worktree controls, and show local and routed chats together. A machine remains fixed to its chat.
-- [ ] Route Files, Docs, Terminal, Git and managed previews to the selected worktree. Preserve native confirmations, stale-response isolation, offline transcript readability and explicit unavailable state for panels.
-- [ ] Handle unlinked project provisioning according to the user's link decision, and remove the need for whole-window enrollment activation in the normal flow.
-- [ ] Verify local → remote A → remote B → local in one real Electron window, including a write on each distinct fixture, terminal and Git place, reload, offline/reconnect and grant removal.
+- [x] Complete
+  - [x] Remove `BackendWorktreeRemovals`, `worktreeRemovalHttp.ts`, `worker/worktreeRemovals.ts`, `worker/removalOrigins.ts`, `chat-worktree-removal-*` tests, and rewrite `worktreeRemoval.ts` / `commands/workspace.ts` to allow linked projects using `NativeWorktreeRemovalJournal` + actor ownership + origin lease
+  - [x] Remove `BackendChatUploads`, `worker/chatUploads.ts`, `gitDispatch.ts`, `worker/servers.ts`, `worker/binding.ts`, `worker/workspaceContext.ts`, `worker/chats.ts`, `chats.ts`, `chatSchema.ts`, `transcript_outbox`, and `BackendChatRoutes` protocol types + `machines.ts` chat coupling
 
-**Pending product decisions:** unlinked project linking UX, and whether scoped chat participants without a full-machine grant receive limited workspace access. The full-trust binding and independent main registry can proceed without changing either policy.
+**Done when:** Only one chat/command/upload/git/server/removal implementation exists across backend, worker, and protocol.
+**Verify:** `cd apps/daemon && bun test test/backend-*.test.ts test/actor-isolation.test.ts test/stage-c1-survivors.test.ts test/workspace-*.test.ts --timeout 20000` (41 files / 287 tests passed), `bunx turbo run typecheck test --filter=@clowdy/protocol` (14 files / 415 tests passed), `bun run --cwd apps/desktop typecheck` (passed), and `bun run lint` (passed).
+**Commits:** Pending Stage C2 commit on `clowdy/dev`.
 
-## Stage 4 — Workspace surface parity
+---
 
-**Depends on:** Stage 2 for independent backend capability expansion; Stage 3 for final UI and integrated acceptance. See `stage4-gap-map.md` for the updated surface inventory.
-**Tasks:** `CLO-761`
+## Stage D — Multi-Daemon Connection Pool & Per-Worktree Store Binding (`CLO-760` + `C3`)
 
-- [ ] Complete
-  - [ ] Files, documents, search, file watch, uploads/downloads, terminal streams, Git and worktrees work through existing UI
-  - [ ] Agents/providers/models, chats, tasks, attachments, settings and navigation use the correct machine and identity
-  - [ ] Remote commands and daemon-managed development previews work with explicit authorization and correct browser machine context
-  - [ ] Review all native-only exceptions and make their device context clear
+**Depends on:** Stage A (`CLO-768`), Stage B2 (`CLO-769`), Stage C2 (`CLO-770`).
 
-**Read:** `research/surface-parity-matrix.md`, `apps/desktop/src/renderer/daemon/transport.ts`, `apps/desktop/src/renderer/features/remote/`, `apps/desktop/src/renderer/features/servers/`, `apps/desktop/src/renderer/features/browser/`, `apps/daemon/src/http/servers.ts`.
+**This stage:** Replace Desktop's single-daemon assumption (`window.desktop.daemon` + `RootStore.transport` + global `remoteEnvironments.remote`) across four sub-slices (`D1 → D2a → C3 → D2b → D3`):
+- **D1 (Main process):** Generalize `WorkspaceConnection` into a per-machine loopback proxy forwarding `/v1/*` HTTP + SSE + WS (`/v1/interactive`, `/v1/terminals/:id/stream`, `/v1/projects/:id/fs/watch-socket`) to `${backendUrl}/v1/machines/${machineId}/daemon/v1/*` with backend creds, custom CA, SSH tunnel, and ephemeral loopback token (never exposing raw backend creds to renderer). Keep keyed connection map in `RemoteService` + keyed daemon-change event; move `taskAttachment` and `browserControl` off `getDaemon()`, rewire `setEnrolledBackend` cleanly, and stop full-window `location.reload()` when selecting/switching remote daemons.
+- **D2a (Renderer registry):** Introduce `DaemonRegistry` + `root.transportFor({ projectId, chatId })` / `usePlaceTransport()`, migrating the 82 `root.transport` call sites cleanly with local daemon as default.
+- **C3 (Desktop deduplication):** Merge duplicate `KnownHosts` stores (`remote/known_hosts` and `backends/ssh_known_hosts`); replace all ~20 `remoteEnvironments.remote` global readers (`serversStore.ts`, `pastedFiles.ts`, `useRemoteMode.ts`, `OpenWithMenu`, etc.) with per-`Transport` capabilities; simplify `GitHubIdentityGate` / `WindowGitHubPolicy` onto the unified model.
+- **D2b (Store keying):** Key feed cursors, `StreamStore`, `FilesStore`, `TerminalsStore`, `gitFacts`, `servers`, `models`, `homeFolder`, and `branchPrefix` per daemon connection. Group sidebar Spaces by `(backendId, spaceId)` aggregating project states across local + enrolled machines; persist `clowdy:selected-project` & notification targets with their daemon key, failing closed when unknown.
+- **D3 (Per-daemon status):** Surface per-machine offline, connecting, and revoked status cleanly inside chat/worktree views without falling back to local or replacing the whole window.
 
-**Files:** owning surfaces and existing daemon/transport features as identified by the parity matrix; no parallel UI. Preview support must stay within managed server scope.
+- [x] Complete
+  - [x] D1: Keyed main-process proxy & connection resolver (`local`, SSH, enrolled `/v1/machines/:id/daemon/v1/*`), keyed `taskAttachment` & `browserControl`, no window reload on daemon switch
+  - [x] D2a: `DaemonRegistry` + `root.transportFor` + `usePlaceTransport()` sweep across renderer call sites
+  - [x] C3: Unified `KnownHosts` store + per-transport capabilities replacing ~20 `remoteEnvironments.remote` readers & stale `GitHubIdentityGate`
+  - [x] D2b: Per-daemon store keying (`StreamStore`, `FilesStore`, `TerminalsStore`, `gitFacts`, `servers`, `models`, `homeFolder`, `branchPrefix`, cursors), Space aggregation, daemon-keyed persistence
+  - [x] D3: Per-machine offline/revoked status & zero-fallback verification
 
-**Done when:** each workspace feature is observed working locally and on the enrolled disposable machine, with documented genuinely device-specific limits.
-**Verify:** scoped surface and transport suites, real disposable local/remote flow including browser preview; no unsupported surface reported as passed.
-**Commits:** None yet.
+**Done when:** One Electron window holds live local and multiple enrolled daemon `Transport`s concurrently; switching chats rebinds all stores cleanly without reload or fallback, and `remoteEnvironments.remote` / duplicate `KnownHosts` are gone.
+**Verify:** `bunx turbo run typecheck test --filter=@clowdy/desktop` + `cd apps/daemon && bun test test/backend-real-adapter.test.ts` + Biome lint (Verified: `apps/desktop` typecheck + 15 test files / 351 tests, `apps/daemon/test/backend-real-adapter.test.ts` 2/2, `@clowdy/protocol` 14 files / 415 tests, `bun run lint` clean).
+**Commits:** Committed on `clowdy/dev`.
 
-## Stage 5 — Integrated acceptance
+---
 
-**Depends on:** Stage 4.
-**Tasks:** `CLO-762`
+## Stage E — Standard UI, Machine Marker & Side-Panel Routing (`CLO-767`, `CLO-761`)
 
-- [ ] Complete
-  - [ ] Independent defensive review, fix in-scope issues and repeat changed checks
-  - [ ] Exercise local and remote owner, explicitly trusted member and scoped member; account and machine isolation, revoke during use, worker restart, reconnect and no fallback
-  - [ ] Update README and CHANGELOG accurately; report platform and packaging gaps
+**Depends on:** Stage D (`CLO-760`).
 
-**Read:** previous stage evidence, `research/surface-parity-matrix.md`, `README.md`, `CHANGELOG.md`, `apps/daemon/server/README.md`.
+**This stage:** Wire the existing standard chat, worktree sidebar, composer, side panels, `Cmd+K` quick search, and task panels onto the per-worktree daemon bindings with minimal UI additions (a small machine badge on non-local `WorktreeCardHeader` groups).
 
-**Files:** feature defects only, acceptance evidence, docs and changelog.
+- [x] Complete
+  - [x] Choose target machine (`This computer` or online granted enrolled machine) when creating a chat/worktree in `DraftChat` / `WorktreeCardHeader` (calling `space.ensure` on first use when needed)
+  - [x] Display unified worktree cards across local + enrolled machines of the active project/Space in `AgentList`, adding a small machine marker badge on non-local `WorktreeCardHeader` rows (`@clowdy/components/List`)
+  - [x] Automatically route `ChatView`, `Composer`, `Cmd+K` quick search, `SidePanel` (`Files`, `Docs`, `Terminal`, `Changes`, `Browser` server controls), and `RemoveWorktreeDialog` to the active chat/worktree's bound `Transport`
+  - [x] Re-enable `Start in new chat` on Space tasks (`DetailPanel.tsx`, `tasks/commands.ts`, `taskSource.ts`) and restore `onOpen` in `SharedTaskChats.tsx` for own chats across local & enrolled machines while keeping teammates' chats unopenable (`Private chat`)
+  - [x] Allow starting/stopping remote dev servers via native `/v1/servers*`, keeping only a small device-aware URL reachability note for `localhost` links
 
-**Done when:** the integrated revision meets the acceptance matrix and the review; no unverified feature is claimed. Record tested revision, environment, command results and gaps.
-**Verify:** scoped integration gates and disposable acceptance, packaged Linux worker where feasible; full suite only with user authorization per AGENTS.md.
-**Commits:** None yet.
+**Done when:** Creating and selecting local and enrolled remote chats seamlessly operates composer, transcript, `Cmd+K`, Files, Docs, Terminal, Changes, worktree removal, and server controls on the bound daemon with a small machine marker on remote worktree groups and private-only activity for teammates' chats.
+**Verify:** Focused desktop UI tests (`AgentList`, `Composer`, `SidePanel`, `SharedTaskChats`, `quickSearch`) + `bunx turbo run typecheck lint --filter=@clowdy/desktop` (Verified: `bun run lint` 12 packages + root, `bun run --cwd apps/desktop typecheck`, `apps/daemon` `backend-machines` 13/13 + `backend-real-adapter` 2/2, 21 desktop test files / 843 tests passed).
+**Commits:** Committed on `clowdy/dev`.
+
+---
+
+## Stage F — Integrated Acceptance, Shared-Machine Verification & Docs (`CLO-762`)
+
+**Depends on:** Stage E (`CLO-767`, `CLO-761`).
+
+**This stage:** Exercise all integrated flows live in an isolated Electron + fake-engine + multi-worker + multi-user backend environment (`This Mac`, `Remote A`, `Remote B`), verify multi-user isolation and grant revocation, run an independent code review of the full diff, update docs/changelog, and pass the broad affected build/lint/typecheck/test gate.
+
+- [x] Complete
+  - [x] Isolated Electron Chromium multi-daemon acceptance test across Local, Machine A (`Remote A`), and Machine B (`Remote B`) in one window under `app://` CSP (chat/worktree SSE + WebSocket, large attachment upload, Files/Git/Servers/Terminal, switching Machine A -> Machine B -> Local, offline fail-closed & reconnect recovery)
+  - [x] Shared-machine multi-user isolation (`Alice` & `Bob` on `Machine A`: Bob receives 0 Alice chats and 403/404 isolation, revocation closes held streams and refuses workspace access without local fallback)
+  - [x] Independent review of full diff (`cht_01M9KYQ518XRNXH77AWN4WV2QM` + earlier Stage reviews); fixed all verified security, routing, fail-closed, CORS preflight, and unit-test compatibility findings and reran affected checks
+  - [x] Updated `README.md`, `CHANGELOG.md`, `apps/daemon/src/backend/README.md`, `apps/daemon/src/workspace-provisioning/README.md`, and verified `bun run lint` (12/12 packages + root), `packages/protocol` (typecheck + 14 files / 415 tests), `apps/desktop` typecheck + targeted UI/backend suites (18 files / 431 tests + 32 files / 969 tests), `apps/daemon` backend/actor-isolation suites (40 files / 280 tests), and Electron multi-daemon Chromium check (`csp-multi-daemon`, `chat-worktree-sse-ws`, `large-upload`, `files-git-servers-terminal`, `machine-switch-a-b-local`, `bob-isolation-and-revocation`, `offline-fail-closed`, `reconnect-recovery`)
+
+**Done when:** Integrated Electron + multi-user acceptance, independent review, docs, and affected checks pass cleanly on `clowdy/dev`.
+**Verify:** `bun run lint`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd packages/protocol test`, `cd apps/daemon && bun test test/actor-isolation.test.ts test/backend-*.test.ts test/stage-c1-survivors.test.ts --timeout 20000`, targeted `apps/desktop` Vitest suites, and isolated Electron Chromium E2E check.
+**Commits:** Committed on `clowdy/dev`.

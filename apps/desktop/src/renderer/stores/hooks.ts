@@ -1,5 +1,7 @@
 import { createContext, use, useEffect } from 'react';
 
+import { useBoundPlaceTransport, useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
+
 import type { AgentInfo, Chat, Project, RunId } from '@clowdy/protocol';
 import type { AgentModelList } from './ModelsStore';
 import type { ProjectState } from './ProjectState';
@@ -9,9 +11,11 @@ import type { ProjectUi } from './UiStore';
 
 const RootStoreContext = createContext<RootStore | null>(null);
 const ProjectContext = createContext<ProjectState | null>(null);
+const ProjectUiContext = createContext<ProjectUi | null>(null);
 
 export const RootStoreProvider = RootStoreContext.Provider;
 export const ProjectProvider = ProjectContext.Provider;
+export const ProjectUiProvider = ProjectUiContext.Provider;
 
 export function useOptionalRootStore(): RootStore | null {
     return use(RootStoreContext);
@@ -47,17 +51,21 @@ export function useOptionalProjectState(): ProjectState | undefined {
 /** What the selected project's window shows: the section, and what is selected in it. */
 export function useProjectUi(): ProjectUi {
     const root = useRootStore();
+    const uiOverride = use(ProjectUiContext);
+    if (uiOverride) return uiOverride;
     const override = use(ProjectContext);
 
     const projectId = override?.id ?? root.selectedProjectId;
     if (!projectId) throw new Error('No space is selected');
 
-    return root.ui.forProject(projectId);
+    return root.projectUi(projectId);
 }
 
 /** A run's stream, fetched on first use and kept current by the event feed while the component shows it. */
 export function useRunStream(runId: RunId | undefined): RunStream | undefined {
-    const streams = useRootStore().streams;
+    const root = useRootStore();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
+    const streams = typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
     const runStream = runId ? streams.of(runId) : undefined;
 
     useEffect(() => {
@@ -86,6 +94,8 @@ export function useAgents(): {
     refresh: () => Promise<void>;
 } {
     const root = useRootStore();
+    const transport = useBoundPlaceTransport();
+    if (transport && typeof root.agentsFor === 'function') return root.agentsFor({ transport });
 
     return {
         agents: root.agents,
@@ -95,9 +105,11 @@ export function useAgents(): {
     };
 }
 
-/** The models an agent offers, read the first time a component asks. */
+/** The models an agent offers on the active place's daemon, read the first time a component asks. */
 export function useAgentModels(agentId: string | undefined): AgentModelList | undefined {
-    const models = useRootStore().models;
+    const root = useRootStore();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
+    const models = typeof root.modelsFor === 'function' ? root.modelsFor({ transport }) : root.models;
     const list = agentId ? models.of(agentId) : undefined;
 
     useEffect(() => {

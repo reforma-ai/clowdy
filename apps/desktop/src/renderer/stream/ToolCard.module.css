@@ -398,7 +398,8 @@
     color: var(--color-danger-text);
 }
 
-.pre {
+.pre,
+.args {
     @ruleset typography-text-code-sm;
 
     max-height: var(--spacing-256);
@@ -407,6 +408,25 @@
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     background-color: var(--code-background, var(--color-secondary-muted-light));
     overflow: auto;
+}
+
+.pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.args {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-xs) var(--spacing-lg);
+}
+
+.args dt {
+    color: var(--color-secondary-muted-text);
+}
+
+.args dd {
+    margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }

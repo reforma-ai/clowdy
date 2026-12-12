@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
-import { useRootStore } from '../../stores';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { onFolderGitRefresh } from '../openWith';
 import { type RepositoryRead, worktreeCache } from '../worktrees/worktreeCache';
 
@@ -10,7 +10,7 @@ export type FolderRepository = RepositoryRead;
 
 /** Keep the last answer for this daemon and folder while refreshing on access and focus. */
 export function useFolderRepository(projectId: ProjectId, folderId: FolderId): FolderRepository {
-    const cache = worktreeCache(useRootStore().transport);
+    const cache = worktreeCache(usePlaceTransport({ projectId }));
     const key = JSON.stringify([projectId, folderId]);
     const subscribe = useCallback((listener: () => void) => cache.repositories.subscribe(key, listener), [cache, key]);
     const snapshot = useCallback(() => cache.repositories.entry(key).value, [cache, key]);

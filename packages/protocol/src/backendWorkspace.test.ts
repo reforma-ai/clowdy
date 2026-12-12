@@ -1,99 +1,63 @@
 import { describe, expect, test } from 'vitest';
 
+import { MAX_ATTACHMENT_BYTES } from './api';
 import {
     BACKEND_WORKSPACE_BASE_OPERATIONS,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     backendWorkspaceBody,
     backendWorkspaceDeadlineMs,
+    backendWorkspaceMaxBodyBytes,
     classifyBackendWorkspaceRoute,
+    isOwnerOnlyWorkspaceCommand,
+    isOwnerOnlyWorkspaceMutation,
+    MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES,
+    MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
     MAX_BACKEND_WORKSPACE_BATCH,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
+    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
 } from './backendWorkspace';
 
 describe('workspace route boundary', () => {
-    test('negotiates only the finite chat worktree removal preview with strict stale-place input', () => {
-        const target = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-preview';
-        const expectedPlace = { projectId: 'prj_1', chatId: 'local_1', folderId: 'fld_1', workspaceId: 'wsp_1' };
-        expect(classifyBackendWorkspaceRoute('POST', target, 'http')?.operation).toBe('chat-worktree-removal-preview');
-        expect(classifyBackendWorkspaceRoute('GET', target, 'http')).toBeNull();
-        expect(classifyBackendWorkspaceRoute('POST', `${target}?path=elsewhere`, 'http')).toBeNull();
-        expect(parseBackendWorkspaceBody('chat-worktree-removal-preview', JSON.stringify({ expectedPlace }))).toBe(
-            JSON.stringify({ expectedPlace })
+    test('admits native interactive, fs-watch-socket, server, and removal routes while refusing chat-* aliases and admin routes', () => {
+        expect(classifyBackendWorkspaceRoute('GET', '/v1/interactive?protocol=1', 'websocket')?.operation).toBe(
+            'interactive'
         );
+        expect(classifyBackendWorkspaceRoute('GET', '/v1/interactive?protocol=1', 'http')).toBeNull();
         expect(
-            parseBackendWorkspaceBody(
-                'chat-worktree-removal-preview',
-                JSON.stringify({ expectedPlace, path: '/other' })
-            )
-        ).toBeNull();
-        const extended = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-options-preview';
-        expect(classifyBackendWorkspaceRoute('POST', extended, 'http')?.operation).toBe(
-            'chat-worktree-removal-options-preview'
-        );
-        expect(classifyBackendWorkspaceRoute('POST', `${extended}?deleteBranch=true`, 'http')).toBeNull();
+            classifyBackendWorkspaceRoute('GET', '/v1/projects/p1/fs/watch-socket?folderId=f1', 'websocket')?.operation
+        ).toBe('fs-watch-socket');
         expect(
-            parseBackendWorkspaceBody('chat-worktree-removal-options-preview', JSON.stringify({ expectedPlace }))
-        ).toBe(JSON.stringify({ expectedPlace }));
-        expect(
-            parseBackendWorkspaceBody(
-                'chat-worktree-removal-options-preview',
-                JSON.stringify({ expectedPlace, discard: true })
-            )
-        ).toBeNull();
-        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-preview'])).not.toContain(
-            'chat-worktree-removal-options-preview'
-        );
-        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-options-preview'])).toContain(
-            'chat-worktree-removal-options-preview'
-        );
-        const origin = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-origin-preview';
-        expect(classifyBackendWorkspaceRoute('POST', origin, 'http')?.operation).toBe(
-            'chat-worktree-removal-origin-preview'
-        );
-        expect(
-            parseBackendWorkspaceBody('chat-worktree-removal-origin-preview', JSON.stringify({ expectedPlace }))
-        ).toBe(JSON.stringify({ expectedPlace }));
-        expect(
-            parseBackendWorkspaceBody(
-                'chat-worktree-removal-origin-preview',
-                JSON.stringify({ expectedPlace, url: 'https://elsewhere' })
-            )
-        ).toBeNull();
-        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-options-preview'])).not.toContain(
-            'chat-worktree-removal-origin-preview'
-        );
-        const personal = '/v1/spaces/spc_1/chats/cht_1/worktree/removal-personal-origin-preview';
-        expect(classifyBackendWorkspaceRoute('POST', personal, 'http')?.operation).toBe(
-            'chat-worktree-removal-personal-origin-preview'
-        );
-        expect(
-            parseBackendWorkspaceBody(
-                'chat-worktree-removal-personal-origin-preview',
-                JSON.stringify({ expectedPlace })
-            )
-        ).toBe(JSON.stringify({ expectedPlace }));
-        expect(
-            parseBackendWorkspaceBody(
-                'chat-worktree-removal-personal-origin-preview',
-                JSON.stringify({ expectedPlace, identity: 'personal' })
-            )
-        ).toBeNull();
-        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-origin-preview'])).not.toContain(
-            'chat-worktree-removal-personal-origin-preview'
-        );
-        expect(negotiateBackendWorkspaceOperations(BACKEND_WORKSPACE_BASE_OPERATIONS)).not.toContain(
-            'chat-worktree-removal-preview'
-        );
-        expect(negotiateBackendWorkspaceOperations(['chat-worktree-removal-preview'])).toContain(
-            'chat-worktree-removal-preview'
-        );
-        expect(
-            classifyBackendWorkspaceRoute('POST', '/v1/spaces/spc_1/chats/cht_1/worktree/removals', 'http')
-        ).toBeNull();
+            classifyBackendWorkspaceRoute(
+                'GET',
+                '/v1/projects/p1/worktree-removal-options?folderId=f1&workspaceId=w1',
+                'http'
+            )?.operation
+        ).toBe('worktree-removal-options');
+        expect(classifyBackendWorkspaceRoute('GET', '/v1/skills?projectId=p1', 'http')?.operation).toBe('skills-list');
+
+        for (const denied of [
+            ['GET', '/v1/power', 'http'],
+            ['POST', '/v1/shutdown', 'http'],
+            ['GET', '/v1/database', 'http'],
+            ['POST', '/v1/backend-worker/pair', 'http'],
+            ['GET', '/v1/browser/control', 'websocket'],
+            ['GET', '/v1/github', 'http'],
+            ['GET', '/v1/gitlab', 'http'],
+            ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
+            ['GET', '/v1/browser-settings', 'http'],
+            ['GET', '/v1/archive-retention', 'http'],
+            ['GET', '/v1/skills/briefback', 'http'],
+            ['GET', '/v1/spaces/spc_1/chats/cht_1/binding', 'http'],
+            ['POST', '/v1/spaces/spc_1/chats/cht_1/git/commit', 'http'],
+            ['POST', '/v1/spaces/spc_1/chats/cht_1/worktree/removal-preview', 'http'],
+            ['GET', '/v1/spaces/s/chats/c/servers', 'http'],
+        ] as const) {
+            expect(classifyBackendWorkspaceRoute(denied[0], denied[1], denied[2])).toBeNull();
+        }
     });
     test.each([
-        ['/v1/spaces/spc_1/chats/cht_1/binding', 'http', 'chat-binding'],
         ['/v1/health', 'http', 'health'],
         ['/v1/snapshot', 'http', 'snapshot'],
         ['/v1/events?cursor=42&projectId=prj_1', 'sse', 'events'],
@@ -153,7 +117,7 @@ describe('workspace route boundary', () => {
     test.each([
         ['/v1/backend-worker', 'http'],
         ['/v1/commands', 'http'],
-        ['/v1/interactive', 'websocket'],
+        ['/v1/interactive', 'http'],
         ['/v1/browser/control', 'websocket'],
         ['/v1/unknown', 'http'],
         ['/v1/health', 'websocket'],
@@ -261,26 +225,11 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&path=..%2Fa.ts'],
         ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main'],
-        ['GET', '/v1/projects/prj_1/git/github-access'],
         ['GET', '/v1/projects/prj_1/git/commit'],
         ['POST', '/v1/projects/prj_1/git/commit?folderId=fld_1'],
         ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1'],
         ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1&path=..%2Fa'],
-        ['POST', '/v1/projects/prj_1/git/message'],
-        ['POST', '/v1/projects/prj_1/git/merge'],
-        ['POST', '/v1/projects/prj_1/git/fetch'],
-        ['POST', '/v1/projects/prj_1/git/pull'],
-        ['POST', '/v1/projects/prj_1/git/push'],
-        ['POST', '/v1/projects/prj_1/git/update'],
-        ['POST', '/v1/projects/prj_1/git/abort'],
-        ['POST', '/v1/projects/prj_1/git/sync'],
-        ['POST', '/v1/projects/prj_1/git/publish'],
-        ['POST', '/v1/projects/prj_1/git/pull-request/create'],
-        ['POST', '/v1/projects/prj_1/git/pull-requests/archive'],
-        ['POST', '/v1/git/clone'],
-        ['GET', '/v1/git/clone-target?url=x'],
         ['GET', '/v1/git/github/account'],
-        ['GET', '/v1/projects/prj_1/attachments/att_1'],
         ['GET', '/v1/servers'],
         ['GET', '/v1/terminals'],
         ['GET', '/v1/machines'],
@@ -298,6 +247,21 @@ describe('standard project operations', () => {
         expect(backendWorkspaceBody('git-status')).toBe('none');
         expect(backendWorkspaceDeadlineMs('fs-search')).toBeGreaterThan(60_000);
         expect(backendWorkspaceDeadlineMs('fs-read')).toBe(10_000);
+        for (const uploadOp of [
+            'project-attachments-upload',
+            'task-attachments-upload',
+            'annotation-image-upload',
+            'fs-write',
+        ] as const) {
+            expect(backendWorkspaceDeadlineMs(uploadOp)).toBeGreaterThanOrEqual(70_000);
+        }
+        expect(MAX_BACKEND_TUNNEL_UPLOAD_BYTES).toBe(MAX_ATTACHMENT_BYTES + 1024 * 1024);
+        expect(MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES).toBe(3 * 1024 * 1024 + 1024 * 1024);
+        expect(backendWorkspaceMaxBodyBytes('project-attachments-upload')).toBe(MAX_BACKEND_TUNNEL_UPLOAD_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('task-attachments-upload')).toBe(MAX_BACKEND_TUNNEL_UPLOAD_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('annotation-image-upload')).toBe(MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('fs-write')).toBe(MAX_BACKEND_WORKSPACE_WRITE_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('workspace-command')).toBe(MAX_BACKEND_WORKSPACE_JSON_BYTES);
     });
 });
 
@@ -394,10 +358,7 @@ describe('ordinary workspace command admission', () => {
     });
     test.each([
         { type: 'agent.add', id: 'other', name: 'Other', command: 'sh', args: [] },
-        { type: 'run.decide', runId: 'run_1', approvalId: 'approval_1', decision: 'allow_once' },
         { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },
-        { type: 'chat.send', chatId: 'chat_1', text: 'hello', attachmentIds: ['a'] },
-        { type: 'chat.create', projectId: 'prj_1', annotationDraft: { draftId: 'd', screenshotIds: [] } },
         { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
         { type: 'chat.delete', chatId: 'chat_1', removeWorkspace: true },
         { type: 'settings.setBranchPrefix', prefix: 'other' },
@@ -406,8 +367,22 @@ describe('ordinary workspace command admission', () => {
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...command, requestId: 'ordinary-123' }))
         ).toBeNull();
     });
-    test('does not allow model probing or extra query keys on commands', () => {
-        expect(classifyBackendWorkspaceRoute('GET', '/v1/agents/codex/models?probe=1', 'http')).toBeNull();
+    test('admits run.decide and extra query flags while blocking arbitrary query keys', () => {
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({
+                    requestId: 'request-1',
+                    type: 'run.decide',
+                    runId: 'run_1',
+                    approvalId: 'approval_1',
+                    decision: 'allow_once',
+                })
+            )
+        ).not.toBeNull();
+        expect(classifyBackendWorkspaceRoute('GET', '/v1/agents/codex/models?probe=1', 'http')?.operation).toBe(
+            'agent-models'
+        );
         expect(classifyBackendWorkspaceRoute('POST', '/v1/commands?target=elsewhere', 'http')).toBeNull();
     });
 });
@@ -472,18 +447,29 @@ describe('local repository writes', () => {
         ['git-switch', { ...place, branch: 'x', dirtyPolicy: 'discard' }],
         ['git-branch-create', { ...place, branch: 'x' }],
         ['git-branch-create', { ...place, branch: 'x', create: { start: 'origin/main' } }],
-        // Deleting on origin pushes with the person's credentials, and a preview of an origin-only branch leads there.
-        ['git-branch-delete', { ...place, action: 'preview', branch: 'old', remote: true }],
-        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', originCommit: sha }],
-        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', localCommit: sha, originCommit: sha }],
-        ['git-branch-delete', { ...place, action: 'delete', branch: 'old', localCommit: sha, originUnmerged: true }],
-        ['git-branch-delete', { ...place, action: 'delete', branch: 'old' }],
         ['git-stash', { ...place, action: 'push' }],
         ['git-stash', { ...place, action: 'restore', branch: 'main', oid: 'HEAD' }],
         ['git-stash', { ...place, action: 'list', command: 'gc' }],
         ['git-commit', { folderId: '../x', paths: ['a'], message: 'x' }],
     ] as const)('refuses the %s body %j', (operation, body) => {
         expect(parseBackendWorkspaceBody(operation, JSON.stringify(body))).toBeNull();
+    });
+
+    test('marks remote git-branch-delete options as ownerOnly mutations', () => {
+        for (const body of [
+            { ...place, action: 'preview', branch: 'old', remote: true },
+            { ...place, action: 'delete', branch: 'old', originCommit: sha },
+            { ...place, action: 'delete', branch: 'old', localCommit: sha, originUnmerged: true },
+        ]) {
+            const raw = parseBackendWorkspaceBody('git-branch-delete', JSON.stringify(body))!;
+            expect(raw).not.toBeNull();
+            expect(isOwnerOnlyWorkspaceMutation('git-branch-delete', raw)).toBe(true);
+        }
+        const localRaw = parseBackendWorkspaceBody(
+            'git-branch-delete',
+            JSON.stringify({ ...place, action: 'delete', branch: 'old', localCommit: sha })
+        )!;
+        expect(isOwnerOnlyWorkspaceMutation('git-branch-delete', localRaw)).toBe(false);
     });
 
     test('waits for local writes past the native timeout of a commit or a switch', () => {
@@ -516,7 +502,7 @@ describe('local repository writes', () => {
                     expectedContentPin: 'a'.repeat(64),
                 })
             )
-        ).toBeNull();
+        ).not.toBeNull();
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...remove, chatDisposition: 'archive' }))
         ).toBeNull();
@@ -529,88 +515,53 @@ describe('local repository writes', () => {
     });
 });
 
-test('binding rejects local claims and streams and stays outside legacy negotiation', () => {
-    const target = '/v1/spaces/spc_1/chats/cht_1/binding';
-    for (const suffix of ['?folderId=x', '?projectId=x', '?backendId=x', '?workspaceId=x', '?chatId=x'])
-        expect(classifyBackendWorkspaceRoute('GET', target + suffix, 'http')).toBeNull();
-    expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toBeNull();
-    expect(classifyBackendWorkspaceRoute('GET', target, 'sse')).toBeNull();
-    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-binding');
+test('ownerOnly gate marks remote Git routes and privileged commands cleanly', () => {
+    expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/push', 'http')?.ownerOnly).toBe(true);
+    expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/publish', 'http')?.ownerOnly).toBe(true);
+    expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/sync', 'sse')?.ownerOnly).toBe(true);
+    expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/commit', 'http')?.ownerOnly).toBeUndefined();
+
+    expect(isOwnerOnlyWorkspaceCommand(JSON.stringify({ requestId: '1', type: 'project.add', name: 'X' }))).toBe(true);
+    expect(
+        isOwnerOnlyWorkspaceCommand(JSON.stringify({ requestId: '2', type: 'project.reorder', projectIds: [] }))
+    ).toBe(true);
+    expect(
+        isOwnerOnlyWorkspaceCommand(
+            JSON.stringify({
+                requestId: '3',
+                type: 'run.decide',
+                runId: 'r1',
+                permissionId: 'p1',
+                decision: 'allow_always',
+            })
+        )
+    ).toBe(true);
+    expect(
+        isOwnerOnlyWorkspaceCommand(
+            JSON.stringify({
+                requestId: '4',
+                type: 'run.decide',
+                runId: 'r1',
+                permissionId: 'p1',
+                decision: 'allow_once',
+            })
+        )
+    ).toBe(false);
+    expect(
+        isOwnerOnlyWorkspaceCommand(
+            JSON.stringify({ requestId: '5', type: 'chat.create', projectId: 'p1', folderId: 'f1' })
+        )
+    ).toBe(false);
 });
 
-test('chat Git read shapes reject local claims, writes and legacy negotiation', () => {
-    for (const op of ['head', 'status', 'changes', 'branches', 'viewed', 'file']) {
-        const target = `/v1/spaces/s/chats/c/git/${op}` + (op === 'file' ? '?path=a.txt' : '');
-        expect(classifyBackendWorkspaceRoute('GET', target, 'http')?.operation).toBe(`chat-git-${op}`);
-        if (op !== 'viewed') expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toBeNull();
-        expect(
-            classifyBackendWorkspaceRoute('GET', target + (op === 'file' ? '&' : '?') + 'workspaceId=claimed', 'http')
-        ).toBeNull();
-        expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(`chat-git-${op}`);
-    }
-});
-
-test('routed viewed mutations require strict exact-place preconditions and explicit negotiation', () => {
-    const value = {
-        expectedPlace: { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: 'w' },
-        scope: 'uncommitted',
-        path: 'a.txt',
-        revision: 'abc',
-    };
-    expect(parseBackendWorkspaceBody('chat-git-viewed-set', JSON.stringify(value))).not.toBeNull();
-    for (const extra of [
-        { projectId: 'caller' },
-        { remote: 'origin' },
-        { expectedPlace: undefined },
-        { path: '../a' },
-        { revision: 'BAD!' },
-    ])
-        expect(parseBackendWorkspaceBody('chat-git-viewed-set', JSON.stringify({ ...value, ...extra }))).toBeNull();
-    const { revision: _, ...clear } = value;
-    expect(parseBackendWorkspaceBody('chat-git-viewed-clear', JSON.stringify(clear))).not.toBeNull();
-    expect(parseBackendWorkspaceBody('chat-git-viewed-clear', JSON.stringify(value))).toBeNull();
-    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-git-viewed-set');
-    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-git-viewed-clear');
-});
-
-test('routed selected writes exclude conclude, native targets and remote operations', () => {
-    const expectedPlace = { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: 'w' };
-    for (const operation of ['chat-git-commit', 'chat-git-discard'] as const) {
-        const body = {
-            expectedPlace,
-            paths: ['a.txt'],
-            ...(operation === 'chat-git-commit' && { message: 'Selected' }),
-        };
-        expect(parseBackendWorkspaceBody(operation, JSON.stringify(body))).not.toBeNull();
-        for (const extra of [
-            { conclude: true },
-            { projectId: 'caller' },
-            { remote: 'origin' },
-            { paths: ['../x'] },
-            { paths: [] },
-        ])
-            expect(parseBackendWorkspaceBody(operation, JSON.stringify({ ...body, ...extra }))).toBeNull();
-        expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(operation);
-        expect(backendWorkspaceDeadlineMs(operation)).toBe(130_000);
-    }
-});
-
-test('managed chat servers accept configured names only and exclude legacy workers', () => {
-    expect(classifyBackendWorkspaceRoute('GET', '/v1/spaces/s/chats/c/servers', 'http')?.operation).toBe(
-        'chat-server-list'
+test('managed servers validate native projectId/folderId/name bodies strictly', () => {
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/servers?projectId=p1&folderId=f1', 'http')?.operation).toBe(
+        'server-list'
     );
-    const body = { expectedPlace: { projectId: 'p', chatId: 'c', folderId: 'f', workspaceId: null }, name: 'web' };
-    for (const op of ['chat-server-start', 'chat-server-stop'] as const) {
+    const body = { projectId: 'p1', folderId: 'f1', name: 'web' };
+    for (const op of ['server-start', 'server-stop'] as const) {
         expect(parseBackendWorkspaceBody(op, JSON.stringify(body))).not.toBeNull();
-        for (const extra of [
-            { command: 'sh' },
-            { port: 3000 },
-            { url: 'http://localhost' },
-            { host: 'localhost' },
-            { projectId: 'caller' },
-        ])
+        for (const extra of [{ command: 'sh' }, { port: 3000 }, { url: 'http://localhost' }, { host: 'localhost' }])
             expect(parseBackendWorkspaceBody(op, JSON.stringify({ ...body, ...extra }))).toBeNull();
-        expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain(op);
     }
-    expect(negotiateBackendWorkspaceOperations(undefined)).not.toContain('chat-server-list');
 });

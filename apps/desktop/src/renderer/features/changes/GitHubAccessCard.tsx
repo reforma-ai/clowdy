@@ -1,10 +1,12 @@
 import { useCallback } from 'react';
 
-import { type GitHubAccessController, GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
+import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
 import { gitFactsOf, placeRef } from './gitFacts';
 
 import type { ReactNode } from 'react';
+import type { GitHubAccessController } from '../../shared/GitHubRepositoryAccess';
 import type { PlaceFacts } from './gitFacts';
 
 /**
@@ -20,7 +22,8 @@ export function GitHubAccessCard({
     children?: ReactNode;
     controller?: GitHubAccessController;
 }) {
-    const { transport } = useRootStore();
+    const root = useRootStore();
+    const transport = useOptionalPlaceTransport() ?? root.transport;
     const { key } = facts;
     const refresh = useCallback(() => gitFactsOf(transport).refresh(key), [transport, key]);
     return (

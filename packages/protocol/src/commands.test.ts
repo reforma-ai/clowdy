@@ -763,3 +763,57 @@ describe('workflow delegation choices', () => {
         expect(delegationSettingsSchema.parse({ clowdyWorkflows: false })).toEqual({ clowdyWorkflows: false });
     });
 });
+
+describe('MCP commands', () => {
+    const requestId = 'req-12345678';
+
+    test('validates stdio and http/sse server payloads and rejects reserved or malformed inputs', () => {
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'mcp.upsert',
+                server: {
+                    name: 'filesystem',
+                    transport: 'stdio',
+                    command: 'npx',
+                    args: ['-y', '@modelcontextprotocol/server-filesystem'],
+                    env: { ROOT: '/tmp' },
+                },
+            }).success
+        ).toBe(true);
+
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'mcp.upsert',
+                projectId: 'prj_1',
+                server: {
+                    id: 'srv_1',
+                    name: 'linear',
+                    transport: 'http',
+                    url: 'https://mcp.linear.app/mcp',
+                    headers: { Authorization: 'Bearer token' },
+                    enabled: false,
+                },
+            }).success
+        ).toBe(true);
+
+        for (const server of [
+            { name: 'clowdy', transport: 'stdio', command: 'echo' },
+            { name: 'Clowdy', transport: 'stdio', command: 'echo' },
+            { name: 'bad name', transport: 'stdio', command: 'echo' },
+            { name: 'docs', transport: 'stdio' },
+            { name: 'docs', transport: 'http', url: 'ftp://example.com' },
+            { name: 'docs', transport: 'sse', url: 'not-a-url' },
+        ]) {
+            expect(commandSchema.safeParse({ requestId, type: 'mcp.upsert', server }).success).toBe(false);
+        }
+
+        expect(
+            commandSchema.safeParse({ requestId, type: 'mcp.setEnabled', id: 'srv_1', enabled: false }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({ requestId, type: 'mcp.remove', id: 'srv_1', projectId: 'prj_1' }).success
+        ).toBe(true);
+    });
+});

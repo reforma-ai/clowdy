@@ -27,8 +27,11 @@ export class ProjectIconsStore {
     /** The main folder each project is being read for, so a component asking while a read runs does not start another one. */
     readonly #reading = new Map<ProjectId, string>();
 
-    constructor(private readonly transport: Transport) {
-        makeAutoObservable<ProjectIconsStore, 'transport'>(this, { transport: false });
+    readonly #transportFor: (projectId: ProjectId) => Transport;
+
+    constructor(transport: Transport | ((projectId: ProjectId) => Transport)) {
+        this.#transportFor = typeof transport === 'function' ? transport : () => transport;
+        makeAutoObservable(this);
     }
 
     /**
@@ -58,7 +61,7 @@ export class ProjectIconsStore {
         let url: string | null | undefined;
 
         try {
-            const blob = await this.transport.getProjectIcon(projectId);
+            const blob = await this.#transportFor(projectId).getProjectIcon(projectId);
 
             url = blob ? URL.createObjectURL(blob) : null;
         } catch {

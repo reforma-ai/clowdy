@@ -42,7 +42,6 @@ function actions(): { [K in keyof RemoteActions]: ReturnType<typeof vi.fn> } {
         state: vi.fn(() => ({ environments: [], activeId: null, status: { state: 'idle' } })),
         save: vi.fn(async () => ({ id: 'env_aaaaaaaaaaaaaaaa', name: 'x', host: 'h' })),
         remove: vi.fn(async () => undefined),
-        selectEnrolled: vi.fn(async () => undefined),
         connect: vi.fn(async () => undefined),
         disconnect: vi.fn(async () => undefined),
         trust: vi.fn(async () => undefined),
@@ -64,7 +63,6 @@ const CHANNELS = [
     REMOTE_CHANNELS.save,
     REMOTE_CHANNELS.remove,
     REMOTE_CHANNELS.connect,
-    REMOTE_CHANNELS.connectEnrolled,
     REMOTE_CHANNELS.disconnect,
     REMOTE_CHANNELS.trust,
     REMOTE_CHANNELS.install,
@@ -239,11 +237,4 @@ describe('what a page can reach in remote mode', () => {
 
         expect(isTrustedUrl(`${APP_ORIGIN}/index.html`, APP_ORIGIN)).toBe(true);
     });
-});
-
-test('enrolled IPC passes only explicit identity fields through the trusted sender guard', async () => {
-    const remote = actions();
-    const handler = register(remote as never).get(REMOTE_CHANNELS.connectEnrolled)!;
-    await handler(fromApp(), 'local', 'machine');
-    expect(remote.selectEnrolled).toHaveBeenCalledWith('local', 'machine');
 });

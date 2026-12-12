@@ -151,6 +151,14 @@ export function namesRuntimeTool(text: string, tool: string): boolean {
 /** The name every agent's compaction call gets, so the stream draws it as one line whatever agent ran it: Claude's adapter already calls it this. */
 export const COMPACT_TOOL = 'compact';
 
+/** The state of a tool call for each state a compaction update reports; unknown future states stay in progress. */
+export const COMPACTION_STATES: Record<string, string> = {
+    in_progress: 'in_progress',
+    completed: 'completed',
+    failed: 'failed',
+    cancelled: 'cancelled',
+};
+
 /** The title Claude's and Codex's adapters both give the call that compacts the conversation (a `think` call; Codex names it no other way). */
 const COMPACT_TITLE = 'Compact conversation';
 
@@ -249,8 +257,22 @@ export class ToolLedger {
     private nameOf(update: ToolFacts, previous?: string): string {
         const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
         const input = isRecord(update.rawInput) ? update.rawInput : undefined;
-        if (input?.server === 'clowdy' && typeof input.tool === 'string' && this.toolNames.includes(input.tool))
-            return input.tool;
+        const server =
+            typeof input?.server === 'string'
+                ? input.server
+                : typeof input?.ServerName === 'string'
+                  ? input.ServerName
+                  : undefined;
+        const mcpTool =
+            typeof input?.tool === 'string'
+                ? input.tool
+                : typeof input?.ToolName === 'string'
+                  ? input.ToolName
+                  : undefined;
+        if (server && mcpTool) {
+            if (server === 'clowdy' && this.toolNames.includes(mcpTool)) return mcpTool;
+            return `mcp__${server}__${mcpTool}`;
+        }
         const candidates = [
             typeof claude === 'string' ? claude : undefined,
             update.name ?? undefined,
@@ -334,10 +356,22 @@ export class ToolLedger {
         const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
         const candidates = [update.name, update.title, typeof claude === 'string' ? claude : undefined];
         const input = isRecord(update.rawInput) ? update.rawInput : undefined;
+        const server =
+            typeof input?.server === 'string'
+                ? input.server
+                : typeof input?.ServerName === 'string'
+                  ? input.ServerName
+                  : undefined;
+        const mcpTool =
+            typeof input?.tool === 'string'
+                ? input.tool
+                : typeof input?.ToolName === 'string'
+                  ? input.ToolName
+                  : undefined;
         // When a provider identifies the server explicitly, do not trust an inconsistent title to override it.
         const qualified =
-            typeof input?.server === 'string'
-                ? input.server === 'clowdy' && input.tool === tool.name
+            server !== undefined
+                ? server === 'clowdy' && mcpTool === tool.name
                 : candidates.some(value => typeof value === 'string' && namesRuntimeTool(value, tool.name));
         if (
             agentId === undefined &&

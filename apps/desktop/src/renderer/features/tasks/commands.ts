@@ -2,8 +2,6 @@ import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { type ComposerDoc, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 
-import { requestStart } from '../backends/linkedSharedChats';
-
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -65,33 +63,80 @@ export function taskDraftDoc({ key, title }: Task): ComposerDoc {
  * so the person picks the agent and the model and changes where it works before sending. The chat works in a new worktree unless they choose otherwise.
  * Returns whether the page was opened (false for a task the project does not have).
  */
-export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId): boolean {
+export function startTask(
+    project: ProjectState,
+    ui: ProjectUi,
+    taskId: TaskId,
+    root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'> &
+        Partial<Pick<RootStore, 'ensureEnrolledSpace' | 'openEnrolledDaemon'>>
+): boolean {
     const task = project.tasks.get(taskId);
 
     if (!task) return false;
 
-    // The chat of a task of a shared Space is started on a machine of the backend, from the shared chat screen's new-chat form.
     if (project.source) {
         if (!project.source.supports('start')) {
-            toast.error({ message: project.source.whyNot('start')! });
-
+            toast.error({ message: project.source.whyNot('start') ?? 'Chat creation is unavailable for this Space' });
             return false;
         }
-
-        const { id, key, title } = task;
-
-        if (
-            !requestStart(
-                { id: project.id, name: project.project.name, backendOnly: project.backendOnly },
-                { id, key, title }
-            )
-        ) {
+        const backendId = project.source.target?.backendId;
+        const signedIn = Boolean(
+            backendId && root?.backends?.connections.some(c => c.backendId === backendId && Boolean(c.user))
+        );
+        if (!signedIn) {
             toast.error({ message: 'Sign in to the backend of this Space to start its chats' });
-
             return false;
         }
-
-        return true;
+        if (project.backendOnly) {
+            const choices = root?.spaceMachineChoices(project.id) ?? [];
+            const isSelectable = (choice: (typeof choices)[number]) =>
+                choice.online &&
+                choice.status !== 'offline' &&
+                choice.status !== 'revoked' &&
+                choice.status !== 'failed' &&
+                choice.status !== 'unavailable';
+            const existingDaemonId = ui.newChatDrafts?.drafts.find(draft => draft.taskId === task.id)?.daemonId;
+            const kept = existingDaemonId
+                ? choices.find(choice => choice.daemonId === existingDaemonId && isSelectable(choice))
+                : undefined;
+            const ready =
+                kept ??
+                choices.find(
+                    choice => isSelectable(choice) && choice.status === 'connected' && Boolean(choice.binding?.state)
+                ) ??
+                choices.find(choice => isSelectable(choice) && choice.status === 'connected') ??
+                choices.find(choice => isSelectable(choice) && Boolean(choice.binding?.state)) ??
+                choices.find(isSelectable);
+            if (!ready) {
+                toast.error({ message: 'No machine is available for this Space yet' });
+                return false;
+            }
+            ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
+            if (!ready.isLocal && !ready.binding?.state && ready.connectionId && ready.machineId) {
+                const spaceId = ready.spaceId ?? project.source.target?.spaceId;
+                if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
+                    void root
+                        .ensureEnrolledSpace({
+                            connectionId: ready.connectionId,
+                            machineId: ready.machineId,
+                            backendId: ready.backendId ?? project.source.target?.backendId,
+                            spaceId,
+                        })
+                        .catch(() => undefined);
+                } else if (typeof root?.openEnrolledDaemon === 'function') {
+                    void root
+                        .openEnrolledDaemon({
+                            connectionId: ready.connectionId,
+                            machineId: ready.machineId,
+                            backendId: ready.backendId ?? project.source.target?.backendId,
+                        })
+                        .catch(() => undefined);
+                }
+            }
+            return true;
+        }
+    } else if (project.backendOnly) {
+        return false;
     }
 
     ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' });

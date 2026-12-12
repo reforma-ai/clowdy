@@ -12,7 +12,9 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
+import { getChatOwner, sameChatOwner } from '../actor';
 import { backendLinkOf } from '../backend/client';
+import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
     type DelegationSnapshot,
     delegatedSnapshot,
@@ -584,8 +586,10 @@ export class ThreadService {
     ): Chat {
         const { store, config } = this.deps;
 
+        const owner = input.owner ?? getChatOwner(store.db, parent.id);
+
         if (!own) {
-            return createChat(store, { ...input, workspaceId: parent.workspace?.id });
+            return createChat(store, { ...input, owner, workspaceId: parent.workspace?.id });
         }
 
         try {
@@ -600,7 +604,7 @@ export class ThreadService {
             const base = own.base;
             // The chat is made with the id it will have, so the branch is made of the title before the chat exists: the id is only a tie-breaker in it.
             const chatId = newId('cht');
-            const branchPrefix = readBranchPrefix(store.db);
+            const branchPrefix = cachedSpaceBranchPrefix(config.dataDir, project.id) ?? readBranchPrefix(store.db);
             const branchName =
                 own.branch ??
                 (input.title?.trim()
@@ -611,6 +615,7 @@ export class ThreadService {
                 store,
                 {
                     ...input,
+                    owner,
                     id: chatId,
                     workspace: {
                         mode: 'new',
@@ -681,7 +686,13 @@ export class ThreadService {
             const sender = this.callerChat(caller);
             const id = input.chat.startsWith('chat:') ? input.chat.slice(5) : input.chat;
             const target = getChat(store.db, id);
-            if (!target || target.projectId !== sender.projectId) throw notFound('Chat', id);
+            if (
+                !target ||
+                target.projectId !== sender.projectId ||
+                !sameChatOwner(getChatOwner(store.db, target.id), getChatOwner(store.db, sender.id))
+            ) {
+                throw notFound('Chat', id);
+            }
             if (target.id === sender.id) throw invalid('Cannot message your own chat');
             if (target.archivedAt !== undefined) throw conflict('Cannot message an archived chat');
             const { delivery } = sendMessage(this.deps, target.id, {

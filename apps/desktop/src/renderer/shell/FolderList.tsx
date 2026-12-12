@@ -206,8 +206,8 @@ function FolderAdder({
 }) {
     const [path, setPath] = useState('');
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
-    const { remote, environmentName } = useRemoteMode();
-    const choose = nativeFolderDialog();
+    const { remote, environmentName } = useRemoteMode(transport);
+    const choose = nativeFolderDialog(transport);
     const clone = transport && (
         <button
             type="button"

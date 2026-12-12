@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
-import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -34,12 +33,7 @@ import { WindowGitHubPolicy } from './gitHubPolicy';
 import { type PlaceChanges, placeChangesOf } from './PlaceChanges';
 import { IssuingChatContext, useChatGitHubIdentity } from './useChatGitHubIdentity';
 
-import type {
-    BackendGitHubGrant,
-    BackendGitHubOperation,
-    WorkerBackendChatLink,
-    WorkerBackendState,
-} from '@clowdy/protocol';
+import type { BackendFolder, BackendGitHubGrant, BackendGitHubOperation, WorkerBackendState } from '@clowdy/protocol';
 import type { BackendRequest, BackendResponse } from '../../../shared/backends';
 import type { FixtureGitWritesOptions } from '../../daemon/fixtureGitWrites';
 import type { Transport } from '../../daemon/transport';
@@ -132,22 +126,24 @@ const grantOf = (operations: BackendGitHubOperation[]): BackendGitHubGrant => ({
 });
 
 interface Setup {
-    link?: Partial<WorkerBackendChatLink> | null;
     owner?: string;
     grants?: BackendGitHubGrant[];
     execute?: (request: BackendRequest) => BackendResponse;
     gitWrites?: FixtureGitWritesOptions;
+    /** Remote URL reported for the Space folder. */
     gitUrl?: string;
-    /** What the window knows of the routed chats: `ready` reads them (listing `link`), `loading` never answers, `failed` refuses. */
-    workerChats?: 'loading' | 'ready' | 'failed';
+    /** Remote URL reported by the daemon's `getFolderGit`; defaults to `gitUrl`. */
+    localGitUrl?: string | null;
+    /** Space folders returned by `/v1/spaces/:s/folders`. */
+    spaceFolders?: BackendFolder[];
+    /** What the window knows of `/v1/backend-worker`: `ready`, `loading` never answers, `failed` refuses. */
+    workerStatus?: 'loading' | 'ready' | 'failed';
     /** Whether the project is linked to the Space. */
     linked?: boolean;
     /** The chat the Changes tab shows. */
     chatId?: string;
     /** Who the backend says owns the machine when an action asks again; `error` fails that read. */
     ownerNow?: string | 'error';
-    /** More routed chats of the project. */
-    extra?: Partial<WorkerBackendChatLink>[];
 }
 
 const Sidebar = observer(ChangesSidebar);
@@ -171,21 +167,31 @@ let policy: WindowGitHubPolicy;
 let worker: WorkerBackendState;
 
 async function start({
-    workerChats = 'ready',
-    link = {},
+    workerStatus = 'ready',
     owner = ME.id,
     ownerNow = owner,
     grants = [grantOf(['clone', 'fetch', 'push', 'create_pull_request'])],
     execute = () => ({ ok: true, status: 200, body: { ok: true } }),
     gitWrites = { clean: true, remote: 'ahead' },
     gitUrl = 'https://github.com/Acme/Car-Rental.git',
+    localGitUrl = gitUrl,
+    spaceFolders,
     linked = true,
     chatId = CHAT,
-    extra = [],
 }: Setup = {}) {
     executed = [];
     const data = withFixtureLastRun(withFixtureWorkspace(createFixtureData()));
     fixture = new FixtureTransport({ data, gitWrites });
+    const readInfo = fixture.getProjectsInfo.bind(fixture);
+    vi.spyOn(fixture, 'getProjectsInfo').mockImplementation(async projectId => {
+        const infos = await readInfo(projectId);
+        return infos.map(info => ({
+            ...info,
+            folders: info.folders.map(folder =>
+                folder.folderId === KEY.folderId ? { ...folder, remoteUrl: localGitUrl ?? undefined } : folder
+            ),
+        }));
+    });
     transport = guardGitHubIdentity(fixture);
     store = new RootStore(transport);
     await store.load();
@@ -214,7 +220,7 @@ async function start({
         [`GET /v1/spaces/${SPACE}/folders`]: {
             ok: true,
             status: 200,
-            body: [{ id: 'folder_1', spaceId: SPACE, name: 'car-rental', git: { url: gitUrl } }],
+            body: spaceFolders ?? [{ id: 'folder_1', spaceId: SPACE, name: 'car-rental', git: { url: gitUrl } }],
         },
         [`GET /v1/spaces/${SPACE}/github`]: { ok: true, status: 200, body: grants },
         [EXECUTE]: request => {
@@ -225,48 +231,21 @@ async function start({
     worker = {
         memberships: [{ backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: MACHINE, pinnedCa: false }],
         links: linked ? [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: SPACE }] : [],
-        chats: [
-            ...(link === null
-                ? []
-                : [
-                      {
-                          localChatId: CHAT,
-                          backendId: 'backend_team',
-                          chatId: 'bchat_1',
-                          projectId: FIXTURE_PROJECT_ID,
-                          folderId: 'folder_1',
-                          gitIdentity: 'team',
-                          ...link,
-                      } satisfies WorkerBackendChatLink,
-                  ]),
-            ...extra.map(
-                chat =>
-                    ({
-                        localChatId: 'c-other',
-                        backendId: 'backend_team',
-                        chatId: 'bchat_other',
-                        projectId: FIXTURE_PROJECT_ID,
-                        folderId: 'folder_1',
-                        gitIdentity: null,
-                        ...chat,
-                    }) as WorkerBackendChatLink
-            ),
-        ],
     };
     const read = vi.spyOn(fixture, 'getBackendWorker');
-    if (workerChats === 'ready') read.mockImplementation(async () => structuredClone(worker));
-    else if (workerChats === 'failed') read.mockRejectedValue(new Error('down'));
+    if (workerStatus === 'ready') read.mockImplementation(async () => structuredClone(worker));
+    else if (workerStatus === 'failed') read.mockRejectedValue(new Error('down'));
     else read.mockReturnValue(new Promise(() => undefined));
     policy = new WindowGitHubPolicy(backends, {
         projectIds: () => store.projects.map(project => project.id),
         project: projectId => {
             const state = store.projectState(projectId);
-            return state && { folders: state.project.folders, chats: state.chats };
+            return state && { folders: state.project.folders, chats: state.chats, transport };
         },
     });
     configureGitHubPolicy(policy);
     await backends.start(bridge, transport).loaded;
-    if (workerChats !== 'loading') await policy.check();
+    if (workerStatus !== 'loading') await policy.check();
 
     const facts = gitFactsOf(transport);
     const project = store.selectedProject!;
@@ -319,7 +298,7 @@ describe('the repository of a Space folder', () => {
 
 describe('a local chat', () => {
     it('has no selector and fetches with this computer’s Git as before', async () => {
-        await start({ link: null });
+        await start({ linked: false });
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
         expect(picker()).toBeUndefined();
@@ -379,7 +358,7 @@ describe('the GitHub identity of a chat of a Space', () => {
                 repository: REPOSITORY,
                 machineId: MACHINE,
                 operation: 'fetch',
-                chatId: 'bchat_1',
+                chatId: CHAT,
                 folderId: 'folder_1',
             },
         ]);
@@ -400,7 +379,7 @@ describe('the GitHub identity of a chat of a Space', () => {
     });
 
     it('takes the choice remembered for the chat over the creation identity', async () => {
-        new GitHubIdentityPreferences(localStorage).write('backend_team', 'bchat_1', 'personal');
+        new GitHubIdentityPreferences(localStorage).write('backend_team', CHAT, 'personal');
         await start();
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
@@ -421,7 +400,7 @@ describe('the GitHub identity of a chat of a Space', () => {
         await settle();
 
         expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Your GitHub account');
-        expect(new GitHubIdentityPreferences(localStorage).read('backend_team', 'bchat_1')).toBe('personal');
+        expect(new GitHubIdentityPreferences(localStorage).read('backend_team', CHAT)).toBe('personal');
     });
 
     it('offers this computer’s account only to the machine owner', async () => {
@@ -434,11 +413,11 @@ describe('the GitHub identity of a chat of a Space', () => {
         await settle();
 
         expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Team GitHub App');
-        expect(new GitHubIdentityPreferences(localStorage).read('backend_team', 'bchat_1')).toBeUndefined();
+        expect(new GitHubIdentityPreferences(localStorage).read('backend_team', CHAT)).toBeUndefined();
     });
 
     it('keeps a remembered personal choice on a machine the member does not own, and runs nothing', async () => {
-        new GitHubIdentityPreferences(localStorage).write('backend_team', 'bchat_1', 'personal');
+        new GitHubIdentityPreferences(localStorage).write('backend_team', CHAT, 'personal');
         await start({ owner: 'user_colleague' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
@@ -477,6 +456,7 @@ describe('the GitHub identity of a chat of a Space', () => {
     });
 
     it('keeps a revoked team choice selected and does not fall back to this computer’s account', async () => {
+        new GitHubIdentityPreferences(localStorage).write('backend_team', CHAT, 'team');
         await start({ grants: [grantOf([])] });
         const fetch = vi.spyOn(fixture, 'fetchGit');
         const pr = vi.spyOn(fixture, 'getGitPullRequest');
@@ -494,8 +474,8 @@ describe('the GitHub identity of a chat of a Space', () => {
         expect(executed).toEqual([]);
     });
 
-    it('asks for a choice when the chat was made without one', async () => {
-        await start({ link: { gitIdentity: null } });
+    it('asks for a choice when the repo has no matching team grant', async () => {
+        await start({ grants: [] });
 
         expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Choose an identity');
         expect(note()).toBe('Choose a GitHub identity');
@@ -597,7 +577,7 @@ describe('the GitHub identity of a chat of a Space', () => {
 });
 
 describe('the guard on the transport', () => {
-    it('answers a closed place’s pull request without asking gh, and asks for a place of local chats', async () => {
+    it('answers a closed place’s pull request without asking gh, and asks for a place of personal chats', async () => {
         await start();
         const read = vi.spyOn(fixture, 'getGitPullRequest');
 
@@ -608,14 +588,16 @@ describe('the guard on the transport', () => {
         await expect(transport.pullGit(FIXTURE_PROJECT_ID, PLACE)).rejects.toThrow();
         expect(read).not.toHaveBeenCalled();
 
+        await start({ linked: false });
+        const nativeRead = vi.spyOn(fixture, 'getGitPullRequest');
         await transport.getGitPullRequest(FIXTURE_PROJECT_ID, { folderId: KEY.folderId });
-        expect(read).toHaveBeenCalledTimes(1);
+        expect(nativeRead).toHaveBeenCalledTimes(1);
     });
 });
 
 describe('fail-closed GitHub identity', () => {
-    it('keeps every project closed until the routed chats are known, a local one too', async () => {
-        await start({ link: null, linked: false, workerChats: 'loading' });
+    it('keeps every project closed until worker state is known, a local one too', async () => {
+        await start({ linked: false, workerStatus: 'loading' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
         const pr = vi.spyOn(fixture, 'getGitPullRequest');
 
@@ -632,7 +614,7 @@ describe('fail-closed GitHub identity', () => {
     });
 
     it('keeps a local project closed when the first read failed, and opens it on Retry', async () => {
-        await start({ link: null, linked: false, workerChats: 'failed' });
+        await start({ linked: false, workerStatus: 'failed' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
         expect(note()).toBe("Couldn't read the GitHub identity");
@@ -653,54 +635,34 @@ describe('fail-closed GitHub identity', () => {
         expect(fetch).toHaveBeenCalledTimes(1);
     });
 
-    it('waits for a chat of a linked project that no read has seen yet', async () => {
-        await start({ link: null });
+    it('treats a chat whose folder has no matching Space folder as having no identity, and lets the owner pick their own account', async () => {
+        await start({ spaceFolders: [] });
         const fetch = vi.spyOn(fixture, 'fetchGit');
-        // A chat the worker made after the last read: not known to be local.
-        vi.spyOn(fixture, 'getBackendWorker').mockReturnValue(new Promise(() => undefined));
-        act(() => runInAction(() => policy.verifiedChats.delete(CHAT)));
-        await settle();
 
+        expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Choose an identity');
+        expect(note()).toBe("Couldn't find the chat's Space folder");
         await openMenu(dropdown());
         expect(isOff('Fetch origin')).toBe(true);
-        expect(item('Fetch origin').textContent).toContain('Checking the GitHub identity');
+        await press(item('Fetch origin'));
+        await settle();
         expect(fetch).not.toHaveBeenCalled();
+        expect(executed).toEqual([]);
+        await closeMenus();
+
+        await openMenu(picker()!);
+        expect(item('Team GitHub App').getAttribute('aria-disabled')).toBe('true');
+        await press(item('Your GitHub account'));
+        await settle();
+        await openMenu(dropdown());
+        await press(item('Fetch origin'));
+        await settle();
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(executed).toEqual([]);
     });
 
-    it.each([
-        ['names no folder', { folderId: null }],
-        ['names a folder the Space no longer has', { folderId: 'folder_gone' }],
-    ] as const)(
-        'treats a chat whose link %s as having no identity, and lets the owner pick their own account',
-        async (_, link) => {
-            await start({ link });
-            const fetch = vi.spyOn(fixture, 'fetchGit');
-
-            expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Choose an identity');
-            expect(note()).toBe("Couldn't find the chat's Space folder");
-            await openMenu(dropdown());
-            expect(isOff('Fetch origin')).toBe(true);
-            await press(item('Fetch origin'));
-            await settle();
-            expect(fetch).not.toHaveBeenCalled();
-            expect(executed).toEqual([]);
-            await closeMenus();
-
-            await openMenu(picker()!);
-            expect(item('Team GitHub App').getAttribute('aria-disabled')).toBe('true');
-            await press(item('Your GitHub account'));
-            await settle();
-            await openMenu(dropdown());
-            await press(item('Fetch origin'));
-            await settle();
-
-            expect(fetch).toHaveBeenCalledTimes(1);
-            expect(executed).toEqual([]);
-        }
-    );
-
     it('keeps a chat with no known folder closed for a member who does not own the machine', async () => {
-        await start({ link: { folderId: null }, owner: 'user_colleague' });
+        await start({ spaceFolders: [], owner: 'user_colleague' });
 
         await openMenu(picker()!);
         expect(item('Your GitHub account').getAttribute('aria-disabled')).toBe('true');
@@ -710,7 +672,7 @@ describe('fail-closed GitHub identity', () => {
 
 describe('this computer’s account on a chat of a Space', () => {
     it('asks the backend again who owns the machine right before running, and refuses when it changed', async () => {
-        new GitHubIdentityPreferences(localStorage).write('backend_team', 'bchat_1', 'personal');
+        new GitHubIdentityPreferences(localStorage).write('backend_team', CHAT, 'personal');
         await start({ ownerNow: 'user_colleague' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
@@ -724,7 +686,7 @@ describe('this computer’s account on a chat of a Space', () => {
     });
 
     it('refuses when the owner cannot be read again', async () => {
-        new GitHubIdentityPreferences(localStorage).write('backend_team', 'bchat_1', 'personal');
+        new GitHubIdentityPreferences(localStorage).write('backend_team', CHAT, 'personal');
         await start({ ownerNow: 'error' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
@@ -738,12 +700,13 @@ describe('this computer’s account on a chat of a Space', () => {
 });
 
 describe('chats that share a place', () => {
-    it('lets a local chat in the place of a team chat run with this computer’s Git, while the shared reads stay closed', async () => {
+    it('lets a personal chat in the place of a team chat run with this computer’s Git, while the shared reads stay closed', async () => {
+        new GitHubIdentityPreferences(localStorage).write('backend_team', 'c-11', 'personal');
         await start({ chatId: 'c-11' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
         const pr = vi.spyOn(fixture, 'getGitPullRequest');
 
-        expect(picker()).toBeUndefined();
+        expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Your GitHub account');
         await openMenu(dropdown());
         await press(item('Fetch origin'));
         await settle();
@@ -755,7 +718,7 @@ describe('chats that share a place', () => {
     });
 
     it('never lets one chat’s team identity authorize another chat’s action', async () => {
-        await start({ chatId: 'c-11', extra: [{ localChatId: 'c-11' }] });
+        await start({ chatId: 'c-11', grants: [] });
         const fetch = vi.spyOn(fixture, 'fetchGit');
 
         await openMenu(dropdown());

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 
 import type { Task } from '@clowdy/protocol';
@@ -94,8 +95,9 @@ export function useArchivedTasks(pageSize = ARCHIVE_PAGE_SIZE): {
     loadMore: () => void;
     retry: () => void;
 } {
-    const { transport } = useRootStore();
+    const root = useRootStore();
     const project = useProjectState();
+    const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
     // The store the archive is read from: a Space linked or unlinked meanwhile reads the other one.
     const { archiveRevision, source } = project;
     const [state, setState] = useState<ArchivedTasks>({ status: 'loading' });
