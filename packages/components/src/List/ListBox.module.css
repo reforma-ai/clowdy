@@ -233,8 +233,10 @@
         outline: none;
     }
 
-    .item[data-plateless='always'][data-focus-visible] {
+    .item:is([data-plateless='always'], [data-selected])[data-focus-visible] {
         @ruleset focus-ring;
+
+        z-index: 2;
     }
 
     /* RAC keeps the drag source in-flow and inserts DropIndicator — two flex
