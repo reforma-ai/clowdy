@@ -110,10 +110,16 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
             operations: ['clone'],
             revision: 1,
         });
-        const first = await invoke(b.client.token, { [folder.id]: 'team' });
+        const [first, second] = await Promise.all([
+            invoke(b.client.token, { [folder.id]: 'team' }),
+            invoke(b.client.token, { [folder.id]: 'team' }),
+        ]);
         expect(first.status).toBe(200);
-        const ensured = (await first.json()) as { projectId: string };
-        expect(ensured.projectId).toBeTruthy();
+        expect(second.status).toBe(200);
+        const ensured1 = (await first.json()) as { projectId: string };
+        const ensured2 = (await second.json()) as { projectId: string };
+        expect(ensured1.projectId).toBeTruthy();
+        expect(ensured2.projectId).toBe(ensured1.projectId);
         expect(events).toEqual(['clone']);
         expect(local.folderLinks(store.backendId, space.id)).toHaveLength(1);
     } finally {

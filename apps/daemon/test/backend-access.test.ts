@@ -188,7 +188,7 @@ test('an administrator reads no private chat tasks of another person and setting
     machines.setSpaceGrant(as(sam), (worker as { machineId: string }).machineId, web.id, true);
     tasks.registerMachineChat(worker, web.id, 'chat_sam', {}, {});
     const task = tasks.create(as(sam), web.id, { title: 'Sam work' });
-    tasks.link(web.id, 'chat_sam', task.id);
+    tasks.recordLocalChat(worker, web.id, task.id, { chatId: 'chat_sam' }, {});
     expect(code(() => tasks.linkedTasks(as(ada), web.id, 'chat_sam'))).toBe('not_found');
     expect(tasks.linkedTasks(as(sam), web.id, 'chat_sam').map(item => item.id)).toEqual([task.id]);
     const settings = new BackendSettingsService(store);

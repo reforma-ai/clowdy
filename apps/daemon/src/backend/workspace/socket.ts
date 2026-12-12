@@ -1,7 +1,14 @@
-import { isTerminalSize, MAX_TERMINAL_INPUT_BYTES } from '@clowdy/protocol';
+import {
+    INTERACTIVE_HIGH_WATER_BYTES,
+    isTerminalSize,
+    MAX_INTERACTIVE_BUFFERED_BYTES,
+    MAX_TERMINAL_INPUT_BYTES,
+} from '@clowdy/protocol';
 
 const DEFAULT_FRAME_LIMIT = 16 * 1024 * 1024;
 const BUFFER_HIGH_WATER = 1024 * 1024;
+const INTERACTIVE_MAX_FRAME_BYTES = 4 * 1024 * 1024 + 32 * 1024;
+const INTERACTIVE_INPUT_HIGH_WATER = INTERACTIVE_MAX_FRAME_BYTES + 64 * 1024;
 
 /** Encodes one WebSocket message (`string` = text frame 0, `Uint8Array` = binary frame 1) for tunnel byte transport. */
 export function tunnelFrame(data: string | Uint8Array, limit = DEFAULT_FRAME_LIMIT): Uint8Array {
@@ -64,23 +71,45 @@ export class TunnelSocketBridge {
     readonly input: ReadableStream<Uint8Array>;
     #controller!: ReadableStreamDefaultController<Uint8Array>;
     #closed = false;
+    #backpressured = false;
+    #drainWaiters = new Set<() => void>();
     #socket?: { close(code?: number, reason?: string): unknown };
 
     constructor(readonly mode: TunnelSocketMode) {
+        const highWaterMark = mode === 'interactive' ? INTERACTIVE_INPUT_HIGH_WATER : BUFFER_HIGH_WATER;
         this.input = new ReadableStream<Uint8Array>(
             {
                 start: c => {
                     this.#controller = c;
                 },
             },
-            { highWaterMark: BUFFER_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
+            { highWaterMark, size: chunk => chunk?.length ?? 0 }
         );
+    }
+
+    drain(): void {
+        this.#backpressured = false;
+        for (const wake of [...this.#drainWaiters]) wake();
+    }
+
+    #waitForDrain(): Promise<void> {
+        if (this.#closed || this.abort.signal.aborted) return Promise.resolve();
+        return new Promise(resolve => {
+            const wake = () => {
+                this.#drainWaiters.delete(wake);
+                this.abort.signal.removeEventListener('abort', wake);
+                resolve();
+            };
+            this.#drainWaiters.add(wake);
+            this.abort.signal.addEventListener('abort', wake, { once: true });
+        });
     }
 
     close(): void {
         if (this.#closed) return;
         this.#closed = true;
         this.abort.abort();
+        for (const wake of [...this.#drainWaiters]) wake();
         try {
             this.#controller.close();
         } catch {
@@ -97,7 +126,10 @@ export class TunnelSocketBridge {
         try {
             if (this.#closed) throw new Error();
             if (this.mode === 'terminal' && !isValidTerminalInput(raw)) throw new Error();
-            if (this.mode === 'interactive' && (typeof raw !== 'string' || raw.length > 4 * 1024 * 1024))
+            if (
+                this.mode === 'interactive' &&
+                (typeof raw !== 'string' || Buffer.byteLength(raw) > INTERACTIVE_MAX_FRAME_BYTES)
+            )
                 throw new Error();
             if (this.mode === 'fs-watch') throw new Error();
             const frame = tunnelFrame(raw);
@@ -122,8 +154,19 @@ export class TunnelSocketBridge {
         try {
             if (this.#closed || !response.body) return;
             for await (const data of tunnelFrames(response.body)) {
-                if (this.#closed || socket.getBufferedAmount() > BUFFER_HIGH_WATER) break;
-                socket.send(data);
+                if (this.#closed) break;
+                while (
+                    !this.#closed &&
+                    (this.#backpressured || socket.getBufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES)
+                ) {
+                    if (socket.getBufferedAmount() > MAX_INTERACTIVE_BUFFERED_BYTES) return;
+                    await this.#waitForDrain();
+                }
+                if (this.#closed) break;
+                const sent = socket.send(data);
+                if (sent === 0) break;
+                if (sent === -1) this.#backpressured = true;
+                if (socket.getBufferedAmount() > MAX_INTERACTIVE_BUFFERED_BYTES) break;
             }
         } catch {
             // Revocation, expiry, or worker disconnect closes this socket cleanly.

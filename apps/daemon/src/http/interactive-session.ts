@@ -133,6 +133,7 @@ export class InteractiveSession {
     // A timed-out or canceled handler keeps its permit until it really returns, even after its id leaves requests.
     private readonly executing = new Set<Pending>();
     private readonly drained = new Set<() => void>();
+    private backpressured = false;
     private closed = false;
 
     constructor(
@@ -204,6 +205,7 @@ export class InteractiveSession {
     /** The socket can take more: start what waits and let subscriptions go on. */
     drain(): void {
         if (this.closed) return;
+        this.backpressured = false;
         for (const wake of [...this.drained]) wake();
         this.pump();
     }
@@ -236,15 +238,21 @@ export class InteractiveSession {
         for (const wake of [...this.drained]) wake();
     }
 
+    private canSend(): boolean {
+        return !this.backpressured && this.socket.bufferedAmount() <= INTERACTIVE_HIGH_WATER_BYTES;
+    }
+
     private send(text: string): boolean {
         if (this.closed) return false;
-        if (this.socket.send(text) === 0) {
+        const sent = this.socket.send(text);
+        if (sent === 0 || sent < -1) {
             // Bun drops a frame once the buffer passes its own limit; a client that far behind does not read.
             if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES)
                 this.close(INTERACTIVE_CLOSE.slowConsumer, 'The client does not read');
             else this.close(INTERACTIVE_CLOSE.goingAway, 'The connection dropped a frame');
             return false;
         }
+        if (sent < 0) this.backpressured = true;
         if (this.socket.bufferedAmount() > MAX_INTERACTIVE_BUFFERED_BYTES) {
             this.close(INTERACTIVE_CLOSE.slowConsumer, 'The client does not read');
             return false;
@@ -420,7 +428,7 @@ export class InteractiveSession {
 
     /** Starts what the permits allow, while the client keeps reading what it was sent. */
     private pump(): void {
-        while (!this.closed && this.socket.bufferedAmount() <= INTERACTIVE_HIGH_WATER_BYTES) {
+        while (!this.closed && this.canSend()) {
             const pending = this.next();
             if (!pending) return;
             void this.run(pending);
@@ -576,7 +584,7 @@ export class InteractiveSession {
         const prefix = `{"v":${INTERACTIVE_VERSION},"type":"event","id":${JSON.stringify(subscription.id)},"event":`;
         try {
             while (!signal.aborted && !this.closed) {
-                if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES) {
+                if (!this.canSend()) {
                     await this.waitForDrain(signal);
                     continue;
                 }
@@ -609,7 +617,7 @@ export class InteractiveSession {
                     if (signal.aborted || !this.send(`${prefix}${row.json}}`)) return;
                     subscription.position = Math.max(subscription.position, row.cursor);
                     // Stop mid-batch when the client falls behind; the loop waits for the drain and goes on from this cursor.
-                    if (this.socket.bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES) break;
+                    if (!this.canSend()) break;
                 }
                 // Let requests and other subscriptions run between batches.
                 await new Promise(resolve => setImmediate(resolve));

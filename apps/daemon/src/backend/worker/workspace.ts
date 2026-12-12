@@ -17,6 +17,7 @@ import {
     decodeChunk,
     isRequestId,
     MAX_CONTROL,
+    MAX_ENSURE_CONTROL,
     MAX_MACHINE_REQUESTS,
     pickHeaders,
     pump,
@@ -71,8 +72,12 @@ function parseActor(raw: unknown): TunnelActor | null {
 export function connectWorkspace(
     m: WorkerMembership,
     local: WorkspaceLocalFetch,
-    spaceEnsure?: WorkspaceSpaceEnsure
+    spaceEnsure?: WorkspaceSpaceEnsure,
+    options?: { backoffMs?: number; maxBackoffMs?: number }
 ): () => void {
+    const baseDelay = options?.backoffMs ?? 500;
+    const maxDelay = options?.maxBackoffMs ?? 30_000;
+    let delay = baseDelay;
     let stopped = false;
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -216,6 +221,7 @@ export function connectWorkspace(
         const control = (msg: Record<string, unknown>) => {
             if (msg.type === 'bound' && !bound) {
                 bound = true;
+                delay = baseDelay;
                 operations = negotiateBackendWorkspaceOperations(msg.operations);
                 send(JSON.stringify({ type: 'ready', backendId: m.backendId, machineId: m.machineId, operations }));
                 return;
@@ -285,9 +291,10 @@ export function connectWorkspace(
         socket.onmessage = event => {
             try {
                 if (typeof event.data === 'string') {
-                    if (event.data.length > MAX_CONTROL) throw new Error();
+                    if (event.data.length > (bound ? MAX_ENSURE_CONTROL : MAX_CONTROL)) throw new Error();
                     const msg = JSON.parse(event.data);
                     if (!msg || msg.backendId !== m.backendId || msg.machineId !== m.machineId) throw new Error();
+                    if (event.data.length > MAX_CONTROL && msg.type !== 'space-ensure') throw new Error();
                     control(msg);
                     return;
                 }
@@ -301,7 +308,10 @@ export function connectWorkspace(
         };
         socket.onclose = () => {
             cancelAll();
-            if (!stopped) retry = setTimeout(open, 500);
+            if (!stopped) {
+                retry = setTimeout(open, delay);
+                delay = Math.min(delay * 2, maxDelay);
+            }
         };
     };
     open();

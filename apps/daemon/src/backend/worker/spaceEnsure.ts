@@ -32,13 +32,34 @@ const realpath = (path: string) => {
     }
 };
 
+const spaceProvisionLocks = new Map<string, Promise<unknown>>();
+
+/**
+ * Serializes Space provisioning and Team GitHub App clone operations per `(backendId, machineId, spaceId)` so
+ * concurrent ensures never collide with `ProvisionError('busy')` or reuse another caller's `owner`/`gitIdentities`.
+ */
+export async function withSpaceProvisionLock<T>(
+    backendId: string,
+    machineId: string,
+    spaceId: string,
+    work: () => Promise<T>
+): Promise<T> {
+    const key = `${backendId}\0${machineId}\0${spaceId}`;
+    const previous = spaceProvisionLocks.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(work);
+    spaceProvisionLocks.set(key, next);
+    try {
+        return await next;
+    } finally {
+        if (spaceProvisionLocks.get(key) === next) spaceProvisionLocks.delete(key);
+    }
+}
+
 /**
  * Provision every folder of a Space on this worker machine and return the linked native project ID,
- * serialized per `(backendId, spaceId)` and idempotent on `project_links`.
+ * serialized per `(backendId, machineId, spaceId)` and idempotent on `project_links`.
  */
 export class WorkerSpaceEnsurer {
-    private readonly active = new Map<string, Promise<BackendSpaceEnsureResult>>();
-
     constructor(
         private readonly services: Services,
         private readonly worker: WorkerStore,
@@ -46,15 +67,9 @@ export class WorkerSpaceEnsurer {
     ) {}
 
     ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
-        const key = `${membership.backendId}:${payload.spaceId}`;
-        const inflight = this.active.get(key);
-        if (inflight) return inflight;
-
-        const run = this.run(membership, payload).finally(() => {
-            if (this.active.get(key) === run) this.active.delete(key);
-        });
-        this.active.set(key, run);
-        return run;
+        return withSpaceProvisionLock(membership.backendId, membership.machineId, payload.spaceId, () =>
+            this.run(membership, payload)
+        );
     }
 
     private async run(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
@@ -85,6 +100,16 @@ export class WorkerSpaceEnsurer {
                     workspace: { mode: 'root' },
                 }))
             );
+        }
+
+        const existingLinks = new Map(
+            this.worker.folderLinks(backendId, spaceId).map(link => [link.folderId, realpath(link.rootPath)])
+        );
+        for (const item of prepared) {
+            const resolved = realpath(item.rootPath);
+            if (existingLinks.get(item.folderId) !== resolved) {
+                this.worker.mapFolder(backendId, spaceId, item.folderId, resolved);
+            }
         }
 
         const rootPaths =

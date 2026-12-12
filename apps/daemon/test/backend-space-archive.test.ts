@@ -35,6 +35,7 @@ test('archiving blocks new task and folder writes while preserving reads and res
         store.updateSpace(actor, local.team.id, space.id, { archived: true });
         expect(() => tasks.createFolder(actor, space.id, { name: 'Denied' })).toThrow();
         expect(() => tasks.create(actor, space.id, { title: 'Denied' })).toThrow();
+        expect(() => tasks.registerMachineChat(worker, space.id, 'cht_archived', {}, {})).toThrow();
         expect(() =>
             tasks.recordLocalChat(worker, space.id, task.key, { chatId: 'cht_native' }, { runStatus: 'succeeded' })
         ).toThrow();
@@ -43,6 +44,7 @@ test('archiving blocks new task and folder writes while preserving reads and res
         ]);
 
         store.updateSpace(actor, local.team.id, space.id, { archived: false });
+        expect(tasks.registerMachineChat(worker, space.id, 'cht_restored', {}, {}).id).toBe('cht_restored');
         expect(tasks.create(actor, space.id, { title: 'Restored' }).key).toBe('SHA-2');
     } finally {
         store.close();

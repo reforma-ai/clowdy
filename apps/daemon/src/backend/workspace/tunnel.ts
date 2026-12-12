@@ -22,6 +22,7 @@ import {
     MAX_ACTOR_REQUESTS,
     MAX_ACTOR_STREAMS,
     MAX_CONTROL,
+    MAX_ENSURE_CONTROL,
     MAX_MACHINE_REQUESTS,
     pickHeaders,
     pump,
@@ -123,8 +124,9 @@ export class BackendDaemonTunnel {
                 if (p.peer !== peer || !p.started || !p.download.push(chunk.payload)) throw new Error();
                 return;
             }
-            if (raw.length > MAX_CONTROL) throw new Error();
+            if (raw.length > (peer.data.ready ? MAX_ENSURE_CONTROL : MAX_CONTROL)) throw new Error();
             const m = JSON.parse(raw);
+            if (raw.length > MAX_CONTROL && m?.type !== 'space-ensure-result') throw new Error();
             if (m?.type === 'ready') {
                 const offered: unknown[] = Array.isArray(m.operations) ? m.operations : [];
                 if (
@@ -162,7 +164,7 @@ export class BackendDaemonTunnel {
                 if (!p.hasBody) this.finish(m.id);
             } else if (m.type === 'error') {
                 this.finish(m.id);
-                if (p.started) this.interrupt(p);
+                if (p.started) this.interrupt(p, new Error('Worker stream error'));
                 else p.resolve(Response.json({ error: 'unavailable' }, { status: 502 }));
             } else throw new Error();
         } catch {
@@ -193,6 +195,18 @@ export class BackendDaemonTunnel {
         const epochs = this.epochs(machineId, access.userId, access.ownerUserId);
 
         const requestId = crypto.randomUUID();
+        const encoded = JSON.stringify({
+            type: 'space-ensure',
+            id: requestId,
+            spaceId: input.spaceId,
+            spaceName: input.spaceName,
+            folders: input.folders,
+            owner: access.access === 'owner' && input.owner !== false,
+            ...(input.gitIdentities && { gitIdentities: input.gitIdentities }),
+            backendId: this.store.backendId,
+            machineId: peer.data.machineId,
+        });
+        if (encoded.length > MAX_ENSURE_CONTROL) throw new BackendError('too_large');
         return new Promise<BackendSpaceEnsureResult>((resolve, reject) => {
             const pending: PendingEnsure = {
                 token,
@@ -210,17 +224,7 @@ export class BackendDaemonTunnel {
                 }, ENSURE_TIMEOUT_MS),
             };
             this.ensures.set(requestId, pending);
-            if (
-                !this.send(peer, {
-                    type: 'space-ensure',
-                    id: requestId,
-                    spaceId: input.spaceId,
-                    spaceName: input.spaceName,
-                    folders: input.folders,
-                    owner: access.access === 'owner' && input.owner !== false,
-                    ...(input.gitIdentities && { gitIdentities: input.gitIdentities }),
-                })
-            ) {
+            if (peer.send(encoded) === 0) {
                 clearTimeout(pending.timer);
                 this.ensures.delete(requestId);
                 reject(new BackendError('conflict', 'The machine is offline'));
@@ -430,13 +434,19 @@ export class BackendDaemonTunnel {
                                 controller.close();
                                 this.finish(requestId);
                             } else controller.enqueue(result.value);
-                        } catch {
-                            controller.close();
-                            this.finish(requestId);
+                        } catch (error) {
+                            if (this.requests.has(requestId)) {
+                                this.finish(requestId);
+                                try {
+                                    controller.error(error);
+                                } catch {
+                                    // Consumer may already have closed or errored the stream.
+                                }
+                            }
                         }
                     },
                     cancel: () => {
-                        void reader.cancel();
+                        void reader.cancel().catch(() => {});
                         this.cancel(requestId);
                     },
                 },
@@ -447,16 +457,25 @@ export class BackendDaemonTunnel {
         if (!p.hasBody) this.finish(requestId);
     }
 
+    private spaceEpochsFor(machineId: string, userId: string, ownerUserId: string): [string, number | null][] {
+        const granted = this.store.db
+            .query(
+                'SELECT g.spaceId, s.archivedAt FROM machine_grants g JOIN spaces s ON s.id=g.spaceId WHERE g.machineId=? ORDER BY g.spaceId'
+            )
+            .all(machineId) as { spaceId: string; archivedAt: number | null }[];
+        return granted
+            .filter(
+                row =>
+                    this.store.access.canUseSpace(row.spaceId, userId) &&
+                    this.store.access.canUseSpace(row.spaceId, ownerUserId)
+            )
+            .map(row => [row.spaceId, row.archivedAt]);
+    }
+
     private spaceIdsFor(machineId: string, userId: string, ownerUserId: string): string[] {
-        const granted = (
-            this.store.db
-                .query('SELECT spaceId FROM machine_grants WHERE machineId=? ORDER BY spaceId')
-                .all(machineId) as { spaceId: string }[]
-        ).map(row => row.spaceId);
-        return granted.filter(
-            spaceId =>
-                this.store.access.canUseSpace(spaceId, userId) && this.store.access.canUseSpace(spaceId, ownerUserId)
-        );
+        return this.spaceEpochsFor(machineId, userId, ownerUserId)
+            .filter(([, archivedAt]) => archivedAt === null)
+            .map(([spaceId]) => spaceId);
     }
 
     private epochs(machineId: string, userId: string, ownerUserId: string): string {
@@ -466,7 +485,9 @@ export class BackendDaemonTunnel {
             .get(machineId, userId);
         const member = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(userId);
         const owner = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(ownerUserId);
-        const machineSpaces = userId === ownerUserId ? undefined : this.spaceIdsFor(machineId, userId, ownerUserId);
+        const spaceEpochs = this.spaceEpochsFor(machineId, userId, ownerUserId);
+        const machineSpaces =
+            userId === ownerUserId ? spaceEpochs.filter(([, archivedAt]) => archivedAt !== null) : spaceEpochs;
         return JSON.stringify([grant, member, owner, machineSpaces]);
     }
 
@@ -499,18 +520,22 @@ export class BackendDaemonTunnel {
         const p = this.finish(requestId);
         if (!p) return;
         if (p.started) {
-            if (p.hasBody) this.interrupt(p);
-            else p.download.fail(new Error('Cancelled'));
-        } else p.reject(error instanceof BackendError ? error : new BackendError('conflict'));
+            this.interrupt(p);
+        } else {
+            p.download.fail(new Error('Cancelled'));
+            p.reject(error instanceof BackendError ? error : new BackendError('conflict'));
+        }
         this.send(p.peer, { type: 'cancel', id: requestId });
     }
 
-    private interrupt(p: Pending): void {
+    private interrupt(p: Pending, error?: Error): void {
+        p.download.fail(error ?? new Error('Cancelled'));
         if (!p.hasBody) return;
         try {
-            p.output?.close();
+            if (error) p.output?.error(error);
+            else p.output?.close();
         } catch {
-            // Consumer may already have closed the stream.
+            // Consumer may already have closed or errored the stream.
         }
     }
 

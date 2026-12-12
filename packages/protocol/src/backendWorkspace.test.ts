@@ -1,14 +1,20 @@
 import { describe, expect, test } from 'vitest';
 
+import { MAX_ATTACHMENT_BYTES } from './api';
 import {
     BACKEND_WORKSPACE_BASE_OPERATIONS,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     backendWorkspaceBody,
     backendWorkspaceDeadlineMs,
+    backendWorkspaceMaxBodyBytes,
     classifyBackendWorkspaceRoute,
     isOwnerOnlyWorkspaceCommand,
     isOwnerOnlyWorkspaceMutation,
+    MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES,
+    MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
     MAX_BACKEND_WORKSPACE_BATCH,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
+    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
 } from './backendWorkspace';
@@ -241,6 +247,21 @@ describe('standard project operations', () => {
         expect(backendWorkspaceBody('git-status')).toBe('none');
         expect(backendWorkspaceDeadlineMs('fs-search')).toBeGreaterThan(60_000);
         expect(backendWorkspaceDeadlineMs('fs-read')).toBe(10_000);
+        for (const uploadOp of [
+            'project-attachments-upload',
+            'task-attachments-upload',
+            'annotation-image-upload',
+            'fs-write',
+        ] as const) {
+            expect(backendWorkspaceDeadlineMs(uploadOp)).toBeGreaterThanOrEqual(70_000);
+        }
+        expect(MAX_BACKEND_TUNNEL_UPLOAD_BYTES).toBe(MAX_ATTACHMENT_BYTES + 1024 * 1024);
+        expect(MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES).toBe(3 * 1024 * 1024 + 1024 * 1024);
+        expect(backendWorkspaceMaxBodyBytes('project-attachments-upload')).toBe(MAX_BACKEND_TUNNEL_UPLOAD_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('task-attachments-upload')).toBe(MAX_BACKEND_TUNNEL_UPLOAD_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('annotation-image-upload')).toBe(MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('fs-write')).toBe(MAX_BACKEND_WORKSPACE_WRITE_BYTES);
+        expect(backendWorkspaceMaxBodyBytes('workspace-command')).toBe(MAX_BACKEND_WORKSPACE_JSON_BYTES);
     });
 });
 

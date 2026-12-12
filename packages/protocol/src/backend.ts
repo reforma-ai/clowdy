@@ -54,8 +54,6 @@ export interface BackendMembershipInput {
 /** Who made an administrative change: the server's administrative credential, an Organization administrator or the backend itself. */
 export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: BackendUserId } | { kind: 'system' };
 export type BackendAuditAction =
-    | 'machine.workspace-session-opened'
-    | 'machine.workspace-session-closed'
     | 'invitation.issued'
     | 'invitation.accepted'
     | 'invitation.revoked'
@@ -164,8 +162,8 @@ export const BACKEND_WORKSPACE_CONFIRMATION = 'machine-workspace-os-account-v1';
 /**
  * The caller's authority over a machine's full workspace (files, terminals, Git), separate from the scoped team share and Space
  * grants, which never confer it. `owner`: an active owner of their own machine. `granted`: a member the owner explicitly trusted,
- * while still an active member allowed on the shared machine. `none`: everyone else. Authority only: whether the machine offers
- * a workspace connection at all is reported separately, and none does yet.
+ * while still an active member allowed on the shared machine. `none`: everyone else. Authority only: whether the machine is online
+ * and offering the daemon tunnel is tracked on its live worker connection.
  */
 export type BackendMachineWorkspaceAccess = 'owner' | 'granted' | 'none';
 /** An owner's explicit full-workspace grant to one member, bound to the Organization the machine was shared with at the time. */

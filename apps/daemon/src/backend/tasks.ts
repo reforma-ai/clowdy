@@ -8,6 +8,7 @@ import {
 } from '@clowdy/protocol';
 
 import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
+import { BackendMachines } from './machines';
 import { BackendError, nameOf } from './store';
 
 import type {
@@ -120,21 +121,38 @@ function localRunStatus(value: unknown): string {
  * machine-qualified locations. Every call takes the authenticated principal and checks it against the Space first.
  */
 export class BackendTasks {
-    constructor(private readonly store: BackendStore) {}
+    constructor(
+        private readonly store: BackendStore,
+        private readonly machines: BackendMachines = new BackendMachines(store)
+    ) {}
 
     private get db() {
         return this.store.db;
+    }
+
+    private assertMachineOwnerAccess(machineId: string, spaceId: string, ownerUserId: string): void {
+        const clientActor: BackendPrincipal = {
+            backendId: this.store.backendId,
+            kind: 'client',
+            userId: ownerUserId,
+        };
+        this.store.spaceFor(clientActor, spaceId);
+        try {
+            this.machines.authorizeWorkspace(clientActor, machineId);
+        } catch (error) {
+            if (error instanceof BackendError && error.code === 'not_found') {
+                throw new BackendError('forbidden', 'The named chat owner has no workspace access to this machine');
+            }
+            throw error;
+        }
     }
 
     private actorOf(principal: BackendPrincipal, spaceId: string, execution: BackendExecution = {}) {
         const { space, machine } = this.store.spaceFor(principal, spaceId);
         let workerOwnerId = machine?.ownerUserId;
         if (principal.kind === 'worker' && execution.ownerUserId !== undefined) {
-            // Only a non-disabled Space member can be named as the actor owner by a granted worker machine.
-            this.store.spaceFor(
-                { backendId: this.store.backendId, kind: 'client', userId: execution.ownerUserId },
-                spaceId
-            );
+            // Only an active Space member with workspace access on this machine can be named as the chat owner.
+            this.assertMachineOwnerAccess(machine!.id, spaceId, execution.ownerUserId);
             workerOwnerId = execution.ownerUserId;
         }
         const actor: BackendActor =
@@ -1275,6 +1293,7 @@ export class BackendTasks {
             body.runStatus === undefined || body.runStatus === null ? null : localRunStatus(body.runStatus);
         return this.db
             .transaction(() => {
+                this.store.assertSpaceWritable(spaceId);
                 const existing = this.db
                     .query('SELECT spaceId, machineId FROM machine_chats WHERE id=?')
                     .get(chatId) as { spaceId: string; machineId: string } | null;
@@ -1337,6 +1356,11 @@ export class BackendTasks {
                             entry.spaceId,
                             machineId,
                         ]);
+                        this.db.run('DELETE FROM task_local_chats WHERE machineId=? AND localChatId=? AND spaceId=?', [
+                            machineId,
+                            chatId,
+                            entry.spaceId,
+                        ]);
                         this.db.run(
                             "UPDATE task_claims SET state='released', reason='Chat deleted', updatedAt=? WHERE chatId=? AND machineId=? AND state IN ('pending','accepted')",
                             [now, chatId, machineId]
@@ -1346,10 +1370,7 @@ export class BackendTasks {
                     let ownerUserId = machineOwner;
                     if (entry.ownerUserId !== undefined) {
                         try {
-                            this.store.spaceFor(
-                                { backendId: this.store.backendId, kind: 'client', userId: entry.ownerUserId },
-                                entry.spaceId
-                            );
+                            this.assertMachineOwnerAccess(machineId, entry.spaceId, entry.ownerUserId);
                             ownerUserId = entry.ownerUserId;
                         } catch {
                             continue;
@@ -1377,25 +1398,9 @@ export class BackendTasks {
                             updatedAt = MAX(machine_chats.updatedAt, excluded.updatedAt)`,
                         [chatId, entry.spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt]
                     );
-                    if (runStatus !== null) {
-                        this.db.run(
-                            'UPDATE task_local_chats SET runStatus=?, updatedAt=? WHERE machineId=? AND localChatId=? AND spaceId=? AND (runStatus IS NULL OR runStatus!=?)',
-                            [runStatus, now, machineId, chatId, entry.spaceId, runStatus]
-                        );
-                    }
                 }
             })
             .immediate();
-    }
-
-    /** Lists the task in the chat's task list; repeating it changes nothing. Archived and canceled tasks are refused. */
-    link(spaceId: string, chatId: string, reference: string): void {
-        this.write(spaceId, () => {
-            const row = this.linkable(spaceId, reference);
-            if (this.db.query('SELECT 1 FROM machine_chats WHERE id=?').get(chatId)) {
-                this.db.run('INSERT OR IGNORE INTO machine_chat_tasks VALUES (?,?)', [chatId, row.id]);
-            }
-        });
     }
 
     /**
@@ -1422,7 +1427,7 @@ export class BackendTasks {
 
     /**
      * A worker records that an ordinary chat of its machine works on the task: the chat named in `x-clowdy-chat`.
-     * Metadata only: no title, no transcript.
+     * Metadata only: no title, no transcript. Stored solely in `machine_chats` + `machine_chat_tasks`.
      */
     recordLocalChat(
         principal: BackendPrincipal,
@@ -1437,93 +1442,28 @@ export class BackendTasks {
         const runStatus = body.runStatus === undefined ? null : localRunStatus(body.runStatus);
         return this.write(spaceId, () => {
             const row = this.linkable(spaceId, reference);
+            const existing = this.db
+                .query('SELECT spaceId, machineId FROM machine_chats WHERE id=?')
+                .get(localChatId) as { spaceId: string; machineId: string } | null;
+            if (existing && (existing.spaceId !== spaceId || existing.machineId !== machine.id)) {
+                throw new BackendError('forbidden', 'Chat belongs to another Space or machine');
+            }
             const now = Date.now();
-            this.db.run(
-                `INSERT INTO task_local_chats VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(taskId, machineId, localChatId)
-                DO UPDATE SET runStatus=COALESCE(excluded.runStatus, task_local_chats.runStatus), ownerUserId=excluded.ownerUserId, updatedAt=excluded.updatedAt`,
-                [row.id, spaceId, machine.id, ownerUserId, localChatId, runStatus, now, now]
-            );
             this.db.run(
                 `INSERT INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt)
                 VALUES (?, ?, ?, '', ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     runStatus=COALESCE(excluded.runStatus, machine_chats.runStatus),
-                    updatedAt=MAX(machine_chats.updatedAt, excluded.updatedAt)
-                WHERE machine_chats.spaceId=excluded.spaceId AND machine_chats.machineId=excluded.machineId`,
+                    ownerUserId=excluded.ownerUserId,
+                    updatedAt=MAX(machine_chats.updatedAt, excluded.updatedAt)`,
                 [localChatId, spaceId, machine.id, ownerUserId, runStatus, now, now]
             );
             this.db.run('INSERT OR IGNORE INTO machine_chat_tasks VALUES (?,?)', [localChatId, row.id]);
-            const stored = this.db
-                .query('SELECT runStatus FROM task_local_chats WHERE taskId=? AND machineId=? AND localChatId=?')
-                .get(row.id, machine.id, localChatId) as { runStatus: string | null };
+            const stored = this.db.query('SELECT runStatus FROM machine_chats WHERE id=?').get(localChatId) as {
+                runStatus: string | null;
+            };
             return { taskId: row.id, localChatId, runStatus: stored.runStatus };
         });
-    }
-
-    /**
-     * The local chats recorded on a task whose machine still acts in the Space for its owner: a revoked machine, a withdrawn grant
-     * or an owner who left the Space hides them.
-     */
-    localChats(
-        spaceId: string,
-        reference: string
-    ): { machineId: string; ownerUserId: string; localChatId: string; runStatus: string | null }[] {
-        const row = this.row(spaceId, reference);
-        return (
-            this.db
-                .query(
-                    'SELECT machineId, ownerUserId, localChatId, runStatus FROM task_local_chats WHERE taskId=? AND spaceId=? ORDER BY createdAt, localChatId'
-                )
-                .all(row.id, spaceId) as {
-                machineId: string;
-                ownerUserId: string;
-                localChatId: string;
-                runStatus: string | null;
-            }[]
-        ).filter(local => {
-            try {
-                const { machine } = this.store.spaceFor(
-                    { backendId: this.store.backendId, kind: 'worker', machineId: local.machineId },
-                    spaceId
-                );
-                return machine?.ownerUserId === local.ownerUserId;
-            } catch (error) {
-                if (error instanceof BackendError) return false;
-                throw error;
-            }
-        });
-    }
-
-    /** A status the machine reports for its local chat: every task record of that chat follows, in Spaces it still acts in. */
-    localChatStatus(machineId: string, localChatId: unknown, runStatus: unknown): void {
-        let id: string;
-        let status: string;
-        try {
-            id = localChatRef(localChatId);
-            status = localRunStatus(runStatus);
-        } catch {
-            return;
-        }
-        const spaces = this.db
-            .query('SELECT DISTINCT spaceId FROM task_local_chats WHERE machineId=? AND localChatId=?')
-            .all(machineId, id) as { spaceId: string }[];
-        for (const { spaceId } of spaces) {
-            try {
-                this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, spaceId);
-            } catch (error) {
-                if (error instanceof BackendError) continue;
-                throw error;
-            }
-            const now = Date.now();
-            this.db.run(
-                'UPDATE task_local_chats SET runStatus=?, updatedAt=? WHERE machineId=? AND localChatId=? AND spaceId=? AND (runStatus IS NULL OR runStatus!=?)',
-                [status, now, machineId, id, spaceId, status]
-            );
-            this.db.run(
-                'UPDATE machine_chats SET runStatus=?, updatedAt=MAX(updatedAt, ?) WHERE machineId=? AND id=? AND spaceId=? AND (runStatus IS NULL OR runStatus!=?)',
-                [status, now, machineId, id, spaceId, status]
-            );
-        }
     }
 
     /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */
@@ -1602,14 +1542,13 @@ export class BackendTasks {
         return this.chatTasks(spaceId, chatId);
     }
 
-    /** Privacy-safe activity of chats working on a task from the registry + local records. */
+    /** Privacy-safe activity of chats working on a task from the `machine_chats` registry. */
     taskActivity(actor: BackendPrincipal, spaceId: string, taskRef: string): BackendTaskChatActivity[] {
         if (actor.backendId !== this.store.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
         this.prepare(actor, spaceId);
         const ref = text(taskRef, 'task', 200);
         const { chatIds, claimChatId } = this.taskChats(spaceId, ref);
-        const seen = new Set<string>();
-        const fromRegistry = chatIds.flatMap((chatId): BackendTaskChatActivity[] => {
+        return chatIds.flatMap((chatId): BackendTaskChatActivity[] => {
             const mc = this.db.query('SELECT * FROM machine_chats WHERE id=? AND spaceId=?').get(chatId, spaceId) as {
                 id: string;
                 machineId: string;
@@ -1627,7 +1566,6 @@ export class BackendTasks {
                 if (error instanceof BackendError) return [];
                 throw error;
             }
-            seen.add(mc.id);
             return [
                 {
                     readable: false as const,
@@ -1643,22 +1581,5 @@ export class BackendTasks {
                 },
             ];
         });
-        const locals = this.localChats(spaceId, ref)
-            .filter(local => !seen.has(local.localChatId))
-            .map(
-                (local): BackendTaskChatActivity => ({
-                    readable: false,
-                    visibility: 'private',
-                    creatorUserId: local.ownerUserId,
-                    state: 'ready',
-                    runStatus: local.runStatus,
-                    claim: local.localChatId === claimChatId,
-                    local: true,
-                    ...(local.ownerUserId === actor.userId && {
-                        localChat: { machineId: local.machineId, localChatId: local.localChatId },
-                    }),
-                })
-            );
-        return fromRegistry.concat(locals);
     }
 }

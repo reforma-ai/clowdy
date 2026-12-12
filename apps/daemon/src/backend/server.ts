@@ -253,11 +253,22 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
     );
     const github = new BackendGitHub(store);
-    const tasks = new BackendTasks(store);
-    const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
+    const tasks = new BackendTasks(store, machines);
+    const settings = new BackendSettingsService(store);
     const tunnel = new BackendDaemonTunnel(store, machines);
     const hub = new WorkerHub(machines, tasks);
+    const ensureLocks = new Map<string, Promise<unknown>>();
+    const withEnsureLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+        const previous = ensureLocks.get(key) ?? Promise.resolve();
+        const next = previous.catch(() => undefined).then(work);
+        ensureLocks.set(key, next);
+        try {
+            return await next;
+        } finally {
+            if (ensureLocks.get(key) === next) ensureLocks.delete(key);
+        }
+    };
     const routes: [method: string, pattern: RegExp, route: Route][] = [
         [
             'POST',
@@ -307,6 +318,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const socket = hub.sockets.get(lease.machineId);
                     if (!socket?.data.ready || !socket.data.git)
                         throw new BackendError('conflict', 'The machine is offline');
+                    const machineRow = store.db
+                        .query('SELECT ownerUserId FROM machines WHERE id=? AND revokedAt IS NULL')
+                        .get(lease.machineId) as { ownerUserId: string } | null;
+                    if (!machineRow) throw new BackendError('forbidden');
                     const channel = socket.data.git;
                     await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
                         validateTarget();
@@ -324,6 +339,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 chatId,
                                 folderId,
                                 actorUserId: actor.userId,
+                                actorOwner: actor.userId === machineRow.ownerUserId,
                                 repository: context.repository,
                                 operation: context.operation,
                             },
@@ -751,7 +767,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         socket.data.interactive.closedBySocket();
                     } else hub.close(socket);
                 },
-                drain: socket => socket.data.interactive?.drain(),
+                drain: socket => {
+                    if (socket.data.tunnelSocket) socket.data.tunnelSocket.bridge.drain();
+                    else socket.data.interactive?.drain();
+                },
                 message: (socket, raw) => {
                     if (socket.data.tunnelSocket) return socket.data.tunnelSocket.bridge.message(raw);
                     if (socket.data.workspaceToken) return tunnel.message(socket, raw);
@@ -766,11 +785,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             async fetch(request, server) {
                 try {
                     const ratePath = new URL(request.url).pathname;
-                    const tunnelStreamBody =
-                        /^\/v1\/machines\/[^/]+\/daemon\/v1\/(?:projects\/[^/]+\/(?:fs\/file|fs\/(?:folder|move|copy|delete|search)|attachments|annotation-images)|tasks\/[^/]+\/attachments|commands)$/.test(
-                            ratePath
-                        );
-                    if (!tunnelStreamBody && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
+                    const largeBodyRoute =
+                        /^\/v1\/machines\/[^/]+\/daemon\/v1\//.test(ratePath) ||
+                        (request.method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(ratePath));
+                    if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
                         throw new BackendError('too_large');
                     const credentialRoute =
                         (request.method === 'POST' &&
@@ -911,6 +929,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                     chatId: operationId,
                                     folderId,
                                     actorUserId,
+                                    actorOwner: actorUserId === machineRow.ownerUserId,
                                     repository: rawRepo,
                                     operation: 'delete_branch',
                                     removal,
@@ -981,69 +1000,90 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 'forbidden',
                                 'Only the machine owner can provision with personal Git'
                             );
-                        const folders = (
-                            store.db
-                                .query(
-                                    'SELECT id, name, gitUrl FROM space_folders WHERE spaceId=? ORDER BY createdAt, id'
-                                )
-                                .all(spaceId) as { id: string; name: string; gitUrl: string | null }[]
-                        ).map(row => ({
-                            id: row.id,
-                            name: row.name,
-                            git: row.gitUrl ? { url: row.gitUrl } : null,
-                        }));
-                        const teamFolders = folders.filter(
-                            f => f.git && gitIdentities?.[f.id] === 'team' && isGitHubComRemote(f.git.url)
-                        );
-                        if (teamFolders.length > 0) {
-                            const socket = hub.sockets.get(machineId);
-                            if (!githubIssuer || !socket?.data.ready || !socket.data.git)
-                                throw new BackendError('conflict', 'Team Git provisioning is unavailable');
-                            const channel = socket.data.git;
-                            const ensureOpId = crypto.randomUUID();
-                            for (const folder of teamFolders) {
-                                const parsed = parseRemote(folder.git!.url);
-                                if (!parsed) throw new BackendError('invalid');
-                                const lease = github.authorize(actor, spaceId, {
-                                    identity: 'team',
-                                    machineId,
-                                    repository: `${parsed.owner}/${parsed.name}`,
-                                    operation: 'clone',
-                                });
-                                const workerActor = { backendId: store.backendId, kind: 'worker' as const, machineId };
-                                await github.execute(
-                                    workerActor,
-                                    lease.authorization,
-                                    githubIssuer,
-                                    (tokenValue, ctx) => {
-                                        if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
-                                        const currentFolder = store.db
-                                            .query('SELECT gitUrl FROM space_folders WHERE id=? AND spaceId=?')
-                                            .get(folder.id, spaceId) as { gitUrl: string | null } | null;
-                                        if (currentFolder?.gitUrl !== folder.git?.url)
-                                            throw new BackendError('conflict');
-                                        return channel.execute(
-                                            {
-                                                backendId: store.backendId,
-                                                machineId,
-                                                spaceId,
-                                                actorUserId: access.userId,
-                                                chatId: ensureOpId,
-                                                folderId: folder.id,
-                                                repository: ctx.repository,
-                                                operation: 'clone',
-                                            },
-                                            tokenValue
-                                        );
-                                    }
-                                );
+                        const ensured = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
+                            const currentSpace = store.db
+                                .query('SELECT id, name, archivedAt FROM spaces WHERE id=?')
+                                .get(spaceId) as { id: string; name: string; archivedAt: number | null } | null;
+                            if (!currentSpace) throw new BackendError('not_found');
+                            if (currentSpace.archivedAt !== null)
+                                throw new BackendError('conflict', 'Space is archived');
+                            const folders = (
+                                store.db
+                                    .query(
+                                        'SELECT id, name, gitUrl FROM space_folders WHERE spaceId=? ORDER BY createdAt, id'
+                                    )
+                                    .all(spaceId) as { id: string; name: string; gitUrl: string | null }[]
+                            ).map(row => ({
+                                id: row.id,
+                                name: row.name,
+                                git: row.gitUrl ? { url: row.gitUrl } : null,
+                            }));
+                            const folderIds = new Set(folders.map(folder => folder.id));
+                            const scopedIdentities = gitIdentities
+                                ? Object.fromEntries(
+                                      Object.entries(gitIdentities).filter(([folderId]) => folderIds.has(folderId))
+                                  )
+                                : undefined;
+                            const teamFolders = folders.filter(
+                                f => f.git && scopedIdentities?.[f.id] === 'team' && isGitHubComRemote(f.git.url)
+                            );
+                            if (teamFolders.length > 0) {
+                                const socket = hub.sockets.get(machineId);
+                                if (!githubIssuer || !socket?.data.ready || !socket.data.git)
+                                    throw new BackendError('conflict', 'Team Git provisioning is unavailable');
+                                const channel = socket.data.git;
+                                const ensureOpId = crypto.randomUUID();
+                                for (const folder of teamFolders) {
+                                    const parsed = parseRemote(folder.git!.url);
+                                    if (!parsed) throw new BackendError('invalid');
+                                    const lease = github.authorize(actor, spaceId, {
+                                        identity: 'team',
+                                        machineId,
+                                        repository: `${parsed.owner}/${parsed.name}`,
+                                        operation: 'clone',
+                                    });
+                                    const workerActor = {
+                                        backendId: store.backendId,
+                                        kind: 'worker' as const,
+                                        machineId,
+                                    };
+                                    await github.execute(
+                                        workerActor,
+                                        lease.authorization,
+                                        githubIssuer,
+                                        (tokenValue, ctx) => {
+                                            if (hub.sockets.get(machineId) !== socket)
+                                                throw new BackendError('forbidden');
+                                            const currentFolder = store.db
+                                                .query('SELECT gitUrl FROM space_folders WHERE id=? AND spaceId=?')
+                                                .get(folder.id, spaceId) as { gitUrl: string | null } | null;
+                                            if (currentFolder?.gitUrl !== folder.git?.url)
+                                                throw new BackendError('conflict');
+                                            return channel.execute(
+                                                {
+                                                    backendId: store.backendId,
+                                                    machineId,
+                                                    spaceId,
+                                                    actorUserId: access.userId,
+                                                    actorOwner: access.access === 'owner',
+                                                    chatId: ensureOpId,
+                                                    folderId: folder.id,
+                                                    repository: ctx.repository,
+                                                    operation: 'clone',
+                                                },
+                                                tokenValue
+                                            );
+                                        }
+                                    );
+                                }
                             }
-                        }
-                        const ensured = await tunnel.ensureSpace(token, machineId, {
-                            spaceId,
-                            spaceName: spaceRow.name,
-                            folders,
-                            ...(gitIdentities && { gitIdentities }),
+                            return tunnel.ensureSpace(token, machineId, {
+                                spaceId,
+                                spaceName: currentSpace.name,
+                                folders,
+                                ...(scopedIdentities &&
+                                    Object.keys(scopedIdentities).length > 0 && { gitIdentities: scopedIdentities }),
+                            });
                         });
                         tunnel.sweep();
                         return Response.json(ensured);

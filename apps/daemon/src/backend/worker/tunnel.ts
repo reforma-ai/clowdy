@@ -1,8 +1,12 @@
 import {
     type BackendWorkspaceRoute,
+    backendWorkspaceBody,
     classifyBackendWorkspaceRoute,
+    INTERACTIVE_HIGH_WATER_BYTES,
     isOwnerOnlyWorkspaceMutation,
     isTerminalSize,
+    MAX_INTERACTIVE_BUFFERED_BYTES,
+    parseBackendWorkspaceBody,
     type TerminalClientMessage,
 } from '@clowdy/protocol';
 
@@ -23,6 +27,7 @@ import type { TunnelActor } from './workspace';
 export type InProcessDispatch = (request: Request, actor: ActorContext) => Promise<Response>;
 
 const STREAM_HIGH_WATER = 1024 * 1024;
+const INTERACTIVE_STREAM_HIGH_WATER = MAX_INTERACTIVE_BUFFERED_BYTES;
 const WATCH_HIGH_WATER = 1024 * 1024;
 
 function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, actor: TunnelActor): ActorContext {
@@ -69,7 +74,10 @@ function openInteractiveTunnel(
 ): Response {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
-    let buffered = 0;
+    let session: InteractiveSession | undefined;
+
+    const bufferedAmount = () =>
+        closed ? 0 : Math.max(0, INTERACTIVE_STREAM_HIGH_WATER - (controller.desiredSize ?? 0));
 
     const closeAll = () => {
         if (closed) return;
@@ -86,22 +94,26 @@ function openInteractiveTunnel(
             start: c => {
                 controller = c;
             },
+            pull: () => {
+                if (!closed && bufferedAmount() <= INTERACTIVE_HIGH_WATER_BYTES) {
+                    session?.drain();
+                }
+            },
             cancel: closeAll,
         },
-        { highWaterMark: STREAM_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
+        { highWaterMark: INTERACTIVE_STREAM_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
     );
 
-    const session = new InteractiveSession(
+    session = new InteractiveSession(
         {
             send: text => {
                 if (closed) return 0;
                 const frame = tunnelFrame(text);
-                if ((controller.desiredSize ?? 0) < frame.length) return -1;
-                buffered = Math.max(0, STREAM_HIGH_WATER - (controller.desiredSize ?? STREAM_HIGH_WATER));
+                if (bufferedAmount() + frame.length > MAX_INTERACTIVE_BUFFERED_BYTES) return 0;
                 controller.enqueue(frame);
-                return frame.length;
+                return bufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES ? -1 : frame.length;
             },
-            bufferedAmount: () => buffered,
+            bufferedAmount,
             close: () => {
                 closeAll();
             },
@@ -123,12 +135,17 @@ function openInteractiveTunnel(
                         403
                     );
                 }
-                if (
-                    !actor.owner &&
-                    (route.operation === 'workspace-command' || route.operation === 'git-branch-delete')
-                ) {
+                const bodyKind = backendWorkspaceBody(route.operation);
+                if (bodyKind === 'bytes') {
+                    return failure('unauthorized', 'This daemon request is not supported', undefined, undefined, 403);
+                }
+                if (bodyKind === 'json') {
                     const text = await request.text();
-                    if (isOwnerOnlyWorkspaceMutation(route.operation, text)) {
+                    const canonical = parseBackendWorkspaceBody(route.operation, text);
+                    if (canonical === null) {
+                        return failure('invalid', 'This daemon request body is not supported');
+                    }
+                    if (!actor.owner && isOwnerOnlyWorkspaceMutation(route.operation, canonical)) {
                         return failure(
                             'unauthorized',
                             'Only the machine owner can run this command',
@@ -138,19 +155,30 @@ function openInteractiveTunnel(
                         );
                     }
                     const nextHeaders = new Headers(request.headers);
+                    nextHeaders.set('content-type', 'application/json');
                     return dispatch(
-                        new Request(request.url, { method: request.method, headers: nextHeaders, body: text }),
+                        new Request(request.url, {
+                            method: request.method,
+                            headers: nextHeaders,
+                            body: canonical,
+                            signal: request.signal,
+                        }),
                         actor
                     );
                 }
-                return dispatch(request, actor);
+                return dispatch(
+                    request.body !== null
+                        ? new Request(request.url, { method: request.method, signal: request.signal })
+                        : request,
+                    actor
+                );
             },
             actor
         )
     );
 
     const onAbort = () => {
-        session.closedBySocket();
+        session?.closedBySocket();
         closeAll();
     };
     signal.addEventListener('abort', onAbort, { once: true });

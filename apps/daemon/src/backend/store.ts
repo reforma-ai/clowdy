@@ -1147,4 +1147,5 @@ function backfillMachineChats(db: Database): void {
         INSERT OR IGNORE INTO machine_chat_tasks (chatId, taskId)
         SELECT l.localChatId, l.taskId FROM task_local_chats l JOIN machine_chats mc ON mc.id = l.localChatId
     `);
+    db.run('DELETE FROM task_local_chats');
 }

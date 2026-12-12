@@ -1,8 +1,10 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { realpathSync } from 'node:fs';
 
+import { memberActor } from '../src/actor';
 import { workerGitResolver } from '../src/backend/worker/github';
 import { WorkerStore } from '../src/backend/worker/store';
+import { executeCommandAsync } from '../src/commands';
 import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
 
 import type { EphemeralGitScope } from '../src/backend/githubChannel';
@@ -41,6 +43,7 @@ async function fixture(worktree = false) {
         backendId: 'backend',
         machineId: 'machine',
         actorUserId: 'member',
+        actorOwner: true,
         spaceId: 'space',
         chatId: chat.id,
         folderId: 'folder',
@@ -142,4 +145,67 @@ test('worker permits the recorded worktree branch and refuses a later branch swi
         code: 'forbidden',
     });
     expect(f.calls).toHaveLength(1);
+});
+
+test('worker fails closed when actorOwner is missing or false on an owner chat and enforces member chat ownership', async () => {
+    const f = await fixture();
+    const { actorOwner: _, ...withoutOwnerFlag } = f.scope;
+    await expect(f.resolve(withoutOwnerFlag)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(f.resolve({ ...f.scope, actorOwner: false })).rejects.toMatchObject({ code: 'forbidden' });
+
+    const projectId = f.worker.projectOf('backend', 'space')!;
+    const localFolderId = (
+        f.h.store.db.query('SELECT id FROM project_folders WHERE project_id=?').get(projectId) as { id: string }
+    ).id;
+    const member = memberActor('backend', 'bob', new Set([projectId]));
+    const created = (await executeCommandAsync(
+        f.h.daemon.services,
+        { requestId: 'member-chat-gh', type: 'chat.create', projectId, folderId: localFolderId, title: 'Bob chat' },
+        member
+    )) as { ok: true; data: { chat: { id: string } } };
+    expect(created.ok).toBe(true);
+    const bobChatId = created.data.chat.id;
+
+    // Owner or another member cannot act on Bob's chat.
+    await expect(
+        f.resolve({ ...f.scope, chatId: bobChatId, actorUserId: 'alice', actorOwner: true })
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(
+        f.resolve({ ...f.scope, chatId: bobChatId, actorUserId: 'carol', actorOwner: false })
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    // Bob acting on Bob's own chat succeeds even with actorOwner: false.
+    await (await f.resolve({ ...f.scope, chatId: bobChatId, actorUserId: 'bob', actorOwner: false }))(
+        'token',
+        new AbortController().signal
+    );
+    expect(f.calls).toHaveLength(1);
+});
+
+test('concurrent team clone calls for the same Space serialize without busy collision', async () => {
+    const f = await fixture();
+    const cloneScope = { ...f.scope, operation: 'clone', folderId: 'concurrent-folder' } as EphemeralGitScope;
+    let count = 0;
+    const execute: typeof runTeamGit = async input => {
+        count++;
+        await Bun.sleep(40);
+        const result = Bun.spawnSync(['git', 'clone', '--', f.root, input.mapping.cloneDestination!]);
+        expect(result.exitCode).toBe(0);
+        expect(
+            Bun.spawnSync(['git', 'remote', 'set-url', 'origin', 'https://github.com/org/repo.git'], {
+                cwd: input.mapping.cloneDestination!,
+            }).exitCode
+        ).toBe(0);
+    };
+    const resolve = workerGitResolver(
+        f.h.daemon.services,
+        f.worker,
+        tempDir('team-clone-concurrent-creds'),
+        execute,
+        tempDir('team-clone-concurrent-managed')
+    );
+    const [run1, run2] = await Promise.all([resolve(cloneScope), resolve(cloneScope)]);
+    await Promise.all([run1('secret', new AbortController().signal), run2('secret', new AbortController().signal)]);
+    expect(count).toBe(1);
+    expect(f.worker.folderLinks('backend', 'space').some(item => item.folderId === 'concurrent-folder')).toBe(true);
 });

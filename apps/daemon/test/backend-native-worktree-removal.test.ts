@@ -169,7 +169,7 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         title: 'Alice worktree',
     }) as { chat: { id: string } };
 
-    // Bob cannot preview removal of a worktree holding Alice's chat (native actor isolation via tunnel)
+    // Bob cannot discover or preview removal of Alice's isolated worktree (native actor isolation via tunnel)
     const bobOptions = await fetch(
         `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/projects/${projectId}/worktree-removal-options?folderId=${folderId}&workspaceId=${opened.workspace.id}`,
         {
@@ -179,7 +179,7 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
             },
         }
     );
-    expect(bobOptions.status).toBe(409);
+    expect(bobOptions.status).toBe(404);
 
     const ownerOptions = await fetch(
         `http://127.0.0.1:${h.daemon.info.port}/v1/projects/${projectId}/worktree-removal-options?folderId=${folderId}&workspaceId=${opened.workspace.id}`,

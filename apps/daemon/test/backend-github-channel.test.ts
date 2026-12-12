@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 
-import { EphemeralGitChannel, EphemeralGitReceiver } from '../src/backend/githubChannel';
+import {
+    DEFAULT_EPHEMERAL_GIT_TIMEOUT_MS,
+    EphemeralGitChannel,
+    EphemeralGitReceiver,
+    MAX_EPHEMERAL_GIT_TIMEOUT_MS,
+} from '../src/backend/githubChannel';
 
 import type { EphemeralGitRequest, EphemeralGitScope } from '../src/backend/githubChannel';
 
@@ -258,4 +263,32 @@ test('real authenticated worker socket executes without durable credential envel
         store.close();
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test('EphemeralGitReceiver evicts old seen IDs past 1024 calls and channel timeout aligns with Team Git', async () => {
+    expect(DEFAULT_EPHEMERAL_GIT_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+    expect(() => new EphemeralGitChannel(scope, () => true, 120_000)).not.toThrow();
+    expect(() => new EphemeralGitChannel(scope, () => true, MAX_EPHEMERAL_GIT_TIMEOUT_MS)).not.toThrow();
+    expect(() => new EphemeralGitChannel(scope, () => true, MAX_EPHEMERAL_GIT_TIMEOUT_MS + 1)).toThrow();
+
+    let operations = 0;
+    const responses: { id: string; ok: boolean }[] = [];
+    const receiver = new EphemeralGitReceiver(
+        scope,
+        async () => async () => {
+            operations++;
+        },
+        response => responses.push({ id: response.id, ok: response.ok })
+    );
+    const base = { ...scope, type: 'github.git' as const, token: 'fixture-secret' };
+    for (let i = 0; i < 1030; i++) {
+        await receiver.receive({ ...base, id: `req-${i}` });
+    }
+    expect(operations).toBe(1030);
+    expect(responses).toHaveLength(1030);
+    expect(responses.every(r => r.ok)).toBe(true);
+    // Recent duplicate IDs remain deduplicated.
+    await receiver.receive({ ...base, id: 'req-1029' });
+    expect(operations).toBe(1030);
+    receiver.disconnect();
 });

@@ -91,7 +91,10 @@ class BackendConnection {
         this.delay = worker.options.backoffMs;
         this.open();
         if (worker.workspaceFetch)
-            this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch, worker.spaceEnsure);
+            this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch, worker.spaceEnsure, {
+                backoffMs: worker.options.backoffMs,
+                maxBackoffMs: worker.options.maxBackoffMs,
+            });
     }
 
     private open(): void {

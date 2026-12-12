@@ -1,11 +1,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKEND_WORKSPACE_CONFIRMATION, INTERACTIVE_SUBPROTOCOL, INTERACTIVE_VERSION } from '@clowdy/protocol';
 
+import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
-import { cleanTempDirs, waitFor } from './helpers';
+import { cleanTempDirs, makeRepo, tempDir, waitFor } from './helpers';
 
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
@@ -436,4 +437,260 @@ test('workspace tunnel intersects actor.spaceIds with machine_grants and drops h
         projects: { id: string }[];
     };
     expect(afterSnap.projects).toEqual([]);
+});
+
+test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member, delivers >1 MiB responses, and accepts >256 KiB JSON routes', async () => {
+    const f = await fixture();
+    const { bob } = await setupSharedMember(f);
+    const repoDir = makeRepo(tempDir('tunnel-big-git'), 'big');
+    const { project: sharedProject } = f.h.ok('project.add', { name: 'Big', folders: [repoDir] });
+    const shared = { project: sharedProject, folderId: sharedProject.folders[0]!.id };
+    const localBig = openFolder(f.h, { 'readme.txt': 'ok' });
+    const chunkText = 'd'.repeat(80_000);
+    for (let i = 0; i < 20; i++) {
+        f.h.ok('task.create', {
+            projectId: localBig.project.id,
+            title: `Big task ${i}`,
+            description: chunkText,
+        });
+    }
+    expect(
+        (
+            await f.h.fetch(`/v1/backend-worker/links/${shared.project.id}`, {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ backendId: f.backendId, spaceId: f.space.id }),
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
+            })
+        ).status
+    ).toBe(200);
+
+    // >256 KiB (300 KiB) JSON body passes server.ts body guard on tunneled 1 MiB JSON routes and /ensure without 413.
+    const bigDraft = await f.remote(
+        f.client.token,
+        `projects/${shared.project.id}/annotation-draft-state?draftId=draft_big`,
+        'PUT',
+        {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ revision: 0, annotations: [], pad: 'n'.repeat(300_000) }),
+        }
+    );
+    expect(bigDraft.status).not.toBe(413);
+
+    const bigIdentities: Record<string, 'team'> = {};
+    for (let i = 0; i < 12_000; i++) bigIdentities[`fld_pad_${i}`] = 'team';
+    const bigEnsure = await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ gitIdentities: bigIdentities }),
+    });
+    expect(bigEnsure.status).toBe(200);
+
+    // Interactive WS rejects excluded commands & forbidden flags even for the machine owner.
+    const aliceWs = await openInteractive(f, f.client.token);
+    const bobWs = await openInteractive(f, bob.credential.token);
+    try {
+        const sendReq = async (
+            ws: Awaited<ReturnType<typeof openInteractive>>,
+            id: string,
+            method: string,
+            path: string,
+            body?: unknown
+        ) => {
+            ws.socket.send(
+                JSON.stringify({
+                    v: INTERACTIVE_VERSION,
+                    type: 'request',
+                    id,
+                    lane: 'control',
+                    method,
+                    path,
+                    ...(body !== undefined && { body }),
+                })
+            );
+            await waitFor(
+                () => ws.frames.some(frame => frame.id === id && (frame.type === 'response' || frame.type === 'error')),
+                `response for ${id}`
+            );
+            return ws.frames.find(
+                frame => frame.id === id && (frame.type === 'response' || frame.type === 'error')
+            ) as {
+                type: string;
+                status?: number;
+                body?: unknown;
+            };
+        };
+
+        const badCmd1 = await sendReq(aliceWs, 'bad-1', 'POST', '/v1/commands', {
+            requestId: 'r-agent-add',
+            type: 'agent.add',
+            id: 'evil',
+            name: 'Evil',
+            command: 'sh',
+            args: [],
+        });
+        expect(badCmd1.status).toBe(400);
+
+        const badCmd2 = await sendReq(aliceWs, 'bad-2', 'POST', '/v1/commands', {
+            requestId: 'r-del-ws',
+            type: 'chat.delete',
+            chatId: 'cht_1',
+            removeWorkspace: true,
+        });
+        expect(badCmd2.status).toBe(400);
+
+        const badCmd3 = await sendReq(bobWs, 'bad-3', 'POST', '/v1/commands', {
+            requestId: 'r-rem-ws',
+            type: 'workspace.remove',
+            projectId: shared.project.id,
+            folderId: shared.folderId,
+            path: '/tmp/tree',
+            chatDisposition: 'archive',
+        });
+        expect(badCmd3.status).toBe(400);
+
+        // >1 MiB JSON response (~1.6 MiB) delivered intact over tunneled /v1/interactive without dropping or closing!
+        const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/projects/${localBig.project.id}/snapshot`);
+        expect(bigResp.type).toBe('response');
+        expect(bigResp.status).toBe(200);
+        expect(JSON.stringify(bigResp.body).length).toBeGreaterThan(1_200_000);
+
+        // Socket remains open and usable after the >1 MiB response.
+        const followUp = await sendReq(aliceWs, 'after-big', 'GET', '/v1/health');
+        expect(followUp.status).toBe(200);
+
+        // Archiving the Space changes tunnel epochs and closes Bob's held interactive socket.
+        f.store.updateSpace(f.client.principal, f.team.id, f.space.id, { archived: true });
+        await waitFor(() => bobWs.socket.readyState === WebSocket.CLOSED, 'bob socket closed on Space archive');
+    } finally {
+        aliceWs.socket.close();
+        bobWs.socket.close();
+    }
+});
+
+test('space-ensure supports >16 KiB control payloads without tripping 4002 and records folder_links', async () => {
+    const f = await fixture();
+    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    const { workerStoreFor } = await import('../src/backend/client');
+    const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
+
+    // Create enough Space folders so the `space-ensure` control JSON exceeds 16 KiB.
+    const longPrefix = 'folder-name-'.repeat(12);
+    for (let i = 0; i < 120; i++) {
+        const folderId = `fld_many_${i}`;
+        const folderPath = join(f.h.daemon.services.config.projectsDir, `many-${i}`);
+        mkdirSync(folderPath, { recursive: true });
+        f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
+            folderId,
+            f.space.id,
+            `${longPrefix}${i}`,
+            null,
+            Date.now(),
+        ]);
+        ws.mapFolder(f.backendId, f.space.id, folderId, folderPath);
+    }
+
+    const res = await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST');
+    expect(res.status).toBe(200);
+    const ensured = (await res.json()) as { projectId: string; folders: { backendFolderId: string }[] };
+    expect(ensured.folders).toHaveLength(120);
+    // Workspace tunnel stayed alive after the >16 KiB control message.
+    expect((await f.remote(f.client.token, 'health')).status).toBe(200);
+});
+
+test('BackendDaemonTunnel errors response stream on mid-stream worker error instead of clean EOF', async () => {
+    const f = await fixture();
+    const { workerStoreFor } = await import('../src/backend/client');
+    const workerToken = workerStoreFor(f.h.daemon.services.config.dataDir).membership(f.backendId)!.token;
+    const tunnel = new BackendDaemonTunnel(f.store, f.machines);
+    try {
+        const sent: string[] = [];
+        const peer = {
+            data: {
+                workspaceToken: workerToken,
+                machineId: f.machine.id,
+                ready: false,
+            },
+            send(frame: string | Uint8Array) {
+                if (typeof frame === 'string') sent.push(frame);
+                return typeof frame === 'string' ? frame.length : frame.byteLength;
+            },
+            close() {},
+        } as unknown as Parameters<BackendDaemonTunnel['open']>[0];
+        tunnel.open(peer);
+        tunnel.message(
+            peer,
+            JSON.stringify({
+                type: 'ready',
+                backendId: f.backendId,
+                machineId: f.machine.id,
+                operations: ['health'],
+            })
+        );
+        const reqPromise = tunnel.request(
+            f.client.token,
+            f.machine.id,
+            new Request('http://127.0.0.1/v1/health'),
+            'health',
+            '',
+            () => {}
+        );
+        await waitFor(() => sent.some(m => JSON.parse(m).type === 'request'), 'request sent');
+        const reqMsg = sent.map(m => JSON.parse(m)).find(m => m.type === 'request') as { id: string };
+        tunnel.message(
+            peer,
+            JSON.stringify({
+                type: 'response',
+                id: reqMsg.id,
+                status: 200,
+                headers: { 'content-type': 'text/plain' },
+            })
+        );
+        const response = await reqPromise;
+        tunnel.message(peer, JSON.stringify({ type: 'error', id: reqMsg.id }));
+        await expect(response.text()).rejects.toThrow();
+    } finally {
+        tunnel.stop();
+    }
+});
+
+test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isolates concurrent owner vs non-owner calls', async () => {
+    const f = await fixture();
+    const { WorkerSpaceEnsurer } = await import('../src/backend/worker/spaceEnsure');
+    const { workerStoreFor } = await import('../src/backend/client');
+    const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
+    const membership = ws.membership(f.backendId)!;
+    const managed = join(f.h.daemon.services.config.dataDir, 'managed-test-links');
+    const ensurer = new WorkerSpaceEnsurer(f.h.daemon.services, ws, managed);
+
+    // Concurrent non-owner failure must not reject owner's concurrent ensure with a mapped folder, and vice versa.
+    const existing = join(f.h.daemon.services.config.projectsDir, 'mapped-owner');
+    mkdirSync(existing, { recursive: true });
+    ws.mapFolder(f.backendId, f.space.id, 'fld_mapped', existing);
+    const [nonOwnerRes, ownerRes] = await Promise.allSettled([
+        ensurer.ensure(membership, {
+            spaceId: f.space.id,
+            spaceName: 'Space',
+            folders: [{ id: 'fld_unmapped', name: 'Unmapped', git: { url: 'https://github.com/org/private.git' } }],
+            owner: false,
+        }),
+        ensurer.ensure(membership, {
+            spaceId: f.space.id,
+            spaceName: 'Space',
+            folders: [{ id: 'fld_mapped', name: 'Mapped', git: null }],
+            owner: true,
+        }),
+    ]);
+    expect(nonOwnerRes.status).toBe('rejected');
+    expect(ownerRes.status).toBe('fulfilled');
+    const links = ws.folderLinks(f.backendId, f.space.id);
+    expect(links.some(l => l.folderId === 'fld_mapped' && realpathSync(l.rootPath) === realpathSync(existing))).toBe(
+        true
+    );
 });

@@ -12,6 +12,7 @@ import { inheritedEnv } from '../../process/env';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
 import { checkTeamPush, runTeamGit } from '../githubOperations';
 import { BackendError } from '../store';
+import { withSpaceProvisionLock } from './spaceEnsure';
 
 import type { Services } from '../../commands';
 import type { NativeWorktreeRemovalOrigin } from '../../domain/worktreeRemovalJournal';
@@ -231,8 +232,6 @@ export function workerGitResolver(
         }
         const mapped = () => {
             const pinned = scope as EphemeralGitScope & { chatId: string; folderId: string };
-            if (scope.operation === 'clone')
-                throw new BackendError('forbidden', 'Team clone provisioning is unavailable');
             const membership = worker.membership(scope.backendId);
             const projectId = worker.projectOf(scope.backendId, scope.spaceId);
             if (!membership || membership.machineId !== scope.machineId || !projectId)
@@ -241,7 +240,11 @@ export function workerGitResolver(
             const chat = getChat(services.store.db, pinned.chatId);
             if (!chat || chat.projectId !== project.id || !chat.folderId) throw new BackendError('forbidden');
             const chatOwner = getChatOwner(services.store.db, chat.id);
-            if (chatOwner && (chatOwner.backendId !== scope.backendId || chatOwner.userId !== scope.actorUserId)) {
+            if (chatOwner) {
+                if (chatOwner.backendId !== scope.backendId || chatOwner.userId !== scope.actorUserId) {
+                    throw new BackendError('forbidden');
+                }
+            } else if (scope.actorOwner !== true) {
                 throw new BackendError('forbidden');
             }
             const root = worker
@@ -259,44 +262,51 @@ export function workerGitResolver(
             const membership = worker.membership(scope.backendId);
             if (!membership || membership.machineId !== scope.machineId || !pinned.chatId || !pinned.folderId)
                 throw new BackendError('forbidden');
-            return async (token: string, signal: AbortSignal) => {
-                if (worker.membership(scope.backendId)?.machineId !== scope.machineId)
-                    throw new BackendError('forbidden');
-                const prepared = await new WorkspaceProvisioner(
-                    managedRoot,
-                    worker.folderLinks(scope.backendId, scope.spaceId),
-                    async (cwd, url, destination) => {
-                        if (url !== `https://github.com/${scope.repository}.git`) throw new BackendError('forbidden');
-                        await execute({
-                            repository: scope.repository,
-                            operation: 'clone',
-                            token,
-                            mapping: { cwd, cloneDestination: destination },
-                            credentialDirectory,
-                            signal,
-                        });
-                    }
-                ).prepare({
-                    backendId: scope.backendId,
-                    spaceId: scope.spaceId,
-                    folders: [{ id: pinned.folderId, git: { url: `https://github.com/${scope.repository}.git` } }],
-                    workspace: { mode: 'root' },
+            return async (token: string, signal: AbortSignal) =>
+                withSpaceProvisionLock(scope.backendId, scope.machineId, scope.spaceId, async () => {
+                    signal.throwIfAborted();
+                    if (worker.membership(scope.backendId)?.machineId !== scope.machineId)
+                        throw new BackendError('forbidden');
+                    const prepared = await new WorkspaceProvisioner(
+                        managedRoot,
+                        worker.folderLinks(scope.backendId, scope.spaceId),
+                        async (cwd, url, destination) => {
+                            if (url !== `https://github.com/${scope.repository}.git`)
+                                throw new BackendError('forbidden');
+                            await execute({
+                                repository: scope.repository,
+                                operation: 'clone',
+                                token,
+                                mapping: { cwd, cloneDestination: destination },
+                                credentialDirectory,
+                                signal,
+                            });
+                        }
+                    ).prepare({
+                        backendId: scope.backendId,
+                        spaceId: scope.spaceId,
+                        folders: [{ id: pinned.folderId, git: { url: `https://github.com/${scope.repository}.git` } }],
+                        workspace: { mode: 'root' },
+                    });
+                    if (worker.membership(scope.backendId)?.machineId !== scope.machineId)
+                        throw new BackendError('forbidden');
+                    const denied = async (): Promise<never> => {
+                        throw new BackendError('forbidden');
+                    };
+                    const check = new GitHubGitTransport({
+                        directory: credentialDirectory,
+                        tokens: { withAccountToken: denied, withRepositoryToken: denied, checkRepository: denied },
+                    });
+                    const route = await check.route(
+                        { cwd: prepared[0].rootPath, remote: 'origin' },
+                        inheritedEnv(),
+                        false
+                    );
+                    if (!route || `${route.owner}/${route.name}`.toLowerCase() !== scope.repository.toLowerCase())
+                        throw new BackendError('forbidden');
+                    signal.throwIfAborted();
+                    worker.mapFolder(scope.backendId, scope.spaceId, pinned.folderId, prepared[0].rootPath);
                 });
-                if (worker.membership(scope.backendId)?.machineId !== scope.machineId)
-                    throw new BackendError('forbidden');
-                const denied = async (): Promise<never> => {
-                    throw new BackendError('forbidden');
-                };
-                const check = new GitHubGitTransport({
-                    directory: credentialDirectory,
-                    tokens: { withAccountToken: denied, withRepositoryToken: denied, checkRepository: denied },
-                });
-                const route = await check.route({ cwd: prepared[0].rootPath, remote: 'origin' }, inheritedEnv(), false);
-                if (!route || `${route.owner}/${route.name}`.toLowerCase() !== scope.repository.toLowerCase())
-                    throw new BackendError('forbidden');
-                signal.throwIfAborted();
-                worker.mapFolder(scope.backendId, scope.spaceId, pinned.folderId, prepared[0].rootPath);
-            };
         }
         const initial = mapped();
         if (scope.operation === 'push') await checkTeamPush(initial.cwd, initial.expectedBranch!);

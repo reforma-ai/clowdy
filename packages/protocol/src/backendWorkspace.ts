@@ -220,8 +220,10 @@ export function negotiateBackendWorkspaceOperations(offered: unknown): BackendWo
 
 /** The largest file body a remote `fs-write` carries. */
 export const MAX_BACKEND_WORKSPACE_WRITE_BYTES = 8 * 1024 * 1024;
-/** The largest attachment/image upload carried over the tunnel (`MAX_ATTACHMENT_BYTES` + slack). */
-export const MAX_BACKEND_TUNNEL_UPLOAD_BYTES = MAX_ATTACHMENT_BYTES + 64 * 1024;
+/** The largest attachment upload carried over the tunnel (`MAX_ATTACHMENT_BYTES` + 1 MiB slack, matching `routes.ts`). */
+export const MAX_BACKEND_TUNNEL_UPLOAD_BYTES = MAX_ATTACHMENT_BYTES + 1024 * 1024;
+/** The largest annotation image upload carried over the tunnel (`3 MiB` + 1 MiB slack, matching `routes.ts`). */
+export const MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES = 3 * 1024 * 1024 + 1024 * 1024;
 /** The largest JSON body of a remote file operation or command (`1 MiB`). */
 export const MAX_BACKEND_WORKSPACE_JSON_BYTES = 1024 * 1024;
 /** The most entries a remote move, copy or delete names, matching native daemon limits. */
@@ -274,12 +276,9 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 }
 
 export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperation): number {
-    if (
-        operation === 'project-attachments-upload' ||
-        operation === 'task-attachments-upload' ||
-        operation === 'annotation-image-upload'
-    )
+    if (operation === 'project-attachments-upload' || operation === 'task-attachments-upload')
         return MAX_BACKEND_TUNNEL_UPLOAD_BYTES;
+    if (operation === 'annotation-image-upload') return MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES;
     const kind = backendWorkspaceBody(operation);
     if (kind === 'json') return MAX_BACKEND_WORKSPACE_JSON_BYTES;
     if (kind === 'bytes') return MAX_BACKEND_WORKSPACE_WRITE_BYTES;
@@ -290,8 +289,12 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'server-start',
     'server-stop',
     'agent-models',
+    'fs-write',
     'fs-search',
     'fs-find',
+    'project-attachments-upload',
+    'task-attachments-upload',
+    'annotation-image-upload',
     'project-worktrees',
     'project-files',
     'project-docs',

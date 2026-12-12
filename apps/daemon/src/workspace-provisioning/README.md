@@ -11,9 +11,9 @@
 5. If folder setup is needed, run the existing `runSetup` from `domain/workspaceSetup.ts` after provisioning and before agent execution, using the returned root/workspace paths. This service does not run repository setup commands.
 6. Map `ProvisionError.code` into the eventual operation result. A `busy` result means retry after the active operation finishes. Do not report accepted execution as successful provisioning. Partial success is retained: a later retry reuses earlier clones.
 
-`backend/worker/spaceEnsure.ts` (`WorkerSpaceEnsurer`, dispatched by the `space.ensure` machine op) calls `prepare` in root mode for every Space folder and lets the daemon's own chat worktree rules make a chat's worktree from the prepared root; the worktree mode here is not used by it yet.
+`backend/worker/spaceEnsure.ts` (`WorkerSpaceEnsurer`, invoked by the workspace tunnel's `space-ensure` control message from `POST /v1/machines/:id/spaces/:space/ensure`) calls `prepare` in root mode for every Space folder and lets the daemon's own chat worktree rules make a chat's worktree from the prepared root; the worktree mode here is not used by it yet.
 
-The worker's `WorkerOps` registration (`BACKEND_MACHINE_OPS` in `packages/protocol/src/backend.ts`) explicitly allowlists supported operations (`machine.ping`, `space.ensure`). Build scope from the authenticated `WorkerOpContext.scope`, compare payload scope if present, and resolve folder definitions under that scope. Linking a root is an owner configuration action, separate from ordinary execution.
+Space provisioning does not travel through the durable `WorkerOps` queue (`BACKEND_MACHINE_OPS` in `packages/protocol/src/backend.ts` only registers `machine.ping`). Instead, `space-ensure` is sent as a control message over the authenticated workspace tunnel WebSocket (`/v1/workspace-worker/connect`) handled by `connectWorkspace` → `WorkerSpaceEnsurer`, while Team GitHub App `clone` leases run over the worker socket's ephemeral Git channel (`EphemeralGitReceiver` → `workerGitResolver`), serialized with `WorkerSpaceEnsurer` per Space. Linking a root is an owner configuration action, separate from ordinary execution.
 
 ## Local state and recovery
 

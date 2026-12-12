@@ -2,13 +2,13 @@ import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BACKEND_WORKSPACE_CONFIRMATION, type BackendTaskChatActivity } from '@clowdy/protocol';
 
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { BackendTasks } from '../src/backend/tasks';
 import { cleanTempDirs } from './helpers';
-
-import type { BackendTaskChatActivity } from '@clowdy/protocol';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -134,6 +134,7 @@ test('only a granted worker records a native chat, for a valid ID, on an open no
 
     await f.call(f.alice.token, 'PATCH', `spaces/${f.space.id}/tasks/${task.key}`, { status: 'canceled' });
     expect((await record(worker, 'cht_local1')).status).toBe(400);
+    expect(f.store.db.query('SELECT COUNT(*) AS n FROM machine_chat_tasks').get()).toEqual({ n: 0 });
     expect(f.store.db.query('SELECT COUNT(*) AS n FROM task_local_chats').get()).toEqual({ n: 0 });
 });
 
@@ -166,5 +167,67 @@ test('an archived Space takes no new local chat record, and revoking a Space gra
 
     f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
     expect((await f.call(f.alice.token, 'DELETE', `spaces/${f.space.id}/tasks/${task.key}`)).status).toBe(200);
+    expect(f.store.db.query('SELECT COUNT(*) AS n FROM machine_chat_tasks').get()).toEqual({ n: 0 });
     expect(f.store.db.query('SELECT COUNT(*) AS n FROM task_local_chats').get()).toEqual({ n: 0 });
+});
+
+test('chat owner attribution requires machine workspace access and deleted chats never resurrect in taskActivity', async () => {
+    const f = await fixture();
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
+    const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Attribution' })).body;
+    const workerToken = f.machine.credential.token;
+
+    // Bob is a Space member but has NO workspace grant on Alice's machine: refused on x-clowdy-chat-owner and skipped in upsertMachineChats.
+    const spoofedHeader = await f.call(
+        workerToken,
+        'POST',
+        `spaces/${f.space.id}/tasks/${task.key}/local-chats`,
+        { runStatus: 'running' },
+        { 'x-clowdy-chat': 'cht_spoof', 'x-clowdy-chat-owner': f.bob.user.id }
+    );
+    expect(spoofedHeader.status).toBe(403);
+
+    const tasks = new BackendTasks(f.store, f.machines);
+    tasks.upsertMachineChats(f.machine.machine.id, [
+        {
+            id: 'cht_spoof_ws',
+            spaceId: f.space.id,
+            projectId: 'prj_1',
+            ownerUserId: f.bob.user.id,
+            runStatus: 'running',
+            createdAt: 1,
+            updatedAt: 2,
+        },
+    ]);
+    expect(f.store.db.query('SELECT 1 FROM machine_chats WHERE id=?').get('cht_spoof_ws')).toBeNull();
+
+    // Granting Bob workspace access on Alice's shared machine enables attribution.
+    f.machines.update(f.alice.principal, f.machine.machine.id, { teamId: f.team.id }, false);
+    f.machines.grantWorkspace(f.alice.principal, f.machine.machine.id, f.bob.user.id, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const allowed = await f.call(
+        workerToken,
+        'POST',
+        `spaces/${f.space.id}/tasks/${task.key}/local-chats`,
+        { runStatus: 'running' },
+        { 'x-clowdy-chat': 'cht_bob_legit', 'x-clowdy-chat-owner': f.bob.user.id }
+    );
+    expect(allowed.status).toBe(200);
+    expect((await f.call(f.alice.token, 'GET', `spaces/${f.space.id}/tasks/${task.key}/chats`)).body).toHaveLength(1);
+
+    // Deleting the chat via upsertMachineChats removes it cleanly and it never resurrects in taskActivity.
+    tasks.upsertMachineChats(f.machine.machine.id, [
+        {
+            id: 'cht_bob_legit',
+            spaceId: f.space.id,
+            projectId: 'prj_1',
+            ownerUserId: f.bob.user.id,
+            runStatus: null,
+            deleted: true,
+            createdAt: 1,
+            updatedAt: 3,
+        },
+    ]);
+    expect((await f.call(f.alice.token, 'GET', `spaces/${f.space.id}/tasks/${task.key}/chats`)).body).toEqual([]);
 });
