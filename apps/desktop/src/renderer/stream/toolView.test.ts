@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyTool, describeTool, inputText, relativeToolPath } from './toolView';
+import { classifyTool, describeTool, inputText, mcpArguments, relativeToolPath } from './toolView';
 
 describe('waiting tools', () => {
     it('uses a clock for agent waits and blocking Claude task output', () => {
@@ -261,6 +261,27 @@ describe('describeTool', () => {
         expect(classifyTool('Bash', { server: 'codegraph', tool: 'codegraph_explore' })).toEqual({
             activity: 'other',
         });
+        expect(
+            mcpArguments('Bash', {
+                server: 'codegraph',
+                tool: 'codegraph_explore',
+                arguments: { query: 'RichInput', maxFiles: 6, empty: '' },
+            })
+        ).toEqual([
+            ['query', 'RichInput'],
+            ['maxFiles', 6],
+        ]);
+        expect(
+            mcpArguments('call_mcp_tool', {
+                ServerName: 'codegraph',
+                ToolName: 'codegraph_explore',
+                Arguments: { query: 'describeTool' },
+            })
+        ).toEqual([['query', 'describeTool']]);
+        expect(mcpArguments('mcp__codegraph__codegraph_explore', { query: 'describeTool' })).toEqual([
+            ['query', 'describeTool'],
+        ]);
+        expect(mcpArguments('Read', { file_path: 'a.ts' })).toBeUndefined();
     });
 
     it('keeps missing commands readable and does not claim failed edits changed lines', () => {

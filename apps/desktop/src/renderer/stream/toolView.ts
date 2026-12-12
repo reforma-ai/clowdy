@@ -228,6 +228,31 @@ function mcpCallOf(name: string, input: unknown): { server: string; tool: string
     return namedTool ? { server: rest.slice(0, separator), tool: namedTool, fromInput: false } : undefined;
 }
 
+/** Unwrapped argument payload of an MCP call across Codex (`arguments`), Antigravity (`Arguments`), and Claude (direct input). */
+export function mcpPayload(name: string, input: unknown): unknown {
+    const mcp = mcpCallOf(name, input);
+    if (!mcp || !isRecord(input)) return undefined;
+    if (!mcp.fromInput) return input;
+    return (
+        input.arguments ??
+        input.Arguments ??
+        Object.fromEntries(
+            Object.entries(input).filter(
+                ([key]) => !['server', 'tool', 'ServerName', 'ToolName', 'toolSummary'].includes(key)
+            )
+        )
+    );
+}
+
+/** Non-empty key-value argument rows of an MCP call when its unwrapped payload is a record. */
+export function mcpArguments(name: string, input: unknown): readonly [string, unknown][] | undefined {
+    const mcp = mcpCallOf(name, input);
+    if (!mcp) return undefined;
+    const payload = mcpPayload(name, input);
+    if (!isRecord(payload)) return undefined;
+    return Object.entries(payload).filter(([, value]) => value !== undefined && value !== null && value !== '');
+}
+
 /** Names delivered by providers for image generation, including ACP's display title. */
 export const isImageGenerationTool = (name: string) =>
     ['imagegeneration', 'imagegen', 'imagegenimagegen'].includes(toolKey(name));
