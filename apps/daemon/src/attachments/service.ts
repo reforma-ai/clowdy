@@ -257,11 +257,9 @@ export class AttachmentsService {
                 owner_backend_id: string | null;
                 owner_user_id: string | null;
             } | null;
-            const owner = binding?.chat_id
-                ? getChatOwner(this.store.db, binding.chat_id)
-                : binding
-                  ? this.draftRowOwner(binding)
-                  : this.unboundDraftOwner(projectId, draftId);
+            const owner =
+                (binding?.chat_id ? getChatOwner(this.store.db, binding.chat_id) : undefined) ??
+                (binding ? this.draftRowOwner(binding) : this.unboundDraftOwner(projectId, draftId));
             return owner ? memberActor(owner.backendId, owner.userId, new Set([projectId])) : LOCAL_OWNER_ACTOR;
         }
         const owner = getChatOwner(this.store.db, draftId);
@@ -668,10 +666,10 @@ export class AttachmentsService {
             owner_user_id: string | null;
         } | null;
         if (binding) {
-            const visible = binding.chat_id
-                ? isOwnerVisible(getChatOwner(this.store.db, binding.chat_id), actor)
-                : isOwnerVisible(this.draftRowOwner(binding), actor);
-            if (!visible) throw notFound('Draft', draftId);
+            const owner =
+                (binding.chat_id ? getChatOwner(this.store.db, binding.chat_id) : undefined) ??
+                this.draftRowOwner(binding);
+            if (!isOwnerVisible(owner, actor)) throw notFound('Draft', draftId);
             return binding.chat_id ? { state: 'bound', chatId: binding.chat_id } : { state: 'discarded' };
         }
         if (
@@ -698,8 +696,8 @@ export class AttachmentsService {
                 owner_user_id: string | null;
             } | null;
             if (binding?.chat_id) {
-                if (!isOwnerVisible(getChatOwner(this.store.db, binding.chat_id), actor))
-                    throw notFound('Draft', draftId);
+                const owner = getChatOwner(this.store.db, binding.chat_id) ?? this.draftRowOwner(binding);
+                if (!isOwnerVisible(owner, actor)) throw notFound('Draft', draftId);
                 throw conflict('This draft belongs to a chat');
             }
             if (binding) {
@@ -759,7 +757,7 @@ export class AttachmentsService {
         const draft = this.annotationDraftState(projectId, draftId, actor);
         const destination = this.annotationDraftState(projectId, chatId, actor);
         if (destination.revision !== 0) throw conflict('The chat already has browser comments');
-        const chatOwner = actorChatOwner(actor);
+        const chatOwner = getChatOwner(this.store.db, chatId) ?? actorChatOwner(actor);
         this.store.db
             .query(
                 'INSERT INTO annotation_draft_bindings (project_id, draft_id, chat_id, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?)'
@@ -1334,7 +1332,13 @@ export class AttachmentsService {
             }[];
             for (const pin of abandoned) {
                 if (this.annotationUploads.has(this.pinKey(pin.project_id, pin.pin_id))) continue;
-                this.expireAnnotationPin(pin.project_id, pin.draft_id, pin.pin_id, pin.image_id);
+                try {
+                    this.expireAnnotationPin(pin.project_id, pin.draft_id, pin.pin_id, pin.image_id);
+                } catch {
+                    this.store.db
+                        .query('UPDATE annotation_capture_pins SET active = 0 WHERE project_id = ? AND pin_id = ?')
+                        .run(pin.project_id, pin.pin_id);
+                }
             }
             const stale = unsentAttachmentIdsBefore(this.store.db, now - STALE_AFTER_MS);
 

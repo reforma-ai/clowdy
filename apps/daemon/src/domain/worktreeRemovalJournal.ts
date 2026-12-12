@@ -115,7 +115,7 @@ export class NativeWorktreeRemovalJournal {
 
     constructor(
         private readonly services: Pick<Services, 'store' | 'config' | 'attachments'> &
-            Pick<WorktreeRemovalHooks, 'beforeChatDisposition'>
+            Pick<WorktreeRemovalHooks, 'actor' | 'beforeChatDisposition'>
     ) {
         this.running = executions.get(services.store) ?? new Set<string>();
         executions.set(services.store, this.running);
@@ -386,6 +386,7 @@ export class NativeWorktreeRemovalJournal {
                     },
                     attachments,
                     {
+                        ...(this.services.actor && { actor: this.services.actor }),
                         beforeChatDisposition: roots => {
                             validateAdmission?.();
                             this.services.beforeChatDisposition?.(roots);

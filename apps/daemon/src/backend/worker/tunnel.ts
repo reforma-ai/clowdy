@@ -329,7 +329,8 @@ async function openFsWatchSocketTunnel(
             services.store,
             project,
             url.searchParams.get('folderId') ?? '',
-            url.searchParams.get('workspaceId') ?? undefined
+            url.searchParams.get('workspaceId') ?? undefined,
+            actor
         );
         const rawStream = await services.fs.watch(project, place, heartbeatMs);
         const reader = rawStream.getReader();

@@ -101,7 +101,12 @@ export function coordinationTools(store: Store, run: Run) {
                     timer,
                 };
                 notes.push(note);
-                while (notes.length > 100) clearTimeout(notes.shift()!.timer);
+                const actorNotes = notes.filter(entry => sameChatOwner(entry.owner, owner));
+                if (actorNotes.length > 100) {
+                    const evicted = actorNotes[0]!;
+                    clearTimeout(evicted.timer);
+                    notes.splice(notes.indexOf(evicted), 1);
+                }
                 state.notes.set(run.projectId, notes);
                 return {
                     ...store.read(() => shown(store, note)),

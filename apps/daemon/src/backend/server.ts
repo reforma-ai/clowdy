@@ -817,7 +817,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     }
                     if (web && new URL(request.url).pathname.startsWith('/auth/')) {
                         if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
-                        return await browserAuth.respond(request);
+                        const response = await browserAuth.respond(request);
+                        if (request.method !== 'GET') tunnel.sweep();
+                        return response;
                     }
                     if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
                         throw new BackendError('forbidden');
@@ -951,6 +953,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     }
                     const spaceEnsureMatch = /^\/v1\/machines\/([^/]+)\/spaces\/([^/]+)\/ensure$/.exec(url.pathname);
                     if (spaceEnsureMatch && request.method === 'POST') {
+                        server.timeout(request, 160);
                         if (actor.kind !== 'client') throw new BackendError('forbidden');
                         const machineId = decode(spaceEnsureMatch[1]!);
                         const spaceId = decode(spaceEnsureMatch[2]!);

@@ -81,7 +81,6 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
             })
         ).status
     ).toBe(200);
-
     // Owner and Bob run interactive WebSocket tunnels in parallel.
     const aliceWs = await openInteractive(f, f.client.token);
     const bobWs = await openInteractive(f, bob.credential.token);
@@ -414,7 +413,6 @@ test('workspace tunnel intersects actor.spaceIds with machine_grants and drops h
             })
         ).status
     ).toBe(200);
-
     const beforeSnap = (await (await f.remote(bob.credential.token, 'snapshot')).json()) as {
         projects: { id: string }[];
     };
@@ -471,6 +469,38 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
             })
         ).status
     ).toBe(200);
+    // Bob cannot open fs/watch-socket on Alice's private workspace!
+    const aliceStandalone = await f.h.fetch('/v1/commands', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+            requestId: 'alice-tunnel-watch-ws',
+            type: 'chat.create',
+            projectId: shared.project.id,
+            folderId: shared.folderId,
+            title: 'Alice Isolated WS',
+            workspace: { mode: 'new', branchName: 'alice-watch-ws' },
+        }),
+    });
+    const aliceWsChat = (await aliceStandalone.json()) as {
+        ok: true;
+        data: { chat: { workspace: { id: string } } };
+    };
+    const foreignWatch = await f.remote(
+        bob.credential.token,
+        `projects/${shared.project.id}/fs/watch-socket?folderId=${shared.folderId}&workspaceId=${aliceWsChat.data.chat.workspace.id}`,
+        'GET',
+        {
+            headers: {
+                connection: 'Upgrade',
+                upgrade: 'websocket',
+                'sec-websocket-key': Buffer.from('0123456789abcdef').toString('base64'),
+                'sec-websocket-version': '13',
+                'sec-websocket-protocol': 'clowdy.fs-watch.v1',
+            },
+        }
+    );
+    expect(foreignWatch.status).toBe(404);
 
     // >256 KiB (300 KiB) JSON body passes server.ts body guard on tunneled 1 MiB JSON routes and /ensure without 413.
     const bigDraft = await f.remote(

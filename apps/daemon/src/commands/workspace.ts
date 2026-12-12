@@ -77,11 +77,12 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
         );
         if (
             targetRecord &&
-            chatsOfWorkspace(store.db, targetRecord.id).some(
-                chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)
-            )
+            (!isWorkspaceVisible(store.db, targetRecord.id, actor) ||
+                chatsOfWorkspace(store.db, targetRecord.id).some(
+                    chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)
+                ))
         ) {
-            throw conflict('Another member has chats in this worktree');
+            throw conflict('Another member owns or has chats in this worktree');
         }
         if (command.expectedOrigin) {
             if (
@@ -95,6 +96,7 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
                 throw invalid('Origin deletion with chat disposition requires the exact confirmed chat set');
             const journal = new NativeWorktreeRemovalJournal({
                 ...services,
+                actor,
                 beforeChatDisposition: roots =>
                     cancelWorkflowsOfTrees(
                         services,
@@ -149,8 +151,12 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
             }
             const pinned = prepared;
             const assertOwnerAuthority = () => {
-                if (pinned.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor)))
-                    throw conflict('Another member has chats in this worktree');
+                const pinnedWorkspace = getWorkspace(store.db, pinned.workspaceId);
+                if (
+                    (pinnedWorkspace && !isWorkspaceVisible(store.db, pinnedWorkspace.id, actor)) ||
+                    pinned.localChatIds.some(chatId => !isOwnerVisible(getChatOwner(store.db, chatId), actor))
+                )
+                    throw conflict('Another member owns or has chats in this worktree');
             };
             assertOwnerAuthority();
             const outcome = await journal.execute(
@@ -222,6 +228,7 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
             command,
             attachments,
             {
+                actor,
                 // The chats go with the worktree, and so do the workflows they started: their workers are stopped now, or the removal would refuse them as busy.
                 beforeChatDisposition: roots =>
                     cancelWorkflowsOfTrees(

@@ -1106,17 +1106,31 @@ export const MIGRATIONS: Migration[] = [
                 ALTER TABLE annotation_capture_pins ADD COLUMN owner_user_id TEXT;
                 UPDATE annotation_capture_pins
                 SET
-                    owner_backend_id = (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_capture_pins.draft_id),
-                    owner_user_id = (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_capture_pins.draft_id)
-                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.id = annotation_capture_pins.draft_id);
+                    owner_backend_id = COALESCE(
+                        (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_capture_pins.draft_id),
+                        (SELECT COALESCE(c.owner_backend_id, b.owner_backend_id) FROM annotation_draft_bindings b LEFT JOIN chats c ON c.id = b.chat_id WHERE b.project_id = annotation_capture_pins.project_id AND b.draft_id = annotation_capture_pins.draft_id)
+                    ),
+                    owner_user_id = COALESCE(
+                        (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_capture_pins.draft_id),
+                        (SELECT COALESCE(c.owner_user_id, b.owner_user_id) FROM annotation_draft_bindings b LEFT JOIN chats c ON c.id = b.chat_id WHERE b.project_id = annotation_capture_pins.project_id AND b.draft_id = annotation_capture_pins.draft_id)
+                    )
+                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.id = annotation_capture_pins.draft_id)
+                   OR EXISTS (SELECT 1 FROM annotation_draft_bindings b WHERE b.project_id = annotation_capture_pins.project_id AND b.draft_id = annotation_capture_pins.draft_id);
 
                 ALTER TABLE annotation_draft_state ADD COLUMN owner_backend_id TEXT;
                 ALTER TABLE annotation_draft_state ADD COLUMN owner_user_id TEXT;
                 UPDATE annotation_draft_state
                 SET
-                    owner_backend_id = (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_draft_state.draft_id),
-                    owner_user_id = (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_draft_state.draft_id)
-                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.id = annotation_draft_state.draft_id);
+                    owner_backend_id = COALESCE(
+                        (SELECT c.owner_backend_id FROM chats c WHERE c.id = annotation_draft_state.draft_id),
+                        (SELECT COALESCE(c.owner_backend_id, b.owner_backend_id) FROM annotation_draft_bindings b LEFT JOIN chats c ON c.id = b.chat_id WHERE b.project_id = annotation_draft_state.project_id AND b.draft_id = annotation_draft_state.draft_id)
+                    ),
+                    owner_user_id = COALESCE(
+                        (SELECT c.owner_user_id FROM chats c WHERE c.id = annotation_draft_state.draft_id),
+                        (SELECT COALESCE(c.owner_user_id, b.owner_user_id) FROM annotation_draft_bindings b LEFT JOIN chats c ON c.id = b.chat_id WHERE b.project_id = annotation_draft_state.project_id AND b.draft_id = annotation_draft_state.draft_id)
+                    )
+                WHERE EXISTS (SELECT 1 FROM chats c WHERE c.id = annotation_draft_state.draft_id)
+                   OR EXISTS (SELECT 1 FROM annotation_draft_bindings b WHERE b.project_id = annotation_draft_state.project_id AND b.draft_id = annotation_draft_state.draft_id);
 
                 CREATE TABLE viewed_files_next (
                     project_id TEXT NOT NULL,

@@ -506,6 +506,7 @@ describe('daemon actor isolation (Stage B1)', () => {
             yield { type: 'text', delta: '', done: true, messageId: `m-${number}` };
             yield { type: 'done', result: 'ok' };
         });
+        engine.canFork = true;
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         cleanup.push(() => h.stop());
         const repo = makeRepo(tempDir('iso-deep'), 'iso-repo');
@@ -769,5 +770,226 @@ describe('daemon actor isolation (Stage B1)', () => {
         const bobEvents = h.store.eventsAfter(cursorBeforeRecover, project.id, 50, bob);
         expect(bobEvents.some(e => e.data.type === 'notice')).toBe(true);
         expect(aliceEvents.some(e => e.data.type === 'notice')).toBe(false);
+
+        // 7. Chatless workspace removal, deleted bound draft owner, run.answer attachment claim, and per-actor board cap
+        const aliceStandalone = (await executeCommandAsync(
+            h.daemon.services,
+            {
+                requestId: 'iso-alice-standalone',
+                type: 'workspace.create',
+                projectId: project.id,
+                folderId,
+                branchName: 'alice-standalone',
+            },
+            LOCAL_OWNER_ACTOR
+        )) as { ok: true; data: { path: string } };
+        expect(aliceStandalone.ok).toBe(true);
+        const openedStandalone = executeCommand(
+            h.daemon.services,
+            {
+                requestId: 'iso-alice-open-standalone',
+                type: 'workspace.open',
+                projectId: project.id,
+                folderId,
+                path: aliceStandalone.data.path,
+            },
+            LOCAL_OWNER_ACTOR
+        ) as { ok: true; data: { workspace: { id: string; path: string } } };
+        expect(openedStandalone.ok).toBe(true);
+
+        const bobWtsWithStandalone = await projectWorktrees(h.store, project, undefined, bob);
+        const standaloneRow = bobWtsWithStandalone[0]!.worktrees.find(
+            w => w.path === realpathSync(openedStandalone.data.workspace.path)
+        );
+        expect(standaloneRow).toBeDefined();
+        expect(standaloneRow!.workspaceId).toBeUndefined();
+        expect(standaloneRow!.blocked).toBe('chats');
+
+        const removeAttempt = await executeCommandAsync(
+            h.daemon.services,
+            {
+                requestId: 'iso-bob-remove-standalone',
+                type: 'workspace.remove',
+                projectId: project.id,
+                folderId,
+                path: openedStandalone.data.workspace.path,
+                deleteBranch: true,
+            },
+            bob
+        );
+        expect(removeAttempt).toMatchObject({ ok: false, error: { code: 'conflict' } });
+
+        // Bound draft retains member ownership even after its chat is deleted; other members get 404.
+        const bobBoundDraftId = `@new-chat:${project.id}:${crypto.randomUUID()}`;
+        const charlie = memberActor('bnd_1', 'usr_charlie', new Set([project.id]));
+        const bobTempChat = executeCommand(
+            h.daemon.services,
+            command('chat.create', { projectId: project.id, title: 'Bob temp bound chat' }),
+            bob
+        ) as { ok: true; data: { chat: { id: string } } };
+        h.store.tx(() =>
+            h.daemon.services.attachments.bindAnnotationDraft(
+                project.id,
+                bobTempChat.data.chat.id,
+                bobBoundDraftId,
+                [],
+                bob
+            )
+        );
+        deleteChat(h.store, bobTempChat.data.chat.id, h.daemon.services.attachments);
+        expect(h.daemon.services.attachments.annotationDraftBinding(project.id, bobBoundDraftId, bob)).toEqual({
+            state: 'bound',
+            chatId: bobTempChat.data.chat.id,
+        });
+        expect(() =>
+            h.daemon.services.attachments.annotationDraftBinding(project.id, bobBoundDraftId, charlie)
+        ).toThrow();
+        expect(() =>
+            h.daemon.services.attachments.discardAnnotationDraft(project.id, bobBoundDraftId, charlie)
+        ).toThrow();
+
+        // run.answer uses the run's actor so member uploads claim cleanly and cannot hijack owner files.
+        const bobAtt = await h.daemon.services.attachments.upload(
+            project,
+            {
+                name: 'bob-ans.txt',
+                contentType: 'text/plain',
+                body: new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode('bob-answer'));
+                        controller.close();
+                    },
+                }),
+                declaredLength: 10,
+            },
+            undefined,
+            undefined,
+            undefined,
+            bob
+        );
+        const bobAskRun = h.store.tx(() =>
+            h.daemon.services.runs.createRun({
+                project,
+                role: 'orchestrator',
+                chatId: bobChatId,
+                summary: 'ask test',
+                engine: 'fake',
+            })
+        );
+        h.store.db.query("UPDATE runs SET status = 'running' WHERE id = ?").run(bobAskRun.id);
+        const liveAskRun = h.daemon.services.runs.require(bobAskRun.id);
+        const answerAbort = new AbortController();
+        const askPromise = h.daemon.services.runs.ask(
+            liveAskRun.id,
+            { title: 'Upload', options: [{ id: 'o1', label: 'Ok' }] },
+            answerAbort.signal
+        );
+        const questionItem = h.store.db
+            .query(
+                "SELECT body FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'question' ORDER BY seq DESC LIMIT 1"
+            )
+            .get(liveAskRun.id) as { body: string };
+        const questionId = (JSON.parse(questionItem.body) as { questionId: string }).questionId;
+        const hijackAnswer = executeCommand(
+            h.daemon.services,
+            command('run.answer', {
+                runId: liveAskRun.id,
+                questionId,
+                answer: 'steal',
+                attachmentIds: [att.id],
+            }),
+            bob
+        );
+        expect(hijackAnswer).toMatchObject({ ok: false, error: { code: 'not_found' } });
+        // Bob answering with Bob's own attachment succeeds.
+        const goodAnswer = executeCommand(
+            h.daemon.services,
+            command('run.answer', {
+                runId: liveAskRun.id,
+                questionId,
+                answer: 'here',
+                attachmentIds: [bobAtt.id],
+            }),
+            bob
+        );
+        expect(goodAnswer).toMatchObject({ ok: true });
+        const answered = await askPromise;
+        expect(answered.files.length).toBe(1);
+
+        // chat.edit claims Bob's attachment using the chat/actor ownership.
+        const bobEditAtt = await h.daemon.services.attachments.upload(
+            project,
+            {
+                name: 'bob-edit.txt',
+                contentType: 'text/plain',
+                body: new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode('bob-edit'));
+                        controller.close();
+                    },
+                }),
+                declaredLength: 8,
+            },
+            undefined,
+            undefined,
+            undefined,
+            bob
+        );
+        const bobFirstMsg = h.store.db
+            .query(
+                "SELECT id FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' ORDER BY seq ASC LIMIT 1"
+            )
+            .get(bobSent.data.runId) as { id: string };
+        const editRes = await executeCommandAsync(
+            h.daemon.services,
+            {
+                requestId: 'iso-bob-edit-att',
+                type: 'chat.edit',
+                chatId: bobChatId,
+                itemId: bobFirstMsg.id,
+                text: 'edited with file',
+                attachmentIds: [bobEditAtt.id],
+            },
+            bob
+        );
+        expect(editRes).toMatchObject({ ok: true });
+
+        // v67 migration backfills pre-v67 bound @new-chat pins so sweep() never 404s or stalls.
+        const boundPinDraftId = `@new-chat:${project.id}:${crypto.randomUUID()}`;
+        const stalePinId = crypto.randomUUID();
+        h.store.db
+            .query(
+                'INSERT INTO annotation_draft_bindings (project_id, draft_id, chat_id, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?)'
+            )
+            .run(project.id, boundPinDraftId, bobChatId, 'bnd_1', 'usr_bob');
+        h.store.db
+            .query(
+                'INSERT INTO annotation_capture_pins (project_id, pin_id, draft_id, active, touched_at, owner_backend_id, owner_user_id) VALUES (?, ?, ?, 1, ?, NULL, NULL)'
+            )
+            .run(project.id, stalePinId, boundPinDraftId, Date.now() - 2 * 24 * 60 * 60 * 1000);
+        // Re-run v67's pin backfill query behavior cleanly if null rows exist; then verify sweep() deactivates stale pin without throwing.
+        h.store.db
+            .query(`
+                UPDATE annotation_capture_pins
+                SET
+                    owner_backend_id = (SELECT COALESCE(c.owner_backend_id, b.owner_backend_id) FROM annotation_draft_bindings b LEFT JOIN chats c ON c.id = b.chat_id WHERE b.project_id = annotation_capture_pins.project_id AND b.draft_id = annotation_capture_pins.draft_id),
+                    owner_user_id = (SELECT COALESCE(c.owner_user_id, b.owner_user_id) FROM annotation_draft_bindings b LEFT JOIN chats c ON c.id = b.chat_id WHERE b.project_id = annotation_capture_pins.project_id AND b.draft_id = annotation_capture_pins.draft_id)
+                WHERE project_id = ? AND pin_id = ?
+            `)
+            .run(project.id, stalePinId);
+        h.daemon.services.attachments.sweep();
+        const sweptPin = h.store.db
+            .query('SELECT active, owner_user_id FROM annotation_capture_pins WHERE project_id = ? AND pin_id = ?')
+            .get(project.id, stalePinId) as { active: number; owner_user_id: string | null };
+        expect(sweptPin).toEqual({ active: 0, owner_user_id: 'usr_bob' });
+
+        // Per-actor board_post eviction cap: 101 Bob notes do not evict Alice's note.
+        for (let i = 0; i < 101; i++) {
+            await bobTools.find(t => t.name === 'board_post')!.execute({ text: `Bob note ${i}`, cwd: repo }, signal);
+        }
+        const aliceBoardAfter = (await aliceTools.find(t => t.name === 'board_list')!.execute({}, signal)) as {
+            notes: Array<{ text: string }>;
+        };
+        expect(aliceBoardAfter.notes.some(n => n.text === 'Alice private note')).toBe(true);
     });
 });

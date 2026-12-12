@@ -166,7 +166,7 @@ export function isWorkspaceVisible(
         .all(workspaceId) as OwnerRow[];
 
     if (chatRows.length > 0) {
-        return chatRows.some(row => isOwnerVisible(toChatOwner(row), actor));
+        return chatRows.every(row => isOwnerVisible(toChatOwner(row), actor));
     }
 
     const row = db

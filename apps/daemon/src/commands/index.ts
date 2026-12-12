@@ -109,8 +109,11 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
 
     if ('workspaceId' in command && typeof command.workspaceId === 'string') {
         const workspace = getWorkspace(store.db, command.workspaceId);
-        if (workspace && !isWorkspaceVisible(store.db, workspace.id, actor)) {
-            throw notFound('Workspace', command.workspaceId);
+        if (workspace) {
+            assertProjectAccess(actor, workspace.projectId);
+            if (!isWorkspaceVisible(store.db, workspace.id, actor)) {
+                throw notFound('Workspace', command.workspaceId);
+            }
         }
     }
 
