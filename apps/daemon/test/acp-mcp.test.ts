@@ -83,7 +83,7 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
                 },
             ];
 
-            const { session } = rigged.start('info', {
+            const { session } = rigged.start('mcp-info', {
                 tools: [dummyTool],
                 mcpServers,
             });
@@ -123,7 +123,7 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
         // Without advertised http/sse capabilities, only stdio servers are passed.
         const withoutCaps = rig({ protocol });
         try {
-            const { session } = withoutCaps.start('info', { tools: [dummyTool], mcpServers });
+            const { session } = withoutCaps.start('mcp-info', { tools: [dummyTool], mcpServers });
             const info = infoFrom(await collect(session));
             expect(info.servers).toEqual(['clowdy', 'local']);
         } finally {
@@ -136,7 +136,7 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
             agentEnv: { FAKE_ACP_MCP_HTTP: '1', FAKE_ACP_MCP_SSE: '1' },
         });
         try {
-            const { session } = withCaps.start('info', { tools: [dummyTool], mcpServers });
+            const { session } = withCaps.start('mcp-info', { tools: [dummyTool], mcpServers });
             const info = infoFrom(await collect(session));
             expect(info.servers).toEqual(
                 protocol === 'v1'
@@ -199,7 +199,7 @@ describe('Daemon + RunDriver MCP wiring', () => {
 
         // Run a chat in the Space and verify the ACP agent received clowdy + global_docs + space_db.
         const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake-acp' });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'info' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'mcp-info' });
         await waitFor(
             () => ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(h.run(runId).status),
             'acp mcp run',

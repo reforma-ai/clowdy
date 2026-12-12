@@ -1459,13 +1459,20 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                             cwd: session.cwd,
                             directories: session.directories,
                             servers: session.mcpServers.map(server => server.name),
-                            mcpServers: session.mcpServers,
                             systemPrompt: session.systemPrompt,
                             meta: session.meta,
                             promptFile: process.env.FAKE_ACP_PROMPT_FILE,
                             replayFrom: session.replayFrom,
                             model: session.model,
                             prompts: session.count,
+                        })
+                    );
+                    break;
+                case 'mcp-info':
+                    await say(
+                        JSON.stringify({
+                            servers: session.mcpServers.map(server => server.name),
+                            mcpServers: session.mcpServers,
                         })
                     );
                     break;
