@@ -73,20 +73,16 @@ export function QuestionProse({
     number?: number;
 }) {
     const heading = `${answered ? '######' : '####'} ${title.replace(/^#+\s*/, '')}`;
+    const body = description ? `${heading}\n\n${description}` : heading;
 
     return (
         <div className={styles.prose} data-message="" data-message-id={itemId} data-scroll-anchor={itemId}>
-            {number !== undefined ? (
-                <>
-                    <Markdown text={heading} />
-                    <Chip size="xs" className={styles.proseNumber}>
-                        {`Q${number}`}
-                    </Chip>
-                    <Show when={description}>{text => <Markdown text={text} />}</Show>
-                </>
-            ) : (
-                <Markdown text={description ? `${heading}\n\n${description}` : heading} />
+            {number !== undefined && (
+                <Chip size="xs" className={styles.proseNumber}>
+                    {`Q${number}`}
+                </Chip>
             )}
+            <Markdown text={body} />
             <Show when={note}>
                 {text => (
                     <Text variant="sm" color="secondary">

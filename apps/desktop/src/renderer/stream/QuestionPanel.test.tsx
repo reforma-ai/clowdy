@@ -395,7 +395,7 @@ describe('QuestionPanel', () => {
             const firstTitle = container.querySelector('h4')!;
             const q1Badge = [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')][0]!;
             expect(q1Badge.textContent).toBe('Q1');
-            expect(firstTitle.compareDocumentPosition(q1Badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(q1Badge.compareDocumentPosition(firstTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
             expect(container.textContent).toContain('Q2');
             expect(container.textContent).toContain('0 of 2 answered');
             expect(container.textContent).toContain('Select all that apply');
