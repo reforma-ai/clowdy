@@ -1,9 +1,9 @@
 import { commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
+import { pullRequestFrom } from '../pullRequestRecipe';
 import { codexAccount } from './account';
 import { codexCommitRecipe } from './commitRecipe';
 import { codexModels } from './models';
-import { codexPullRequest } from './prRecipe';
 import { codexRoleContext } from './roleContext';
 import { codexTitleRecipe } from './titleRecipe';
 
@@ -24,7 +24,7 @@ export const codex: Provider = {
         return data.version;
     },
     gitTextPriority: 0,
-    pullRequest: { kind: 'repository', run: codexPullRequest },
+    pullRequest: pullRequestFrom(codexCommitRecipe),
     commitMessage: { kind: 'process', recipe: codexCommitRecipe },
     chatTitle: { kind: 'process', recipe: codexTitleRecipe },
     spec: {

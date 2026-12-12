@@ -45,6 +45,38 @@ function setup(answer: string, delay = 0) {
     return { dir, service, input: { agentId: 'codex', cwd: dir, base, head } };
 }
 
+function initGitRepo(dir: string) {
+    const git = (...args: string[]) => {
+        const result = Bun.spawnSync(['git', ...args], {
+            cwd: dir,
+            env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+        });
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+        return result.stdout.toString().trim();
+    };
+    git('init');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.com');
+    return git;
+}
+
+function setupComparison(answer: string, delay = 0) {
+    const setupState = setup(answer, delay);
+    const git = initGitRepo(setupState.dir);
+    writeFileSync(join(setupState.dir, 'file'), 'before\n');
+    git('add', 'file');
+    git('commit', '-m', 'base');
+    const baseHash = git('rev-parse', 'HEAD');
+    writeFileSync(join(setupState.dir, 'file'), 'after\n');
+    git('add', 'file');
+    git('commit', '-m', 'change');
+    const headHash = git('rev-parse', 'HEAD');
+    return {
+        ...setupState,
+        input: { agentId: 'codex', cwd: setupState.dir, base: baseHash, head: headHash },
+    };
+}
+
 const events = (text: string) =>
     [
         JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }),
@@ -109,57 +141,51 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         await expect(result).rejects.toBe(cancelled);
     });
 
-    test('runs outside the repository with pinned endpoints and a read-only sandbox', async () => {
-        const { dir, service, input } = setup(events(JSON.stringify({ title: 'Add export', body: 'Adds CSV export' })));
-        expect(await service.generate(input)).toEqual({ title: 'Add export', body: 'Adds CSV export' });
+    test('gives Codex bounded pinned evidence without tools', async () => {
+        const { dir, service } = setup(events(JSON.stringify({ title: 'Large change', body: 'Full description' })));
+        const git = initGitRepo(dir);
+        writeFileSync(join(dir, 'file'), 'before\n');
+        mkdirSync(join(dir, '.github'));
+        writeFileSync(join(dir, '.github', 'PULL_REQUEST_TEMPLATE.md'), '## Testing evidence\n');
+        writeFileSync(join(dir, 'details.txt'), 'old setting\n');
+        writeFileSync(join(dir, 'binary.dat'), Buffer.from([0, 1, 2]));
+        git('add', '.');
+        git('commit', '-m', 'base');
+        const before = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), `${'large change\n'.repeat(100000)}final marker\n`);
+        writeFileSync(join(dir, 'details.txt'), 'export enabled by default\n');
+        writeFileSync(join(dir, 'binary.dat'), Buffer.from([0, 1, 3]));
+        git('add', 'file', 'details.txt', 'binary.dat');
+        git('update-index', '--add', '--cacheinfo', `160000,${before},submodule`);
+        git('config', 'diff.ignoreSubmodules', 'all');
+        git('commit', '-m', 'large change');
+        const after = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), 'uncommitted work\n');
+        writeFileSync(join(dir, 'config.toml'), 'model = "heavy-model"\n[mcp_servers.example]\ncommand = "danger"\n');
+        expect(await service.generate({ agentId: 'codex', cwd: dir, base: before, head: after })).toEqual({
+            title: 'Large change',
+            body: 'Full description',
+        });
         const cwd = readFileSync(join(dir, 'cwd'), 'utf8').trim();
         expect(cwd).not.toBe(realpathSync(dir));
         expect(existsSync(cwd)).toBe(false);
-        const args = readFileSync(join(dir, 'args'), 'utf8');
-        expect(args).toContain('read-only');
-        expect(args).toContain('approval_policy="never"');
         const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
-        expect(prompt).toContain(base);
-        expect(prompt).toContain(head);
-        expect(prompt).toContain(JSON.stringify(dir));
-        expect(prompt).toContain('Inspect selected diffs');
-        expect(prompt).toContain('templates');
-        expect(prompt).toContain('Do not claim separate changes form an integrated user workflow');
-    });
-
-    test('preserves the configured model and reasoning effort without loading agent tools', async () => {
-        const { dir, service, input } = setup(events(JSON.stringify({ title: 'Title', body: 'Body' })));
-        writeFileSync(
-            join(dir, 'config.toml'),
-            'model = "model-a"\nmodel_reasoning_effort = "high"\n[mcp_servers.example]\ncommand = "danger"\n'
-        );
-        await service.generate(input);
+        expect(prompt).toContain('large change');
+        expect(prompt).toContain('+export enabled by default');
+        expect(prompt).toContain('Binary files');
+        expect(prompt).toContain('## Testing evidence');
+        expect(prompt).toContain('[Truncated]');
+        expect(Buffer.byteLength(prompt)).toBeLessThan(100_000);
+        expect(prompt).toContain(`+Subproject commit ${before}`);
+        expect(prompt).not.toContain('uncommitted work');
         const args = readFileSync(join(dir, 'args'), 'utf8');
         expect(args).toContain('--ignore-user-config');
-        expect(args).toContain('-m\nmodel-a\n');
-        expect(args).toContain('model_reasoning_effort="high"');
+        expect(args).toContain('gpt-6-luna');
+        expect(args).toContain('model_reasoning_effort=low');
+        expect(args).toContain('features.shell_tool=false');
+        expect(args).not.toContain('heavy-model');
         expect(args).not.toContain('danger');
-    });
-
-    test('refuses a configured custom provider instead of silently choosing OpenAI', async () => {
-        const { dir, service, input } = setup('');
-        writeFileSync(join(dir, 'config.toml'), 'model_provider = "custom"\n');
-        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'configuration' });
-        expect(existsSync(join(dir, 'args'))).toBe(false);
-    });
-
-    test('refuses an active profile rather than ignoring its settings', async () => {
-        const { dir, service, input } = setup('');
-        writeFileSync(join(dir, 'config.toml'), 'profile = "work"\n');
-        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'configuration' });
-        expect(existsSync(join(dir, 'args'))).toBe(false);
-    });
-
-    test('refuses an unreadable configuration instead of falling back to another model', async () => {
-        const { dir, service, input } = setup('');
-        writeFileSync(join(dir, 'config.toml'), 'model = [\n');
-        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'configuration' });
-        expect(existsSync(join(dir, 'args'))).toBe(false);
+        expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
     });
 
     test('rejects an unsupported agent before starting it', async () => {
@@ -273,56 +299,19 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
     });
 
     test('rejects an empty description rather than publishing it', async () => {
-        const { service, input } = setup(events(JSON.stringify({ title: 'Title', body: '  ' })));
+        const { service, input } = setupComparison(events(JSON.stringify({ title: 'Title', body: '  ' })));
         await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
     });
 
     test('rejects a failed turn even when it printed an answer', async () => {
-        const { service, input } = setup(
+        const { service, input } = setupComparison(
             `${events(JSON.stringify({ title: 'Title', body: 'Body' }))}\n{"type":"turn.failed"}`
         );
         await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
     });
 
-    test('returns the final description after more than 4 MiB of tool output', async () => {
-        const toolEvent = JSON.stringify({
-            type: 'item.completed',
-            item: { type: 'command_execution', output: 'x'.repeat(1024) },
-        });
-        const { service, input } = setup(
-            `${`${toolEvent}\n`.repeat(5000)}${events(JSON.stringify({ title: 'Large change', body: 'Full description' }))}`
-        );
-        expect(await service.generate(input)).toEqual({ title: 'Large change', body: 'Full description' });
-    });
-
-    test('skips an oversized tool event and still reads a failure after the answer', async () => {
-        const toolEvent = JSON.stringify({
-            type: 'item.completed',
-            item: { type: 'command_execution', output: 'x'.repeat(5 * 1024 * 1024) },
-        });
-        const { service, input } = setup(
-            `${toolEvent}\n${events(JSON.stringify({ title: 'Title', body: 'Body' }))}\n{"type":"turn.failed"}`
-        );
-        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
-    });
-
-    test('returns the answer after one oversized tool event', async () => {
-        const toolEvent = JSON.stringify({
-            type: 'item.completed',
-            item: { type: 'command_execution', output: 'x'.repeat(5 * 1024 * 1024) },
-        });
-        const { service, input } = setup(`${toolEvent}\n${events(JSON.stringify({ title: 'Title', body: 'Body' }))}`);
-        expect(await service.generate(input)).toEqual({ title: 'Title', body: 'Body' });
-    });
-
-    test('does not accept an earlier answer when an oversized terminal event cannot be read', async () => {
-        const failure = JSON.stringify({ type: 'turn.failed', error: 'x'.repeat(5 * 1024 * 1024) });
-        const { service, input } = setup(`${events(JSON.stringify({ title: 'Title', body: 'Body' }))}\n${failure}`);
-        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
-    });
-
     test('cancels a pending agent run', async () => {
-        const { service, input } = setup('', 10);
+        const { service, input } = setupComparison('', 10);
         const controller = new AbortController();
         const running = service.generate({ ...input, signal: controller.signal });
         controller.abort();
@@ -355,7 +344,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
     });
 
     test('reports a timed out agent', async () => {
-        const { dir, input } = setup('', 10);
+        const { dir, input } = setupComparison('', 10);
         const service = new PullRequestDescriptions({
             target: async () => ({ program: join(dir, 'agent'), env: { PATH: '/usr/bin:/bin', CODEX_HOME: dir } }),
             timeoutMs: 50,

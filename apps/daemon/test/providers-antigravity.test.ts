@@ -3,7 +3,11 @@ import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { antigravity, readAntigravityUsage } from '../src/providers/antigravity';
+import { antigravityCommitMessage, antigravityPullRequest } from '../src/providers/antigravity-text';
 import { PROVIDERS } from '../src/providers/builtin';
+import { PullRequestDescriptionError } from '../src/providers/descriptionError';
+import { COMPARISON_PROMPT_LIMIT } from '../src/providers/pullRequestRecipe';
+import { GenerateFailure } from '../src/providers/recipe';
 import { updateCommand } from '../src/providers/updater';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, tempDir } from './helpers';
@@ -265,5 +269,142 @@ describe('Antigravity provider', () => {
             detail: 'Antigravity is not signed in: run agy acp --login in a terminal',
         });
         expect(await antigravity.models!(agy('exit 2'))).toMatchObject({ state: 'error', models: [] });
+    });
+
+    test('writes commit messages and PR descriptions over agy acp, selects light model options, and cleans up sessions', async () => {
+        expect(antigravity.gitTextPriority).toBe(8);
+        expect(antigravity.spec.settings?.map(setting => setting.id)).toContain('commitMessage');
+
+        const dir = tempDir('clowdy-agy-text');
+        const log = join(dir, 'text.jsonl');
+        const server = join(dir, 'mock-agy-acp.ts');
+        writeFileSync(
+            server,
+            `import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logPath = ${JSON.stringify(log)};
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+let configOptions = [
+    {
+        id: 'model',
+        type: 'select',
+        category: 'model',
+        currentValue: 'gemini-4-hydrogen',
+        options: [
+            { value: 'gemini-4-hydrogen', name: 'Hydrogen' },
+            { value: 'gemini-4-carbon', name: 'Carbon' },
+        ],
+    },
+    {
+        id: 'thought_level',
+        type: 'select',
+        category: 'thought_level',
+        currentValue: 'high',
+        options: [
+            { value: 'low', name: 'Low' },
+            { value: 'high', name: 'High' },
+        ],
+    },
+];
+
+createInterface({ input: process.stdin }).on('line', line => {
+    const req = JSON.parse(line);
+    appendFileSync(logPath, JSON.stringify({ method: req.method, params: req.params }) + '\\n');
+    if (req.method === 'initialize') {
+        if (process.env.AGY_SIGNED_OUT === '1') {
+            send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } });
+            return;
+        }
+        send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1 } });
+    } else if (req.method === 'session/new') {
+        send({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'agy-text-1', configOptions } });
+    } else if (req.method === 'session/set_config_option') {
+        configOptions = configOptions.map(opt =>
+            opt.id === req.params.configId ? { ...opt, currentValue: req.params.value } : opt
+        );
+        send({ jsonrpc: '2.0', id: req.id, result: { configOptions } });
+    } else if (req.method === 'session/prompt') {
+        if (process.env.AGY_SLOW === '1') return;
+        const text = process.env.AGY_PR === '1'
+            ? '\`\`\`json\\n{"title":"Add retry","body":"Details"}\\n\`\`\`'
+            : 'fix(daemon): retry failed probe';
+        send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: { sessionId: req.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } },
+        });
+        send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+    }
+});
+`
+        );
+
+        const cleanLog = join(dir, 'clean.txt');
+        const makeAgy = (extraEnv: Record<string, string> = {}) => {
+            const bin = agy(
+                `case "$1" in\nacp) exec "${process.execPath}" "${server}" ;;\nconversations) echo "$@" >> "${cleanLog}" ;;\n*) exit 2 ;;\nesac`,
+                extraEnv
+            );
+            return { program: bin.program, env: bin.env };
+        };
+
+        const beforeStart: string[] = [];
+        const commit = await antigravityCommitMessage(
+            makeAgy(),
+            'Write commit subject for diff',
+            new AbortController().signal,
+            10_000,
+            () => beforeStart.push('started')
+        );
+        expect(beforeStart).toEqual(['started']);
+        expect(commit).toBe('fix(daemon): retry failed probe');
+
+        const events = readFileSync(log, 'utf8')
+            .trim()
+            .split('\n')
+            .map(line => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+        expect(events[0]?.params._meta).toEqual({
+            antigravity: {
+                systemPrompt: {
+                    append: expect.stringContaining(
+                        'You write git commit messages. Reply with the single line asked for, nothing else.'
+                    ),
+                },
+            },
+        });
+        expect(events[1]?.params.mcpServers).toEqual([]);
+        expect(events.filter(e => e.method === 'session/set_config_option').map(e => e.params)).toEqual([
+            { sessionId: 'agy-text-1', configId: 'model', value: 'gemini-4-carbon' },
+            { sessionId: 'agy-text-1', configId: 'thought_level', value: 'low' },
+        ]);
+        expect(readFileSync(cleanLog, 'utf8').trim()).toBe('conversations clean --yes agy-text-1');
+
+        const pr = await antigravityPullRequest(
+            'Compare branch',
+            makeAgy({ AGY_PR: '1' }),
+            new AbortController().signal,
+            10_000
+        );
+        expect(JSON.parse(pr)).toEqual({ title: 'Add retry', body: 'Details' });
+
+        await expect(
+            antigravityCommitMessage(makeAgy({ AGY_SIGNED_OUT: '1' }), 'Prompt', new AbortController().signal, 10_000)
+        ).rejects.toThrow(
+            new GenerateFailure('failed', 'Antigravity is not signed in: run agy acp --login in a terminal')
+        );
+
+        await expect(
+            antigravityPullRequest(
+                'x'.repeat(COMPARISON_PROMPT_LIMIT + 1),
+                makeAgy(),
+                new AbortController().signal,
+                10_000
+            )
+        ).rejects.toThrow(new PullRequestDescriptionError('too_large'));
+
+        await expect(
+            antigravityPullRequest('Compare branch', makeAgy({ AGY_SLOW: '1' }), new AbortController().signal, 150)
+        ).rejects.toThrow(new PullRequestDescriptionError('timed_out'));
     });
 });
