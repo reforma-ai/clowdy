@@ -42,6 +42,7 @@ export function useProjectsInfo({
     const sequence = useRef(0);
     const projectReads = useRef(new Map<ProjectId, number>());
     const projectAnswers = useRef(new Map<ProjectId, number>());
+    const transportProjects = useRef(new Map<typeof root.transport, Set<ProjectId>>());
     const previousProject = useRef(refreshProjectId);
     // A changed list (a project added, removed or renamed) makes what was read out of date.
     const { projects } = root;
@@ -56,31 +57,54 @@ export function useProjectsInfo({
         const request = ++sequence.current;
         latest.current = request;
 
-        const transports = new Set<typeof root.transport>();
+        const sources: Array<{ transport: typeof root.transport; knownIds: readonly ProjectId[] }> = [];
+        const seen = new Set<typeof root.transport>();
+        const addSource = (transport: typeof root.transport, knownIds: readonly ProjectId[]) => {
+            if (seen.has(transport)) return;
+            seen.add(transport);
+            sources.push({ transport, knownIds });
+        };
         if (refreshProjectId) {
-            transports.add(root.transportFor({ projectId: refreshProjectId }));
+            addSource(root.transportFor({ projectId: refreshProjectId }), [refreshProjectId]);
         } else {
-            transports.add(root.transportFor());
+            addSource(
+                root.transportFor(),
+                root.projects.map(project => project.id)
+            );
             if (root.enrolled) {
                 for (const peer of root.enrolled.values()) {
                     if (peer.phase !== 'ready') continue;
                     if (root.daemons.entryOf(peer.daemonId)?.status === 'connected') {
-                        transports.add(root.daemons.transportOf(peer.daemonId));
+                        addSource(
+                            root.daemons.transportOf(peer.daemonId),
+                            peer.projects.map(project => project.id)
+                        );
                     }
                 }
             }
         }
 
-        const list = [...transports];
-        void Promise.allSettled(list.map(t => t.getProjectsInfo())).then(results => {
+        void Promise.allSettled(sources.map(source => source.transport.getProjectsInfo())).then(results => {
             if (request !== latest.current) return;
 
             const entries: ProjectInfo[] = [];
+            const preservedIds = new Set<ProjectId>();
             let anySucceeded = false;
-            for (const result of results) {
+            let anyFailed = false;
+            for (let i = 0; i < sources.length; i++) {
+                const source = sources[i]!;
+                const result = results[i]!;
                 if (result.status === 'fulfilled') {
                     anySucceeded = true;
                     entries.push(...result.value);
+                    transportProjects.current.set(
+                        source.transport,
+                        new Set(result.value.map(entry => entry.projectId))
+                    );
+                } else {
+                    anyFailed = true;
+                    for (const id of source.knownIds) preservedIds.add(id);
+                    for (const id of transportProjects.current.get(source.transport) ?? []) preservedIds.add(id);
                 }
             }
 
@@ -98,13 +122,19 @@ export function useProjectsInfo({
                             : keepKnown(known.get(entry.projectId), entry),
                     ])
                 );
+                for (const id of preservedIds) {
+                    if (!next.has(id)) {
+                        const cached = known.get(id);
+                        if (cached) next.set(id, cached);
+                    }
+                }
 
                 // The same answer in new objects keeps the very Map, so what reads it is not drawn again.
                 return next.size === known.size && [...next].every(([id, value]) => known.get(id) === value)
                     ? known
                     : next;
             });
-            setFailed(false);
+            setFailed(anyFailed);
         });
     }, [root, refreshProjectId]);
 

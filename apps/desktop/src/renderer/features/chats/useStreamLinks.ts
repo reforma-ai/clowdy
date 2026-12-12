@@ -23,6 +23,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
     const project = useProjectState();
     const ui = useProjectUi();
     const transport = usePlaceTransport(chat ? { projectId: project.id, chatId: chat.id } : undefined);
+    const { agents } = typeof root.agentsFor === 'function' ? root.agentsFor({ transport }) : { agents: root.agents };
     const skillOfName = useSkillLookup();
 
     return useMemo(
@@ -53,7 +54,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
                 if (!source) return undefined;
                 const run = source.orchestratorRunId ? project.runs.get(source.orchestratorRunId) : undefined;
                 const engine = chatProvider(source, run);
-                return root.agents.find(agent => agent.id === engine)?.name;
+                return agents.find(agent => agent.id === engine)?.name;
             },
             onOpenChat: (chatId: string) => void openChat(root, project, ui, chatId),
             onOpenMessage: (chatId: string, itemId: string) => {
@@ -62,6 +63,6 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             },
             onOpenRun: (runId: string) => void openRun(root, project, ui, runId),
         }),
-        [project, ui, root, transport, skillOfName, chat]
+        [project, ui, root, transport, agents, skillOfName, chat]
     );
 }

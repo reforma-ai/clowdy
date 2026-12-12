@@ -29,6 +29,12 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
 
     const github = typeof root.githubFor === 'function' ? root.githubFor(transport) : root.github;
 
+    useEffect(() => {
+        if (github !== root.github && github.status === 'idle' && typeof github.refresh === 'function') {
+            void github.refresh();
+        }
+    }, [github, root.github]);
+
     useEffect(
         () =>
             reaction(

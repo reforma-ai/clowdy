@@ -295,4 +295,101 @@ describe('chat notifications', () => {
         expect(show).not.toHaveBeenCalled();
         expect(playSound).not.toHaveBeenCalled();
     });
+
+    it('uses the source peer chatCompletions capability instead of primary root.activity.chatCompletions', () => {
+        // Primary supports chatCompletions, but peer does not -> peer run.upserted succeeded must still notify.
+        const state = root();
+        state.activity.chatCompletions = true;
+        (state.activity as unknown as { chatCompletionsForDaemon: (id?: string) => boolean }).chatCompletionsForDaemon =
+            daemonId => daemonId !== 'enrolled:team:m_old';
+        notifyActivity(
+            event({ type: 'run.upserted', run: { ...oldRun, status: 'succeeded' } }),
+            state,
+            'enrolled:team:m_old'
+        );
+        expect(show).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: 'completion', chatId: 'c1', daemonId: 'enrolled:team:m_old' })
+        );
+
+        // Primary does not support chatCompletions, but peer does -> peer chat.upserted completion must notify.
+        show.mockClear();
+        state.activity.chatCompletions = false;
+        (state.activity as unknown as { chatCompletionsForDaemon: (id?: string) => boolean }).chatCompletionsForDaemon =
+            daemonId => daemonId === 'enrolled:team:m_new';
+        notifyActivity(completion('peer-gen-1'), state, 'enrolled:team:m_new');
+        expect(show).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: 'completion', chatId: 'c1', daemonId: 'enrolled:team:m_new' })
+        );
+    });
+
+    it('does not suppress notification for a remote peer first chat when ui.chatId is open on a local chat in the same Space', () => {
+        const localChat = {
+            id: 'c_local',
+            projectId: 'p_local',
+            title: 'Local',
+            mode: 'default',
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const remoteChat = {
+            id: 'c_remote_0',
+            projectId: 'p_remote',
+            title: 'Remote work',
+            mode: 'default',
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const localState = { chats: new Map([['c_local', localChat]]), runs: new Map() };
+        const remoteState = { chats: new Map([['c_remote_0', remoteChat]]), runs: new Map() };
+        const state = root();
+        state.activity.chats.set('c_remote_0', remoteChat as never);
+        Object.assign(state, {
+            selectedProjectId: 'p_local',
+            showsProjectScreen: true,
+            selectedProjectUi: {
+                chatId: 'c_local',
+                runId: null,
+                chatOrder: [],
+                draft: false,
+                sidePanelCoversChat: false,
+            },
+            selectedProject: localState,
+            uiProjectIdFor: (id: string) => (id === 'p_remote' ? 'p_local' : id),
+            projectState: (id: string) => (id === 'p_remote' ? remoteState : localState),
+            activePlaceBinding: () => ({ daemonId: 'local', state: localState }),
+            projectBindings: () => [
+                { daemonId: 'local', state: localState },
+                { daemonId: 'enrolled:team:m1', state: remoteState },
+            ],
+        });
+        vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+
+        notifyActivity(
+            {
+                cursor: 12,
+                projectId: 'p_remote',
+                at: 100,
+                data: {
+                    type: 'chat.upserted',
+                    chat: {
+                        ...remoteChat,
+                        mode: 'default',
+                        completion: { id: 'remote-gen-1', runId: 'r_rem', at: 100 },
+                    },
+                },
+            } as unknown as ClowdyEvent,
+            state,
+            'enrolled:team:m1'
+        );
+
+        expect(show).toHaveBeenCalledWith(
+            expect.objectContaining({
+                kind: 'completion',
+                chatId: 'c_remote_0',
+                projectId: 'p_remote',
+                daemonId: 'enrolled:team:m1',
+            })
+        );
+        vi.restoreAllMocks();
+    });
 });

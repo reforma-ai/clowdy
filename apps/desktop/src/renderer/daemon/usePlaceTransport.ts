@@ -44,8 +44,12 @@ export function useOptionalPlaceTransport(target?: PlaceTransportTarget): Transp
             const resolvedTarget: PlaceTransportTarget = ui?.draft
                 ? {
                       projectId: project.id,
-                      ...(ui.draftDaemonId && { daemonId: ui.draftDaemonId }),
-                      workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+                      daemonId:
+                          ui.draftDaemonId ??
+                          (typeof root.resolveDaemonId === 'function'
+                              ? root.resolveDaemonId({ projectId: project.id })
+                              : root.daemons?.primaryId),
+                      workspaceId: ui.draftWorkspaceRow?.id,
                   }
                 : {
                       projectId: project.id,

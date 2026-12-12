@@ -13,6 +13,7 @@ import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
+import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { DraftChat } from './DraftChat';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
@@ -357,9 +358,21 @@ describe('Enrolled machines in one Space', () => {
         );
         expect(observed).toBe(remoteWrapped);
 
-        // Switching the draft back to local resolves localTransport (not stale remote/local chatId).
+        // Switching the draft back to local resolves localTransport (not stale remote/local chatId or a peer sidePanelPlace).
+        root.rememberWorkspaceDaemon('ws_remote_panel', 'enrolled:team:machine_build');
         await act(async () => {
             ui.setDraftDaemon(null);
+            ui.setSidePanelPlace({
+                folder: { id: 'fld_remote', path: '/home/build/site' },
+                workspace: {
+                    id: 'ws_remote_panel',
+                    folderId: 'fld_remote',
+                    path: '/home/build/site-wt',
+                    branch: 'feat/remote',
+                    managed: true,
+                    ready: true,
+                },
+            });
             reactRoot.render(
                 <RootStoreProvider value={root}>
                     <ProjectProvider value={root.selectedProject!}>
@@ -422,6 +435,110 @@ describe('Enrolled machines in one Space', () => {
         expect(gate).toBeDefined();
         expect(gate?.kind).toBe('blocked');
 
+        root.dispose();
+    });
+
+    it('WindowGitHubPolicy gates unloaded enrolled peer projects even when workerStatus is ready', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.workerStatus = 'ready';
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        await root.openEnrolledDaemon({
+            connectionId: 'team',
+            machineId: 'machine_build',
+            backendId: 'backend_team',
+        });
+        // Ensure prj_remote is known in peer.projects / allProjectIds() but its ProjectState is unloaded.
+        const peer = root.enrolled.get('enrolled:team:machine_build')!;
+        runInAction(() => {
+            peer.states.delete('prj_remote');
+        });
+        expect(root.allProjectIds()).toContain('prj_remote');
+        expect(root.projectState('prj_remote')).toBeUndefined();
+        expect(root.projectById('prj_remote')?.id).toBe('prj_remote');
+
+        const policy = new WindowGitHubPolicy(backends, {
+            projectIds: () => root.allProjectIds(),
+            project: projectId => root.policyProject(projectId),
+        });
+
+        expect(policy.projectGate('prj_remote')?.kind).toBe('blocked');
+        expect(policy.gateForChat('prj_remote', 'cht_remote_1')?.kind).toBe('blocked');
+        root.dispose();
+    });
+
+    it('useProjectsInfo preserves cached ProjectInfo for a failed daemon during multi-daemon reload', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+
+        let failRemote = false;
+        const remoteInfoSpy = vi.spyOn(remoteWrapped, 'getProjectsInfo').mockImplementation(async () => {
+            if (failRemote) throw new Error('peer timed out');
+            return [
+                {
+                    projectId: 'prj_remote',
+                    chats: 0,
+                    tasks: 0,
+                    activeRuns: 0,
+                    folders: [{ folderId: 'fld_remote', exists: true, git: true, branch: 'main', chats: 0 }],
+                    workspaces: [],
+                },
+            ];
+        });
+
+        let latest: { info: ReadonlyMap<string, unknown>; failed: boolean } = { info: new Map(), failed: false };
+        function Probe({ reloadKey }: { reloadKey: string }) {
+            latest = useProjectsInfo({ poll: false, reloadKey });
+            return null;
+        }
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Probe reloadKey="1" />
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(latest.info.has('prj_remote')).toBe(true));
+        expect(latest.failed).toBe(false);
+
+        // Next full reload: local succeeds, remote fails -> cached remote ProjectInfo must stay intact and failed becomes true.
+        failRemote = true;
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Probe reloadKey="2" />
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(latest.failed).toBe(true));
+        expect(latest.info.has('prj_remote')).toBe(true);
+        expect(latest.info.has(FIXTURE_PROJECT_ID)).toBe(true);
+        expect(remoteInfoSpy).toHaveBeenCalledTimes(2);
         root.dispose();
     });
 });

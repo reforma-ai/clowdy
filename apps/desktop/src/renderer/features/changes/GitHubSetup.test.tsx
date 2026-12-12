@@ -122,4 +122,22 @@ describe('GitHub setup in the Changes sidebar', () => {
         act(() => runInAction(() => (mocks.github.setup = setupOf(true, true))));
         expect(mocks.refresh).toHaveBeenCalledTimes(2);
     });
+
+    it('refreshes an idle per-peer GitHubStore once on mount', async () => {
+        const peerRefresh = vi.fn().mockResolvedValue(undefined);
+        const peerGithub = observable({ setup: undefined as unknown, status: 'idle', refresh: peerRefresh });
+        const rootStore = await import('../../stores');
+        vi.spyOn(rootStore, 'useRootStore').mockReturnValue({
+            command: mocks.command,
+            transport: {},
+            github: mocks.github,
+            githubFor: () => peerGithub,
+            ui: { openSettings: mocks.openSettings },
+        } as unknown as ReturnType<typeof rootStore.useRootStore>);
+
+        await render();
+
+        expect(peerRefresh).toHaveBeenCalledTimes(1);
+        vi.restoreAllMocks();
+    });
 });

@@ -1,6 +1,8 @@
+import { runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 
 import { enrolledDaemonId, LOCAL_DAEMON_ID } from '../../shared/daemons';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { filesStoreOf } from '../features/files/useFilesStore';
 import { homeFolder } from '../shared/homeFolder';
 import { RootStore } from '../stores/RootStore';
@@ -457,6 +459,296 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         await root.retryEnrolledDaemon(daemonId);
         expect(root.enrolled.get(daemonId)?.phase).toBe('ready');
         expect(root.daemons.entryOf(daemonId)?.status).toBe('connected');
+        root.dispose();
+    });
+
+    it('keeps peer phase unreachable when resync ProjectState.load fails or peer goes offline mid-resync, and does not spin retries offline', async () => {
+        const local = new FixtureTransport();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_resync',
+                name: 'Resync Remote',
+                folders: [{ id: 'fld_r', path: '/srv/resync' }],
+                taskPrefix: 'RS',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        let failProjectSnapshot = false;
+        let snapshotCalls = 0;
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), {
+            isLocal: false as const,
+            async getRootSnapshot() {
+                snapshotCalls++;
+                return FixtureTransport.prototype.getRootSnapshot.call(this);
+            },
+            async getProjectSnapshot(projectId: string) {
+                if (failProjectSnapshot) throw new Error('snapshot failed');
+                return FixtureTransport.prototype.getProjectSnapshot.call(this, projectId);
+            },
+        });
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4710',
+                token: 'tok-resync',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_r', machineId: 'mach_r' });
+        const state = root.prepareProject('prj_resync')!;
+        await state.load();
+        expect(peer.phase).toBe('ready');
+
+        // Go offline then reconnect while ProjectState.load() fails: peer must NOT become 'ready'.
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'Offline' });
+        expect(peer.phase).toBe('unreachable');
+        failProjectSnapshot = true;
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+        await new Promise(resolve => setTimeout(resolve, 30));
+        expect(peer.phase).toBe('unreachable');
+
+        // Going offline cancels retries and stops spinning snapshot calls.
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'Down again' });
+        const callsAfterOffline = snapshotCalls;
+        expect(peer.phase).toBe('unreachable');
+        await new Promise(resolve => setTimeout(resolve, 40));
+        expect(snapshotCalls).toBe(callsAfterOffline);
+        root.dispose();
+    });
+
+    it('guards concurrent #resyncPeer calls so a slower earlier resync cannot overwrite a newer resync', async () => {
+        const local = new FixtureTransport();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_gen',
+                name: 'Initial',
+                folders: [{ id: 'fld_g', path: '/srv/g' }],
+                taskPrefix: 'GN',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        let call = 0;
+        let resolveFirst!: (snap: Awaited<ReturnType<FixtureTransport['getRootSnapshot']>>) => void;
+        const base = new FixtureTransport({ data: remoteData });
+        const remote = Object.assign(base, {
+            isLocal: false as const,
+            async getRootSnapshot() {
+                call++;
+                if (call === 2) {
+                    return new Promise<Awaited<ReturnType<FixtureTransport['getRootSnapshot']>>>(resolve => {
+                        resolveFirst = resolve;
+                    });
+                }
+                const snap = await FixtureTransport.prototype.getRootSnapshot.call(this);
+                if (call === 3) {
+                    return {
+                        ...snap,
+                        cursor: 42,
+                        projects: [{ ...snap.projects[0]!, name: 'Newer' }],
+                    };
+                }
+                return snap;
+            },
+        });
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4711',
+                token: 'tok-gen',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_gen', machineId: 'mach_gen' });
+        // Trigger first (slow) resync, then immediately trigger second (fast) resync.
+        root.applyDaemonChange({ daemonId: peer.daemonId, url: 'http://127.0.0.1:4712', token: 'tok-2' });
+        root.applyDaemonChange({ daemonId: peer.daemonId, url: 'http://127.0.0.1:4713', token: 'tok-3' });
+        await vi.waitFor(() => expect(peer.cursor).toBe(42));
+        expect(peer.projects[0]?.name).toBe('Newer');
+
+        // Resolving the stale first resync must NOT overwrite the newer snapshot/cursor.
+        resolveFirst({
+            ...(await FixtureTransport.prototype.getRootSnapshot.call(base)),
+            cursor: 5,
+            projects: [{ ...remoteData.projects[0]!, name: 'Stale' }],
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(peer.cursor).toBe(42);
+        expect(peer.projects[0]?.name).toBe('Newer');
+        root.dispose();
+    });
+
+    it('retryEnrolledDaemon keeps connecting status during in-flight proxy reconnect and ensures pending Space on connect', async () => {
+        const local = new FixtureTransport();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_ensured',
+                name: 'Ensured Space',
+                folders: [{ id: 'fld_e', path: '/srv/ensured' }],
+                taskPrefix: 'EN',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        let provisioned = false;
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), {
+            isLocal: false as const,
+            async getRootSnapshot() {
+                const snap = await FixtureTransport.prototype.getRootSnapshot.call(this);
+                return {
+                    ...snap,
+                    projects: provisioned ? snap.projects : [],
+                    spaceLinks: provisioned ? [{ projectId: 'prj_ensured', backendId: 'bk_1', spaceId: 'spc_1' }] : [],
+                };
+            },
+        });
+        const request = vi.fn(async (_connectionId: string, _method: string, path: string) => {
+            if (path.endsWith('/ensure')) {
+                provisioned = true;
+                return { projectId: 'prj_ensured' };
+            }
+            return {};
+        });
+        const mockBackends = {
+            linkOf: () => undefined,
+            connectionOf: () => ({ id: 'conn_1', backendId: 'bk_1', status: 'connected' }),
+            connectionOfBackend: () => ({ id: 'conn_1', backendId: 'bk_1', status: 'connected' }),
+            connected: [],
+            worker: { memberships: [], links: [] },
+            directories: new Map(),
+            request,
+        } as unknown as import('../features/backends/backendsStore').Backends;
+
+        vi.stubGlobal('document', {
+            visibilityState: 'visible',
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        });
+        try {
+            const daemonId = enrolledDaemonId('conn_1', 'mach_async');
+            const root = new RootStore(local, {
+                backends: mockBackends,
+                ensureWorkspace: async () => ({
+                    daemonId,
+                    url: 'http://127.0.0.1:4714',
+                    token: 'tok-async',
+                    status: 'connecting',
+                }),
+                createEnrolledTransport: () => remote,
+            });
+            await root.load();
+            const sharedChoice = {
+                connection: {
+                    id: 'conn_1',
+                    backendId: 'bk_1',
+                    name: 'Team',
+                    url: 'https://b',
+                    status: 'connected',
+                    user: { id: 'u1', name: 'Max' },
+                },
+                space: { id: 'spc_1', name: 'Site', role: 'member' },
+            } as unknown as (typeof root.sharedSpaces)[number];
+            runInAction(() => {
+                root.sharedSpaces = [sharedChoice];
+            });
+            const uiProjectId = keyOf(sharedChoice);
+
+            await root.retryEnrolledDaemon(daemonId, uiProjectId);
+            // Must remain 'connecting' (NOT overwritten back to 'offline').
+            expect(root.daemons.entryOf(daemonId)?.status).toBe('connecting');
+            expect(root.enrolled.get(daemonId)?.phase).toBe('loading');
+
+            // When the proxy later finishes reconnecting, #resyncPeer runs and ensures the pending backendOnly Space.
+            root.applyWorkspaceStatus({ daemonId, status: 'connected' });
+            await vi.waitFor(() => {
+                expect(request).toHaveBeenCalledWith(
+                    'conn_1',
+                    'POST',
+                    '/v1/machines/mach_async/spaces/spc_1/ensure',
+                    {}
+                );
+                expect(root.projectState('prj_ensured')?.status).toBe('ready');
+            });
+            root.dispose();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('githubFor, gitlabFor, and agentsFor do not fall back to primary stores for unavailable peer transports', async () => {
+        const local = new FixtureTransport();
+        const remote = Object.assign(new FixtureTransport(), { isLocal: false as const });
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4715',
+                token: 'tok-iso',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_iso', machineId: 'mach_iso' });
+
+        // Take enrolled peer offline so transportOf returns an unavailable transport.
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'Offline peer' });
+        const offlineTransport = root.daemons.transportOf(peer.daemonId);
+        expect(offlineTransport).not.toBe(local);
+        expect(root.githubFor(offlineTransport)).toBe(peer.github);
+        expect(root.githubFor(offlineTransport)).not.toBe(root.github);
+        expect(root.gitlabFor(offlineTransport)).toBe(peer.gitlab);
+        expect(root.gitlabFor(offlineTransport)).not.toBe(root.gitlab);
+        expect(root.agentsFor({ transport: offlineTransport }).agents).toBe(peer.agents);
+
+        // Even an un-enrolled unknown remote daemon ID must never fall back to primary stores.
+        const unknownTransport = root.daemons.transportOf('enrolled:conn_none:mach_none');
+        expect(root.githubFor(unknownTransport)).not.toBe(root.github);
+        expect(root.gitlabFor(unknownTransport)).not.toBe(root.gitlab);
+        expect(root.agentsFor({ transport: unknownTransport }).status).toBe('failed');
+        expect(root.agentsFor({ transport: unknownTransport }).agents).toEqual([]);
+        root.dispose();
+    });
+
+    it('keeps ActivityStore.status ready while an enrolled peer is connected even if primary feed is reconnecting', async () => {
+        const local = new FixtureTransport();
+        const remote = Object.assign(new FixtureTransport(), { isLocal: false as const });
+        const root = new RootStore(local, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4716',
+                token: 'tok-act',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_act', machineId: 'mach_act' });
+        expect(root.activity.status).toBe('ready');
+
+        root.handleFeedStatus('reconnecting');
+        expect(root.activity.status).toBe('ready');
+
+        root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+        expect(root.activity.status).toBe('unavailable');
         root.dispose();
     });
 });

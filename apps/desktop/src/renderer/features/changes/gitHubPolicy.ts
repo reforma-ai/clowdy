@@ -17,20 +17,25 @@ export interface PolicySpaceBinding {
     transport?: Transport;
 }
 
+/** What the policy reads of one project. */
+export interface PolicyProject {
+    folders: readonly ProjectFolder[];
+    chats: ReadonlyMap<string, Chat>;
+    /** False while the project is known on a daemon/peer but its chats have not loaded yet. */
+    loaded?: boolean;
+    /** False when the owning peer has not reported its Space links yet. */
+    spaceKnown?: boolean;
+    /** Present when a chat or project is explicitly bound to a Space & machine (including enrolled machines). */
+    space?: PolicySpaceBinding;
+    transport?: Transport;
+    spaceForChat?: (chatId: string) => PolicySpaceBinding | undefined;
+}
+
 /** What the policy reads of the window's projects. */
 export interface PolicyProjects {
     /** The ids of every project the window holds. */
     projectIds(): string[];
-    project(projectId: ProjectId):
-        | {
-              folders: readonly ProjectFolder[];
-              chats: ReadonlyMap<string, Chat>;
-              /** Present when a chat or project is explicitly bound to a Space & machine (including enrolled machines). */
-              space?: PolicySpaceBinding;
-              transport?: Transport;
-              spaceForChat?: (chatId: string) => PolicySpaceBinding | undefined;
-          }
-        | undefined;
+    project(projectId: ProjectId): PolicyProject | undefined;
 }
 
 /** How long an automatic check waits after the last one. */
@@ -108,7 +113,13 @@ export class WindowGitHubPolicy implements GitHubPolicy {
     }
 
     projectGate(projectId: ProjectId): GitHubGate | undefined {
-        if (this.#binding(projectId)) return undefined;
+        const project = this.projects.project(projectId);
+        const binding = this.#binding(projectId);
+        if (project?.spaceKnown === false) return this.#waiting();
+        if (binding) {
+            if (!project || project.loaded === false) return this.#waiting();
+            return undefined;
+        }
         if (this.backends.workerStatus === 'ready') return undefined;
         return this.#waiting();
     }
@@ -133,7 +144,11 @@ export class WindowGitHubPolicy implements GitHubPolicy {
         const binding = this.#binding(projectId, chatId);
         if (!binding) return this.unknown() ?? this.projectGate(projectId);
         const target = this.#target(projectId, chatId);
-        if (!target) return undefined;
+        if (!target) {
+            const project = this.projects.project(projectId);
+            if (!project || project.loaded === false) return this.#waiting();
+            return undefined;
+        }
         const identity = gitHubIdentityOf(target, this.backends);
         identity.start();
         return identity.gate;

@@ -89,9 +89,24 @@ export function startTask(
         }
         if (project.backendOnly) {
             const choices = root?.spaceMachineChoices(project.id) ?? [];
+            const isSelectable = (choice: (typeof choices)[number]) =>
+                choice.online &&
+                choice.status !== 'offline' &&
+                choice.status !== 'revoked' &&
+                choice.status !== 'failed' &&
+                choice.status !== 'unavailable';
+            const existingDaemonId = ui.newChatDrafts?.drafts.find(draft => draft.taskId === task.id)?.daemonId;
+            const kept = existingDaemonId
+                ? choices.find(choice => choice.daemonId === existingDaemonId && isSelectable(choice))
+                : undefined;
             const ready =
-                choices.find(c => c.online && c.status !== 'revoked' && Boolean(c.binding?.state)) ??
-                choices.find(c => c.online && c.status !== 'revoked');
+                kept ??
+                choices.find(
+                    choice => isSelectable(choice) && choice.status === 'connected' && Boolean(choice.binding?.state)
+                ) ??
+                choices.find(choice => isSelectable(choice) && choice.status === 'connected') ??
+                choices.find(choice => isSelectable(choice) && Boolean(choice.binding?.state)) ??
+                choices.find(isSelectable);
             if (!ready) {
                 toast.error({ message: 'No machine is available for this Space yet' });
                 return false;

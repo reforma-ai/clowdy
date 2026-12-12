@@ -57,6 +57,7 @@ export class DaemonRegistry {
     readonly #createEnrolledTransport: (binding: BackendWorkspaceBinding) => Transport;
     readonly #pending = new Map<string, Promise<DaemonEntry>>();
     readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
+    readonly #unavailableOwners = new WeakMap<Transport, string>();
     #disposed = false;
 
     constructor(primary: Transport, options: DaemonRegistryOptions = {}) {
@@ -98,6 +99,16 @@ export class DaemonRegistry {
 
     entryOf(daemonId: string | undefined): DaemonEntry | undefined {
         return this.entries.get(daemonId ?? this.primaryId);
+    }
+
+    /** Returns the canonical daemon ID owning `transport` (including unavailable transports), or `undefined` when unknown. */
+    daemonIdOf(transport: Transport | undefined): string | undefined {
+        if (!transport) return undefined;
+        if (transport === this.primary) return this.primaryId;
+        for (const [daemonId, entry] of this.entries) {
+            if (entry.transport === transport) return daemonId;
+        }
+        return this.#unavailableOwners.get(transport);
     }
 
     register(entry: DaemonEntry): DaemonEntry {
@@ -222,7 +233,9 @@ export class DaemonRegistry {
         // Return a deterministic fail-closed non-local transport; replace only when the failure reason changes.
         let cached = this.#unavailable.get(key);
         if (!cached || cached.message !== message) {
-            cached = { message, transport: createUnavailableTransport(message, false) };
+            const transport = createUnavailableTransport(message, false);
+            this.#unavailableOwners.set(transport, key);
+            cached = { message, transport };
             this.#unavailable.set(key, cached);
         }
         return cached.transport;

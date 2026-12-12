@@ -765,9 +765,9 @@ export class ProjectUi {
         taskId: string,
         doc: ComposerDoc,
         workspace: ChatWorkspaceChoice | null,
-        daemonId: string | null = null
+        daemonId?: string | null
     ): void {
-        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId ?? undefined).id);
+        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId).id);
     }
 
     openDraftId(id: string): void {

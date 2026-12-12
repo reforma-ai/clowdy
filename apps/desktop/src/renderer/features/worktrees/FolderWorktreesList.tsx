@@ -65,7 +65,9 @@ export function FolderWorktreesList({
             setCleanupRead(read);
     }, [tidy, cleanupRead, read]);
     const project =
-        root.projects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project;
+        typeof root.projectById === 'function'
+            ? root.projectById(projectId)
+            : (root.projects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project);
     const groups = useMemo(
         () => (folders && project ? repositoryGroups(folders, project.folders) : undefined),
         [folders, project]
@@ -98,8 +100,10 @@ export function FolderWorktreesList({
         () =>
             reaction(
                 () =>
-                    root.projects.some(candidate => candidate.id === projectId) ||
-                    root.projectState(projectId) !== undefined,
+                    typeof root.projectById === 'function'
+                        ? root.projectById(projectId) !== undefined
+                        : root.projects.some(candidate => candidate.id === projectId) ||
+                          root.projectState(projectId) !== undefined,
                 isHere => {
                     if (!isHere) modal.cancel();
                 },
@@ -150,6 +154,7 @@ export function FolderWorktreesList({
             const state = root.projectState(projectId);
 
             if (state) void openChat(root, state, root.projectUi(projectId), chat.id);
+            else root.projectUi(projectId).openChat(chat.id);
 
             leave();
         },

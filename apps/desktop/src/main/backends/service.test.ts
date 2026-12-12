@@ -79,6 +79,7 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
                     { id: 'u1', name: 'Alice' },
                 ]);
 
+            if (request.url?.endsWith('/daemon/v1/health')) return send(200, { ok: true });
             if (request.url === '/v1/spaces/same') return send(200, { id: 'same', teamId: 'org', name: 'Same' });
             if (request.url === '/v1/teams') return send(200, [{ id: 'org', name: 'Same' }]);
             if (request.url === '/v1/redirect') {
@@ -819,4 +820,20 @@ test('offline registered backend does not open a browser', async () => {
     fakes.splice(fakes.indexOf(fake), 1);
     await expect(instance.openAdministration(connection.id)).rejects.toThrow();
     expect(opened).toEqual([]);
+});
+
+test('ensureWorkspace awaits reconnect on an existing offline proxy before returning its status', async () => {
+    const fake = await backend();
+    const { instance } = await service();
+    const connection = await instance.addRemote({ name: 'Team', url: fake.url, token: CLIENT });
+
+    fake.answer = { status: 503, body: { error: 'offline' } };
+    const first = await instance.ensureWorkspace({ connectionId: connection.id, machineId: 'mach_1' });
+    expect(first.status).toBe('offline');
+
+    fake.answer = undefined;
+    const retried = await instance.ensureWorkspace({ connectionId: connection.id, machineId: 'mach_1' });
+    expect(retried.status).toBe('connected');
+    expect(retried.url).toBe(first.url);
+    expect(retried.token).toBe(first.token);
 });

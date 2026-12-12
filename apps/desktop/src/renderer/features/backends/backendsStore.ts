@@ -248,15 +248,6 @@ export class Backends {
         return this.#request<T>({ connectionId, method, path, ...(body !== undefined && { body }) });
     }
 
-    async upload<T>(connectionId: string, path: string, file: File): Promise<T> {
-        return this.#request<T>({
-            connectionId,
-            method: 'POST',
-            path,
-            binary: { bytes: await file.arrayBuffer(), mediaType: file.type || 'application/octet-stream' },
-        });
-    }
-
     async #request<T>(request: BackendRequest): Promise<T> {
         const { bridge } = this;
 

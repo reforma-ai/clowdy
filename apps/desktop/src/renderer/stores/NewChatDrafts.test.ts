@@ -50,6 +50,20 @@ describe('NewChatDrafts', () => {
         expect(drafts.createOrOpen(null, { mode: 'new' }).id).not.toBe(first.id);
         expect(drafts.findPlace(null, { mode: 'new' })?.taskId).toBeUndefined();
     });
+    it('updates a stale daemonId on an existing task draft when a new daemonId is supplied', () => {
+        const drafts = new NewChatDrafts('p', memory());
+        const created = drafts.forTask('t-1', text('Complete task CAR-1'), { mode: 'new' }, 'enrolled:team:m_offline');
+        drafts.updatePlace(created.id, 'fld_old', created.workspace, 'enrolled:team:m_offline');
+
+        const updated = drafts.forTask('t-1', text('Complete task CAR-1'), { mode: 'new' }, 'enrolled:team:m_online');
+        expect(updated.id).toBe(created.id);
+        expect(updated.daemonId).toBe('enrolled:team:m_online');
+        expect(updated.folderId).toBeNull();
+
+        // Omitting daemonId preserves the existing daemon choice.
+        const kept = drafts.forTask('t-1', text('Complete task CAR-1'), { mode: 'new' });
+        expect(kept.daemonId).toBe('enrolled:team:m_online');
+    });
     it('restores the task of a draft after a restart', () => {
         const storage = memory();
         const draft = new NewChatDrafts('p', storage).forTask('t-1', text('Complete task CAR-1'), { mode: 'new' });

@@ -430,3 +430,89 @@ it('migrates cleanly across loopback port changes instead of latching revoked', 
     });
     expect(await health.json()).toEqual({ ok: true, label: 'second' });
 });
+
+it('revalidates immediately on ECONNREFUSED after a rotated loopback port', async () => {
+    const startMockBackend = async (label: string) => {
+        let hitHealth = 0;
+        const srv: Server = createServer((req, res) => {
+            if (req.headers.authorization !== 'Bearer rot-tok') {
+                res.writeHead(401).end();
+                return;
+            }
+            if (req.url?.endsWith('/health')) hitHealth++;
+            res.end(JSON.stringify({ ok: true, label }));
+        });
+        await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+        const close = async () => {
+            srv.closeAllConnections();
+            await new Promise<void>(resolve => srv.close(() => resolve()));
+        };
+        cleanup.push(close);
+        return { port: (srv.address() as { port: number }).port, hits: () => hitHealth, close };
+    };
+
+    const first = await startMockBackend('first');
+    const second = await startMockBackend('second');
+    let activePort = first.port;
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'ssh', backendId: 'backend', userId: 'user', machineId: 'machine' },
+        resolve: async () => ({ url: `http://127.0.0.1:${activePort}`, token: 'rot-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    expect(connection.status).toBe('connected');
+
+    // Close the old loopback port and rotate resolve() to the new one; a single request hitting ECONNREFUSED triggers immediate revalidation.
+    activePort = second.port;
+    await first.close();
+    const local = connection.address!;
+    const failed = await fetch(`${local.url}/v1/health`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(failed.status).toBe(502);
+
+    await vi.waitFor(() => expect(second.hits()).toBeGreaterThan(0), { timeout: 2000 });
+    const recovered = await fetch(`${local.url}/v1/health`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(await recovered.json()).toEqual({ ok: true, label: 'second' });
+});
+
+it('coalesces concurrent reconnect() calls onto a single #open() probe', async () => {
+    let resolveCount = 0;
+    let releaseResolve!: () => void;
+    const server: Server = createServer((_req, res) => {
+        res.end('{"ok":true}');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(async () => {
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+    });
+    const { port } = server.address() as { port: number };
+    let online = false;
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'c1', backendId: 'b1', userId: 'u1', machineId: 'm1' },
+        resolve: async () => {
+            if (!online) throw new Error('offline');
+            resolveCount++;
+            await new Promise<void>(resolve => {
+                releaseResolve = resolve;
+            });
+            return { url: `http://127.0.0.1:${port}`, token: 'tok' };
+        },
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    expect(connection.status).toBe('offline');
+
+    online = true;
+    const first = connection.reconnect();
+    const second = connection.reconnect();
+    await vi.waitFor(() => expect(resolveCount).toBe(1));
+    releaseResolve();
+    await Promise.all([first, second]);
+    expect(resolveCount).toBe(1);
+    expect(connection.status).toBe('connected');
+});

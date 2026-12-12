@@ -36,6 +36,12 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const statusId = useId();
     const { key } = facts;
 
+    useEffect(() => {
+        if (gitlab !== root.gitlab && gitlab.status === 'idle' && typeof gitlab.refresh === 'function') {
+            void gitlab.refresh();
+        }
+    }, [gitlab, root.gitlab]);
+
     useEffect(
         () =>
             reaction(

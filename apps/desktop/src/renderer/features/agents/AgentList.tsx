@@ -253,9 +253,19 @@ export function AgentList({
     const branchBusy = useRef(false);
     const actions: ChatActions = {
         download: chat => void downloadChat(root.transportFor({ projectId: chat.projectId, chatId: chat.id }), chat),
-        canFork: chat =>
-            Boolean(chat.orchestratorRunId) &&
-            chatWritability(chat, runOf(chat), root.agents, root.agentsStatus).writable,
+        canFork: chat => {
+            if (!chat.orchestratorRunId) return false;
+            const chatTransport =
+                chatBinding.get(chat.id)?.transport ??
+                (typeof root.transportFor === 'function'
+                    ? root.transportFor({ projectId: chat.projectId, chatId: chat.id })
+                    : root.transport);
+            const { agents, status } =
+                typeof root.agentsFor === 'function'
+                    ? root.agentsFor({ transport: chatTransport })
+                    : { agents: root.agents, status: root.agentsStatus };
+            return chatWritability(chat, runOf(chat), agents, status).writable;
+        },
         branch: (chat, handoff) =>
             void (async () => {
                 if (branchBusy.current || !chat.orchestratorRunId) return;

@@ -183,6 +183,11 @@ export class WorkspaceConnection {
     reconnect(): Promise<void> {
         if (this.#stopped || this.#status === 'revoked' || this.#target) return Promise.resolve();
         this.#offlineAttempts = 0;
+        clearTimeout(this.#timer);
+        return this.#openOnce();
+    }
+
+    #openOnce(): Promise<void> {
         this.#opening ??= this.#open().finally(() => {
             this.#opening = undefined;
         });
@@ -256,7 +261,7 @@ export class WorkspaceConnection {
     async #maintain(): Promise<void> {
         const target = this.#target;
         if (!target) {
-            await this.#open();
+            await this.#openOnce();
             return;
         }
         try {
@@ -451,7 +456,10 @@ export class WorkspaceConnection {
         );
         const deadline = setTimeout(abort, deadlineMs);
         deadline.unref();
-        upstream.on('error', () => {
+        upstream.on('error', (error: NodeJS.ErrnoException) => {
+            if (!this.#stopped && this.#target === target && error?.code === 'ECONNREFUSED') {
+                void this.#revalidate();
+            }
             if (res.headersSent) res.destroy();
             else res.writeHead(502).end();
         });
@@ -539,7 +547,12 @@ export class WorkspaceConnection {
         abort.signal.addEventListener('abort', close, { once: true });
         socket.on('error', close);
         socket.once('close', close);
-        upstream.on('error', close);
+        upstream.on('error', (error: NodeJS.ErrnoException) => {
+            if (!this.#stopped && this.#target === target && error?.code === 'ECONNREFUSED') {
+                void this.#revalidate();
+            }
+            close();
+        });
         upstream.on('close', close);
         upstream.on('unexpected-response', (_request, response) => {
             response.destroy();

@@ -51,18 +51,7 @@ await remote.loaded;
 let windowRoot: RootStore | undefined;
 const gitHubPolicy = new WindowGitHubPolicy(backends, {
     projectIds: () => windowRoot?.allProjectIds() ?? [],
-    project: projectId => {
-        const state = windowRoot?.projectState(projectId);
-        return (
-            state && {
-                folders: state.project.folders,
-                chats: state.chats,
-                space: windowRoot?.spaceTargetFor({ projectId }),
-                transport: windowRoot?.transportFor({ projectId }),
-                spaceForChat: chatId => windowRoot?.spaceTargetFor({ projectId, chatId }),
-            }
-        );
-    },
+    project: projectId => windowRoot?.policyProject(projectId),
 });
 configureGitHubPolicy(gitHubPolicy);
 const transport = guardGitHubIdentity(
@@ -100,7 +89,12 @@ const stopGitHubPolicy = reaction(
     () => [
         backends.workerStatus,
         backends.worker,
-        ...[...root.enrolled.values()].map(peer => [peer.daemonId, peer.phase, peer.spaceLinks]),
+        ...[...root.enrolled.values()].map(peer => [
+            peer.daemonId,
+            peer.phase,
+            peer.spaceLinks,
+            ...[...peer.states.values()].map(state => `${state.id}:${state.status}`),
+        ]),
     ],
     () => {
         const seen = new Set<object>();

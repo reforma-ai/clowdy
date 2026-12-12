@@ -1,5 +1,5 @@
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { annotationDraftOf, subscribeAnnotations } from '../features/chats/composerAnnotations';
 import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
@@ -47,6 +47,7 @@ interface ActivityContext {
     projectState: (projectId: ProjectId) => ProjectState | undefined;
     uiProjectId?: (projectId: ProjectId) => ProjectId;
     connected: () => boolean;
+    peerConnected?: () => boolean;
     open: (projectId: ProjectId, chatId: string, runId?: string) => void;
 }
 
@@ -71,7 +72,7 @@ export class ActivityStore {
     readonly #announcedCompletions = new Set<string>();
     readonly #primaryChats = new Set<string>();
     readonly #primaryRuns = new Set<string>();
-    readonly #peers = new Map<string, PeerActivitySource>();
+    readonly #peers = observable.map<string, PeerActivitySource>({}, { deep: false });
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
     readonly #unsubscribeQuotes: () => void;
@@ -89,9 +90,19 @@ export class ActivityStore {
     }
 
     get status(): 'loading' | 'ready' | 'unavailable' {
-        if (!this.loaded) return 'loading';
+        const primaryReady = this.supported && !this.resyncing && this.context.connected();
+        const peerSupported = [...this.#peers.values()].some(peer => peer.supported);
+        if (!this.loaded && !peerSupported) return 'loading';
 
-        return this.supported && !this.resyncing && this.context.connected() ? 'ready' : 'unavailable';
+        if (primaryReady) return 'ready';
+        if (peerSupported && this.context.peerConnected?.()) return 'ready';
+        return 'unavailable';
+    }
+
+    /** Whether the given daemon (or primary when omitted/unknown) reports chat-level completions. */
+    chatCompletionsForDaemon(daemonId?: string): boolean {
+        if (!daemonId) return this.chatCompletions;
+        return this.#peers.get(daemonId)?.chatCompletions ?? this.chatCompletions;
     }
 
     #uiProjectId(projectId: ProjectId): ProjectId {
