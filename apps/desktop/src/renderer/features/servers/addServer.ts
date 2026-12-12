@@ -4,7 +4,6 @@ import { SERVER_FILES } from '@clowdy/protocol';
 
 import { openInFiles } from '../files/openInFiles';
 import { isPlaceReady } from '../sidePanel/currentPlace';
-import { SERVERS_REMOTE_NOTE, serversAreRemote } from './serversStore';
 
 import type { ServerContext } from './serverActions';
 
@@ -45,7 +44,6 @@ export async function addServer(
     failure = 'Couldn’t add a command or link'
 ): Promise<AddServerResult> {
     const transport = bound ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
-    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(place)) return refused('The worktree is not made yet');
 

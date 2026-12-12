@@ -209,7 +209,7 @@ function FolderAdder({
 }) {
     const [path, setPath] = useState('');
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
-    const { remote, environmentName } = useRemoteMode(transport);
+    const { remote } = useRemoteMode(transport);
     const choose = nativeFolderDialog(transport);
     const clone = transport && (
         <button
@@ -255,7 +255,7 @@ function FolderAdder({
             <div className={styles.path}>
                 <Input
                     type="text"
-                    aria-label={remote ? `Folder path on ${environmentName}` : 'Folder path'}
+                    aria-label={remote ? 'Remote folder path' : 'Folder path'}
                     value={path}
                     onChange={setPath}
                     placeholder={remote ? '/home/you/code/my-app' : '/Users/you/code/my-app'}

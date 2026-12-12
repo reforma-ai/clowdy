@@ -98,16 +98,9 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
  * add one. Personal machines are only ever the person's own. The page reads the lists again every few seconds while it is open.
  */
 export function MachinesPage() {
-    const hasLocalMachine = backends.connected.some(
-        connection =>
-            connection.kind === 'local' &&
-            backends.directories
-                .get(connection.id)
-                ?.machines.some(machine => isThisComputer(machine, connection.backendId, backends.worker.memberships))
-    );
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
-            <EnvironmentsPage hideLocal={hasLocalMachine} />
+            <EnvironmentsPage />
             <BackendMachineSections />
         </SettingsLayout.Page>
     );

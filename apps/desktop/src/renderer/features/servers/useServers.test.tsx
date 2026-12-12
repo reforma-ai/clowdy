@@ -12,9 +12,8 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { remoteEnvironments } from '../remote/remoteStore';
 import { chatPlace } from '../sidePanel/currentPlace';
-import { SERVERS_POLL_MS, SERVERS_REMOTE_NOTE, serversOf } from './serversStore';
+import { SERVERS_POLL_MS, serversOf } from './serversStore';
 import { useServers } from './useServers';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -77,7 +76,6 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     serversOf(transport).dispose();
-    remoteEnvironments.state = undefined;
     root.dispose();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -126,35 +124,7 @@ describe('useServers', () => {
         ]);
     });
 
-    it('carries the explanation and reads nothing on a remote host', async () => {
-        const read = vi.spyOn(transport, 'listServers');
-
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-
-        await render(['tab']);
-        await advance(SERVERS_POLL_MS * 3);
-
-        expect(shown('tab')).toBe(SERVERS_REMOTE_NOTE);
-        expect(read).not.toHaveBeenCalled();
-    });
-
-    it('turns to the explanation when the window finds out that its daemon is remote', async () => {
-        await render(['tab']);
-        await advance(0);
-        expect(shown('tab')).toBe('buzz-api:stopped,buzz-web:stopped');
-
-        const read = vi.spyOn(transport, 'listServers');
-
-        await act(async () => {
-            remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        });
-        await advance(SERVERS_POLL_MS * 3);
-
-        expect(shown('tab')).toBe(SERVERS_REMOTE_NOTE);
-        expect(read).not.toHaveBeenCalled();
-    });
-
-    it('reads, starts, and stops servers on an enrolled remote daemon while keeping legacy SSH blocked', async () => {
+    it('reads, starts, and stops servers on a remote daemon', async () => {
         Object.assign(transport, { isLocal: false });
         const read = vi.spyOn(transport, 'listServers');
 

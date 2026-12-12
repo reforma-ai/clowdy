@@ -9,7 +9,6 @@ const FILE_VERSION = 1;
 
 interface StoredFile {
     version: number;
-    activeId: string | null;
     environments: RemoteEnvironment[];
 }
 
@@ -18,12 +17,11 @@ export interface EnvironmentStoreOptions extends ValidateOptions {
 }
 
 /**
- * The environments the person saved, in `<userData>/remote/environments.json` (mode 0600, written whole and renamed),
- * and which one is active. No secret is in it: SSH keeps the key, and the daemon's token lives in memory (`connection.ts`).
+ * The environments the person saved, in `<userData>/remote/environments.json` (mode 0600, written whole and renamed).
+ * No secret is in it: SSH keeps the key, and the daemon's token lives in memory (`connection.ts`).
  */
 export class EnvironmentStore {
     #environments: RemoteEnvironment[] = [];
-    #activeId: string | null = null;
     #queue: Promise<unknown> = Promise.resolve();
     readonly file: string;
     readonly #options: EnvironmentStoreOptions;
@@ -45,7 +43,6 @@ export class EnvironmentStore {
         });
 
         this.#environments = [];
-        this.#activeId = null;
 
         if (text === undefined) return;
 
@@ -75,10 +72,6 @@ export class EnvironmentStore {
                 this.#options.log?.('An environment in the file is not valid; it was left out');
             }
         }
-
-        this.#activeId = this.#environments.some(env => env.id === stored.activeId)
-            ? (stored.activeId as string)
-            : null;
     }
 
     list(): RemoteEnvironment[] {
@@ -89,10 +82,6 @@ export class EnvironmentStore {
         const found = this.#environments.find(env => env.id === id);
 
         return found && { ...found };
-    }
-
-    get activeId(): string | null {
-        return this.#activeId;
     }
 
     validate(value: unknown): RemoteEnvironmentInput {
@@ -124,18 +113,6 @@ export class EnvironmentStore {
     async remove(id: string): Promise<void> {
         await this.#change(() => {
             this.#environments = this.#environments.filter(env => env.id !== id);
-
-            if (this.#activeId === id) this.#activeId = null;
-        });
-    }
-
-    async setActive(id: string | null): Promise<void> {
-        if (id !== null && !this.#environments.some(env => env.id === id)) {
-            throw new RemoteInputError('That environment does not exist');
-        }
-
-        await this.#change(() => {
-            this.#activeId = id;
         });
     }
 
@@ -152,13 +129,11 @@ export class EnvironmentStore {
     #change(apply: () => void): Promise<void> {
         const result = this.#queue.then(async () => {
             const previous = [...this.#environments];
-            const activeId = this.#activeId;
             try {
                 apply();
                 await this.#write();
             } catch (error) {
                 this.#environments = previous;
-                this.#activeId = activeId;
                 throw error;
             }
         });
@@ -171,7 +146,6 @@ export class EnvironmentStore {
     async #write(): Promise<void> {
         const stored: StoredFile = {
             version: FILE_VERSION,
-            activeId: this.#activeId,
             environments: this.#environments,
         };
 

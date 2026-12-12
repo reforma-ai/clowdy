@@ -16,13 +16,7 @@ import {
     stopServer,
     whyNotOpen,
 } from './serverActions';
-import {
-    type PlaceServers,
-    SERVERS_REMOTE_NOTE,
-    type ServerPlaceKey,
-    serversAreRemote,
-    serversOf,
-} from './serversStore';
+import { type PlaceServers, type ServerPlaceKey, serversOf } from './serversStore';
 
 import type { ProjectId, ServerInfo } from '@clowdy/protocol';
 
@@ -48,14 +42,11 @@ export interface ServerActions {
 
 /** What a surface draws of the servers of a place. */
 export interface ServersView {
-    /**
-     * Why there is nothing to show instead of rows and buttons: the daemon is on a remote host, where preview servers are not available (`SERVERS_REMOTE_NOTE`). The surface says it and draws no row, no
-     * button and no hint. `undefined` otherwise.
-     */
+    /** Optional explanation shown in place of servers when unavailable, or `undefined`. */
     explanation: string | undefined;
     /**
-     * The place's servers: its rows, its file problems and whether the last read failed (`stale`). Not there while there is nothing to read: on a
-     * remote host, with no project, and for a worktree that is not made yet.
+     * The place's servers: its rows, its file problems and whether the last read failed (`stale`). Not there while there is nothing to read:
+     * with no project, and for a worktree that is not made yet.
      */
     servers: PlaceServers | undefined;
     actions: ServerActions;
@@ -73,10 +64,9 @@ const NO_PROJECT = 'No project is open';
 export function useServers(projectId: ProjectId | undefined, place: Place | undefined): ServersView {
     const root = useOptionalRootStore();
     const transport = usePlaceTransport();
-    const remote = serversAreRemote(transport);
     const store = serversOf(transport);
     const key: ServerPlaceKey | undefined =
-        !remote && projectId && place && isPlaceReady(place)
+        projectId && place && isPlaceReady(place)
             ? { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) }
             : undefined;
     const servers = key && store.of(key);
@@ -105,7 +95,7 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
     }, [root, projectId, folder, workspace, transport]);
 
     return {
-        explanation: remote ? SERVERS_REMOTE_NOTE : undefined,
+        explanation: undefined,
         servers,
         actions,
     };

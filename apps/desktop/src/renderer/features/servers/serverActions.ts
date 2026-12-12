@@ -7,7 +7,7 @@ import { TransportError } from '../../daemon/transport';
 import { browserPreference } from '../browser/browserPreference';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
-import { SERVERS_REMOTE_NOTE, type ServerPlaceKey, serversAreRemote, serversOf } from './serversStore';
+import { type ServerPlaceKey, serversOf } from './serversStore';
 
 import type { ProjectId, ServerInfo } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -83,7 +83,6 @@ export async function startServer(
         context.transport ??
         context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
         context.root.transport;
-    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
@@ -176,7 +175,6 @@ export async function stopServer(context: ServerContext, server: ServerInfo): Pr
         context.transport ??
         context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
         context.root.transport;
-    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
@@ -207,8 +205,6 @@ export function whyNotOpen(
     browserEnabled = true,
     transport?: Pick<Transport, 'isLocal'>
 ): string | undefined {
-    if (serversAreRemote(transport)) return SERVERS_REMOTE_NOTE;
-
     if (browserEnabled && !window.desktop?.browser) return 'The browser is available in the desktop app';
 
     if (projectId === undefined) return 'No project is open';
@@ -287,7 +283,6 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     const { root, projectId, place } = context;
     const transport =
         context.transport ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
-    if (serversAreRemote(transport)) return refused(SERVERS_REMOTE_NOTE);
 
     const { terminalId } = server;
 

@@ -96,12 +96,12 @@ async function untilTrue(condition: () => boolean | Promise<boolean>, what: stri
 const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-remote-check-'));
 const logs: string[] = [];
 const history: { at: number; status: RemoteStatus }[] = [];
-let reloads = 0;
 const daemonChanges: { url: string; token: string }[] = [];
 let service: RemoteService;
 let last: RemoteState;
 
-const status = (): RemoteStatus => service.state().status;
+const status = (): RemoteStatus =>
+    (environmentId ? service.state().statuses[environmentId] : undefined) ?? { state: 'idle' };
 
 /** The ssh processes this run started that are still there: its tunnel has `-N`, and every command line has this run's known_hosts. */
 function sshProcesses(): { pid: number; args: string }[] {
@@ -120,7 +120,7 @@ async function waitFor(state: RemoteStatus['state'], timeoutMs = 60_000): Promis
 }
 
 const base = () => {
-    const address = service.address();
+    const address = service.address(environmentId);
 
     if (!address) throw new Error('No tunnel address');
 
@@ -311,7 +311,7 @@ const steps: Step[] = [
             return [
                 `status: needs-trust ${now.keyType} ${now.fingerprint}`,
                 `ssh-keygen -lf of the host's key: ${actual.trim()}`,
-                'no ssh -N process; known_hosts empty; reloads so far: ' + reloads,
+                'no ssh -N process; known_hosts empty',
             ];
         },
     },
@@ -393,7 +393,7 @@ const steps: Step[] = [
 
             return [
                 `status: ${JSON.stringify(now)}`,
-                `local ${address.url} -> host daemon port ${file.port}; windows reloaded ${reloads} time(s); active id persisted: ${service.state().activeId === environmentId}`,
+                `local ${address.url} -> host daemon port ${file.port}`,
                 `GET /v1/health (no token) pid ${health.pid} = daemon.json pid ${file.pid}; /v1/power with token ${power.status}; /v1/snapshot without token ${noToken.status}, with a wrong token ${wrongToken.status}`,
                 `terminal ${terminal.id} (${terminal.shell} in ${terminal.cwd}) over ws through the tunnel printed: ${JSON.stringify(
                     typed.output
@@ -550,7 +550,6 @@ const steps: Step[] = [
             if (before.length !== 1) throw new Error(`Expected one tunnel, found ${before.length}`);
 
             const changes = daemonChanges.length;
-            const reloadsBefore = reloads;
             const mark = history.length;
 
             process.kill(before[0].pid, 'SIGKILL');
@@ -562,7 +561,7 @@ const steps: Step[] = [
 
             const reconnecting = history.slice(mark).find(entry => entry.status.state === 'reconnecting')!
                 .status as Extract<RemoteStatus, { state: 'reconnecting' }>;
-            const during = service.address();
+            const during = service.address(environmentId);
 
             await waitFor('connected', 60_000);
 
@@ -574,14 +573,14 @@ const steps: Step[] = [
             if (Number(new URL(after.url).port) !== original.local)
                 throw new Error(`The local port changed: ${original.local} -> ${after.url}`);
 
-            if (after.token !== original.token || daemonChanges.length !== changes || reloads !== reloadsBefore)
+            if (after.token !== original.token || daemonChanges.length !== changes)
                 throw new Error('The window was told of another address');
 
             if (!screen.screen.includes('remote-42-')) throw new Error('The terminal screen did not come back');
 
             return [
                 `reconnecting: "${reconnecting.reason}"`,
-                `address during the gap: ${during?.url}; after: ${after.url} (same port ${original.local}); same token; daemonChanged calls: ${daemonChanges.length - changes}; reloads: ${reloads - reloadsBefore}`,
+                `address during the gap: ${during?.url}; after: ${after.url} (same port ${original.local}); same token; daemonChanged calls: ${daemonChanges.length - changes}`,
                 `connected again ${reconnectedIn} ms after the kill; ssh -N processes now: ${tunnels().length}`,
                 'terminal screen (replayed by the daemon) still holds "remote-42-": yes',
                 `status: ${JSON.stringify(status())}`,
@@ -754,14 +753,12 @@ const steps: Step[] = [
         },
     },
     {
-        name: 'disconnect: back to this machine, the window reloads, and no ssh process is left',
+        name: 'disconnect: ends the tunnel and leaves no ssh process',
         run: async () => {
-            const reloadsBefore = reloads;
-
-            await service.disconnect();
+            await service.disconnect(environmentId);
             await sleep(500);
 
-            if (service.address() || service.state().activeId !== null || status().state !== 'idle')
+            if (service.address(environmentId) || status().state !== 'idle')
                 throw new Error(`State: ${JSON.stringify(service.state())}`);
 
             if (sshProcesses().length > 0)
@@ -771,9 +768,7 @@ const steps: Step[] = [
                         .join(', ')}`
                 );
 
-            return [
-                `status: idle; active id: null; address: none; reloads: +${reloads - reloadsBefore}; ssh processes of this run: ${sshProcesses().length}`,
-            ];
+            return [`status: idle; address: none; ssh processes of this run: ${sshProcesses().length}`];
         },
     },
     {
@@ -838,7 +833,7 @@ const steps: Step[] = [
             const states = [...new Set(history.slice(mark).map(entry => entry.status.state))];
             const reason = (status() as { reason?: string }).reason;
 
-            await service.disconnect();
+            await service.disconnect(environmentId);
             await service.connect(environmentId);
 
             const missing = status();
@@ -875,7 +870,7 @@ const steps: Step[] = [
     {
         name: 'sshd is stopped: unreachable, with retries that back off',
         run: async () => {
-            await service.disconnect();
+            await service.disconnect(environmentId);
             onHost('systemctl stop ssh.socket ssh.service', 'root');
 
             const mark = history.length;
@@ -944,17 +939,19 @@ const steps: Step[] = [
 async function main(): Promise<void> {
     service = await createRemoteService({
         dir: path.join(dir, 'remote'),
-        reloadWindows: () => {
-            reloads++;
-        },
-        daemonChanged: address => {
-            daemonChanges.push(address);
+        overrides: {
+            daemonChanged: (_id, address) => {
+                daemonChanges.push(address);
+            },
         },
         log: message => logs.push(message),
     });
     service.onChange(state => {
         last = state;
-        history.push({ at: Date.now(), status: state.status });
+        history.push({
+            at: Date.now(),
+            status: (environmentId ? state.statuses[environmentId] : undefined) ?? { state: 'idle' },
+        });
     });
     last = service.state();
 

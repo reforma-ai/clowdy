@@ -4,7 +4,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { remoteEnvironments } from '../remote/remoteStore';
 import { buttonNamed, press, settle, watching } from '../remote/testing';
 import { Backends } from './backendsStore';
 import { MachinesPage, useMachinesPolling } from './MachinesPage';

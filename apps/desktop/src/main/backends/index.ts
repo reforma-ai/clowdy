@@ -45,8 +45,6 @@ export interface BackendsOptions {
     bundleVersion?: string;
     /** The daemon of this computer, to make it a machine of the local backend. */
     daemon: DaemonContext;
-    /** True while the window works on a remote environment: this computer's daemon is not the one shown, so it is not paired. */
-    remoteActive: () => boolean;
     storage: SecureStorage;
     /** Opens a backend's sign-in page in the system browser. */
     openBrowser?: (url: string) => Promise<void>;
@@ -64,7 +62,6 @@ export async function createBackendService({
     runtime,
     bundleVersion,
     daemon,
-    remoteActive,
     storage,
     openBrowser,
     known,
@@ -94,12 +91,6 @@ export async function createBackendService({
         return result;
     };
     const pairThisComputer = async (result: Extract<LocalBackendResult, { kind: 'running' }>): Promise<void> => {
-        if (remoteActive()) {
-            log('This computer is not paired with the local backend while a remote environment is active');
-
-            return;
-        }
-
         const running = await findRunning(daemon).catch(() => undefined);
 
         if (!running) {

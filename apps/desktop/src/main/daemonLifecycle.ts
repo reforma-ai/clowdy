@@ -85,12 +85,10 @@ export function startKeeper(
     {
         onReplaced,
         onFailed,
-        windowsOnRemote,
         onWaitingChange,
     }: {
         onReplaced: () => void;
         onFailed: () => void;
-        windowsOnRemote: () => boolean;
         onWaitingChange: (waiting: boolean) => void;
     }
 ): DaemonKeeper | undefined {
@@ -106,7 +104,6 @@ export function startKeeper(
             BrowserWindow.getAllWindows().forEach(window =>
                 window.webContents.send(IPC_CHANNELS.daemonChanged, { ...address, daemonId: LOCAL_DAEMON_ID })
             );
-            void windowsOnRemote;
 
             onReplaced();
         },

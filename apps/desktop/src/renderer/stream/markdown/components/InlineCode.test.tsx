@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
-import { remoteEnvironments } from '../../../features/remote/remoteStore';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { StreamdownInlineCode } from './InlineCode';
 
@@ -51,7 +50,6 @@ afterEach(() => {
     vi.useRealTimers();
     container.remove();
     store.dispose();
-    remoteEnvironments.state = undefined;
     window.desktop = undefined;
 });
 
@@ -141,7 +139,7 @@ describe('spaced paths in inline code', () => {
     });
 
     it('asks the active remote transport about a Windows path without using local desktop actions', async () => {
-        remoteEnvironments.apply({ activeId: 'remote', environments: [], status: { state: 'idle' } });
+        Object.assign(store.transport, { isLocal: false });
         const resolve = vi.spyOn(store.transport, 'resolvePath').mockImplementation(async (_project, _place, path) => ({
             path,
             kind: path === 'C:\\Users\\dev\\My File.txt' ? 'file' : null,

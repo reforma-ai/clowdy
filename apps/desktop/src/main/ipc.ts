@@ -511,10 +511,10 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         return remote.connect(id);
     });
 
-    ipcMain.handle(REMOTE_CHANNELS.disconnect, event => {
+    ipcMain.handle(REMOTE_CHANNELS.disconnect, (event, id: unknown) => {
         assertTrustedSender(event, trustedOrigin);
 
-        return remote.disconnect();
+        return remote.disconnect(id);
     });
 
     ipcMain.handle(REMOTE_CHANNELS.trust, (event, id: unknown, fingerprint: unknown) => {

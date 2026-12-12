@@ -13,7 +13,6 @@ import { reportNotificationFailure, reportTestNotificationFailure } from './feat
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
-import { installationReopen, takeReopen, watchInstallationReopen } from './features/remote/reopenSettings';
 import { type Notice, RootStore } from './stores/RootStore';
 import { initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
@@ -55,7 +54,7 @@ const gitHubPolicy = new WindowGitHubPolicy(backends, {
 });
 configureGitHubPolicy(gitHubPolicy);
 const transport = guardGitHubIdentity(
-    await createTransport(config.kind === 'daemon' ? { ...config, isLocal: !remoteEnvironments.remote } : config)
+    await createTransport(config.kind === 'daemon' ? { ...config, isLocal: true } : config)
 );
 
 // Update bound daemon endpoints in place without reloading the window; only an unconfigured window that gains a daemon reloads.
@@ -76,7 +75,7 @@ export const root = new RootStore(transport, {
     activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
     backends,
-    canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.remote,
+    canonicalLocalSpaces: config.kind !== 'fixtures',
     primaryDaemonId: config.kind === 'daemon' ? config.daemonId : undefined,
     ensureWorkspace: bridge?.ensureWorkspace,
     wrapEnrolledTransport: guardGitHubIdentity,
@@ -144,17 +143,6 @@ const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectI
     root.activity.open(projectId, chatId);
 });
 
-// A change of environment from Settings > Machines reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
-const outcome = installationReopen(remoteEnvironments.state);
-const stopWatchingInstallation = remoteEnvironments.bridge
-    ? watchInstallationReopen(remoteEnvironments.bridge, remoteEnvironments.state, pending => {
-          if (takeReopen(undefined, Date.now(), pending) === 'environments') root.ui.openSettings('machines');
-      })
-    : undefined;
-if (outcome !== 'unknown' && takeReopen(undefined, Date.now(), outcome === 'pending') === 'environments') {
-    root.ui.openSettings('machines');
-}
-
 const stopNativeActivity = watchNativeActivity(root);
 
 void root.load();
@@ -172,7 +160,6 @@ import.meta.hot?.dispose(() => {
     stopNotificationClicks?.();
     stopNotificationFailures?.();
     stopUpdates?.();
-    stopWatchingInstallation?.();
     stopDictation();
     remote.stop();
     backendsStarted.stop();

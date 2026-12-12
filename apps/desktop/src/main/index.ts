@@ -28,7 +28,7 @@ import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
 import { parseBrowsingDataChoice } from '../shared/browsingData';
-import { LOCAL_DAEMON_ID, parseEnrolledDaemonId, parseRemoteDaemonId, remoteDaemonId } from '../shared/daemons';
+import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../shared/daemons';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
     destinationOf,
@@ -79,8 +79,6 @@ import { createOta, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
 import { releaseConfig } from './releaseConfig';
 import { createRemoteService, KnownHosts } from './remote';
-import { askAtLaunch } from './remote/dialog';
-import { settleAtLaunch } from './remote/launch';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -96,9 +94,6 @@ import {
 } from './security';
 import { createSpeechService, microphoneAccess } from './speech';
 import { zoomBounds } from './zoomBounds';
-
-/** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
-const REMOTE_LAUNCH_TIMEOUT_MS = 20_000;
 
 /**
  * The renderer's files, served from `app://clowdy` in every run, so a development run has the same origin, the same
@@ -581,33 +576,15 @@ function start(): void {
 
         const release = releaseConfig(app.isPackaged, process.env);
         const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'remote', 'known_hosts'));
-        // The environments of remote hosts and the tunnel to the one in use. Made first: a relaunch ends its `ssh` too.
+        // The environments of remote hosts and their SSH tunnels. Made first: a relaunch ends them too.
         const remote = await createRemoteService({
             dir: path.join(app.getPath('userData'), 'remote'),
             known: knownHosts,
-            // Switching environments notifies the renderer registry without destroying the open window or resetting state.
-            reloadWindows: () => undefined,
-            daemonChanged: address => {
-                const activeId = remote.state().activeId;
-                const payload = activeId ? { ...address, daemonId: remoteDaemonId(activeId) } : address;
-                BrowserWindow.getAllWindows().forEach(window =>
-                    window.webContents.send(IPC_CHANNELS.daemonChanged, payload)
-                );
-            },
             log: message => console.info(`[remote] ${message}`),
         });
 
         remote.onChange(state => {
             BrowserWindow.getAllWindows().forEach(window => window.webContents.send(REMOTE_CHANNELS.changed, state));
-            if (state.status.state === 'connected') {
-                const addr = remote.address();
-                if (addr) {
-                    const daemonId = state.activeId ? remoteDaemonId(state.activeId) : LOCAL_DAEMON_ID;
-                    BrowserWindow.getAllWindows().forEach(window =>
-                        window.webContents.send(IPC_CHANNELS.daemonChanged, { ...addr, daemonId })
-                    );
-                }
-            }
         });
         // A canceled window close must keep its SSH tunnel; dispose only when the quit will complete.
         app.on('will-quit', () => remote.dispose());
@@ -736,7 +713,6 @@ function start(): void {
             runtime,
             bundleVersion: bundle.dir && bundle.version > 0 ? String(bundle.version) : undefined,
             daemon: context,
-            remoteActive: () => remote.source() !== 'local',
             storage: safeStorage,
             // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
             openBrowser: url => shell.openExternal(url),
@@ -844,15 +820,8 @@ function start(): void {
             if (controlRefresh) return;
             controlRefresh = true;
             try {
-                const source = remote.source();
-                const address =
-                    source === 'local'
-                        ? await attachDaemon(context).then(info => info && daemonAddress(info))
-                        : source === 'tunnel'
-                          ? remote.address()
-                          : undefined;
-                if (source !== remote.source()) return;
-                browserControl.setDaemon(address, source !== 'local');
+                const address = await attachDaemon(context).then(info => info && daemonAddress(info));
+                browserControl.setDaemon(address, false);
             } catch {
                 browserControl.setDaemon(undefined, false);
             } finally {
@@ -860,10 +829,6 @@ function start(): void {
             }
         };
         const controlTimer = setInterval(() => void refreshControl(), 2000);
-        remote.onChange(() => {
-            browserControl.close();
-            void refreshControl();
-        });
         void refreshControl();
         app.on('will-quit', () => {
             clearInterval(controlTimer);
@@ -878,30 +843,14 @@ function start(): void {
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
             },
-            // Resolve requested daemon cleanly by daemonId; enrolled and remote ids never fall back to local.
+            // Resolve requested daemon cleanly by daemonId; enrolled ids never fall back to local.
             getDaemon: async (daemonId?: string) => {
-                if (daemonId === undefined) {
-                    const source = remote.source();
-                    if (source !== 'local') {
-                        const addr = remote.address();
-                        const activeId = remote.state().activeId;
-                        return addr ? { ...addr, ...(activeId && { daemonId: remoteDaemonId(activeId) }) } : undefined;
-                    }
-                    const info = await attachDaemon(context);
-                    return info && { ...daemonAddress(info), daemonId: LOCAL_DAEMON_ID };
-                }
-                if (daemonId === LOCAL_DAEMON_ID) {
+                if (daemonId === undefined || daemonId === LOCAL_DAEMON_ID) {
                     const info = await attachDaemon(context);
                     return info && { ...daemonAddress(info), daemonId: LOCAL_DAEMON_ID };
                 }
                 if (parseEnrolledDaemonId(daemonId)) {
                     const addr = backends.workspaceAddress(daemonId);
-                    return addr && { ...addr, daemonId };
-                }
-                const remoteEnvId = parseRemoteDaemonId(daemonId);
-                if (remoteEnvId) {
-                    const activeId = remote.state().activeId;
-                    const addr = activeId === remoteEnvId ? remote.address() : undefined;
                     return addr && { ...addr, daemonId };
                 }
                 return undefined;
@@ -948,32 +897,17 @@ function start(): void {
         };
         const firstWindow = Promise.withResolvers<BrowserWindow>();
         keeper = startKeeper(context, bundle, {
-            // The local daemon is replaced as ever, but a window on a remote daemon is not pointed at it.
-            windowsOnRemote: () => remote.source() !== 'local',
             onWaitingChange: waiting => changeUpdateStatus({ daemonWaiting: waiting }),
             onReplaced: () =>
                 void daemonUp(true).catch((error: unknown) => console.warn('After the daemon was replaced:', error)),
             onFailed: () => void daemonDown(),
         });
-        // The remote environment the app was left on connects while this machine's daemon is looked for.
         const backendStarted = backends.start();
-        const remoteSettled = remote.launch(REMOTE_LAUNCH_TIMEOUT_MS);
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
 
         // In the background: the window does not wait for the local backend, and a failure only shows in its connection.
         void backendStarted;
-
-        if (
-            !(await settleAtLaunch(remote, await remoteSettled, {
-                timeoutMs: REMOTE_LAUNCH_TIMEOUT_MS,
-                ask: askAtLaunch,
-            }))
-        ) {
-            app.quit();
-
-            return;
-        }
 
         if (daemonError) {
             // Relaunching on the previous bundle.
@@ -994,8 +928,7 @@ function start(): void {
         });
 
         // A sheet on the visible window: an unparented dialog would block the main process's event loop on macOS.
-        // On a remote environment this machine's own daemon is not what the window shows, so its trouble is not told.
-        if (daemonError && remote.source() === 'local') {
+        if (daemonError) {
             window.once('ready-to-show', () => void showDaemonError(runtimeError ?? daemonError, window));
         }
 

@@ -8,13 +8,13 @@ describe('fixtureRemote', () => {
         expect(fixtureRemote('?fixtures&remote=other')).toBeUndefined();
     });
 
-    it('starts on this computer for `empty` and `list`', async () => {
+    it('starts idle for `empty` and `list`', async () => {
         expect((await fixtureRemote('?remote=empty')!.bridge.state()).environments).toEqual([]);
 
         const state = await fixtureRemote('?remote=list')!.bridge.state();
 
         expect(state.environments).toHaveLength(2);
-        expect([state.activeId, state.status]).toEqual([null, { state: 'idle' }]);
+        expect(state.statuses).toEqual({});
     });
 
     it.each([
@@ -25,15 +25,14 @@ describe('fixtureRemote', () => {
     ])('starts the `%s` scenario on the first environment in that status', async (scenario, status) => {
         const state = await fixtureRemote(`?remote=${scenario}`)!.bridge.state();
 
-        expect(state.activeId).toBe('env_build');
-        expect(state.status.state).toBe(status);
+        expect(state.statuses.env_build?.state).toBe(status);
     });
 
     it('fails the way `failure` says, and by default as unreachable', async () => {
         const status = (search: string) =>
             fixtureRemote(search)!
                 .bridge.state()
-                .then(state => state.status);
+                .then(state => state.statuses.env_build);
 
         expect(await status('?remote=failed&failure=auth')).toMatchObject({ state: 'failed', failure: 'auth' });
         expect(await status('?remote=failed&failure=nope')).toMatchObject({ failure: 'unreachable' });
@@ -43,7 +42,7 @@ describe('fixtureRemote', () => {
         const status = (search: string) =>
             fixtureRemote(search, () => 1_000_000)!
                 .bridge.state()
-                .then(state => state.status);
+                .then(state => state.statuses.env_build);
 
         expect(await status('?remote=reconnecting')).toMatchObject({ state: 'reconnecting', since: 866_000 });
         expect(await status('?remote=connected')).not.toHaveProperty('notice');
@@ -57,8 +56,8 @@ describe('fixtureRemote', () => {
             const { bridge } = fixtureRemote('?remote=needs-trust')!;
             const seen: string[] = [];
 
-            bridge.onChange(state => seen.push(state.status.state));
-            await bridge.disconnect();
+            bridge.onChange(state => seen.push(state.statuses.env_build?.state ?? 'idle'));
+            await bridge.disconnect('env_build');
 
             const connecting = bridge.connect('env_build');
 
@@ -73,7 +72,7 @@ describe('fixtureRemote', () => {
             await vi.advanceTimersByTimeAsync(600);
             await trusting;
 
-            expect((await bridge.state()).status.state).toBe('connected');
+            expect((await bridge.state()).statuses.env_build?.state).toBe('connected');
         } finally {
             vi.useRealTimers();
         }
@@ -95,11 +94,11 @@ describe('fixtureRemote', () => {
         expect((await bridge.state()).environments).toEqual([]);
     });
 
-    it('goes back to this computer when the active environment is removed', async () => {
+    it('clears the status when a connected environment is removed', async () => {
         const { bridge } = fixtureRemote('?remote=connected')!;
 
         await bridge.remove('env_build');
 
-        expect(await bridge.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+        expect((await bridge.state()).statuses.env_build).toBeUndefined();
     });
 });

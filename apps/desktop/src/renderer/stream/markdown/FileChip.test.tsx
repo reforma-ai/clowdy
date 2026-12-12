@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { openInFiles } from '../../features/files/openInFiles';
-import { remoteEnvironments } from '../../features/remote/remoteStore';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { FileChip } from './FileChip';
 
@@ -94,7 +93,6 @@ afterEach(() => {
     container.remove();
     store.dispose();
     window.desktop = undefined;
-    remoteEnvironments.state = undefined;
 });
 
 describe('FileChip', () => {
@@ -771,7 +769,7 @@ describe('FileChip', () => {
         });
 
         it('does not offer local programs for an existing remote path', async () => {
-            remoteEnvironments.apply({ activeId: 'remote', environments: [], status: { state: 'idle' } });
+            Object.assign(store.transport, { isLocal: false });
             await drawWithApps('~/.agents/.skill-lock.json');
 
             expect(openInFiles).not.toHaveBeenCalled();

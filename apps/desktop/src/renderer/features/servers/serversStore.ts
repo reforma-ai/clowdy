@@ -1,31 +1,18 @@
 import { makeAutoObservable } from 'mobx';
 
-import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
+import { type PlaceRef, type Transport } from '../../daemon/transport';
 import { Fact } from '../changes/gitFacts';
-import { remoteEnvironments } from '../remote/remoteStore';
 
 import type { FolderId, ProjectId, ServerFileProblem, ServerInfo, ServerList, WorkspaceId } from '@clowdy/protocol';
 
 /** How long after a read of a place's servers ended the next one starts, while a surface that shows them is drawn and the window is visible. */
 export const SERVERS_POLL_MS = 2_000;
 
-/**
- * What every surface says in place of rows and buttons when the daemon is on another machine: a server runs where the daemon is, and its address would be this computer's `localhost`.
- * One phrase, so the empty browser tab, the toolbar's popover and the Info tab read the same.
- */
-export const SERVERS_REMOTE_NOTE = 'Preview servers aren’t available on remote hosts yet';
-
-/** What a surface says of a server whose port answers while the daemon names no holder of it (`ServerInfo.problem` is `null`): something other than Clowdy runs it. */
+/** What every surface says of a server whose port answers while the daemon names no holder of it (`ServerInfo.problem` is `null`): something other than Clowdy runs it. */
 export const SERVERS_EXTERNAL_NOTE = 'Running outside Clowdy';
 
 /** What every surface says, quietly, when the last read of the list failed and its rows are from an earlier one. */
 export const SERVERS_STALE_NOTE = 'Couldn’t refresh the list';
-
-/**
- * Whether legacy whole-window SSH mode blocks local preview servers.
- * Enrolled daemons (`transport.isLocal === false`) run native `/v1/servers*` and only guard loopback links via `whyNotOpenRemoteServer`.
- */
-export const serversAreRemote = (_transport?: Pick<Transport, 'isLocal'>): boolean => remoteEnvironments.remote;
 
 /** The place a server belongs to: a folder's own checkout, or the worktree of it. A server belongs to its place, never to a chat, so every chat of a worktree shares it. */
 export interface ServerPlaceKey {
@@ -169,8 +156,6 @@ const isHidden = () => typeof document !== 'undefined' && document.hidden;
  * - nothing is read while the window is hidden: the loop stops, and the window's coming back starts it with a read at once;
  * - a start or a stop reads the place again at once (`refresh`), so the row says what became of it;
  * - a failed read keeps the last good list, marked `stale`.
- *
- * On a remote host (`isRemote`) there are no servers to show and nothing is asked of the daemon, by any method.
  */
 export class ServersStore {
     readonly #slots = new Map<string, Slot>();
@@ -178,7 +163,6 @@ export class ServersStore {
 
     constructor(
         private readonly transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer' | 'isLocal'>,
-        private readonly isRemote: () => boolean = () => serversAreRemote(transport),
         private readonly permits: (action: 'start' | 'stop' | 'open') => boolean = () => true
     ) {}
 
@@ -212,7 +196,7 @@ export class ServersStore {
     refresh(key: ServerPlaceKey): Promise<void> {
         const slot = this.#slots.get(keyText(key));
 
-        if (!slot || slot.observers === 0 || this.isRemote() || isHidden()) return Promise.resolve();
+        if (!slot || slot.observers === 0 || isHidden()) return Promise.resolve();
 
         clearTimeout(slot.timer);
         slot.timer = undefined;
@@ -253,8 +237,6 @@ export class ServersStore {
         name: string,
         send: () => Promise<ServerInfo>
     ): Promise<ServerInfo> {
-        if (this.isRemote()) throw new TransportError(SERVERS_REMOTE_NOTE);
-
         const { servers } = this.#slot(key);
 
         servers.begin(name, kind);
@@ -304,7 +286,7 @@ export class ServersStore {
 
     /** Starts the loop of reads of a place, unless one runs or there is nothing to read. */
     #begin(slot: Slot): void {
-        if (slot.running || slot.observers === 0 || this.isRemote() || isHidden()) return;
+        if (slot.running || slot.observers === 0 || isHidden()) return;
 
         slot.running = true;
         void this.#tick(slot, ++slot.loop);
@@ -322,7 +304,7 @@ export class ServersStore {
             if (loop !== slot.loop) return;
 
             // A window that went hidden meanwhile reads nothing; its coming back starts the loop again.
-            if (isHidden() || this.isRemote()) {
+            if (isHidden()) {
                 slot.running = false;
 
                 return;
@@ -358,13 +340,12 @@ const stores = new WeakMap<object, ServersStore>();
 /** The servers store of a transport: made on first use and kept while the app runs, so every surface of a place reads the same list. */
 export function serversOf(
     transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer' | 'isLocal'>,
-    isRemote?: () => boolean,
     permits?: (action: 'start' | 'stop' | 'open') => boolean
 ): ServersStore {
     let store = stores.get(transport);
 
     if (!store) {
-        store = new ServersStore(transport, isRemote, permits);
+        store = new ServersStore(transport, permits);
         stores.set(transport, store);
     }
 

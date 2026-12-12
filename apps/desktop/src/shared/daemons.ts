@@ -21,23 +21,7 @@ export function parseEnrolledDaemonId(daemonId: string): { connectionId: string;
     return { connectionId: connectionId!, machineId: machineId! };
 }
 
-/** Builds a canonical daemon identifier for a legacy SSH remote environment. */
-export function remoteDaemonId(environmentId: string): string {
-    if (!SAFE_SEGMENT.test(environmentId)) throw new Error('Invalid remote daemon identifier');
-    return `remote:${environmentId}`;
-}
-
-/** Parses a legacy SSH remote environment identifier, or returns `null`. */
-export function parseRemoteDaemonId(daemonId: string): string | null {
-    if (!daemonId.startsWith('remote:')) return null;
-    const id = daemonId.slice('remote:'.length);
-    return SAFE_SEGMENT.test(id) ? id : null;
-}
-
-/** True when `value` is a syntactically valid daemon identifier (`local`, `enrolled:*`, or `remote:*`). */
+/** True when `value` is a syntactically valid daemon identifier (`local` or `enrolled:*`). */
 export function isValidDaemonId(value: unknown): value is string {
-    return (
-        typeof value === 'string' &&
-        (value === LOCAL_DAEMON_ID || parseEnrolledDaemonId(value) !== null || parseRemoteDaemonId(value) !== null)
-    );
+    return typeof value === 'string' && (value === LOCAL_DAEMON_ID || parseEnrolledDaemonId(value) !== null);
 }

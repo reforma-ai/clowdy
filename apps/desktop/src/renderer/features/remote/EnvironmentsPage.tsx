@@ -3,25 +3,19 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Plus } from '@clowdy/icons/14';
 
-import { EnvironmentCard, LocalCard } from './EnvironmentCard';
+import { EnvironmentCard } from './EnvironmentCard';
 import { openEnvironmentDialog } from './EnvironmentDialog';
 import styles from './EnvironmentsPage.module.css';
 import { remoteEnvironments } from './remoteStore';
-import { reopeningSettings } from './reopenSettings';
 
-/** Add environment, the main action of the Environments page: the window puts it at the end of the title's line. Nothing where the app cannot connect to a server. */
+/** Add machine, the main action of the Machines page: the window puts it at the end of the title's line. Nothing where the app cannot connect to a server. */
 export function AddEnvironmentButton() {
     const { bridge } = remoteEnvironments;
 
     if (!bridge) return null;
 
     return (
-        <Button
-            variant="filled"
-            color="contrast"
-            size="sm"
-            onPress={() => openEnvironmentDialog({ bridge: reopeningSettings(bridge) })}
-        >
+        <Button variant="filled" color="contrast" size="sm" onPress={() => openEnvironmentDialog({ bridge })}>
             <Plus />
             Add machine
         </Button>
@@ -29,60 +23,48 @@ export function AddEnvironmentButton() {
 }
 
 /**
- * Settings > Environments: where Clowdy runs. This computer is always the first, and the remote servers the person added follow, each with its connection's state and the next step
- * when it is not up. The window works on one at a time; connecting or disconnecting reloads it on the other daemon. In a build without the remote bridge the page says so.
+ * Saved SSH remote servers on Settings > Machines. Each server connects independently without switching or reloading the window.
  */
-export function EnvironmentsPage({ hideLocal = false }: { hideLocal?: boolean }) {
+export function EnvironmentsPage() {
     const { bridge, state, readFailed, environments } = remoteEnvironments;
 
     if (!bridge) {
         return (
-            <>
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Remote environments are unavailable"
-                        description="This version of Clowdy can't connect to a server"
-                    />
-                </SettingsLayout.Card>
-            </>
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title="Remote environments are unavailable"
+                    description="This version of Clowdy can't connect to a server"
+                />
+            </SettingsLayout.Card>
         );
     }
 
     if (!state) {
         return (
-            <>
-                <Text variant="sm" color="secondary" role="status">
-                    {readFailed ? "Couldn't read the environments" : 'Loading…'}
-                </Text>
-            </>
+            <Text variant="sm" color="secondary" role="status">
+                {readFailed ? "Couldn't read the environments" : 'Loading…'}
+            </Text>
         );
     }
 
-    if (hideLocal && environments.length === 0) return null;
-
-    // What changes the active environment reloads the window and shuts Settings; the note it writes first brings this page back once.
-    const reopening = reopeningSettings(bridge);
+    if (environments.length === 0) return null;
 
     return (
-        <>
-            <SettingsLayout.Section title="Remote servers">
-                <div className={styles.list}>
-                    {!hideLocal && <LocalCard isActive={!remoteEnvironments.remote} />}
-                    {environments.map(environment => (
-                        <EnvironmentCard
-                            key={environment.id}
-                            bridge={reopening}
-                            environment={environment}
-                            status={remoteEnvironments.statusOf(environment.id)}
-                            isActive={state.activeId === environment.id}
-                            isInstalling={state.installingId === environment.id}
-                            isUpdating={state.updatingId === environment.id}
-                            updateResult={state.updateResult?.id === environment.id ? state.updateResult : undefined}
-                            isInstallationRunning={state.installingId !== undefined || state.updatingId !== undefined}
-                        />
-                    ))}
-                </div>
-            </SettingsLayout.Section>
-        </>
+        <SettingsLayout.Section title="SSH machines">
+            <div className={styles.list}>
+                {environments.map(environment => (
+                    <EnvironmentCard
+                        key={environment.id}
+                        bridge={bridge}
+                        environment={environment}
+                        status={remoteEnvironments.statusOf(environment.id)}
+                        isInstalling={state.installingId === environment.id}
+                        isUpdating={state.updatingId === environment.id}
+                        updateResult={state.updateResult?.id === environment.id ? state.updateResult : undefined}
+                        isInstallationRunning={state.installingId !== undefined || state.updatingId !== undefined}
+                    />
+                ))}
+            </div>
+        </SettingsLayout.Section>
     );
 }

@@ -126,12 +126,14 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
     const trusted = new Set<string>();
     let state: RemoteState = {
         environments: scenario === 'empty' ? [] : FIXTURE_ENVIRONMENTS.map(environment => ({ ...environment })),
-        activeId: null,
-        status: { state: 'idle' },
+        statuses: {},
     };
 
     if (scenario !== 'empty' && scenario !== 'list') {
-        state = { ...state, activeId: FIXTURE_ENVIRONMENTS[0]!.id, status: outcomeOf(scenario, failure, now, notice) };
+        state = {
+            ...state,
+            statuses: { [FIXTURE_ENVIRONMENTS[0]!.id]: outcomeOf(scenario, failure, now, notice) },
+        };
     }
 
     const set = (next: RemoteState) => {
@@ -167,18 +169,18 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
             return saved;
         },
         remove: async id => {
-            const active = state.activeId === id;
+            const nextStatuses = { ...state.statuses };
+            delete nextStatuses[id];
 
             set({
                 environments: state.environments.filter(environment => environment.id !== id),
-                activeId: active ? null : state.activeId,
-                status: active ? { state: 'idle' } : state.status,
+                statuses: nextStatuses,
             });
         },
         connect: async id => {
             if (!find(id)) throw new Error('No such environment');
 
-            set({ ...state, activeId: id, status: { state: 'connecting' } });
+            set({ ...state, statuses: { ...state.statuses, [id]: { state: 'connecting' } } });
             await pause(500);
 
             // A host that was trusted in this session does not ask again.
@@ -186,13 +188,20 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
 
             set({
                 ...state,
-                status:
-                    outcome.state === 'needs-trust' && trusted.has(id)
-                        ? outcomeOf('connected', failure, now, notice)
-                        : outcome,
+                statuses: {
+                    ...state.statuses,
+                    [id]:
+                        outcome.state === 'needs-trust' && trusted.has(id)
+                            ? outcomeOf('connected', failure, now, notice)
+                            : outcome,
+                },
             });
         },
-        disconnect: async () => set({ ...state, activeId: null, status: { state: 'idle' } }),
+        disconnect: async id => {
+            const nextStatuses = { ...state.statuses };
+            delete nextStatuses[id];
+            set({ ...state, statuses: nextStatuses });
+        },
         install: async () => {
             throw new Error('Installation is unavailable in the preview');
         },
@@ -202,18 +211,18 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
             throw new Error('Installation is unavailable in the preview');
         },
         trust: async (id, fingerprint) => {
-            if (
-                state.activeId !== id ||
-                state.status.state !== 'needs-trust' ||
-                state.status.fingerprint !== fingerprint
-            ) {
+            const current = state.statuses[id];
+            if (!current || current.state !== 'needs-trust' || current.fingerprint !== fingerprint) {
                 throw new Error('That is not the fingerprint the server showed');
             }
 
             trusted.add(id);
-            set({ ...state, status: { state: 'connecting' } });
+            set({ ...state, statuses: { ...state.statuses, [id]: { state: 'connecting' } } });
             await pause(500);
-            set({ ...state, status: outcomeOf('connected', failure, now, notice) });
+            set({
+                ...state,
+                statuses: { ...state.statuses, [id]: outcomeOf('connected', failure, now, notice) },
+            });
         },
         onChange: listener => {
             listeners.add(listener);

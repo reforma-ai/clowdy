@@ -5,8 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { remoteEnvironments } from '../remote/remoteStore';
-import { press, settle, stateOf } from '../remote/testing';
+import { press, settle } from '../remote/testing';
 import { OpenWithMenu } from './OpenWithMenu';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,14 +45,13 @@ it('opens the hosted repository only after choosing its menu item', async () => 
 });
 
 afterEach(() => {
-    act(() => remoteEnvironments.apply(stateOf(null)));
     delete (window as { desktop?: unknown }).desktop;
     document.body.innerHTML = '';
 });
 
 /** The menu of one file of the project's folder, drawn in the window of the desktop app. */
-async function menuOf(file: string) {
-    const store = new RootStore(new FixtureTransport(), { storage: undefined });
+async function menuOf(file: string, isLocal = true) {
+    const store = new RootStore(Object.assign(new FixtureTransport(), { isLocal }), { storage: undefined });
     await store.load();
     const project = store.selectedProject!;
     const folder = project.project.folders[0]!;
@@ -113,15 +111,11 @@ it('has no Open in Browser for a file the browser would only save, for a remote 
     expect(source.labels()).not.toContain('Open in Browser');
     source.unmount();
 
-    act(() =>
-        remoteEnvironments.apply(stateOf('env_build', { state: 'connected', serverVersion: '0.1.0', protocol: 4 }))
-    );
-    const remote = await menuOf('lab/page.html');
+    const remote = await menuOf('lab/page.html', false);
 
     expect(remote.labels()).not.toContain('Open in Browser');
     remote.unmount();
 
-    act(() => remoteEnvironments.apply(stateOf(null)));
     delete (window as { desktop?: unknown }).desktop;
     const page = await menuOf('lab/page.html');
 

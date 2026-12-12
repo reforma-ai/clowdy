@@ -2,7 +2,6 @@ import { Dialog } from '@clowdy/components/Modal';
 import { observer } from 'mobx-react-lite';
 
 import { useRootStore } from '../../stores';
-import { forgetReopen } from '../remote/reopenSettings';
 import styles from './SettingsDialog.module.css';
 import { SettingsWindow } from './SettingsWindow';
 
@@ -19,7 +18,6 @@ export const SettingsDialog = observer(function SettingsDialog() {
             isOpen={ui.settingsOpen}
             onOpenChange={open => {
                 if (!open) {
-                    forgetReopen();
                     ui.closeSettings();
                 }
             }}

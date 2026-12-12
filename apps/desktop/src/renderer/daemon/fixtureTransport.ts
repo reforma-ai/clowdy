@@ -327,6 +327,7 @@ const named = <T>(change: T | null | undefined, kept: T | undefined): T | undefi
  * tasks, their tree, their archive and their comments, which follow the daemon's (`fixtureTasks.ts`).
  */
 export class FixtureTransport implements Transport {
+    isLocal = true;
     readonly #data: FixtureData;
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};

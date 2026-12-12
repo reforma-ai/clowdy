@@ -1,13 +1,13 @@
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
-import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId, parseRemoteDaemonId } from '../../shared/daemons';
+import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../shared/daemons';
 import { createUnavailableTransport } from './config';
 import { HttpTransport } from './httpTransport';
 
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../../shared/backends';
 import type { Transport } from './transport';
 
-export type DaemonEntryKind = 'local' | 'remote' | 'enrolled';
+export type DaemonEntryKind = 'local' | 'enrolled';
 export type DaemonEntryStatus = 'connecting' | 'connected' | 'offline' | 'revoked' | 'unavailable' | 'failed';
 
 export interface DaemonEntry {
@@ -45,8 +45,8 @@ function statusMessage(status: DaemonEntryStatus, error?: string): string {
 }
 
 /**
- * Pool of daemon transports in the renderer, keyed by canonical daemon ID (`local`, `remote:<env>`, `enrolled:<connectionId>:<machineId>`).
- * Enrolled/remote daemons never silently fall back to the local daemon when offline, revoked, or unregistered.
+ * Pool of daemon transports in the renderer, keyed by canonical daemon ID (`local`, `enrolled:<connectionId>:<machineId>`).
+ * Enrolled daemons never silently fall back to the local daemon when offline, revoked, or unregistered.
  */
 export class DaemonRegistry {
     readonly entries = observable.map<string, DaemonEntry>({}, { deep: false });
@@ -69,10 +69,9 @@ export class DaemonRegistry {
         this.#createEnrolledTransport =
             options.createEnrolledTransport ??
             (binding => new HttpTransport({ url: binding.url, token: binding.token, isLocal: false }));
-        const remoteId = parseRemoteDaemonId(primaryId);
         this.entries.set(primaryId, {
             daemonId: primaryId,
-            kind: remoteId ? 'remote' : 'local',
+            kind: 'local',
             transport: primary,
             status: 'connected',
         });
