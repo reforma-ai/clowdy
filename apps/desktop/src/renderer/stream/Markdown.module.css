@@ -16,3 +16,7 @@
 .person [data-streamdown='p'] {
     white-space: pre-line;
 }
+
+.person [data-streamdown='inline-code'] {
+    white-space: break-spaces;
+}

@@ -243,11 +243,12 @@ describe('Markdown', () => {
         });
 
         it('renders same-line triple backticks as a block and keeps spaced backticks literal', () => {
-            const message = '` ` ` and `inline`\n```this is a code block```\nAfter the block';
+            const message = '` ` ` and `inline` and `trailing spaces   `\n```this is a code block```\nAfter the block';
             const out = html(personMarkdown(message), {}, { fromPerson: true });
 
             expect(out).toContain('` ` ` and ');
-            expect(out.match(/data-streamdown="inline-code"/g)).toHaveLength(1);
+            expect(out.match(/data-streamdown="inline-code"/g)).toHaveLength(2);
+            expect(out).toContain('>trailing spaces   </code>');
             expect(out.match(/data-streamdown="code-block"/g)).toHaveLength(1);
             expect(out).toContain('this is a code block');
             expect(out).toContain('After the block');
