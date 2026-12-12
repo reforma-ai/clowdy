@@ -20,15 +20,19 @@ const check = `(async () => {
         return groups;
     };
     window.__clowdy.root.ui.openWorktreeSettings(window.__clowdy.root.selectedProjectId);
-    while (!button('Tidy up…') || button('Tidy up…').disabled) await sleep(30);
-    button('Tidy up…').click();
+    while (!button('Tidy up') || button('Tidy up').disabled) await sleep(30);
+    const toggle = button('Tidy up');
+    toggle.click();
     await sleep(600);
     const modal = document.querySelector('[data-modal-window]');
     const checkbox = [...modal.querySelectorAll('input[type=checkbox]')].filter(input => !input.disabled).at(-1);
-    const footer = modal.querySelector('button[aria-label="Back to worktrees"]').parentElement;
+    const removeButton = () => [...modal.querySelectorAll('button')].find(b => /^Remove [0-9]+ worktrees?…$/.test(b.textContent.trim()));
+    const footer = removeButton().parentElement;
     let scroller = checkbox.parentElement;
     while (scroller && getComputedStyle(scroller).overflowY !== 'scroll') scroller = scroller.parentElement;
     if (!scroller) throw new Error('Settings scroller did not mount');
+    if (button('Exit tidy up') !== toggle || toggle.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+        throw new Error('Expected the cleanup toggle in the Settings header');
     if (footer.getBoundingClientRect().top < scroller.getBoundingClientRect().bottom)
         throw new Error('Cleanup controls cover the scrollport');
     scroller.scrollTop = scroller.scrollHeight;
@@ -45,7 +49,12 @@ const check = `(async () => {
             throw new Error('Worktrees settings moved or lost its selection: ' + JSON.stringify({ before, after }));
         checkbox.blur();
     }
-    return { scrollTop: before.scroll, footerTop: before.footer, selectionToggled: true };
+    toggle.focus();
+    toggle.click();
+    await sleep(150);
+    if (button('Tidy up') !== toggle || document.activeElement !== toggle || removeButton())
+        throw new Error('Exit tidy up lost focus or kept the Remove footer');
+    return { scrollTop: before.scroll, footerTop: before.footer, selectionToggled: true, exitedWithFocus: true };
 })()`;
 const child = Bun.spawn(
     [

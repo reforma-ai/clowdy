@@ -213,7 +213,7 @@ describe('Manage worktrees', () => {
         await settle();
         expect(read).toHaveBeenCalled();
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
-        expect(textButton(dialog()!, 'Tidy up…')?.disabled).toBe(true);
+        expect(textButton(dialog()!, 'Tidy up')?.disabled).toBe(true);
     });
 
     it('adds a named worktree to the selected repository and returns to the refreshed list', async () => {
@@ -283,7 +283,7 @@ describe('Manage worktrees', () => {
             toJSON: () => ({}),
         });
         await open();
-        await click(textButton(dialog()!, 'Tidy up…')!);
+        await click(textButton(dialog()!, 'Tidy up')!);
         expect(document.querySelector('input[aria-label^="Remove "]')).not.toBeNull();
         await click(textButton(group('car-rental-api'), 'New worktree')!);
         await settle();
@@ -295,7 +295,7 @@ describe('Manage worktrees', () => {
         await click(textButton(input.closest('form')!, 'Create worktree')!);
         await settle();
         expect(document.querySelector('input[aria-label^="Remove "]')).toBeNull();
-        expect(textButton(dialog()!, 'Tidy up…')).toBeDefined();
+        expect(textButton(dialog()!, 'Tidy up')).toBeDefined();
     });
 
     it('shows worktrees for all project repositories in one window', async () => {
@@ -820,12 +820,12 @@ describe('Manage worktrees', () => {
         await mountSettings(FIXTURE_PROJECT_ID);
         await settle();
         expect(row(FOUND_WORKTREE)).not.toBeNull();
-        expect(textButton(dialog()!, 'Tidy up…')!.disabled).toBe(true);
+        expect(textButton(dialog()!, 'Tidy up')!.disabled).toBe(true);
         expect(textButton(dialog()!, 'Try again')).toBeDefined();
         failSnapshot = false;
         await click(textButton(dialog()!, 'Try again')!);
         await settle();
-        expect(textButton(dialog()!, 'Tidy up…')!.disabled).toBe(false);
+        expect(textButton(dialog()!, 'Tidy up')!.disabled).toBe(false);
     });
 
     it('keeps the list it has and says so when a later read fails', async () => {

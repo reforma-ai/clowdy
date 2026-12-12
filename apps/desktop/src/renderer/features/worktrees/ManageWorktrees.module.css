@@ -156,9 +156,6 @@
 }
 
 .footer {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
     padding: var(--spacing-md) var(--spacing-40) var(--spacing-xl);
 }
 

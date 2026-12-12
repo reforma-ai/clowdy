@@ -1035,10 +1035,10 @@ describe('Remove in Manage worktrees', () => {
         await open({ data: dataWithKinds() });
         const existing = row(CLEAN_MERGED);
         const before = getProjectWorktrees.mock.calls.length;
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         expect(row(CLEAN_MERGED)).toBe(existing);
         expect(existing?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
-        await click(confirmation().querySelector<HTMLButtonElement>('button[aria-label="Back to worktrees"]')!);
+        await click(textButton(confirmation(), 'Exit tidy up')!);
         expect(row(CLEAN_MERGED)).toBe(existing);
         expect(existing?.querySelector('input[type="checkbox"]')).toBeNull();
         expect(getProjectWorktrees.mock.calls.length).toBe(before);
@@ -1047,7 +1047,7 @@ describe('Remove in Manage worktrees', () => {
     it('cleans eligible selections across folders and reports a worktree that changed', async () => {
         const data = dataWithKinds();
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const main = confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove main: ${CAR_RENTAL}"]`)!;
         const clean = confirmation().querySelector<HTMLInputElement>(
@@ -1076,7 +1076,7 @@ describe('Remove in Manage worktrees', () => {
             { path: grandchild, branch: 'feature/grandchild', base: 'feature/child', head: 'fff2222' }
         );
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await click(textButton(confirmation(), 'Remove 4 worktrees…')!);
         await settle();
         await confirm('Remove 4 worktrees');
@@ -1110,7 +1110,7 @@ describe('Remove in Manage worktrees', () => {
             { path: apiChild, branch: 'feature/done', base: 'feature/child', head: 'fff3333' }
         );
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await click(textButton(confirmation(), 'Remove 5 worktrees…')!);
         await settle();
         await confirm('Remove 5 worktrees');
@@ -1152,7 +1152,7 @@ describe('Remove in Manage worktrees', () => {
         expect(remove.getAttribute('aria-disabled')).toBe('true');
         expect(remove.textContent).toContain('Another space or folder has chats in this worktree');
         await click(row(CLEAN_MERGED)!.querySelector<HTMLElement>('button[aria-label^="More for"]')!);
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         const selected = row(CLEAN_MERGED)?.querySelector<HTMLInputElement>('input[type="checkbox"]');
         expect([selected?.disabled, selected?.checked]).toEqual([true, false]);
         await click(textButton(confirmation(), 'Remove 1 worktree…')!);
@@ -1164,7 +1164,7 @@ describe('Remove in Manage worktrees', () => {
 
     it('lets the person select changed and unmerged worktrees after showing their consequences', async () => {
         await open({ data: dataWithKinds() });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const choices = [
             ...confirmation().querySelectorAll<HTMLInputElement>(
@@ -1211,7 +1211,7 @@ describe('Remove in Manage worktrees', () => {
         };
         data.chats.push(thread);
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const linked = confirmation().querySelector<HTMLInputElement>(
             `input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`
@@ -1264,7 +1264,7 @@ describe('Remove in Manage worktrees', () => {
             status: 'running',
         });
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         const checked = (label: string, path: string) =>
             confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove ${label}: ${path}"]`)!.checked;
         expect([
@@ -1303,7 +1303,7 @@ describe('Remove in Manage worktrees', () => {
         };
         data.chats.push(thread);
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const choices = [
             ...confirmation().querySelectorAll<HTMLInputElement>(
@@ -1333,7 +1333,7 @@ describe('Remove in Manage worktrees', () => {
         chat.workspace = { id: 'linked', path: CLEAN_MERGED, folderId: 'fld_car_rental', ready: true, managed: false };
         data.runs.find(run => run.id === chat.orchestratorRunId)!.status = 'running';
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const choices = [
             ...confirmation().querySelectorAll<HTMLInputElement>(
@@ -1356,7 +1356,7 @@ describe('Remove in Manage worktrees', () => {
         const data = dataWithKinds();
         const base = new FixtureTransport({ data });
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const choices = [
             ...confirmation().querySelectorAll<HTMLInputElement>(
@@ -1385,7 +1385,7 @@ describe('Remove in Manage worktrees', () => {
     it('refuses to discard changes added after the selection preview', async () => {
         const data = dataWithKinds();
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const choices = [
             ...confirmation().querySelectorAll<HTMLInputElement>(
@@ -1416,7 +1416,7 @@ describe('Remove in Manage worktrees', () => {
         };
         data.worktrees!['/Users/dev/car-rental-api'] = [];
         await open({ data });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         expect(
             confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`)
@@ -1460,7 +1460,7 @@ describe('Remove in Manage worktrees', () => {
         });
         const getWorktreeRemovalStatus = vi.fn(async () => ({ originOutcome: 'deleted' }));
         await open({ data, overrides: { getWorktreeRemovalOptions, getWorktreeRemovalStatus, command: send } });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await click(textButton(confirmation(), 'Remove 1 worktree…')!);
         await settle();
         const originSwitch = [...confirmation().querySelectorAll<HTMLInputElement>('input[role="switch"]')].at(-1)!;
@@ -1505,7 +1505,7 @@ describe('Remove in Manage worktrees', () => {
         const region = createRoot(host);
         act(() => region.render(<ToastRegion />));
         try {
-            await click(textButton(confirmation(), 'Tidy up…')!);
+            await click(textButton(confirmation(), 'Tidy up')!);
             await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
             await settle();
             const branch = confirmation().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
@@ -1544,7 +1544,7 @@ describe('Remove in Manage worktrees', () => {
         });
         await open({ data, overrides: { command: delayed } });
         try {
-            await click(textButton(confirmation(), 'Tidy up…')!);
+            await click(textButton(confirmation(), 'Tidy up')!);
             await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
             await confirm('Remove 2 worktrees');
             expect(Modal.opened.map(modal => modal.name)).toEqual(['settings']);
@@ -1552,7 +1552,7 @@ describe('Remove in Manage worktrees', () => {
             await settle();
             act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
             await settle();
-            await click(textButton(confirmation(), 'Tidy up…')!);
+            await click(textButton(confirmation(), 'Tidy up')!);
             await click(textButton(confirmation(), 'Remove 1 worktree…')!);
             expect(Modal.opened).toHaveLength(1);
             expect(
@@ -1562,7 +1562,7 @@ describe('Remove in Manage worktrees', () => {
             await settle();
             expect(row(DETACHED_MERGED)).toBeNull();
             expect(confirmation().querySelector('input[aria-label^="Remove "]')).toBeNull();
-            expect(textButton(confirmation(), 'Tidy up…')).toBeDefined();
+            expect(textButton(confirmation(), 'Tidy up')).toBeDefined();
         } finally {
             await act(async () => release());
         }
@@ -1570,18 +1570,18 @@ describe('Remove in Manage worktrees', () => {
 
     it('clears cleanup selection after an individual removal', async () => {
         await open();
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         expect(confirmation().querySelector('input[aria-label^="Remove "]')).not.toBeNull();
         await askToRemove(ONE_CHANGE);
         await confirm('Remove worktree');
         expect(row(ONE_CHANGE)).toBeNull();
         expect(confirmation().querySelector('input[aria-label^="Remove "]')).toBeNull();
-        expect(textButton(confirmation(), 'Tidy up…')).toBeDefined();
+        expect(textButton(confirmation(), 'Tidy up')).toBeDefined();
     });
 
     it('does not remove anything when the selection is cleared', async () => {
         await open({ data: dataWithKinds() });
-        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Tidy up')!);
         await settle();
         const choices = [
             ...confirmation().querySelectorAll<HTMLInputElement>(
@@ -1590,8 +1590,11 @@ describe('Remove in Manage worktrees', () => {
         ];
         for (const choice of choices) await click(choice);
         expect(textButton(confirmation(), 'Remove 0 worktrees…')?.disabled).toBe(true);
-        await click(confirmation().querySelector<HTMLButtonElement>('button[aria-label="Back to worktrees"]')!);
-        expect(document.activeElement).toBe(textButton(confirmation(), 'Tidy up…'));
+        const toggle = textButton(confirmation(), 'Exit tidy up')!;
+        act(() => toggle.focus());
+        await click(toggle);
+        expect(textButton(confirmation(), 'Remove 0 worktrees…')).toBeUndefined();
+        expect(document.activeElement).toBe(textButton(confirmation(), 'Tidy up'));
         expect(removals()).toEqual([]);
     });
 

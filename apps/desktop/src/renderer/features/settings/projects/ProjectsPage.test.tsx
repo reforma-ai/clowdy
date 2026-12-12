@@ -413,7 +413,7 @@ describe('ProjectsPage project', () => {
         await flush();
 
         expect(getProjectWorktrees).toHaveBeenCalledWith(FIXTURE_EMPTY_PROJECT_ID);
-        expect(named('Tidy up…')).toBeDefined();
+        expect(named('Tidy up')).toBeDefined();
         expect(Modal.opened).toHaveLength(0);
     });
 
