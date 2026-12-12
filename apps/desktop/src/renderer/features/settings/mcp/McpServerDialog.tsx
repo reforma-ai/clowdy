@@ -15,7 +15,7 @@ import { formatCommandLine, parseCommandLine } from '../providers/commandLine';
 const TRANSPORTS: readonly { id: McpTransport; label: string }[] = [
     { id: 'stdio', label: 'Stdio (local process)' },
     { id: 'http', label: 'Streamable HTTP' },
-    { id: 'sse', label: 'SSE (v1 agents)' },
+    { id: 'sse', label: 'SSE' },
 ];
 
 function formatArgs(args: readonly string[] | undefined): string {
@@ -57,12 +57,12 @@ function parseKeyValueLines(raw: string, mode: 'env' | 'headers'): { values?: Re
 
 export interface McpServerFormProps {
     server?: McpServerEntry;
-    scopeLabel: string;
+    projectName?: string;
     onSave: (server: McpServerInput) => Promise<void>;
 }
 
 /** Add or edit form for a Clowdy-configured MCP server. */
-export function McpServerForm({ server, scopeLabel, onSave }: McpServerFormProps) {
+export function McpServerForm({ server, projectName, onSave }: McpServerFormProps) {
     const { modal } = useModalContext();
     const [name, setName] = useState(server?.name ?? '');
     const [transport, setTransport] = useState<McpTransport>(server?.transport ?? 'stdio');
@@ -114,6 +114,11 @@ export function McpServerForm({ server, scopeLabel, onSave }: McpServerFormProps
     };
 
     const candidate = buildCandidate();
+    const trimmedName = name.trim();
+    const nameCheck = trimmedName ? mcpServerInputSchema.shape.name.safeParse(trimmedName) : undefined;
+    const nameError = nameCheck && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
+    const scopeTarget = projectName ? `sessions in ${projectName}` : 'all agent sessions';
+    const description = server ? `Changes apply to new ${scopeTarget}` : `Available to ${scopeTarget}`;
 
     const submit = async () => {
         if (pending || !candidate.input) return;
@@ -131,11 +136,7 @@ export function McpServerForm({ server, scopeLabel, onSave }: McpServerFormProps
     return (
         <DialogLayout
             title={server ? 'Edit MCP server' : 'Add MCP server'}
-            description={
-                server
-                    ? `Changes apply to new sessions in ${scopeLabel}`
-                    : `Will be passed to ACP sessions in ${scopeLabel}`
-            }
+            description={description}
             onSubmit={() => void submit()}
             actions={
                 <>
@@ -148,7 +149,7 @@ export function McpServerForm({ server, scopeLabel, onSave }: McpServerFormProps
                 </>
             }
         >
-            <FormField layout="vertical">
+            <FormField layout="vertical" isInvalid={Boolean(nameError)}>
                 <FormField.Label>Name</FormField.Label>
                 <Input
                     aria-label="Name"
@@ -159,14 +160,13 @@ export function McpServerForm({ server, scopeLabel, onSave }: McpServerFormProps
                     maxLength={64}
                     autoFocus
                 />
-                <FormField.Description>Letters, digits, _ and - (cannot be clowdy)</FormField.Description>
+                <FormField.Error>{nameError}</FormField.Error>
             </FormField>
 
             <FormField layout="vertical">
                 <FormField.Label>Transport</FormField.Label>
                 <Select
                     aria-label="Transport"
-                    size="sm"
                     items={TRANSPORTS}
                     selectedKey={transport}
                     onSelectionChange={(key: unknown) => typeof key === 'string' && setTransport(key as McpTransport)}

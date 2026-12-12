@@ -51,12 +51,15 @@ export const McpSection = observer(function McpSection() {
         })),
     ];
 
-    const scopeLabel = project ? project.name : 'Global';
     const openServerDialog = (server?: McpServerEntry) => {
         openFormDialog({
             width: 480,
             component: (
-                <McpServerForm server={server} scopeLabel={scopeLabel} onSave={input => upsert(project?.id, input)} />
+                <McpServerForm
+                    server={server}
+                    projectName={project?.name}
+                    onSave={input => upsert(project?.id, input)}
+                />
             ),
         });
     };
