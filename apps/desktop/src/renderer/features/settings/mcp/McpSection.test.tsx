@@ -44,6 +44,13 @@ const flush = () =>
         await new Promise(resolve => setTimeout(resolve, 0));
     });
 
+function setInput(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const prototype =
+        element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 const select = async (id: string) => {
     const element = container.querySelector('select')!;
     await act(async () => {
@@ -185,14 +192,6 @@ describe('McpSection', () => {
 
         expect(submit.disabled).toBe(true);
 
-        const setInput = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-            const proto =
-                el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-            setter?.call(el, value);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-        };
-
         await act(async () => {
             setInput(nameInput, 'github');
             setInput(commandInput, 'npx');
@@ -211,6 +210,66 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('github');
         expect(container.textContent).toContain('npx -y @modelcontextprotocol/server-github');
         expect(container.textContent).toContain('1 env variable');
+    });
+
+    it('edits and clears an existing bearer token while retaining other headers', async () => {
+        const data = createFixtureData();
+        data.mcpServers = [
+            {
+                id: 'remote',
+                name: 'remote',
+                scope: 'global',
+                transport: 'http',
+                enabled: true,
+                url: 'https://mcp.example.com',
+                headers: { authorization: 'bearer old-token', 'X-Client-Name': 'clowdy' },
+            },
+        ];
+        const base = new FixtureTransport({ data });
+        await open({}, base);
+        await flush();
+
+        const edit = async () => {
+            await act(async () =>
+                container.querySelector<HTMLButtonElement>('button[aria-label="Edit remote"]')!.click()
+            );
+            await flush();
+        };
+        const save = async () => {
+            await act(async () => {
+                document.body
+                    .querySelector('form')!
+                    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            });
+            await flush();
+        };
+        const tokenInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Bearer token"]')!;
+        await edit();
+        const headers = document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Headers"]')!;
+        const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        expect(tokenInput().type).toBe('password');
+        expect(tokenInput().value).toBe('old-token');
+        expect(headers.value).toBe('X-Client-Name: clowdy');
+
+        await act(async () => setInput(headers, 'aUtHoRiZaTiOn: Basic example\nX-Client-Name: clowdy'));
+        expect(submit.disabled).toBe(true);
+        expect(document.body.textContent).toContain('Use either the Bearer token field or an Authorization header');
+
+        await act(async () => {
+            setInput(headers, 'X-Client-Name: clowdy');
+            setInput(tokenInput(), 'new-token');
+        });
+        expect(submit.disabled).toBe(false);
+        await save();
+        expect((await base.getMcp()).servers[0]?.headers).toEqual({
+            Authorization: 'Bearer new-token',
+            'X-Client-Name': 'clowdy',
+        });
+
+        await edit();
+        await act(async () => setInput(tokenInput(), ''));
+        await save();
+        expect((await base.getMcp()).servers[0]?.headers).toEqual({ 'X-Client-Name': 'clowdy' });
     });
 
     it('groups provider config files into separate cards by folder for multi-folder spaces', async () => {

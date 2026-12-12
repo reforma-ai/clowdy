@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { FormField } from '@clowdy/components/FormField';
-import { Input } from '@clowdy/components/Input';
+import { Input, PasswordInput } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
@@ -28,6 +28,25 @@ function formatMap(record: Record<string, string> | undefined, separator: '=' | 
     return Object.entries(record)
         .map(([key, value]) => `${key}${separator}${value}`)
         .join('\n');
+}
+
+function isAuthorizationHeader(name: string): boolean {
+    return name.toLowerCase() === 'authorization';
+}
+
+function readHttpFields(headers: Record<string, string> | undefined) {
+    const remaining = { ...headers };
+    const authorization = Object.keys(remaining).filter(isAuthorizationHeader);
+    let bearerToken = '';
+    if (authorization.length === 1) {
+        const name = authorization[0]!;
+        const token = remaining[name]?.trim().match(/^Bearer[ \t]+(\S+)$/i)?.[1];
+        if (token) {
+            bearerToken = token;
+            delete remaining[name];
+        }
+    }
+    return { bearerToken, headersText: formatMap(remaining, ': ') };
 }
 
 function parseKeyValueLines(raw: string, mode: 'env' | 'headers'): { values?: Record<string, string>; error?: string } {
@@ -70,9 +89,19 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const [argsText, setArgsText] = useState(() => formatArgs(server?.args));
     const [envText, setEnvText] = useState(() => formatMap(server?.env, '='));
     const [url, setUrl] = useState(server?.url ?? '');
-    const [headersText, setHeadersText] = useState(() => formatMap(server?.headers, ': '));
+    const [httpFields, setHttpFields] = useState(() => readHttpFields(server?.headers));
     const [pending, setPending] = useState(false);
     const [submitError, setSubmitError] = useState('');
+
+    const token = httpFields.bearerToken.trim();
+    const tokenError = /\s/.test(token) ? 'Enter the token without spaces or a Bearer prefix' : undefined;
+    const parsedHeaders = parseKeyValueLines(httpFields.headersText, 'headers');
+    const headers = parsedHeaders.values ?? {};
+    const headersError =
+        parsedHeaders.error ??
+        (token && Object.keys(headers).some(isAuthorizationHeader)
+            ? 'Use either the Bearer token field or an Authorization header'
+            : undefined);
 
     const buildCandidate = (): { input?: McpServerInput; error?: string } => {
         if (transport === 'stdio') {
@@ -96,15 +125,14 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             return { input: validated.data };
         }
 
-        const parsedHeaders = parseKeyValueLines(headersText, 'headers');
-        if (parsedHeaders.error) return { error: parsedHeaders.error };
+        if (tokenError || headersError) return { error: tokenError ?? headersError };
         const input: McpServerInput = {
             ...(server && { id: server.id }),
             name,
             transport,
             enabled: server?.enabled ?? true,
             url,
-            ...(parsedHeaders.values && { headers: parsedHeaders.values }),
+            headers: token ? { ...headers, Authorization: `Bearer ${token}` } : parsedHeaders.values,
         };
         const validated = mcpServerInputSchema.safeParse(input);
         if (!validated.success) {
@@ -227,15 +255,27 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                             maxLength={4000}
                         />
                     </FormField>
-                    <FormField layout="vertical">
+                    <FormField layout="vertical" isInvalid={Boolean(tokenError)}>
+                        <FormField.Label>Bearer token</FormField.Label>
+                        <PasswordInput
+                            aria-label="Bearer token"
+                            autoComplete="off"
+                            value={httpFields.bearerToken}
+                            onChange={bearerToken => setHttpFields(fields => ({ ...fields, bearerToken }))}
+                        />
+                        <FormField.Error>{tokenError}</FormField.Error>
+                    </FormField>
+                    <FormField layout="vertical" isInvalid={Boolean(headersError)}>
                         <FormField.Label>Headers</FormField.Label>
                         <Textarea
                             aria-label="Headers"
-                            value={headersText}
-                            onChange={setHeadersText}
+                            value={httpFields.headersText}
+                            onChange={headersText => setHttpFields(fields => ({ ...fields, headersText }))}
                             rows={3}
-                            placeholder="Authorization: Bearer your-token"
+                            placeholder="X-Client-Name: my-app"
+                            spellCheck={false}
                         />
+                        <FormField.Error>{headersError}</FormField.Error>
                     </FormField>
                 </>
             )}

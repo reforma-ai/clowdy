@@ -51,15 +51,15 @@ export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: 
                     <Chip size="xs" tone="neutral">
                         {server.transport}
                     </Chip>
+                    {meta && (
+                        <Text variant="xs" color="secondary" whitespace="nowrap">
+                            {meta}
+                        </Text>
+                    )}
                 </div>
                 <Text variant="sm" color="secondary" className={styles.summary}>
                     {serverSummary(server)}
                 </Text>
-                {meta && (
-                    <Text variant="xs" color="secondary">
-                        {meta}
-                    </Text>
-                )}
             </div>
 
             <div className={styles.side}>
