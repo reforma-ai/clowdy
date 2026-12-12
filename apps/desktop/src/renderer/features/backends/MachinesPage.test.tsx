@@ -187,7 +187,8 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN]);
 
         expect(text(container)).toContain('MacBook Pro');
-        expect(text(container)).toContain('M2 Max, 32 GB, 16-inch, macOS 27.3');
+        expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
+        expect(text(container)).not.toContain('Local only');
         expect(text(container)).not.toContain('Studio Mac');
     });
 

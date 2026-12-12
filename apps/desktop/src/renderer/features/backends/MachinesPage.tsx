@@ -75,9 +75,9 @@ function machineSubtitle(
 ): string {
     if (!computerInfo) return `Your current device, ${osSummary}`;
     const parts: string[] = [];
-    if (computerInfo.chip) parts.push(computerInfo.chip.replace(/^Apple\s+/i, ''));
-    if (computerInfo.memory) parts.push(computerInfo.memory);
     if (modelDetail) parts.push(modelDetail);
+    if (computerInfo.memory) parts.push(computerInfo.memory);
+    if (computerInfo.chip) parts.push(computerInfo.chip.replace(/^Apple\s+/i, ''));
     parts.push(computerInfo.osVersion ?? osSummary);
     return parts.join(', ');
 }
@@ -231,9 +231,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 <RowTitle
                                     name={headline}
                                     chips={
-                                        remoteControlOn
-                                            ? [{ label: 'Remote access on', tone: 'success' }]
-                                            : [{ label: 'Local only', tone: 'neutral' }]
+                                        remoteControlOn ? [{ label: 'Remote access on', tone: 'success' }] : undefined
                                     }
                                 />
                                 <Text variant="xs" color="secondary">
