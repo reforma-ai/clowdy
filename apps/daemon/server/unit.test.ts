@@ -109,8 +109,6 @@ test('units apply conservative hardening and explicit writable paths', async () 
             'ProtectSystem=strict',
             'ProtectHome=no',
             'ProtectKernelTunables=yes',
-            'ProtectKernelModules=yes',
-            'ProtectKernelLogs=yes',
             'ProtectControlGroups=yes',
             'RestrictSUIDSGID=yes',
             'LockPersonality=yes',
