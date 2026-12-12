@@ -237,7 +237,18 @@ describe('Markdown', () => {
         });
     });
 
-    it('closes Markdown that is still arriving', () => {
+    it('closes Markdown that is still arriving and keeps inline code chips intact while streaming', () => {
         expect(html('Half **bold', {}, { streaming: true })).toContain('data-streamdown="strong"');
+
+        const streamingChips = html(
+            'Edit `src/booking/price.ts` and `CAR-24` and run `bun test`.',
+            { taskOfKey: key => (key === 'CAR-24' ? { id: 't-24', key, title: 'Rebuild the form' } : undefined) },
+            { streaming: true }
+        );
+        expect(streamingChips).toContain('data-streamdown="inline-code-chip"');
+        expect(streamingChips).toContain('aria-label="Open src/booking/price.ts"');
+        expect(streamingChips).toContain('aria-label="CAR-24, In progress"');
+        expect(streamingChips).toContain('data-streamdown="inline-code"');
+        expect(streamingChips).not.toContain('--sd-delay:');
     });
 });

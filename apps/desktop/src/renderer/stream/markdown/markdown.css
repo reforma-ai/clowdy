@@ -251,6 +251,16 @@
         --code-copy-fill: var(--color-secondary-muted);
     }
 
+    [data-streamdown='inline-code']:has([data-sd-animate]),
+    [data-streamdown='inline-code-chip']:has([data-sd-animate]) {
+        animation: sd-fadeIn 150ms ease both;
+    }
+
+    [data-streamdown='inline-code']:has([data-sd-animate]) [data-sd-animate],
+    [data-streamdown='inline-code-chip']:has([data-sd-animate]) [data-sd-animate] {
+        animation: none;
+    }
+
     @media (hover: hover) {
         [data-streamdown='code-block']:not(:hover, :has(:focus-visible)) > [data-code-copy] {
             opacity: 0;
@@ -420,7 +430,9 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        [data-sd-animate] {
+        [data-sd-animate],
+        [data-streamdown='inline-code'],
+        [data-streamdown='inline-code-chip'] {
             animation: none;
         }
     }
