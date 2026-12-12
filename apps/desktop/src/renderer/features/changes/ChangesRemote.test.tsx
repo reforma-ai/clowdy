@@ -1582,7 +1582,8 @@ describe('merging branches from the sync menu', () => {
         await settle();
 
         alert = dialog().querySelector('[role="alert"]');
-        expect(alert?.textContent).toBe('Check out dev before merging into it');
+        expect(alert?.textContent).toContain('Check out dev in the main worktree or another worktree');
+        expect(alert?.textContent).toContain('If dev is on your remote, you can create a pull request targeting it');
         expect(button('Create merge commit').disabled).toBe(true);
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'preview']);
     });
