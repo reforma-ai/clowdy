@@ -186,6 +186,10 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             detail: { from: 24, to: 25, backup: expect.stringMatching(/^backend\.v24-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            detail: { from: 25, to: 26, backup: expect.stringMatching(/^backend\.v25-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.

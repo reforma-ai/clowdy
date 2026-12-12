@@ -1,13 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { BACKEND_MACHINE_OPS, BACKEND_MACHINE_PLATFORMS, BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
+import { normalizeVerificationCode, verificationCode } from './auth';
 import { BackendError, digest, nameOf } from './store';
 
 import type {
+    BackendControllerPairing,
     BackendCredential,
     BackendId,
     BackendMachine,
     BackendMachineCapabilities,
+    BackendMachineController,
     BackendMachineOp,
     BackendMachinePlatform,
     BackendMachineRequest,
@@ -38,6 +41,7 @@ interface MachineRow {
     capabilities: string | null;
     lastSeenAt: number | null;
     revokedAt: number | null;
+    controllerRequired: number;
 }
 interface WorkspaceGrantRow {
     machineId: string;
@@ -104,6 +108,7 @@ export class BackendMachines {
         const now = Date.now();
         if (now < this.nextCleanup) return;
         this.db.run('DELETE FROM pairings WHERE expiresAt<?', [now]);
+        this.db.run('DELETE FROM controller_pairings WHERE expiresAt<?', [now]);
         this.db.run("DELETE FROM machine_requests WHERE state IN ('completed','failed','expired') AND updatedAt<?", [
             now - MACHINE_REQUEST_RETENTION_MS,
         ]);
@@ -122,11 +127,25 @@ export class BackendMachines {
             .get(machineId) as MachineRow | null;
     }
 
-    /** The owner always; a team machine's members, or only the allowed ones when it is restricted. */
-    private canUse(machine: MachineRow, userId: string): boolean {
+    private hasActiveController(machineId: string, credentialId?: string | null): boolean {
+        if (!credentialId) return false;
+        return !!this.db
+            .query(
+                `SELECT 1 FROM machine_controllers mc
+                JOIN credential_lifecycle cl ON cl.id=mc.credentialId
+                JOIN users u ON u.id=mc.userId
+                WHERE mc.machineId=? AND mc.credentialId=? AND mc.revokedAt IS NULL
+                AND u.disabledAt IS NULL AND (cl.expiresAt IS NULL OR cl.expiresAt > ?)`
+            )
+            .get(machineId, credentialId, Date.now());
+    }
+
+    /** The owner always; an approved controller when code approval is enabled; otherwise team members allowed on the machine. */
+    private canUse(machine: MachineRow, userId: string, credentialId?: string | null): boolean {
         // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
         if (!this.store.isActiveUser(machine.ownerUserId)) return false;
         if (machine.ownerUserId === userId) return true;
+        if (machine.controllerRequired && this.hasActiveController(machine.id, credentialId)) return true;
         if (!machine.teamId || !this.store.isMember(machine.teamId, userId)) return false;
         return (
             !machine.restricted ||
@@ -140,10 +159,15 @@ export class BackendMachines {
     }
 
     /** A machine the client may use; any other answers `not_found`, so its existence is not disclosed. */
-    private usable(actor: BackendPrincipal, machineId: string): { machine: MachineRow; userId: string } {
+    private usable(
+        actor: BackendPrincipal,
+        machineId: string,
+        credentialId?: string | null
+    ): { machine: MachineRow; userId: string } {
         const userId = this.client(actor);
         const machine = this.row(machineId);
-        if (!machine || !this.canUse(machine, userId)) throw new BackendError('not_found', 'Machine not found');
+        if (!machine || !this.canUse(machine, userId, credentialId))
+            throw new BackendError('not_found', 'Machine not found');
         return { machine, userId };
     }
 
@@ -164,9 +188,19 @@ export class BackendMachines {
      * owner's explicit grant made for the Organization the machine is shared with now, while the owner and the member are both
      * active members of it and the member is allowed on the machine. Everyone else, administrators included, has none.
      */
-    private workspaceAccess(machine: MachineRow, userId: string): BackendMachineWorkspaceAccess {
-        if (!this.canUse(machine, userId)) return 'none';
-        if (machine.ownerUserId === userId) return 'owner';
+    private workspaceAccess(
+        machine: MachineRow,
+        userId: string,
+        credentialId?: string | null
+    ): BackendMachineWorkspaceAccess {
+        if (!this.canUse(machine, userId, credentialId)) return 'none';
+        if (machine.controllerRequired) {
+            if (credentialId === undefined && machine.ownerUserId === userId) return 'owner';
+            if (this.hasActiveController(machine.id, credentialId)) return 'owner';
+            if (machine.ownerUserId === userId) return 'none';
+        } else if (machine.ownerUserId === userId) {
+            return 'owner';
+        }
         const grant = this.db
             .query('SELECT teamId FROM machine_workspace_grants WHERE machineId=? AND userId=?')
             .get(machine.id, userId) as { teamId: string } | null;
@@ -179,12 +213,30 @@ export class BackendMachines {
      * recheck. Only a member credential qualifies; a machine the member may not use is `not_found` as everywhere else, and one
      * they may use without full trust is `forbidden`. It does not look at whether the machine is online or what it advertises.
      */
-    authorizeWorkspace(actor: BackendPrincipal, machineId: string): BackendWorkspaceAuthorization {
+    authorizeWorkspace(
+        actor: BackendPrincipal,
+        machineId: string,
+        credentialId?: string | null
+    ): BackendWorkspaceAuthorization {
         const userId = this.client(actor);
         const machine = this.row(machineId);
-        if (!machine || !this.canUse(machine, userId)) throw new BackendError('not_found', 'Machine not found');
-        const access = this.workspaceAccess(machine, userId);
-        if (access === 'none') throw new BackendError('forbidden', 'You have no workspace access to this machine');
+        if (!machine || !this.canUse(machine, userId, credentialId))
+            throw new BackendError('not_found', 'Machine not found');
+        const access = this.workspaceAccess(machine, userId, credentialId);
+        if (access === 'none')
+            throw new BackendError(
+                'forbidden',
+                machine.controllerRequired
+                    ? 'Approve this device with a pairing code to control this machine'
+                    : 'You have no workspace access to this machine'
+            );
+        if (credentialId && this.hasActiveController(machine.id, credentialId)) {
+            const now = Date.now();
+            this.db.run(
+                'UPDATE machine_controllers SET lastSeenAt=? WHERE machineId=? AND credentialId=? AND revokedAt IS NULL AND (lastSeenAt IS NULL OR lastSeenAt<?)',
+                [now, machine.id, credentialId, now - 60_000]
+            );
+        }
         return { machineId: machine.id, ownerUserId: machine.ownerUserId, userId, access };
     }
 
@@ -288,7 +340,26 @@ export class BackendMachines {
             .immediate();
     }
 
-    private view(machine: MachineRow, userId: string | null, online: boolean): BackendMachineView {
+    private controllers(machineId: string): BackendMachineController[] {
+        return this.db
+            .query(
+                `SELECT mc.id, mc.userId, u.name AS userName, mc.name, mc.platform, mc.createdAt, mc.lastSeenAt
+                FROM machine_controllers mc
+                JOIN users u ON u.id=mc.userId
+                JOIN credential_lifecycle cl ON cl.id=mc.credentialId
+                WHERE mc.machineId=? AND mc.revokedAt IS NULL AND u.disabledAt IS NULL
+                AND (cl.expiresAt IS NULL OR cl.expiresAt > ?)
+                ORDER BY mc.createdAt DESC`
+            )
+            .all(machineId, Date.now()) as BackendMachineController[];
+    }
+
+    private view(
+        machine: MachineRow,
+        userId: string | null,
+        online: boolean,
+        credentialId?: string | null
+    ): BackendMachineView {
         const view: BackendMachineView = {
             id: machine.id,
             name: machine.name,
@@ -300,6 +371,7 @@ export class BackendMachines {
             capabilities: machine.capabilities ? JSON.parse(machine.capabilities) : null,
             online,
             lastSeenAt: machine.lastSeenAt,
+            controllerRequired: !!machine.controllerRequired,
         };
         if (userId === null || userId === machine.ownerUserId) {
             view.allowedUserIds = (
@@ -315,11 +387,12 @@ export class BackendMachines {
                 }[]
             ).map(row => row.spaceId);
             view.workspace = {
-                access: userId === null ? 'none' : 'owner',
+                access: userId === null ? 'none' : this.workspaceAccess(machine, userId, credentialId),
                 grants: this.workspaceGrants(machine),
             };
+            view.controllers = this.controllers(machine.id);
         } else {
-            const access = this.workspaceAccess(machine, userId);
+            const access = this.workspaceAccess(machine, userId, credentialId);
             view.workspace = { access };
             if (access === 'granted') {
                 view.spaceIds = (
@@ -426,27 +499,34 @@ export class BackendMachines {
         );
     }
 
-    list(actor: BackendPrincipal, online: (machineId: string) => boolean): BackendMachineView[] {
+    list(
+        actor: BackendPrincipal,
+        online: (machineId: string) => boolean,
+        credentialId?: string | null
+    ): BackendMachineView[] {
         const rows = this.db.query('SELECT * FROM machines WHERE revokedAt IS NULL ORDER BY id').all() as MachineRow[];
         if (actor.backendId === this.store.backendId && actor.kind === 'admin')
             return rows.map(row => this.view(row, null, online(row.id)));
         const userId = this.client(actor);
-        return rows.filter(row => this.canUse(row, userId)).map(row => this.view(row, userId, online(row.id)));
+        return rows
+            .filter(row => this.canUse(row, userId, credentialId))
+            .map(row => this.view(row, userId, online(row.id), credentialId));
     }
 
-    get(actor: BackendPrincipal, machineId: string, online: boolean): BackendMachineView {
+    get(actor: BackendPrincipal, machineId: string, online: boolean, credentialId?: string | null): BackendMachineView {
         if (actor.backendId === this.store.backendId && actor.kind === 'admin')
             return this.view(this.owned(actor, machineId), null, online);
         this.cleanup();
-        const { machine, userId } = this.usable(actor, machineId);
-        return this.view(machine, userId, online);
+        const { machine, userId } = this.usable(actor, machineId, credentialId);
+        return this.view(machine, userId, online, credentialId);
     }
 
     update(
         actor: BackendPrincipal,
         machineId: string,
         body: Record<string, unknown>,
-        online: boolean
+        online: boolean,
+        credentialId?: string | null
     ): BackendMachineView {
         const machine = this.owned(actor, machineId);
         this.db
@@ -479,11 +559,136 @@ export class BackendMachines {
                         this.db.run('UPDATE machines SET restricted=1 WHERE id=?', [machineId]);
                     }
                 }
+                if (body.controllerRequired !== undefined) {
+                    if (typeof body.controllerRequired !== 'boolean') throw new BackendError('invalid');
+                    this.db.run('UPDATE machines SET controllerRequired=? WHERE id=?', [
+                        body.controllerRequired ? 1 : 0,
+                        machineId,
+                    ]);
+                    if (!body.controllerRequired) {
+                        this.db.run('DELETE FROM controller_pairings WHERE machineId=?', [machineId]);
+                        this.db.run(
+                            'UPDATE machine_controllers SET revokedAt=? WHERE machineId=? AND revokedAt IS NULL',
+                            [Date.now(), machineId]
+                        );
+                    }
+                }
                 // A grant is bound to its share: moving or ending the share, or excluding the member, deletes it for good.
                 this.pruneWorkspaceGrants(actor, machineId, teamId !== machine.teamId ? 'unshared' : 'access-removed');
             })
             .immediate();
-        return this.view(this.row(machineId) as MachineRow, actor.kind === 'client' ? actor.userId : null, online);
+        return this.view(
+            this.row(machineId) as MachineRow,
+            actor.kind === 'client' ? actor.userId : null,
+            online,
+            credentialId
+        );
+    }
+
+    /** Owner only: enable controller approval and return a short-lived XXXX-XXXX code for another signed-in device. */
+    createControllerPairing(actor: BackendPrincipal, machineId: string): BackendControllerPairing {
+        this.cleanup();
+        this.ownedByOwner(actor, machineId);
+        const code = verificationCode();
+        const normalized = normalizeVerificationCode(code)!;
+        const expiresAt = Date.now() + PAIRING_TTL;
+        this.db
+            .transaction(() => {
+                this.db.run('UPDATE machines SET controllerRequired=1 WHERE id=?', [machineId]);
+                this.db.run('DELETE FROM controller_pairings WHERE machineId=?', [machineId]);
+                this.db.run('INSERT INTO controller_pairings VALUES (?,?,?)', [
+                    digest(normalized),
+                    machineId,
+                    expiresAt,
+                ]);
+            })
+            .immediate();
+        return { code, expiresAt };
+    }
+
+    /** Any signed-in client: redeem a controller pairing code so this credential can control that machine. */
+    redeemControllerPairing(
+        actor: BackendPrincipal,
+        credentialId: string | null,
+        body: Record<string, unknown>,
+        online: (machineId: string) => boolean
+    ): { machine: BackendMachineView } {
+        const userId = this.client(actor);
+        if (!credentialId) throw new BackendError('forbidden', 'A signed-in client session is required');
+        const normalized = normalizeVerificationCode(body.code);
+        if (!normalized) throw new BackendError('unauthorized', 'The pairing code is not valid');
+        const name = nameOf(body.name as string);
+        if (!BACKEND_MACHINE_PLATFORMS.includes(body.platform as BackendMachinePlatform))
+            throw new BackendError('invalid', 'The platform must be linux, darwin or windows');
+        const platform = body.platform as BackendMachinePlatform;
+        const machineId = this.db
+            .transaction(() => {
+                const now = Date.now();
+                const pairing = this.db
+                    .query('SELECT machineId FROM controller_pairings WHERE hash=? AND expiresAt>=?')
+                    .get(digest(normalized), now) as { machineId: string } | null;
+                if (!pairing) throw new BackendError('unauthorized', 'The pairing code is not valid');
+                const machine = this.row(pairing.machineId);
+                if (!machine || !this.store.isActiveUser(machine.ownerUserId))
+                    throw new BackendError('unauthorized', 'The pairing code is not valid');
+                this.db.run('DELETE FROM controller_pairings WHERE hash=?', [digest(normalized)]);
+                const existing = this.db
+                    .query(
+                        'SELECT id FROM machine_controllers WHERE machineId=? AND credentialId=? AND revokedAt IS NULL'
+                    )
+                    .get(machine.id, credentialId) as { id: string } | null;
+                const controllerId = existing?.id ?? crypto.randomUUID();
+                if (existing) {
+                    this.db.run('UPDATE machine_controllers SET name=?, platform=?, lastSeenAt=? WHERE id=?', [
+                        name,
+                        platform,
+                        now,
+                        controllerId,
+                    ]);
+                } else {
+                    this.db.run('INSERT INTO machine_controllers VALUES (?,?,?,?,?,?,?,?,NULL)', [
+                        controllerId,
+                        machine.id,
+                        credentialId,
+                        userId,
+                        name,
+                        platform,
+                        now,
+                        now,
+                    ]);
+                }
+                this.store.audit(actor, 'machine.controller-paired', machine.teamId, userId, {
+                    machineId: machine.id,
+                    controllerId,
+                    name,
+                    platform,
+                });
+                return machine.id;
+            })
+            .immediate();
+        const machine = this.row(machineId) as MachineRow;
+        return { machine: this.view(machine, userId, online(machine.id), credentialId) };
+    }
+
+    /** Owner only: revoke one approved controller device. */
+    revokeController(actor: BackendPrincipal, machineId: string, controllerId: unknown): void {
+        const machine = this.ownedByOwner(actor, machineId);
+        const id = printable(controllerId, 'controllerId');
+        this.db
+            .transaction(() => {
+                const row = this.db
+                    .query(
+                        'SELECT id, userId FROM machine_controllers WHERE id=? AND machineId=? AND revokedAt IS NULL'
+                    )
+                    .get(id, machineId) as { id: string; userId: string } | null;
+                if (!row) return;
+                this.db.run('UPDATE machine_controllers SET revokedAt=? WHERE id=?', [Date.now(), id]);
+                this.store.audit(actor, 'machine.controller-revoked', machine.teamId, row.userId, {
+                    machineId,
+                    controllerId: id,
+                });
+            })
+            .immediate();
     }
 
     /** Unpairs: the credential stops working; live claims are released and open requests fail. */
@@ -494,7 +699,15 @@ export class BackendMachines {
             .transaction(() => {
                 this.dropCredentials(machineId);
                 this.store.revokeWorkspaceGrants(actor, 'machine-removed', 'g.machineId=?', [machineId]);
-                this.db.run('UPDATE machines SET revokedAt=?, teamId=NULL, restricted=0 WHERE id=?', [now, machineId]);
+                this.db.run('DELETE FROM controller_pairings WHERE machineId=?', [machineId]);
+                this.db.run('UPDATE machine_controllers SET revokedAt=? WHERE machineId=? AND revokedAt IS NULL', [
+                    now,
+                    machineId,
+                ]);
+                this.db.run(
+                    'UPDATE machines SET revokedAt=?, teamId=NULL, restricted=0, controllerRequired=0 WHERE id=?',
+                    [now, machineId]
+                );
                 this.db.run('DELETE FROM machine_users WHERE machineId=?', [machineId]);
                 const spaces = this.db.query('SELECT spaceId FROM machine_grants WHERE machineId=?').all(machineId) as {
                     spaceId: string;

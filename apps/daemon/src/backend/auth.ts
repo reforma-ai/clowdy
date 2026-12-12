@@ -11,8 +11,8 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 8;
 /** Wrong verification codes a desktop authorization tolerates before it is dropped. */
 export const DESKTOP_CODE_ATTEMPTS = 5;
-/** `XXXX-XXXX`: shown by the desktop, typed in the browser; never in a URL. */
-function verificationCode(): string {
+/** `XXXX-XXXX`: shown by the desktop, typed in the browser or on another device; never in a URL. */
+export function verificationCode(): string {
     const symbols = [...randomBytes(CODE_LENGTH)].map(byte => CODE_ALPHABET[byte % CODE_ALPHABET.length]).join('');
     return `${symbols.slice(0, 4)}-${symbols.slice(4)}`;
 }
