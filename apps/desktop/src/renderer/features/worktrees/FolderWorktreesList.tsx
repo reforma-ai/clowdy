@@ -1,17 +1,19 @@
 import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
-import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout } from '@clowdy/components/modals';
+import { ModalContext } from '@clowdy/components/Modal';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { ArrowLeft, AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
-import { reaction, runInAction } from 'mobx';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { runInAction } from 'mobx';
+import { use, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { openChat } from '../chats/archiveChat';
 import { refreshFolderGit } from '../openWith';
+import { openFolderSettings } from '../settings/projects/FolderWorkspaceDialog';
 import { openCreateWorktree } from './CreateWorktreeDialog';
 import { canRemove, confirmTidyWorktrees, eligible, keyOf, onTidyFinished } from './confirmTidyWorktrees';
 import styles from './ManageWorktrees.module.css';
@@ -21,18 +23,19 @@ import { WorktreeGroup, type WorktreeRowActions } from './WorktreeRow';
 import { WorktreesSkeleton } from './WorktreesSkeleton';
 import { repositoryGroups } from './worktreeView';
 
-import type { FolderWorktrees, ProjectId, WorktreeChat, WorktreeInfo } from '@clowdy/protocol';
+import type { FolderId, FolderWorktrees, Project, WorktreeChat, WorktreeInfo } from '@clowdy/protocol';
 
 export function FolderWorktreesList({
-    projectId,
-    daemonId,
-    initialTidy = false,
+    project,
+    targetFolderId,
+    footerTarget,
 }: {
-    projectId: ProjectId;
-    daemonId?: string;
-    initialTidy?: boolean;
+    project: Project;
+    targetFolderId?: FolderId;
+    footerTarget: HTMLElement | null;
 }) {
-    const [tidy, setTidy] = useState(initialTidy);
+    const projectId = project.id;
+    const [tidy, setTidy] = useState(false);
     const [selected, setSelected] = useState<ReadonlySet<string>>();
     const tidyButton = useRef<HTMLButtonElement>(null);
     const restoreTidyFocus = useRef(false);
@@ -43,8 +46,8 @@ export function FolderWorktreesList({
         }
     }, [tidy]);
     const root = useRootStore();
-    const { modal } = useModalContext();
-    const resolvedDaemonId = daemonId ?? root.resolveDaemonId({ projectId });
+    const modal = use(ModalContext)?.modal;
+    const resolvedDaemonId = root.resolveDaemonId({ projectId });
     const read = useProjectWorktrees(projectId, true, resolvedDaemonId);
     const [cleanupRead, setCleanupRead] = useState<ProjectWorktrees>();
     // Hold the preview the person selected from. A background refresh must not replace a selected checkout.
@@ -64,14 +67,7 @@ export function FolderWorktreesList({
         if (tidy && !cleanupRead && read.folders && read.snapshot && !read.failed && !read.refreshing)
             setCleanupRead(read);
     }, [tidy, cleanupRead, read]);
-    const project =
-        typeof root.projectById === 'function'
-            ? root.projectById(projectId)
-            : (root.projects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project);
-    const groups = useMemo(
-        () => (folders && project ? repositoryGroups(folders, project.folders) : undefined),
-        [folders, project]
-    );
+    const groups = useMemo(() => folders && repositoryGroups(folders, project.folders), [folders, project.folders]);
 
     const defaults =
         groups && snapshot
@@ -94,36 +90,14 @@ export function FolderWorktreesList({
             }))
     );
 
-    // The window belongs to one project, which it can be opened for from Settings without the window showing it: it only closes when that project is removed, and there is
-    // nothing here to manage then. Its rows read the project by its id, not the window's selected one.
-    useEffect(
-        () =>
-            reaction(
-                () =>
-                    typeof root.projectById === 'function'
-                        ? root.projectById(projectId) !== undefined
-                        : root.projects.some(candidate => candidate.id === projectId) ||
-                          root.projectState(projectId) !== undefined,
-                isHere => {
-                    if (!isHere) modal.cancel();
-                },
-                { fireImmediately: true }
-            ),
-        [root, projectId, modal]
-    );
-
-    if (!project) return null;
-
-    // The two actions that close the window take the person to a chat or to the new-chat page, whose message box takes the focus: the window must not hand it back, after its
-    // closing animation, to the button that opened it.
-    const leave = () => void modal.cancel({ restoreFocus: false });
-    const uiProjectId = root.uiProjectIdFor(projectId);
-    // Opened from Settings, the window may be for a project the app does not show: the person is taken to it first, with Settings shut, in one step of the history.
-    const show = () =>
+    const leaveSettings = () => {
+        // The destination chat takes focus, so Settings must not restore focus to its trigger after closing.
+        void modal?.cancel({ restoreFocus: false });
         runInAction(() => {
-            root.selectProject(uiProjectId);
+            root.selectProject(root.uiProjectIdFor(projectId));
             root.ui.closeSettings();
         });
+    };
 
     // Individual worktree changes invalidate any selection made from the frozen cleanup preview.
     const reloadAfterIndividualAction = async () => {
@@ -135,7 +109,7 @@ export function FolderWorktreesList({
 
     const actions: WorktreeRowActions = {
         onNewChat: (folder, worktree) => {
-            show();
+            leaveSettings();
             if (!worktree.main) refreshFolderGit(projectId, folder.id);
             const draftDaemon = resolvedDaemonId === root.daemons.primaryId ? null : resolvedDaemonId;
             // The main folder's chat has no folder of its own: it follows the main folder, as the sidebar's New chat does. The folder's own checkout is no worktree to choose.
@@ -146,17 +120,14 @@ export function FolderWorktreesList({
                 null,
                 draftDaemon
             );
-            leave();
         },
         onOpenChat: (chat: WorktreeChat) => {
-            show();
+            leaveSettings();
 
             const state = root.projectState(projectId);
 
             if (state) void openChat(root, state, root.projectUi(projectId), chat.id);
             else root.projectUi(projectId).openChat(chat.id);
-
-            leave();
         },
         onRemove: (group: FolderWorktrees, worktree: WorktreeInfo) =>
             void openRemoveWorktree({
@@ -170,123 +141,134 @@ export function FolderWorktreesList({
     };
 
     return (
-        <DialogLayout
-            title="Worktrees"
-            description="Worktrees are separate folders for the same Git repository, so you can make changes independently without affecting your original project files"
-        >
+        <PlaceTransportProvider value={root.transportFor({ projectId, daemonId: resolvedDaemonId })}>
             <div className={styles.groups}>
-                <div className={`${styles.groups} ${styles.worktreeRows}`}>
-                    {failed && (
-                        <Alert color={groups ? 'warning' : 'danger'} role={groups ? 'status' : 'alert'}>
-                            <AlertIcon>
-                                <AttentionCircle />
-                            </AlertIcon>
-                            <AlertDescription>
-                                {groups ? "Couldn't refresh the list" : "Couldn't load the worktrees"}
-                            </AlertDescription>
-                            <AlertAction>
-                                <Button size="xs" onPress={() => void reload()}>
-                                    Try again
-                                </Button>
-                            </AlertAction>
-                        </Alert>
-                    )}
+                {failed && (
+                    <Alert color={groups ? 'warning' : 'danger'} role={groups ? 'status' : 'alert'}>
+                        <AlertIcon>
+                            <AttentionCircle />
+                        </AlertIcon>
+                        <AlertDescription>
+                            {groups ? "Couldn't refresh the list" : "Couldn't load the worktrees"}
+                        </AlertDescription>
+                        <AlertAction>
+                            <Button size="xs" onPress={() => void reload()}>
+                                Try again
+                            </Button>
+                        </AlertAction>
+                    </Alert>
+                )}
 
-                    <div className={styles.groups}>
-                        {groups === undefined && !failed && <WorktreesSkeleton />}
-                        {groups && groups.length === 0 && (
-                            <PanelEmptyState fill={false} label="No git repositories in this space" />
-                        )}
-                        <For each={groups ?? []}>
-                            {({ group, folder }) => (
-                                <WorktreeGroup
-                                    key={group.folderId}
-                                    projectId={projectId}
-                                    group={group}
-                                    folder={folder}
-                                    onCreate={() =>
-                                        openCreateWorktree({
-                                            root,
-                                            projectId,
-                                            folderId: group.folderId,
-                                            reload: reloadAfterIndividualAction,
-                                        })
-                                    }
-                                    selection={
-                                        tidy
-                                            ? {
-                                                  isSelected: row => selection.has(keyOf(group.folderId, row.path)),
-                                                  onChange: (row, checked) => {
-                                                      const next = new Set(selection);
-                                                      const key = keyOf(group.folderId, row.path);
-                                                      if (checked) next.add(key);
-                                                      else next.delete(key);
-                                                      setSelected(next);
-                                                  },
-                                              }
-                                            : undefined
-                                    }
-                                    {...actions}
-                                />
-                            )}
-                        </For>
-                    </div>
-                </div>
-                <div className={styles.footer}>
-                    {tidy ? (
-                        <>
-                            <Button
-                                variant="bordered"
-                                iconOnly
-                                autoFocus
-                                aria-label="Back to worktrees"
-                                tooltip="Back"
-                                onPress={() => {
-                                    restoreTidyFocus.current = true;
-                                    setTidy(false);
-                                    setCleanupRead(undefined);
-                                    setSelected(undefined);
-                                }}
-                            >
-                                <ArrowLeft />
-                            </Button>
-                            <Button
-                                color="danger"
-                                fullWidth
-                                isDisabled={!choices.length || !snapshot || failed || read.refreshing}
-                                onPress={() => {
-                                    if (!snapshot) return;
-                                    confirmTidyWorktrees({
-                                        root,
-                                        project,
-                                        projectId,
-                                        choices,
-                                        snapshot,
-                                        onStart: () => void modal.cancel(),
-                                    });
-                                }}
-                            >
-                                Remove {choices.length} {choices.length === 1 ? 'worktree' : 'worktrees'}…
-                            </Button>
-                        </>
-                    ) : (
-                        <Button
-                            ref={tidyButton}
-                            color="contrast"
-                            fullWidth
-                            isDisabled={!groups || !snapshot || failed || read.refreshing}
-                            onPress={() => {
-                                setCleanupRead(read);
-                                setSelected(defaults);
-                                setTidy(true);
-                            }}
-                        >
-                            <Broom />
-                            Tidy up…
-                        </Button>
+                <div className={styles.groups}>
+                    {groups === undefined && !failed && <WorktreesSkeleton />}
+                    {groups && groups.length === 0 && (
+                        <PanelEmptyState fill={false} label="No git repositories in this space" />
                     )}
+                    <For each={groups ?? []}>
+                        {({ group, folder }) => (
+                            <WorktreeGroup
+                                key={group.folderId}
+                                projectId={projectId}
+                                group={group}
+                                folder={folder}
+                                onCreate={() =>
+                                    openCreateWorktree({
+                                        root,
+                                        projectId,
+                                        folderId: group.folderId,
+                                        reload: reloadAfterIndividualAction,
+                                    })
+                                }
+                                scrollToFolder={targetFolderId === group.folderId}
+                                onSetup={
+                                    project.personal || tidy
+                                        ? undefined
+                                        : () =>
+                                              openFolderSettings({
+                                                  root,
+                                                  projectId,
+                                                  folderId: folder.id,
+                                                  name: group.name,
+                                                  section: 'worktree',
+                                              })
+                                }
+                                selection={
+                                    tidy
+                                        ? {
+                                              isSelected: row => selection.has(keyOf(group.folderId, row.path)),
+                                              onChange: (row, checked) => {
+                                                  const next = new Set(selection);
+                                                  const key = keyOf(group.folderId, row.path);
+                                                  if (checked) next.add(key);
+                                                  else next.delete(key);
+                                                  setSelected(next);
+                                              },
+                                          }
+                                        : undefined
+                                }
+                                {...actions}
+                            />
+                        )}
+                    </For>
                 </div>
             </div>
-        </DialogLayout>
+            {footerTarget &&
+                createPortal(
+                    <div className={styles.footer}>
+                        {tidy ? (
+                            <>
+                                <Button
+                                    variant="bordered"
+                                    iconOnly
+                                    autoFocus
+                                    aria-label="Back to worktrees"
+                                    tooltip="Back"
+                                    onPress={() => {
+                                        restoreTidyFocus.current = true;
+                                        setTidy(false);
+                                        setCleanupRead(undefined);
+                                        setSelected(undefined);
+                                    }}
+                                >
+                                    <ArrowLeft />
+                                </Button>
+                                <Button
+                                    color="danger"
+                                    fullWidth
+                                    isDisabled={!choices.length || !snapshot || failed || read.refreshing}
+                                    onPress={() => {
+                                        if (!snapshot) return;
+                                        confirmTidyWorktrees({
+                                            root,
+                                            project,
+                                            projectId,
+                                            choices,
+                                            snapshot,
+                                        });
+                                    }}
+                                >
+                                    Remove {choices.length} {choices.length === 1 ? 'worktree' : 'worktrees'}…
+                                </Button>
+                            </>
+                        ) : (
+                            <Button
+                                ref={tidyButton}
+                                color="contrast"
+                                fullWidth
+                                isDisabled={!groups || !snapshot || failed || read.refreshing}
+                                onPress={() => {
+                                    setCleanupRead(read);
+                                    setSelected(defaults);
+                                    setTidy(true);
+                                }}
+                            >
+                                <Broom />
+                                Tidy up…
+                            </Button>
+                        )}
+                    </div>,
+                    footerTarget
+                )}
+        </PlaceTransportProvider>
     );
 }

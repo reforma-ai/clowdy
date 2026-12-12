@@ -19,14 +19,18 @@ const check = `(async () => {
         })));
         return groups;
     };
-    document.querySelector('button[aria-label="Manage worktrees"]').click();
+    window.__clowdy.root.ui.openWorktreeSettings(window.__clowdy.root.selectedProjectId);
     while (!button('Tidy up…') || button('Tidy up…').disabled) await sleep(30);
     button('Tidy up…').click();
     await sleep(600);
     const modal = document.querySelector('[data-modal-window]');
-    const scroller = modal.querySelector('[class*=worktreeRows]');
-    const footer = modal.querySelector('[class*=footer]');
     const checkbox = [...modal.querySelectorAll('input[type=checkbox]')].filter(input => !input.disabled).at(-1);
+    const footer = modal.querySelector('button[aria-label="Back to worktrees"]').parentElement;
+    let scroller = checkbox.parentElement;
+    while (scroller && getComputedStyle(scroller).overflowY !== 'scroll') scroller = scroller.parentElement;
+    if (!scroller) throw new Error('Settings scroller did not mount');
+    if (footer.getBoundingClientRect().top < scroller.getBoundingClientRect().bottom)
+        throw new Error('Cleanup controls cover the scrollport');
     scroller.scrollTop = scroller.scrollHeight;
     await sleep(100);
     const before = { footer: footer.getBoundingClientRect().top, scroll: scroller.scrollTop, checked: checkbox.checked };
@@ -38,7 +42,7 @@ const check = `(async () => {
         await sleep(150);
         const after = { footer: footer.getBoundingClientRect().top, scroll: scroller.scrollTop, checked: checkbox.checked };
         if (Math.abs(after.footer - before.footer) > 1 || after.scroll !== before.scroll || after.checked !== (i === 0 ? !before.checked : before.checked))
-            throw new Error('Worktree dialog moved or lost its selection: ' + JSON.stringify({ before, after }));
+            throw new Error('Worktrees settings moved or lost its selection: ' + JSON.stringify({ before, after }));
         checkbox.blur();
     }
     return { scrollTop: before.scroll, footerTop: before.footer, selectionToggled: true };
@@ -58,7 +62,7 @@ const child = Bun.spawn(
         '--theme',
         'light',
         '--wait-for',
-        'button[aria-label="Manage worktrees"]',
+        'button[aria-label="Space menu"]',
         '--eval',
         check,
     ],

@@ -154,6 +154,9 @@ describe('Settings', () => {
         expect(picker.textContent).toBe('Car Rental');
         expect(picker.closest('section')?.querySelector('h2')?.textContent).toBe('Spaces and folders');
         expect(picker.closest('[data-divided]')).toBeNull();
+        const folderHeadings = () =>
+            [...container.querySelectorAll('section[data-folder-id] h3')].map(heading => heading.textContent);
+        expect(folderHeadings()).toEqual(['car-rental']);
         const favicon = picker.querySelector('img')?.src;
         expect(favicon).toMatch(/^blob:/);
 
@@ -167,6 +170,7 @@ describe('Settings', () => {
         await press(clowdy);
         expect(store.ui.settingsWorktreeTarget?.projectId).toBe(FIXTURE_EMPTY_PROJECT_ID);
         expect(picker.textContent).toBe('Clowdy');
+        expect(folderHeadings()).toEqual(['clowdy']);
     });
 
     it('remembers the default diff layout chosen in Source Control', async () => {

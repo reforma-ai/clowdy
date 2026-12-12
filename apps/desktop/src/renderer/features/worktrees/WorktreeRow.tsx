@@ -8,7 +8,7 @@ import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Folder, Merge, MergeCancel, More, NewChat, Plus, Version } from '@clowdy/icons/14';
-import { useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
@@ -252,16 +252,31 @@ export function WorktreeGroup({
     group,
     folder,
     onCreate,
+    onSetup,
+    scrollToFolder,
     selection,
     ...actions
-}: Omit<WorktreeRowProps, 'worktree'> & { onCreate: () => void }) {
+}: Omit<WorktreeRowProps, 'worktree'> & { onCreate: () => void; onSetup?: () => void; scrollToFolder: boolean }) {
     const headingId = useId();
+    const scrollToHeading = useCallback(
+        (heading: HTMLHeadingElement | null) => {
+            if (scrollToFolder) heading?.scrollIntoView({ block: 'nearest' });
+        },
+        [scrollToFolder]
+    );
 
     return (
         <section className={styles.group} aria-labelledby={headingId} data-folder-id={group.folderId}>
-            <Text as="h3" id={headingId} variant="heading-5" truncate title={group.name}>
-                {group.name}
-            </Text>
+            <div className={styles.groupHeader}>
+                <Text as="h3" ref={scrollToHeading} id={headingId} variant="heading-5" truncate title={group.name}>
+                    {group.name}
+                </Text>
+                {onSetup && (
+                    <Button size="sm" aria-label={`Folder setup for ${group.name}`} onPress={onSetup}>
+                        Folder setup…
+                    </Button>
+                )}
+            </div>
             {!group.isRepository ? (
                 <Text variant="sm" color="secondary">
                     This folder is not a git repository

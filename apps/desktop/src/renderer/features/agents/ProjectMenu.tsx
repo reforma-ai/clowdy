@@ -8,7 +8,6 @@ import { useRef, useState } from 'react';
 import { openAddFolderDialog } from '../../shell/AddFolderDialog';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { addFolders } from '../settings/projects/projectActions';
-import { openManageWorktrees } from '../worktrees';
 import { ArchiveList } from './ArchiveButton';
 import { CHAT_LIST_OPTIONS } from './chatListPreferences';
 import styles from './ProjectMenu.module.css';
@@ -74,7 +73,7 @@ export function ProjectMenu() {
                                 id="manage-worktrees"
                                 text="Manage worktrees"
                                 icon={<WorktreeFolder />}
-                                onAction={() => openManageWorktrees({ root, projectId: project.id })}
+                                onAction={() => root.ui.openWorktreeSettings(project.id)}
                             />
                         )}
                         <MenuSeparator />

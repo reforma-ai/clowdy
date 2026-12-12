@@ -1596,6 +1596,17 @@ describe('the heading', () => {
         }
     });
 
+    it('opens Worktrees settings for the current space from the space menu', async () => {
+        await press(buttonNamed('Space menu'));
+        await press(menuItem('Manage worktrees'));
+
+        expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsWorktreeTarget?.projectId]).toEqual([
+            true,
+            'worktrees',
+            FIXTURE_PROJECT_ID,
+        ]);
+    });
+
     it('opens the global archive from the keyboard and returns focus on Escape', async () => {
         const trigger = buttonNamed('Space menu');
         await press(trigger);

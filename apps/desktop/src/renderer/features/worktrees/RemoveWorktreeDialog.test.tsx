@@ -14,8 +14,8 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
-import { RootStore } from '../../stores';
-import { openManageWorktrees } from './ManageWorktrees';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { SettingsDialog } from '../settings/SettingsDialog';
 import { openRemoveWorktree } from './RemoveWorktreeDialog';
 
 import type { CommandResult } from '@clowdy/protocol';
@@ -35,6 +35,20 @@ const SUBMODULES_ONLY = '/Users/dev/worktrees/car-rental/vendor';
 const STRANDED = '/Users/dev/worktrees/car-rental/scratch';
 
 let store: RootStore;
+let settingsRoot: ReturnType<typeof createRoot> | undefined;
+
+async function mountSettings(projectId: string, folderId?: string) {
+    settingsRoot = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => {
+        store.ui.openWorktreeSettings(projectId, folderId);
+        settingsRoot!.render(
+            <RootStoreProvider value={store}>
+                <SettingsDialog />
+            </RootStoreProvider>
+        );
+    });
+}
+
 let command: ReturnType<typeof vi.fn<(input: CommandInput) => Promise<CommandResult>>>;
 let getProjectWorktrees: ReturnType<typeof vi.fn<(projectId: string) => ReturnType<Transport['getProjectWorktrees']>>>;
 
@@ -88,7 +102,7 @@ async function open({ data = dataWithKinds(), overrides = {}, folderId }: OpenOp
     await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0));
     });
-    act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID, folderId }));
+    await mountSettings(FIXTURE_PROJECT_ID, folderId);
     await settle();
 }
 
@@ -129,7 +143,7 @@ async function confirm(label: string) {
 
 /** A failure must not open a modal until the person asks for details. */
 async function checkTidyFailure(path: string) {
-    expect(Modal.opened).toHaveLength(0);
+    expect(Modal.opened.map(modal => modal.name)).toEqual(['settings']);
     const result = toast.queue.visibleToasts.find(item => item.content.title === 'Worktree cleanup finished');
     expect(result?.content.message).toContain('refused or incomplete');
     act(() => result?.content.action?.onPress());
@@ -159,7 +173,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    for (const modal of [...Modal.opened].reverse()) await modal.close(false);
+    await act(async () => {
+        for (const modal of [...Modal.opened].reverse()) await modal.close(false);
+        settingsRoot?.unmount();
+        settingsRoot = undefined;
+    });
 
     toast.queue.clear();
     vi.restoreAllMocks();
@@ -1470,7 +1488,7 @@ describe('Remove in Manage worktrees', () => {
         );
     });
 
-    it('closes both windows immediately and reports progress while cleanup is running', async () => {
+    it('keeps Settings open and reports progress while cleanup is running', async () => {
         const data = dataWithKinds();
         const base = new FixtureTransport({ data });
         let release!: () => void;
@@ -1494,12 +1512,12 @@ describe('Remove in Manage worktrees', () => {
             await click(branch);
             expect(branch.checked).toBe(false);
             await confirm('Remove 2 worktrees');
-            expect(Modal.opened).toHaveLength(0);
+            expect(Modal.opened.map(modal => modal.name)).toEqual(['settings']);
             expect(document.body.textContent).toContain('1 of 2 processed');
             expect(document.body.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('1');
             await act(async () => release());
             await settle();
-            expect(Modal.opened).toHaveLength(0);
+            expect(Modal.opened.map(modal => modal.name)).toEqual(['settings']);
             expect(document.body.textContent).toContain('Removed 2 worktrees');
             expect(document.body.querySelector('[role="progressbar"]')).toBeNull();
             expect(delayed.mock.calls.filter(([input]) => input.type === 'workspace.remove')).toEqual([
@@ -1529,8 +1547,10 @@ describe('Remove in Manage worktrees', () => {
             await click(textButton(confirmation(), 'Tidy up…')!);
             await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
             await confirm('Remove 2 worktrees');
-            expect(Modal.opened).toHaveLength(0);
-            act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+            expect(Modal.opened.map(modal => modal.name)).toEqual(['settings']);
+            act(() => store.ui.showSettingsPage('chat'));
+            await settle();
+            act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
             await settle();
             await click(textButton(confirmation(), 'Tidy up…')!);
             await click(textButton(confirmation(), 'Remove 1 worktree…')!);

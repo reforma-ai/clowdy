@@ -17,6 +17,7 @@ import {
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
+import { useState } from 'react';
 
 import { type SettingsPage, useRootStore } from '../../stores';
 import { BackendsPage, MachinesPage } from '../backends';
@@ -42,7 +43,7 @@ import type { ReactNode } from 'react';
 
 interface PageView extends SettingsNavItem {
     id: SettingsPage;
-    render: () => ReactNode;
+    render: (footerTarget: HTMLElement | null) => ReactNode;
 }
 
 /** The pages, top to bottom, with the group each is under in the sidebar. */
@@ -91,7 +92,7 @@ const PAGES: readonly PageView[] = [
         label: 'Worktrees',
         group: 'Workspace',
         icon: <WorktreeFolder />,
-        render: () => <WorktreesPage />,
+        render: footerTarget => <WorktreesPage footerTarget={footerTarget} />,
     },
     { id: 'backends', label: 'Clowdy Cloud', group: 'Workspace', icon: <Cloud />, render: () => <BackendsPage /> },
     { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
@@ -140,6 +141,7 @@ function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
  */
 export const SettingsWindow = observer(function SettingsWindow() {
     const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = useRootStore();
+    const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const page = PAGES.find(candidate => candidate.id === ui.settingsPage) ?? PAGES[0]!;
     const project =
         page.id === 'projects' && ui.settingsProjectId
@@ -160,8 +162,9 @@ export const SettingsWindow = observer(function SettingsWindow() {
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Machines has Add machine. */}
             <SettingsLayout.Content
                 headerRight={headerAction(page.id, !project && (localProjects.length > 0 || sharedSpaces.length > 0))}
+                footer={page.id === 'worktrees' && <div ref={setFooterTarget} />}
             >
-                {page.render()}
+                {page.render(footerTarget)}
             </SettingsLayout.Content>
         </SettingsLayout>
     );

@@ -12,6 +12,7 @@ import { reaction } from 'mobx';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { RootStoreProvider } from '../../../stores';
+import { refreshFolderGit } from '../../openWith';
 import styles from './FolderWorkspaceDialog.module.css';
 import { setFolderSettings } from './projectActions';
 import { isWorkspaceSaved, type WorkspaceFields, workspaceFields, workspacePatch } from './projectView';
@@ -152,7 +153,10 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
 
         draft.update({ saving: false });
 
-        if (done) modal.cancel();
+        if (done) {
+            if (!naming && typed !== (saved?.baseBranch ?? '')) refreshFolderGit(projectId, folderId);
+            modal.cancel();
+        }
     };
 
     return (

@@ -405,16 +405,16 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Change folder');
     });
 
-    it('opens worktree management for the space selected in Worktrees settings', async () => {
+    it('lists worktrees inline for the space selected in Worktrees settings', async () => {
         await open(FIXTURE_PROJECT_ID);
         expect(container.textContent).not.toContain('Manage worktrees');
         const getProjectWorktrees = vi.spyOn(store.transport, 'getProjectWorktrees');
         await act(async () => store.ui.openWorktreeSettings(FIXTURE_EMPTY_PROJECT_ID));
-        await click(named('Manage worktrees'));
         await flush();
 
         expect(getProjectWorktrees).toHaveBeenCalledWith(FIXTURE_EMPTY_PROJECT_ID);
-        expect(inDialog('Tidy up…')).toBeDefined();
+        expect(named('Tidy up…')).toBeDefined();
+        expect(Modal.opened).toHaveLength(0);
     });
 
     it('creates an AI member with a named role and instructions from Space settings', async () => {
@@ -1108,7 +1108,8 @@ describe('Worktrees settings and folder names', () => {
 
     async function editSetup(folderId: string) {
         await act(async () => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID, folderId));
-        await click(named('Edit setup…'));
+        const group = container.querySelector<HTMLElement>(`section[data-folder-id="${folderId}"]`)!;
+        await click(group.querySelector('button[aria-label^="Folder setup for"]')!);
         await flush();
     }
 
@@ -1190,6 +1191,7 @@ describe('Worktrees settings and folder names', () => {
         const sent: unknown[] = [];
 
         await openDialog(API, recording(sent));
+        const getWorktrees = vi.spyOn(store.transport, 'getProjectWorktrees');
         expect(save().disabled).toBe(true);
 
         typeInto(baseBranch(), '  origin/dev ');
@@ -1217,6 +1219,7 @@ describe('Worktrees settings and folder names', () => {
         });
         expect(settingsOf(FIXTURE_PROJECT_ID, 'fld_car_rental')).toBeUndefined();
         expect(settingsOf(FIXTURE_PROJECT_ID, NOTES)).toBeUndefined();
+        expect(getWorktrees).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
         expect(form()).toBeNull();
     });
 

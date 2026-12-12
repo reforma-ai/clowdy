@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -15,8 +16,8 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
-import { RootStore } from '../../stores';
-import { openManageWorktrees } from './ManageWorktrees';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { SettingsDialog } from '../settings/SettingsDialog';
 
 import type { FolderWorktrees } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -30,6 +31,19 @@ const MISSING_WORKTREE = '/Users/dev/car-rental-old';
 const DETACHED_WORKTREE = '/Users/dev/worktrees/car-rental-api/readme';
 
 let store: RootStore;
+let settingsRoot: ReturnType<typeof createRoot> | undefined;
+
+async function mountSettings(projectId: string, folderId?: string) {
+    settingsRoot = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => {
+        store.ui.openWorktreeSettings(projectId, folderId);
+        settingsRoot!.render(
+            <RootStoreProvider value={store}>
+                <SettingsDialog />
+            </RootStoreProvider>
+        );
+    });
+}
 
 const memoryStorage = () => {
     const data: Record<string, string> = {};
@@ -96,7 +110,7 @@ async function open(
     await store.load();
     store.selectProject(projectId);
     await flush();
-    act(() => openManageWorktrees({ root: store, projectId, ...(folderId && { folderId }) }));
+    await mountSettings(projectId, folderId);
     await settle();
 }
 
@@ -174,7 +188,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    for (const modal of Modal.opened) await modal.close(false);
+    await act(async () => {
+        for (const modal of [...Modal.opened].reverse()) await modal.close(false);
+        settingsRoot?.unmount();
+        settingsRoot = undefined;
+    });
 
     vi.restoreAllMocks();
     delete (window as { desktop?: unknown }).desktop;
@@ -188,7 +206,7 @@ describe('Manage worktrees', () => {
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
         await act(async () => Modal.opened[0]!.close(false));
         const read = vi.spyOn(store.transport, 'getProjectWorktrees').mockReturnValue(new Promise(() => undefined));
-        act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+        act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
         await settle();
         expect(read).toHaveBeenCalled();
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
@@ -473,7 +491,8 @@ describe('Manage worktrees', () => {
         expect(document.activeElement).not.toBe(trigger);
 
         trigger.focus();
-        await open();
+        act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
+        await settle();
         await openChats();
         await click(item('Weekend surcharge in a worktree')!);
         await flush();
@@ -844,7 +863,7 @@ describe('Manage worktrees', () => {
         store.selectProject(FIXTURE_PROJECT_ID);
         await flush();
         failSnapshot = true;
-        act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+        await mountSettings(FIXTURE_PROJECT_ID);
         await settle();
         expect(row(FOUND_WORKTREE)).not.toBeNull();
         expect(textButton(dialog()!, 'Tidy up…')!.disabled).toBe(true);
@@ -921,7 +940,6 @@ describe('Manage worktrees', () => {
     it('takes the person to the project with Settings shut when a new chat or a chat is chosen, though the window showed another project with Settings open', async () => {
         await open();
         await act(async () => store.selectProject(FIXTURE_EMPTY_PROJECT_ID));
-        act(() => store.ui.openProjectSettings(FIXTURE_PROJECT_ID));
         await click(buttonIn(row(FOUND_WORKTREE), 'New chat in this worktree: search-filters')!);
 
         expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);

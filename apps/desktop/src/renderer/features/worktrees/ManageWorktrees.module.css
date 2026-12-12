@@ -60,6 +60,18 @@
     min-width: 0;
 }
 
+.groupHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.groupHeader > h3 {
+    min-width: 0;
+    margin: 0;
+}
+
 /* One surface for the folder's worktrees, as Settings' folder card is: the rows bring no border of their own, hairlines join them. */
 .card {
     display: flex;
@@ -238,16 +250,11 @@
     }
 }
 
-/* Keep the mode action visible while long worktree lists scroll. */
-.worktreeRows {
-    max-height: min(60vh, 540px);
-    overflow-y: auto;
-}
-
 .footer {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-40) var(--spacing-xl);
 }
 
 .markIcon {

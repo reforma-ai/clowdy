@@ -1,17 +1,14 @@
-import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { Separator } from '@clowdy/components/Separator';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
 import { newChatDefaults } from '../chats/newChatDefaults';
-import { openManageWorktrees } from '../worktrees';
+import { FolderWorktreesList } from '../worktrees';
 import { BranchPrefixRow } from './BranchPrefixRow';
-import { openFolderSettings } from './projects/FolderWorkspaceDialog';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
 const CHAT_WORKTREES = [
@@ -20,7 +17,7 @@ const CHAT_WORKTREES = [
     { id: 'new', label: 'New worktree' },
 ] as const;
 
-export const WorktreesPage = observer(function WorktreesPage() {
+export const WorktreesPage = observer(function WorktreesPage({ footerTarget }: { footerTarget: HTMLElement | null }) {
     const root = useRootStore();
     const { ui } = root;
     const target = ui.settingsWorktreeTarget;
@@ -45,11 +42,6 @@ export const WorktreesPage = observer(function WorktreesPage() {
         projects.find(project => project.id === (target?.projectId ?? current)) ??
         projects.find(project => !project.personal) ??
         projects[0];
-    const names = project ? folderNames(project.folders) : [];
-    const folders = project?.folders.map((folder, index) => ({ ...folder, label: names[index] ?? folder.path })) ?? [];
-    const folder =
-        folders.find(folder => target?.projectId === project?.id && folder.id === target?.folderId) ?? folders[0];
-
     return (
         <SettingsLayout.Page description="Set worktree defaults and manage checkouts by space">
             <SettingsLayout.Card>
@@ -104,53 +96,12 @@ export const WorktreesPage = observer(function WorktreesPage() {
                 }
             >
                 {project ? (
-                    <SettingsLayout.Card>
-                        <SettingsLayout.Row
-                            title="Checkouts"
-                            description="Create, remove or tidy up worktrees across this space"
-                        >
-                            <Button size="sm" onPress={() => openManageWorktrees({ root, projectId: project.id })}>
-                                Manage worktrees
-                            </Button>
-                        </SettingsLayout.Row>
-                        {!project.personal && folder && (
-                            <>
-                                <SettingsLayout.Row title="Folder" description={folder.path}>
-                                    <Select
-                                        aria-label="Folder"
-                                        size="sm"
-                                        items={folders}
-                                        selectedKey={folder.id}
-                                        onSelectionChange={(key: unknown) => {
-                                            const next = folders.find(candidate => candidate.id === key);
-                                            if (next) ui.setSettingsWorktreeTarget(project.id, next.id);
-                                        }}
-                                    >
-                                        {item => <ListBoxItem id={item.id} text={item.label} />}
-                                    </Select>
-                                </SettingsLayout.Row>
-                                <SettingsLayout.Row
-                                    title="Folder setup"
-                                    description="Set the base branch, files to copy and setup command"
-                                >
-                                    <Button
-                                        size="sm"
-                                        onPress={() =>
-                                            openFolderSettings({
-                                                root,
-                                                projectId: project.id,
-                                                folderId: folder.id,
-                                                name: folder.label,
-                                                section: 'worktree',
-                                            })
-                                        }
-                                    >
-                                        Edit setup…
-                                    </Button>
-                                </SettingsLayout.Row>
-                            </>
-                        )}
-                    </SettingsLayout.Card>
+                    <FolderWorktreesList
+                        key={project.id}
+                        project={project}
+                        footerTarget={footerTarget}
+                        targetFolderId={target?.projectId === project.id ? target.folderId : undefined}
+                    />
                 ) : (
                     <SettingsLayout.EmptyCard label="No spaces with folders" />
                 )}
