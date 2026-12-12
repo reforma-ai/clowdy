@@ -208,18 +208,12 @@
     cursor: default;
 }
 
-/* Sticks to the bottom of the visible thread while the form is taller than the screen. */
+/* Action row below the last question card, with equal breathing room above and below it. */
 .footer {
-    margin-top: calc(var(--spacing-lg) * -1);
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
+    margin-top: calc(var(--spacing-xs) * -1);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-block: var(--spacing-sm);
-    background-color: var(--color-surface);
-    box-shadow: 0 calc(var(--spacing-sm) * -1) var(--spacing-sm) var(--color-surface);
 }
 
 .footer > :only-child {

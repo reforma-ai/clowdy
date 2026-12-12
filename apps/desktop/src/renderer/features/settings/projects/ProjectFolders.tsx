@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { ArrowUpRight, Settings } from '@clowdy/icons/14';
+import { ArrowUpRight, Edit } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useMemo, useState } from 'react';
 
@@ -11,7 +11,7 @@ import { FolderList } from '../../../shell/FolderList';
 import { useRootStore } from '../../../stores';
 import { localOnlyHint } from '../../remote/remoteView';
 import { isRemoteDaemon } from '../../remote/useRemoteMode';
-import { openFolderWorkspace } from './FolderWorkspaceDialog';
+import { openFolderSettings } from './FolderWorkspaceDialog';
 import styles from './ProjectDetail.module.css';
 import { addFolders, locateFolderByDialog, removeFolder, reorderFolders } from './projectActions';
 import { type FolderView, folderViews, missingFolderNote, type RemoteLink, siteName } from './projectView';
@@ -35,9 +35,8 @@ interface DraggedOrder {
 /**
  * The Folders block of a project's page, in the `FolderList` the Add project form has too: the folders in order, the first marked Main,
  * dragged into another order, removed one by one, and more added with Add folders… or cloned from an address with Clone repository…. Each shows that it is missing, with a Locate… button that moves it to
- * the place the person picks, and opens its git
- * remote's page (Open in GitHub). Its Workspace button opens the dialog of what the worktrees made from the folder start from and need
- * (`FolderWorkspaceDialog`). A new main folder asks first and waits while agents of the project work; anything else applies at once.
+ * the place the person picks, and opens its git remote's page (Open in GitHub). A new main folder asks first and waits while agents of the
+ * project work; anything else applies at once.
  * The personal space shows its one folder, which nobody changes, and has no worktrees to set up.
  */
 export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProps) {
@@ -91,7 +90,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                     <>
                         <LocateButton project={project} view={view} isDisabled={view.isMain && working} />
                         {view.remote && <RemoteButton remote={view.remote} />}
-                        <WorkspaceButton project={project} view={view} />
+                        <RenameFolderButton project={project} view={view} />
                     </>
                 )}
                 // A project has at least one folder.
@@ -182,23 +181,28 @@ function LocateButton({ project, view, isDisabled }: { project: Project; view: F
     );
 }
 
-/** Opens the dialog of the base branch and the setup the worktrees made from this folder get: a gear, whose tip says what it is for. */
-function WorkspaceButton({ project, view }: { project: Project; view: FolderView }) {
+function RenameFolderButton({ project, view }: { project: Project; view: FolderView }) {
     const root = useRootStore();
 
     return (
-        <Tooltip content="Folder settings">
+        <Tooltip content="Rename folder">
             <Button
                 variant="filling"
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label={`Folder settings: ${view.name}`}
+                aria-label={`Rename folder: ${view.name}`}
                 onPress={() =>
-                    openFolderWorkspace({ root, projectId: project.id, folderId: view.folder.id, name: view.name })
+                    openFolderSettings({
+                        root,
+                        projectId: project.id,
+                        folderId: view.folder.id,
+                        name: view.name,
+                        section: 'name',
+                    })
                 }
             >
-                <Settings />
+                <Edit />
             </Button>
         </Tooltip>
     );

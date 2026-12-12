@@ -13,7 +13,6 @@ import { BranchPicker } from '../changes/BranchPicker';
 import { gitFactsOf } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
-import { openFolderWorkspace } from '../settings/projects/FolderWorkspaceDialog';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
@@ -408,13 +407,7 @@ function WorktreeCardMenu({
             onClose={onClose}
             onManageWorktrees={
                 card.main && !card.missing && !card.pending && !project.project.personal
-                    ? () =>
-                          openFolderWorkspace({
-                              root,
-                              projectId: project.id,
-                              folderId: card.folder.id,
-                              name: card.folderName,
-                          })
+                    ? () => root.ui.openWorktreeSettings(project.id, card.folder.id)
                     : undefined
             }
             extra={[

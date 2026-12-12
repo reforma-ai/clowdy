@@ -167,7 +167,7 @@ interface WorkspaceChipProps extends FolderChoices {
  * it follows the Changes branch picker and checks the folder's current branch),
  * `New worktree` (pressing the row chooses it; the base at its end is a chip of its own whose press, or the right arrow on the row, opens the searchable list of the folder's branches to start from, in
  * the groups Local and Remote, at the menu's side, with the menu staying open under it). Existing worktrees follow as rows with their branch and chat count. The rows have an icon each and no
- * check: the row that is on is the one the menu highlights. `Folder settings…` ends the menu behind a separator: it shuts the menu and opens the settings of this folder (`onManage`), and chooses
+ * check: the row that is on is the one the menu highlights. `Worktree settings…` ends the menu behind a separator: it shuts the menu and opens the settings of this folder (`onManage`), and chooses
  * nothing. The list of branches is drawn inside the menu's popover, as its child, so that focus moving into it does not shut the menu; picking a branch chooses a new worktree from it and shuts both.
  */
 function WorkspaceChip({
@@ -509,7 +509,7 @@ function WorkspaceChip({
                                         id={MANAGE_KEY}
                                         shouldCloseOnSelect
                                         icon={<Settings aria-hidden="true" />}
-                                        text="Folder settings…"
+                                        text="Worktree settings…"
                                     />
                                 </MenuSection>
                             </Menu>

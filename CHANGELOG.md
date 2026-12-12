@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-12
 
+- Added a Worktrees settings page for new-chat and branch defaults, folder setup, and worktree management by space (implemented on the development branch, awaiting integration).
+
 - Updated `ask_user` to ask 1–4 questions at once with single- and multi-select options, per-question rich text and file attachments, Reforma-style bordered cards with a sticky footer, and inline answered cards showing picked rows at full strength (implemented on the development branch, awaiting integration).
 
 ## 2026-12-11

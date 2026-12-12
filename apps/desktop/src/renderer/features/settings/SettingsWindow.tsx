@@ -13,6 +13,7 @@ import {
     PaintBucket,
     RobotMessage,
     Version,
+    WorktreeFolder,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
@@ -35,6 +36,7 @@ import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { SystemAccessPage } from './SystemAccessPage';
 import { SkillsSection } from './skills';
+import { WorktreesPage } from './WorktreesPage';
 
 import type { ReactNode } from 'react';
 
@@ -84,6 +86,13 @@ const PAGES: readonly PageView[] = [
         render: () => <ShortcutsPage />,
     },
     { id: 'projects', label: 'Spaces', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
+    {
+        id: 'worktrees',
+        label: 'Worktrees',
+        group: 'Workspace',
+        icon: <WorktreeFolder />,
+        render: () => <WorktreesPage />,
+    },
     { id: 'backends', label: 'Clowdy Cloud', group: 'Workspace', icon: <Cloud />, render: () => <BackendsPage /> },
     { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
     {

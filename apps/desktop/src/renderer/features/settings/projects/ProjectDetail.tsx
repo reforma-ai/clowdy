@@ -11,7 +11,6 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { SpaceBackendSection } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
-import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
 import { SpaceAiMembers } from './AiMembersSection';
 import styles from './ProjectDetail.module.css';
@@ -35,7 +34,7 @@ export interface ProjectDetailProps {
 
 /**
  * The blocks of the page of one project in Settings, which opens over the Projects page (its title and the line under it are the layer's,
- * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space. The personal space has its folder and worktree management.
+ * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space.
  */
 export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
     return (
@@ -49,8 +48,6 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             )}
 
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
-
-            <WorktreesSection project={project} />
 
             <SpaceAiMembers project={project} />
 
@@ -66,21 +63,6 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
                 </SettingsLayout.Section>
             )}
         </>
-    );
-}
-
-function WorktreesSection({ project }: { project: Project }) {
-    const root = useRootStore();
-    return (
-        <SettingsLayout.Section title="Worktrees">
-            <SettingsLayout.Card>
-                <SettingsLayout.Row title="Worktrees" description="Manage or clean up worktrees across this space">
-                    <Button size="sm" onPress={() => openManageWorktrees({ root, projectId: project.id })}>
-                        Manage worktrees
-                    </Button>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
     );
 }
 

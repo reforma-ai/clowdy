@@ -33,6 +33,7 @@ export const SETTINGS_PAGES = [
     'source-control',
     'shortcuts',
     'projects',
+    'worktrees',
     'backends',
     'machines',
     'providers',
@@ -1362,6 +1363,7 @@ export class UiStore {
     settingsPage: SettingsPage = 'appearance';
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
+    settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
@@ -1452,6 +1454,15 @@ export class UiStore {
         this.settingsProjectId = projectId;
     }
 
+    openWorktreeSettings(projectId: ProjectId, folderId?: FolderId): void {
+        this.setSettingsWorktreeTarget(projectId, folderId);
+        this.openSettings('worktrees');
+    }
+
+    setSettingsWorktreeTarget(projectId: ProjectId, folderId?: FolderId): void {
+        this.settingsWorktreeTarget = { projectId, folderId };
+    }
+
     /** Shows the page of a project over Settings > Projects, or the list again with `null`: the Settings window's stack of nested pages, which the window asks to change. */
     setSettingsProject(projectId: ProjectId | null): void {
         this.settingsProjectId = projectId;
@@ -1468,6 +1479,7 @@ export class UiStore {
         this.#projects.delete(projectId);
 
         if (this.settingsProjectId === projectId) this.settingsProjectId = null;
+        if (this.settingsWorktreeTarget?.projectId === projectId) this.settingsWorktreeTarget = undefined;
 
         removeStored(this.storage, uiKey(projectId));
         removeStored(this.storage, completionsKey(projectId));

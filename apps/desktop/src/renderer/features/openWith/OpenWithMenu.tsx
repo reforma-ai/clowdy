@@ -44,7 +44,7 @@ export interface OpenWithMenuProps {
     onOpenPlace?: (tab: 'files' | 'terminal') => void;
     /** The caller's own items, in a section of their own after `Open in…`. */
     extra?: readonly OpenMenuExtra[];
-    /** A last item, under a separator, `Folder settings…`, runs this (it opens the folder's settings and worktrees). Without it there is no such item. */
+    /** A last item, under a separator, `Worktree settings…`, runs this (it opens the folder's settings and worktrees). Without it there is no such item. */
     onManageWorktrees?: () => void;
     /** Called when an item is pressed, before it runs: a menu that is not in a `MenuTrigger` shuts itself here. */
     onClose?: () => void;
@@ -163,7 +163,7 @@ export function ExtraMenuSection({ extra }: { extra: readonly OpenMenuExtra[] })
 /**
  * The menu of a file or a folder of the project, to go inside a `Popover`. At the top what the app does itself: Open in Files, Open in Browser (a web page, a picture or a PDF, on this computer) and Open in Terminal (a folder, when
  * the window shows the target's place: its folder, or the worktree of the open chat), and the copies of the path. After a separator, `Open in…`, a submenu of what leaves the app: the editor, the file manager,
- * the terminal program, GitHub. One list of items for every place the menu comes from (`openActions`). `Folder settings…` is the last item, under a separator
+ * the terminal program, GitHub. One list of items for every place the menu comes from (`openActions`). `Worktree settings…` is the last item, under a separator
  * (`onManageWorktrees`), which is not an action on a path and so is not in `openActions`.
  */
 export function OpenWithMenu({
@@ -264,8 +264,8 @@ export function OpenWithMenu({
                     <>
                         <MenuSeparator />
                         <MenuSection aria-label="Worktrees">
-                            <MenuItem id="manage" icon={<Settings aria-hidden="true" />} textValue="Folder settings…">
-                                Folder settings…
+                            <MenuItem id="manage" icon={<Settings aria-hidden="true" />} textValue="Worktree settings…">
+                                Worktree settings…
                             </MenuItem>
                         </MenuSection>
                     </>
