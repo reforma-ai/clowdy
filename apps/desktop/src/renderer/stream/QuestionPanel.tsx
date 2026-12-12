@@ -491,11 +491,11 @@ export function QuestionPanel({
     const jumpToQuestion = (index: number) => {
         const clamped = Math.max(0, Math.min(questions.length - 1, index));
         setActiveIndex(clamped);
-        programmaticUntil.current = Date.now() + 450;
+        programmaticUntil.current = Date.now() + 900;
         if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
         setHighlightedIndex(clamped);
         highlightTimer.current = window.setTimeout(() => setHighlightedIndex(null), 1100);
-        questionRefs.current[clamped]?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        scrollQuestionIntoContainer(flowRef.current, questionRefs.current[clamped], 'start');
     };
 
     const plainFor = (q: NormalizedQuestion): OwnAnswer => {
@@ -593,9 +593,9 @@ export function QuestionPanel({
             setSendRefused(true);
             const missingIndex = questions.indexOf(firstMissing);
             setActiveIndex(missingIndex);
-            programmaticUntil.current = Date.now() + 450;
+            programmaticUntil.current = Date.now() + 900;
             const block = questionRefs.current[missingIndex];
-            block?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            scrollQuestionIntoContainer(flowRef.current, block, 'center');
             const target =
                 block?.querySelector<HTMLElement>('[role="row"]') ??
                 block?.querySelector<HTMLElement>('[contenteditable="true"], textarea');
@@ -873,4 +873,34 @@ function findScrollContainer(element: HTMLElement | null): HTMLElement | null {
         current = current.parentElement;
     }
     return null;
+}
+
+function scrollQuestionIntoContainer(
+    flow: HTMLElement | null,
+    target: HTMLElement | undefined | null,
+    align: 'start' | 'center'
+) {
+    if (!target) return;
+    const scroller = findScrollContainer(flow);
+    if (scroller && scroller.clientHeight > 0) {
+        const scrollRect = scroller.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const topClearance = Number.parseFloat(getComputedStyle(scroller).fontSize) * 1.5 || 24;
+        const desiredTop =
+            align === 'start'
+                ? scroller.scrollTop + targetRect.top - scrollRect.top - topClearance
+                : scroller.scrollTop +
+                  targetRect.top -
+                  scrollRect.top -
+                  Math.max(topClearance, (scroller.clientHeight - targetRect.height) / 2);
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const nextTop = Math.max(0, Math.min(desiredTop, maxTop));
+        if (typeof scroller.scrollTo === 'function') {
+            scroller.scrollTo({ top: nextTop, behavior: 'smooth' });
+        } else {
+            scroller.scrollTop = nextTop;
+        }
+        return;
+    }
+    target.scrollIntoView?.({ behavior: 'smooth', block: align });
 }
