@@ -3,7 +3,7 @@ import { Menu, MenuHeader, MenuItem, MenuSection, MenuSeparator, SubmenuTrigger 
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronRight } from '@clowdy/icons/8';
-import { Close, Copy, Folder, Follow, Globe, NewChat, Search, Settings, Terminal } from '@clowdy/icons/14';
+import { Archive, Close, Copy, Folder, Follow, Globe, NewChat, Search, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -44,8 +44,8 @@ export interface OpenWithMenuProps {
     onOpenPlace?: (tab: 'files' | 'terminal') => void;
     /** The caller's own items, in a section of their own after `Open in…`. */
     extra?: readonly OpenMenuExtra[];
-    /** A last item, under a separator, `Worktree settings…`, runs this (it opens the folder's settings and worktrees). Without it there is no such item. */
-    onManageWorktrees?: () => void;
+    /** Offers the checkout's archive beside New chat and groups the path actions below them. */
+    onArchive?: () => void;
     /** Called when an item is pressed, before it runs: a menu that is not in a `MenuTrigger` shuts itself here. */
     onClose?: () => void;
     'aria-label': string;
@@ -104,9 +104,11 @@ export function LocalProgramsItem() {
 export function OpenInSubmenu({
     actions,
     onAction,
+    separate = true,
 }: {
     actions: readonly OpenAction[];
     onAction: (key: string) => void;
+    separate?: boolean;
 }) {
     const { remote } = useRemoteMode(useOptionalPlaceTransport());
 
@@ -114,7 +116,7 @@ export function OpenInSubmenu({
 
     return (
         <>
-            <MenuSeparator />
+            {separate && <MenuSeparator />}
             <MenuSection aria-label="Other programs">
                 {remote && <LocalProgramsItem />}
                 {actions.length > 0 && (
@@ -163,8 +165,7 @@ export function ExtraMenuSection({ extra }: { extra: readonly OpenMenuExtra[] })
 /**
  * The menu of a file or a folder of the project, to go inside a `Popover`. At the top what the app does itself: Open in Files, Open in Browser (a web page, a picture or a PDF, on this computer) and Open in Terminal (a folder, when
  * the window shows the target's place: its folder, or the worktree of the open chat), and the copies of the path. After a separator, `Open in…`, a submenu of what leaves the app: the editor, the file manager,
- * the terminal program, GitHub. One list of items for every place the menu comes from (`openActions`). `Worktree settings…` is the last item, under a separator
- * (`onManageWorktrees`), which is not an action on a path and so is not in `openActions`.
+ * the terminal program, GitHub. Worktree cards group New chat and Archived chats before the path actions.
  */
 export function OpenWithMenu({
     target,
@@ -175,7 +176,7 @@ export function OpenWithMenu({
     onNewChat,
     onOpenPlace,
     extra = [],
-    onManageWorktrees,
+    onArchive,
     onClose,
     'aria-label': label,
 }: OpenWithMenuProps) {
@@ -216,7 +217,7 @@ export function OpenWithMenu({
     const run = (key: string) => {
         onClose?.();
 
-        if (key === 'manage') onManageWorktrees?.();
+        if (key === 'archive' && onArchive) onArchive();
         else if (key === 'new-chat') onNewChat?.();
         else if (key === 'locate') repair?.locate?.();
         else if (key === 'remove') repair?.remove?.();
@@ -226,7 +227,7 @@ export function OpenWithMenu({
     return (
         <PopoverScroll>
             <Menu aria-label={label} size="sm" onAction={key => run(String(key))}>
-                <MenuSection aria-label="Open">
+                <MenuSection aria-label={onArchive ? 'Chats' : 'Open'}>
                     {(missing || notReady) && (
                         <MenuHeader>
                             {notReady
@@ -256,20 +257,23 @@ export function OpenWithMenu({
                             New chat
                         </MenuItem>
                     )}
-                    <For each={here}>{actionItem}</For>
+                    {onArchive ? (
+                        <MenuItem id="archive" icon={<Archive aria-hidden="true" />} text="Archived chats" />
+                    ) : (
+                        <For each={here}>{actionItem}</For>
+                    )}
                 </MenuSection>
-                <OpenInSubmenu actions={outside} onAction={run} />
-                <ExtraMenuSection extra={extra} />
-                {onManageWorktrees && (
+                {onArchive && (
                     <>
                         <MenuSeparator />
-                        <MenuSection aria-label="Worktrees">
-                            <MenuItem id="manage" icon={<Settings aria-hidden="true" />} textValue="Worktree settings…">
-                                Worktree settings…
-                            </MenuItem>
+                        <MenuSection aria-label="Open">
+                            <For each={here.filter(action => action.id === 'copyPath')}>{actionItem}</For>
+                            <For each={here.filter(action => action.id !== 'copyPath')}>{actionItem}</For>
                         </MenuSection>
                     </>
                 )}
+                <OpenInSubmenu actions={outside} onAction={run} separate={!onArchive} />
+                <ExtraMenuSection extra={extra} />
             </Menu>
         </PopoverScroll>
     );

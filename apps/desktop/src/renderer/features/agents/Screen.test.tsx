@@ -1022,11 +1022,11 @@ describe('grouped by folder', () => {
                 'Locate…',
                 'Remove from space',
                 'New chat',
+                'Archived chats',
+                'Copy path',
                 'Open in Files',
                 'Open in Terminal',
-                'Copy path',
                 'Open in…',
-                'Archived chats',
             ]);
             expect(item('Open in Files').getAttribute('aria-disabled')).toBe('true');
             expect(item('Open in Terminal').getAttribute('aria-disabled')).toBe('true');
@@ -3075,7 +3075,7 @@ describe('worktree cards', () => {
         expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).toBeNull();
     });
 
-    it('opens the worktree actions on right-clicking its header', async () => {
+    it('groups chat, path and removal actions in the worktree menu on right-click', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
         await act(async () => {
@@ -3089,8 +3089,21 @@ describe('worktree cards', () => {
                 })
             );
         });
-        expect(menuItem('Remove worktree…')).toBeDefined();
-        expect(menuItem('Switch branch')).toBeDefined();
+        const menu = document.body.querySelector('[role="menu"][aria-label="Worktree actions"]')!;
+        const items = [...menu.querySelectorAll('[role="menuitem"], [role="separator"]')].map(item =>
+            item.getAttribute('role') === 'separator' ? 'separator' : item.textContent
+        );
+        expect(items).toEqual([
+            'New chat',
+            'Archived chats',
+            'separator',
+            'Copy path',
+            'Open in Files',
+            'Open in Terminal',
+            'Open in…',
+            'separator',
+            'Remove worktree…',
+        ]);
     });
 
     it.each(['folder', 'worktree'] as const)('opens %s group actions on right-clicking its title', async layout => {
@@ -3102,7 +3115,7 @@ describe('worktree cards', () => {
             title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
         });
         expect(menuItem('New chat')).toBeDefined();
-        expect(menuItem('Switch branch')).toBeDefined();
+        expect(menuItem('Archived chats')).toBeDefined();
         expect(title.getAttribute('aria-expanded')).toBe('true');
     });
 
@@ -3229,86 +3242,6 @@ describe('worktree cards', () => {
         expect(rowOf(pending).querySelector('[data-pr-state]')).toBeNull();
         expect(rowOf(chat.id).querySelector('[data-pr-state]')).toBeNull();
         expect(reads.mock.calls.some(([, , branch]) => branch === 'planned')).toBe(false);
-    });
-
-    it.each(['button', 'context menu'])(
-        'opens branch selection for the clicked unused worktree via %s without changing the selected chat',
-        async entry => {
-            await restart();
-            const original = store.transport.command.bind(store.transport);
-            const command = vi.spyOn(store.transport, 'command').mockImplementation(input =>
-                input.type === 'workspace.open'
-                    ? Promise.resolve({
-                          ok: true,
-                          requestId: 'test',
-                          data: {
-                              workspace: {
-                                  id: 'wks_ab12cd34',
-                                  folderId: input.folderId,
-                                  path: input.path,
-                                  ready: true,
-                                  managed: false,
-                              },
-                          },
-                      })
-                    : original(input)
-            );
-            await draw(() => {
-                ui().setGroupByWorktree(true);
-                ui().openChat('c-4');
-                chatListPreferences.setShowUnusedWorktrees(true);
-            });
-            await draw();
-            const card = cardRows().find(key => key?.includes('search-filters'))!;
-            if (entry === 'button')
-                await press(rowOf(card).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-            else
-                await act(async () => {
-                    rowOf(card).dispatchEvent(
-                        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
-                    );
-                });
-            await press(menuItem('Switch branch'));
-            await vi.waitFor(() =>
-                expect(command).toHaveBeenCalledWith({
-                    type: 'workspace.open',
-                    projectId: FIXTURE_PROJECT_ID,
-                    folderId: 'fld_car_rental',
-                    path: '/Users/dev/worktrees/car-rental/search-filters',
-                })
-            );
-            expect(ui().chatId).toBe('c-4');
-            await vi.waitFor(() =>
-                expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull()
-            );
-        }
-    );
-
-    it('opens Worktrees settings from the folder menu', async () => {
-        await restart();
-        await draw(() => ui().setGroupByWorktree(true));
-        await draw();
-        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-        await press(menuItem('Worktree settings…'));
-        expect(store.ui.settingsOpen).toBe(true);
-        expect(store.ui.settingsPage).toBe('worktrees');
-        expect(store.ui.settingsWorktreeTarget).toEqual({ projectId: FIXTURE_PROJECT_ID, folderId: 'fld_car_rental' });
-    });
-
-    it('opens branch selection for the main checkout without creating a workspace', async () => {
-        await restart();
-        const commands = vi.spyOn(store.transport, 'command');
-        const branches = vi.spyOn(store.transport, 'getGitBranches');
-        await draw(() => ui().setGroupByWorktree(true));
-        await draw();
-        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-        await vi.waitFor(() => expect(menuItem('Switch branch')).toBeDefined());
-        await press(menuItem('Switch branch'));
-        await vi.waitFor(() =>
-            expect(branches).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })
-        );
-        expect(commands.mock.calls.some(([input]) => input.type === 'workspace.open')).toBe(false);
-        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
     });
 
     it.each(['Open in Files', 'Open in Terminal'] as const)(
