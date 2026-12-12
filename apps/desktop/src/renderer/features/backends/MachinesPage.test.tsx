@@ -150,6 +150,12 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+function remoteSwitch(): HTMLInputElement {
+    const el = container.querySelector('input[role="switch"]');
+    if (!(el instanceof HTMLInputElement)) throw new Error('remote connections switch not found');
+    return el;
+}
+
 describe('Machines page', () => {
     it('shows only this computer card when no backend bridge is available', async () => {
         const started = store().start(undefined);
@@ -159,7 +165,7 @@ describe('Machines page', () => {
         await settle();
 
         expect(text(container)).toContain('This Mac');
-        expect(text(container)).toContain('macOS');
+        expect(text(container)).toContain('Your current device, running macOS');
         expect(container.querySelectorAll('section[aria-label]')).toHaveLength(1);
         expect(container.querySelectorAll('button')).toHaveLength(0);
     });
@@ -172,7 +178,7 @@ describe('Machines page', () => {
             return CLOUD_IN;
         });
 
-        await press(buttonNamed(container, 'Connect another device'));
+        await press(remoteSwitch());
         await settle();
         expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
 
@@ -197,7 +203,7 @@ describe('Machines page', () => {
     it('skips sign-in when already connected to Clowdy Cloud', async () => {
         await draw([LOCAL, CLOUD_IN]);
 
-        await press(buttonNamed(container, 'Connect another device'));
+        await press(remoteSwitch());
         await settle();
         expect(text(document.body)).toContain('Allow devices to control this Mac?');
 
@@ -206,7 +212,7 @@ describe('Machines page', () => {
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
     });
 
-    it('lists controlling devices, supports individual removal, and disconnects with confirmation', async () => {
+    it('lists controlling devices, supports adding and removing devices, and turns off with confirmation', async () => {
         const now = Date.now();
         const enrolledMine = machine({
             id: 'machine_me',
@@ -232,7 +238,8 @@ describe('Machines page', () => {
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
-        expect(text(container)).toContain('Remote control on');
+        expect(remoteSwitch().checked).toBe(true);
+        expect(text(container)).toContain('Remote access on');
         expect(text(container)).toContain('Devices that can control this Mac');
         expect(text(container)).toContain('Travel MacBook');
         expect(text(container)).toContain('macOS, Bob');
@@ -243,14 +250,18 @@ describe('Machines page', () => {
         expect(revokeModal.title).toBe('Remove Travel MacBook?');
         await act(async () => revokeModal.onConfirm?.());
         await settle();
-        expect(text(container)).toContain('No devices connected yet');
+        expect(text(container)).toContain('Add a device to control this Mac remotely');
 
-        await press(buttonNamed(container, 'Disconnect'));
-        const disconnectModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;
-        expect(disconnectModal.title).toBe('Disconnect this Mac?');
-        await act(async () => disconnectModal.onConfirm?.());
+        await press(buttonNamed(container, 'Add device'));
+        await settle();
+        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
+
+        await press(remoteSwitch());
+        const turnOffModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;
+        expect(turnOffModal.title).toBe('Turn off remote connections to this Mac?');
+        await act(async () => turnOffModal.onConfirm?.());
         await settle();
         expect(bridge.leave).toHaveBeenCalledWith('cloud');
-        expect(buttonNamed(container, 'Connect another device')).toBeDefined();
+        expect(remoteSwitch().checked).toBe(false);
     });
 });
