@@ -172,7 +172,7 @@ describe('Machines page', () => {
         expect(container.querySelectorAll('button')).toHaveLength(0);
     });
 
-    it('shows hardware and OS specs from the desktop bridge', async () => {
+    it('shows hardware and OS specs inline on the second line from the desktop bridge', async () => {
         Object.assign(window, {
             desktop: {
                 platform: 'darwin',
@@ -187,11 +187,8 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN]);
 
         expect(text(container)).toContain('MacBook Pro');
-        expect(text(container)).toContain('16-inch, 2023');
-        expect(text(container)).toContain('Studio Mac');
-        expect(text(container)).toContain('Apple M2 Max');
-        expect(text(container)).toContain('32 GB');
-        expect(text(container)).toContain('27.3');
+        expect(text(container)).toContain('M2 Max, 32 GB, 16-inch, macOS 27.3');
+        expect(text(container)).not.toContain('Studio Mac');
     });
 
     it('guides through Clowdy Cloud sign-in, confirmation, and pairing code generation when signed out', async () => {

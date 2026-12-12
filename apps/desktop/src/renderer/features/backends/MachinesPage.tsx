@@ -8,7 +8,7 @@ import { Refresh } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
@@ -59,31 +59,27 @@ function controllerDetails(controller: BackendMachineController, now: number): s
     return parts.join(', ');
 }
 
-function splitModel(model: string | undefined): { title?: string; subtitle?: string } {
+function splitModel(model: string | undefined): { title?: string; detail?: string } {
     if (!model) return {};
     const trimmed = model.trim();
     const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
     if (!match) return { title: trimmed };
-    return { title: match[1]?.trim(), subtitle: match[2]?.trim() };
+    const detail = match[2]?.split(',')[0]?.trim();
+    return { title: match[1]?.trim(), ...(detail && { detail }) };
 }
 
-function machineSpecs(
-    name: string,
-    platform: BackendMachinePlatform,
+function machineSubtitle(
     osSummary: string,
     computerInfo: ComputerInfo | undefined,
-    modelTitle: string | undefined
-): { label: string; value: string }[] {
-    const specs: { label: string; value: string }[] = [];
-    if (modelTitle && name !== modelTitle) specs.push({ label: 'Name', value: name });
-    if (computerInfo?.chip) specs.push({ label: 'Chip', value: computerInfo.chip });
-    if (computerInfo?.memory) specs.push({ label: 'Memory', value: computerInfo.memory });
-    if (platform === 'darwin' && computerInfo?.osVersion?.startsWith('macOS ')) {
-        specs.push({ label: 'macOS', value: computerInfo.osVersion.slice('macOS '.length) });
-    } else {
-        specs.push({ label: 'System', value: computerInfo?.osVersion ?? osSummary });
-    }
-    return specs;
+    modelDetail: string | undefined
+): string {
+    if (!computerInfo) return `Your current device, ${osSummary}`;
+    const parts: string[] = [];
+    if (computerInfo.chip) parts.push(computerInfo.chip.replace(/^Apple\s+/i, ''));
+    if (computerInfo.memory) parts.push(computerInfo.memory);
+    if (modelDetail) parts.push(modelDetail);
+    parts.push(computerInfo.osVersion ?? osSummary);
+    return parts.join(', ');
 }
 
 /**
@@ -134,10 +130,9 @@ export const MachinesPage = observer(function MachinesPage() {
     const platform = machine?.platform ?? localPlatform();
     const PlatformIcon = PLATFORM_ICONS[platform];
     const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
-    const { title: modelTitle, subtitle: modelSubtitle } = splitModel(computerInfo?.model);
+    const { title: modelTitle, detail: modelDetail } = splitModel(computerInfo?.model);
     const headline = modelTitle ?? name;
-    const subtitle = modelSubtitle ?? 'Your current device';
-    const specs = machineSpecs(name, platform, osSummary, computerInfo, modelTitle);
+    const subtitle = machineSubtitle(osSummary, computerInfo, modelDetail);
     const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
     const controllers = cloudMachine?.controllers ?? [];
 
@@ -227,7 +222,7 @@ export const MachinesPage = observer(function MachinesPage() {
                 description={`Let another computer or phone connect to ${computerPhrase} remotely`}
             >
                 <SettingsLayout.Card as="section" divided aria-label={name}>
-                    <SettingsLayout.Block className={styles.computerCard}>
+                    <SettingsLayout.Block>
                         <div className={styles.computerHeader}>
                             <div className={styles.computerBadge} aria-hidden>
                                 <PlatformIcon size={20} />
@@ -246,18 +241,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                 </Text>
                             </div>
                         </div>
-                        <dl className={styles.computerSpecs}>
-                            {specs.map(spec => (
-                                <Fragment key={spec.label}>
-                                    <Text as="dt" variant="xs" className={styles.computerSpecLabel}>
-                                        {spec.label}
-                                    </Text>
-                                    <Text as="dd" variant="xs" weight="medium" className={styles.computerSpecValue}>
-                                        {spec.value}
-                                    </Text>
-                                </Fragment>
-                            ))}
-                        </dl>
                     </SettingsLayout.Block>
                     {backends.bridge && cloud && (
                         <SettingsLayout.Row
