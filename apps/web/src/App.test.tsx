@@ -519,6 +519,34 @@ it.each(['token', 'public'])('does not offer misleading administrator sign-in gu
     expect(!!host.querySelector('input[type="password"]')).toBe(mode !== 'token');
 });
 
+it('hides the password form and Create account link on public social-only login while keeping Cancel desktop request', async () => {
+    window.history.replaceState(null, '', '/desktop-authorize?desktop=request&state=proof');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (url: string) =>
+        url === '/auth/capabilities'
+            ? Response.json({
+                  mode: 'public',
+                  publicOrigin: window.location.origin,
+                  registration: false,
+                  passwordRecovery: false,
+                  socialRegistration: true,
+                  providers: ['google', 'github'],
+              })
+            : Response.json({}, { status: 401 })
+    );
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(host.querySelector('form')).toBeNull();
+    expect(host.querySelector('a[href^="/signup"]')).toBeNull();
+    expect(host.textContent).toContain('Continue with Google');
+    expect(host.textContent).toContain('Continue with GitHub');
+    expect(host.textContent).toContain('Cancel desktop request');
+});
+
 it.each([
     ['/', 'register'],
     ['/signup', 'register'],

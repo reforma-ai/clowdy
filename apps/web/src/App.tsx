@@ -334,11 +334,20 @@ export function AppContent() {
         );
     if (token || !session) {
         const setup = !!token;
+        // Public servers without mail offer only social sign-in (which auto-registers), so hide the password form and redundant Create account link.
+        const showPasswordForm =
+            setup ||
+            !(
+                capabilities?.mode === 'public' &&
+                !capabilities.registration &&
+                !capabilities.passwordRecovery &&
+                providers.length > 0
+            );
         return (
             <AuthCard
                 title={setup ? 'Set up your account' : desktop ? 'Sign in to authorize Clowdy' : 'Sign in'}
                 caption={
-                    !setup && (capabilities?.registration || capabilities?.socialRegistration) ? (
+                    !setup && capabilities?.registration ? (
                         <>
                             Don't have an account?{' '}
                             <a
@@ -376,95 +385,117 @@ export function AppContent() {
                 {!setup && providers.length > 0 && (
                     <>
                         {socialButtons('sign-in')}
-                        <div className={authStyles.divider}>or</div>
+                        {showPasswordForm && <div className={authStyles.divider}>or</div>}
                     </>
                 )}
-                <form
-                    className={authStyles.form}
-                    onSubmit={event => {
-                        event.preventDefault();
-                        void run(async () => {
-                            try {
-                                if (token) {
-                                    await auth('setup', { token, login, password });
-                                    setToken('');
-                                    entry.token = '';
-                                    setSession(null);
-                                    setNotice('Password saved. Sign in to continue.');
-                                } else {
-                                    setSession(await auth<Session>('login', { login, password }));
-                                    await refresh();
-                                }
-                            } finally {
-                                setPassword('');
-                            }
-                        });
-                    }}
-                >
-                    <AuthField
-                        type="text"
-                        label={setup ? 'Login' : 'Email or username'}
-                        value={login}
-                        onChange={setLogin}
-                        isRequired
-                        minLength={setup ? 3 : 1}
-                        maxLength={setup ? 64 : 254}
-                        pattern={setup ? LOGIN_PATTERN : undefined}
-                        autoComplete="username"
-                        isDisabled={pending}
-                    />
-                    <AuthField
-                        type="password"
-                        label="Password"
-                        description={setup ? '6 to 256 characters' : undefined}
-                        value={password}
-                        onChange={setPassword}
-                        isRequired
-                        minLength={6}
-                        maxLength={256}
-                        autoComplete={setup ? 'new-password' : 'current-password'}
-                        isDisabled={pending}
-                    />
-                    {!setup && capabilities?.passwordRecovery && (
-                        <a
-                            href={'/forgot-password' + (desktop ? window.location.search : '')}
-                            className={authStyles.forgot}
-                            onClick={event => {
-                                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                                    return;
-                                event.preventDefault();
-                                navigate('/forgot-password');
-                            }}
-                        >
-                            Forgot password?
-                        </a>
-                    )}
-                    <div className={authStyles.actions}>
-                        <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
-                            {setup ? 'Save password' : 'Sign in'}
-                        </Button>
-                        {setup && (
-                            <Button
-                                size="lg"
-                                variant="bordered"
-                                fullWidth
-                                isDisabled={pending}
-                                onPress={() => {
-                                    setToken('');
-                                    entry.token = '';
+                {showPasswordForm ? (
+                    <form
+                        className={authStyles.form}
+                        onSubmit={event => {
+                            event.preventDefault();
+                            void run(async () => {
+                                try {
+                                    if (token) {
+                                        await auth('setup', { token, login, password });
+                                        setToken('');
+                                        entry.token = '';
+                                        setSession(null);
+                                        setNotice('Password saved. Sign in to continue.');
+                                    } else {
+                                        setSession(await auth<Session>('login', { login, password }));
+                                        await refresh();
+                                    }
+                                } finally {
                                     setPassword('');
+                                }
+                            });
+                        }}
+                    >
+                        <AuthField
+                            type="text"
+                            label={setup ? 'Login' : 'Email or username'}
+                            value={login}
+                            onChange={setLogin}
+                            isRequired
+                            minLength={setup ? 3 : 1}
+                            maxLength={setup ? 64 : 254}
+                            pattern={setup ? LOGIN_PATTERN : undefined}
+                            autoComplete="username"
+                            isDisabled={pending}
+                        />
+                        <AuthField
+                            type="password"
+                            label="Password"
+                            description={setup ? '6 to 256 characters' : undefined}
+                            value={password}
+                            onChange={setPassword}
+                            isRequired
+                            minLength={6}
+                            maxLength={256}
+                            autoComplete={setup ? 'new-password' : 'current-password'}
+                            isDisabled={pending}
+                        />
+                        {!setup && capabilities?.passwordRecovery && (
+                            <a
+                                href={'/forgot-password' + (desktop ? window.location.search : '')}
+                                className={authStyles.forgot}
+                                onClick={event => {
+                                    if (
+                                        event.button ||
+                                        event.metaKey ||
+                                        event.ctrlKey ||
+                                        event.shiftKey ||
+                                        event.altKey
+                                    )
+                                        return;
+                                    event.preventDefault();
+                                    navigate('/forgot-password');
                                 }}
                             >
-                                Cancel setup
-                            </Button>
+                                Forgot password?
+                            </a>
                         )}
-                        {desktop && !setup && (
+                        <div className={authStyles.actions}>
+                            <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
+                                {setup ? 'Save password' : 'Sign in'}
+                            </Button>
+                            {setup && (
+                                <Button
+                                    size="lg"
+                                    variant="bordered"
+                                    fullWidth
+                                    isDisabled={pending}
+                                    onPress={() => {
+                                        setToken('');
+                                        entry.token = '';
+                                        setPassword('');
+                                    }}
+                                >
+                                    Cancel setup
+                                </Button>
+                            )}
+                            {desktop && !setup && (
+                                <Button
+                                    size="lg"
+                                    variant="bordered"
+                                    fullWidth
+                                    isDisabled={pending}
+                                    onPress={cancelDesktop}
+                                >
+                                    Cancel desktop request
+                                </Button>
+                            )}
+                        </div>
+                    </form>
+                ) : (
+                    desktop && (
+                        <div className={authStyles.actions}>
                             <Button size="lg" variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
                                 Cancel desktop request
                             </Button>
-                        )}
-                    </div>
-                </form>
+                        </div>
+                    )
+                )}
                 {!setup &&
                     capabilities?.mode !== 'public' &&
                     !capabilities?.registration &&
