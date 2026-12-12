@@ -155,10 +155,19 @@
     gap: var(--spacing-md);
 }
 
+.computerRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md) var(--spacing-lg);
+}
+
 .computerHeader {
     display: flex;
     align-items: center;
     gap: var(--spacing-lg);
+    flex: 1;
     min-width: 0;
 }
 
@@ -183,18 +192,17 @@
     min-width: 0;
 }
 
+.remoteToggle {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    flex-shrink: 0;
+}
+
 .remoteBlock {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
-}
-
-.devicesPanel {
-    overflow: hidden;
-    border: 1px solid var(--color-secondary-muted-border);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-secondary-muted-light);
+    gap: var(--spacing-md);
 }
 
 .devicesHeader {
@@ -202,17 +210,13 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-md);
-    padding: var(--spacing-sm) var(--spacing-lg);
-    border-bottom: 1px solid var(--color-secondary-muted-border);
 }
 
-.devicesEmpty {
+.devicesActions {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: var(--spacing-md);
-    padding: var(--spacing-xl);
-    text-align: center;
+    gap: var(--spacing-sm);
+    flex-shrink: 0;
 }
 
 .devicesList {
@@ -221,7 +225,11 @@
 }
 
 .devicesRow {
-    padding: var(--spacing-md) var(--spacing-lg);
+    padding-block: var(--spacing-md);
+}
+
+.devicesRow:last-child {
+    padding-bottom: 0;
 }
 
 .devicesRow + .devicesRow {

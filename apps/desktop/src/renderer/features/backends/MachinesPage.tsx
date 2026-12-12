@@ -8,7 +8,7 @@ import { Refresh } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
@@ -92,6 +92,7 @@ function machineSubtitle(
  * and lists every approved device that can control it.
  */
 export const MachinesPage = observer(function MachinesPage() {
+    const switchLabelId = useId();
     const [openingPairing, setOpeningPairing] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
@@ -228,36 +229,52 @@ export const MachinesPage = observer(function MachinesPage() {
                 description={`Let another computer or phone connect to ${computerPhrase} remotely`}
             >
                 <SettingsLayout.Card as="section" divided aria-label={name}>
-                    <SettingsLayout.Block>
+                    <SettingsLayout.Block className={styles.computerRow}>
                         <div className={styles.computerHeader}>
                             <div className={styles.computerBadge} aria-hidden>
                                 <PlatformIcon size={20} />
                             </div>
                             <div className={styles.computerIdentity}>
-                                <RowTitle
-                                    name={headline}
-                                    chips={
-                                        remoteControlOn ? [{ label: 'Remote access on', tone: 'success' }] : undefined
-                                    }
-                                />
+                                <Text variant="heading-5" truncate>
+                                    {headline}
+                                </Text>
                                 <Text variant="xs" color="secondary">
                                     {subtitle}
                                 </Text>
                             </div>
                         </div>
+                        {backends.bridge && cloud && (
+                            <div className={styles.remoteToggle}>
+                                <Text id={switchLabelId} variant="sm" color={remoteControlOn ? 'success' : 'secondary'}>
+                                    Remote access
+                                </Text>
+                                <Switch
+                                    size="sm"
+                                    aria-labelledby={switchLabelId}
+                                    isDisabled={openingPairing}
+                                    isSelected={remoteControlOn}
+                                    onChange={next => void onToggleRemoteControl(next)}
+                                />
+                            </div>
+                        )}
                     </SettingsLayout.Block>
-                    {backends.bridge && cloud && (
+                    {backends.bridge && cloud && remoteControlOn && (
                         <SettingsLayout.Block className={styles.remoteBlock}>
-                            <SettingsLayout.Row
-                                inset={false}
-                                title={`Allow remote connections to ${computerPhrase}`}
-                                description={
-                                    remoteControlOn
-                                        ? `Approved devices can connect through Clowdy Cloud and control ${computerPhrase}`
-                                        : `Turn on to attach another device and control ${computerPhrase} remotely`
-                                }
-                            >
-                                {remoteControlOn && (
+                            <div className={styles.devicesHeader}>
+                                <Text variant="sm" weight="medium">
+                                    {`Devices that can control ${computerPhrase}`}
+                                </Text>
+                                <div className={styles.devicesActions}>
+                                    <Button
+                                        variant="ghost"
+                                        size="xs"
+                                        iconOnly
+                                        aria-label="Refresh devices"
+                                        isPending={refreshing}
+                                        onPress={() => void refreshDevices()}
+                                    >
+                                        <Refresh size={14} aria-hidden />
+                                    </Button>
                                     <Button
                                         variant="bordered"
                                         color="secondary"
@@ -267,79 +284,42 @@ export const MachinesPage = observer(function MachinesPage() {
                                     >
                                         Get a pairing code
                                     </Button>
-                                )}
-                                <Switch
-                                    size="sm"
-                                    isDisabled={openingPairing}
-                                    isSelected={remoteControlOn}
-                                    onChange={next => void onToggleRemoteControl(next)}
-                                />
-                            </SettingsLayout.Row>
+                                </div>
+                            </div>
 
-                            {remoteControlOn && (
-                                <div className={styles.devicesPanel}>
-                                    <div className={styles.devicesHeader}>
-                                        <Text variant="xs" weight="medium" color="secondary">
-                                            {`Devices that can control ${computerPhrase}`}
-                                        </Text>
-                                        <Button
-                                            variant="ghost"
-                                            size="xs"
-                                            iconOnly
-                                            aria-label="Refresh devices"
-                                            isPending={refreshing}
-                                            onPress={() => void refreshDevices()}
-                                        >
-                                            <Refresh size={14} aria-hidden />
-                                        </Button>
-                                    </div>
-
-                                    {controllers.length === 0 ? (
-                                        <div className={styles.devicesEmpty}>
-                                            <Text variant="xs" color="secondary">
-                                                {`Add a device to control ${computerPhrase} remotely`}
-                                            </Text>
-                                            <Button
-                                                variant="bordered"
-                                                color="secondary"
-                                                size="sm"
-                                                isPending={openingPairing}
-                                                onPress={() => void openPairingCode()}
+                            {controllers.length === 0 ? (
+                                <Text variant="xs" color="secondary">
+                                    {`Add a device to control ${computerPhrase} remotely`}
+                                </Text>
+                            ) : (
+                                <div className={styles.devicesList}>
+                                    {controllers.map(controller => {
+                                        const ControllerIcon = PLATFORM_ICONS[controller.platform];
+                                        return (
+                                            <SettingsLayout.Row
+                                                key={controller.id}
+                                                inset={false}
+                                                className={styles.devicesRow}
+                                                title={
+                                                    <RowTitle
+                                                        icon={<ControllerIcon size={14} aria-hidden />}
+                                                        name={controller.name}
+                                                    />
+                                                }
+                                                description={controllerDetails(controller, backends.now)}
                                             >
-                                                Add device
-                                            </Button>
-                                        </div>
-                                    ) : (
-                                        <div className={styles.devicesList}>
-                                            {controllers.map(controller => {
-                                                const ControllerIcon = PLATFORM_ICONS[controller.platform];
-                                                return (
-                                                    <SettingsLayout.Row
-                                                        key={controller.id}
-                                                        inset={false}
-                                                        className={styles.devicesRow}
-                                                        title={
-                                                            <RowTitle
-                                                                icon={<ControllerIcon size={14} aria-hidden />}
-                                                                name={controller.name}
-                                                            />
-                                                        }
-                                                        description={controllerDetails(controller, backends.now)}
-                                                    >
-                                                        <Button
-                                                            variant="bordered"
-                                                            color="secondary"
-                                                            size="sm"
-                                                            aria-label={`Remove ${controller.name}`}
-                                                            onPress={() => confirmRevokeController(controller)}
-                                                        >
-                                                            Remove
-                                                        </Button>
-                                                    </SettingsLayout.Row>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
+                                                <Button
+                                                    variant="bordered"
+                                                    color="secondary"
+                                                    size="sm"
+                                                    aria-label={`Remove ${controller.name}`}
+                                                    onPress={() => confirmRevokeController(controller)}
+                                                >
+                                                    Remove
+                                                </Button>
+                                            </SettingsLayout.Row>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </SettingsLayout.Block>

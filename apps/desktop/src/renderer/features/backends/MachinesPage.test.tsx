@@ -188,6 +188,9 @@ describe('Machines page', () => {
 
         expect(text(container)).toContain('MacBook Pro');
         expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
+        expect(text(container)).toContain('Remote access');
+        expect(text(container)).not.toContain('Devices that can control this Mac');
+        expect(buttonNamed(container, 'Get a pairing code')).toBeUndefined();
         expect(text(container)).not.toContain('Local only');
         expect(text(container)).not.toContain('Studio Mac');
     });
@@ -256,11 +259,12 @@ describe('Machines page', () => {
 
         const card = container.querySelector('section[aria-label="Studio Mac"]');
         expect(remoteSwitch().checked).toBe(true);
-        expect(text(card)).toContain('Remote access on');
+        expect(text(card)).toContain('Remote access');
         expect(text(card)).toContain('Devices that can control this Mac');
         expect(text(card)).toContain('Travel MacBook');
         expect(text(card)).toContain('macOS, Bob');
         expect(text(card)).not.toContain('Build box');
+        expect(buttonNamed(container, 'Add device')).toBeUndefined();
 
         await press(buttonNamed(container, 'Get a pairing code'));
         await settle();
@@ -274,8 +278,9 @@ describe('Machines page', () => {
         await act(async () => revokeModal.onConfirm?.());
         await settle();
         expect(text(card)).toContain('Add a device to control this Mac remotely');
+        expect(buttonNamed(container, 'Add device')).toBeUndefined();
 
-        await press(buttonNamed(container, 'Add device'));
+        await press(buttonNamed(container, 'Get a pairing code'));
         await settle();
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
 
