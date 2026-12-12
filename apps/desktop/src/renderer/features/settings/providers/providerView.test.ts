@@ -300,7 +300,16 @@ describe('accountLine', () => {
     it("puts a missing program or runtime before anything else, with the daemon's hint", () => {
         expect(accountLine(agent({ status: 'missing', detail: 'Install it' }))).toMatchObject({
             text: 'Not installed',
+            tone: 'muted',
             detail: 'Install it',
+        });
+        expect(accountLine(agent({ status: 'missing', canInstall: true }))).toMatchObject({
+            text: 'Not installed, turn on to install',
+            tone: 'muted',
+        });
+        expect(accountLine(agent({ status: 'missing', overrides: { path: '/missing/bin' } }))).toMatchObject({
+            text: 'Program not found',
+            tone: 'warning',
         });
         expect(accountLine(agent({ status: 'needs-runtime', detail: 'Install Bun' }))).toMatchObject({
             text: 'Needs Bun to start',
