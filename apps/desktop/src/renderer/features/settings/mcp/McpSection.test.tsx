@@ -253,10 +253,8 @@ describe('McpSection', () => {
         const toggleAuthorization = async () => act(async () => disclosure().click());
 
         await edit();
-        expect(disclosure().getAttribute('aria-expanded')).toBe('false');
-        expect(tokenInput()).toBeNull();
-        await toggleAuthorization();
         expect(disclosure().getAttribute('aria-expanded')).toBe('true');
+        expect(tokenInput()).not.toBeNull();
         const headers = document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Headers"]')!;
         const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
         expect(tokenInput().type).toBe('password');
@@ -281,7 +279,6 @@ describe('McpSection', () => {
         });
 
         await edit();
-        await toggleAuthorization();
         await act(async () => setInput(tokenInput(), ''));
         await save();
         expect((await base.getMcp()).servers[0]?.headers).toEqual({ 'X-Client-Name': 'clowdy' });

@@ -249,7 +249,7 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                             maxLength={4000}
                         />
                     </FormField>
-                    <Collapsible>
+                    <Collapsible defaultOpen={hasSavedHeaders}>
                         {({ state }) => (
                             <>
                                 <CollapsibleTrigger asChild>
