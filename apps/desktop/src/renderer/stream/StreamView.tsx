@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
+import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
 import { ArrowDown } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -376,23 +377,25 @@ export const StreamView = observer(function StreamView({
                         <ContentColumn ref={contentRef} className={styles.content}>
                             {history && (
                                 <>
-                                    <Button
-                                        variant="filling"
-                                        color="secondary"
-                                        size="sm"
-                                        className={styles.olderMessages}
-                                        isPending={history.loading}
-                                        onPress={() => {
-                                            if (scroller.current)
-                                                olderPosition.current = captureScrollPosition(
-                                                    scroller.current,
-                                                    surfaceInset
-                                                );
-                                            void history.load();
-                                        }}
-                                    >
-                                        Load older messages
-                                    </Button>
+                                    <Marker variant="separator">
+                                        <MarkerContent>
+                                            <Button
+                                                variant="inline"
+                                                isPending={history.loading}
+                                                spinnerPlacement="start"
+                                                onPress={() => {
+                                                    if (scroller.current)
+                                                        olderPosition.current = captureScrollPosition(
+                                                            scroller.current,
+                                                            surfaceInset
+                                                        );
+                                                    void history.load();
+                                                }}
+                                            >
+                                                Load older messages
+                                            </Button>
+                                        </MarkerContent>
+                                    </Marker>
                                     {history.error && (
                                         <Alert>
                                             <AlertDescription>{history.error}</AlertDescription>
@@ -401,15 +404,13 @@ export const StreamView = observer(function StreamView({
                                 </>
                             )}
                             {hidden && (
-                                <Button
-                                    variant="filling"
-                                    color="secondary"
-                                    size="sm"
-                                    className={styles.olderMessages}
-                                    onPress={() => setExpandedBoundary(boundary)}
-                                >
-                                    Show older messages
-                                </Button>
+                                <Marker variant="separator">
+                                    <MarkerContent>
+                                        <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
+                                            Show older messages
+                                        </Button>
+                                    </MarkerContent>
+                                </Marker>
                             )}
                             {items.length === 0 && emptyState}
                             {blocks.map(block => {
