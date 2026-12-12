@@ -24,6 +24,7 @@ import type { GitHubSetupService } from '../github/setup';
 import type { Glab } from '../gitlab/glab';
 import type { GitLabHosts } from '../gitlab/hosts';
 import type { GitLabSetupService } from '../gitlab/setup';
+import type { McpService } from '../mcp/service';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
@@ -76,6 +77,7 @@ export interface Services {
     /** The files of a project's folders for the file manager. */
     fs: FsService;
     attachments: AttachmentsService;
+    mcp: McpService;
     skills: SkillsService;
     agents: AgentRegistry;
     providers: ProvidersService;

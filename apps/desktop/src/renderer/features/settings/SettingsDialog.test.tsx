@@ -67,6 +67,7 @@ describe('the Settings window', () => {
         expect(pages()).toEqual([
             'Appearance',
             'Chat',
+            'Dictation',
             'Notifications',
             'Files',
             'Browser',
@@ -78,6 +79,7 @@ describe('the Settings window', () => {
             'Providers',
             'Delegation',
             'Skills',
+            'MCPs',
             'System Access',
             'About',
         ]);

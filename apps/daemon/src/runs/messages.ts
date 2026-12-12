@@ -56,6 +56,8 @@ export interface MessageInput {
      * Only the path of an orchestrator at rest reads it: the first message of a chat has the prefix anyway, and a busy one has a session.
      */
     fresh?: boolean;
+    /** Keeps a stopped queue paused when rewriting a stream message (`chat.edit`). */
+    preservePaused?: boolean;
     /** For the first message of a chat: the folder its orchestrator works in and the tasks it is assigned to. A later message ignores it. */
     start?: { cwd?: string; assigned?: Task[] };
 }
@@ -247,10 +249,14 @@ export function sendMessage(
         return { chatId, runId: run.id, delivery: 'queued' };
     }
 
-    // A paused queue stays paused: this message is its writer's own next turn, not one of those the person held back.
+    // Sending a message as the person from a stopped chat resumes the conversation, so any held queue continues after this turn; failed queues stay held until resumed explicitly.
+    const { queuePaused: _paused, ...unpaused } = chat;
     attachments.markSent([...images, ...files], chatId, run.id);
     const message = appendItem(store, run.id, body);
-    saveChat(store, { ...chat, updatedAt: now });
+    saveChat(store, {
+        ...(!input.from && !input.preservePaused && chat.queuePaused === 'stopped' ? unpaused : chat),
+        updatedAt: now,
+    });
     // A turn that never reached an agent (its worktree could not be made, say) leaves what it was going to say unsent, and no session has it: it goes first, so a
     // thread told to try again still has its brief.
     const unsentWork = run.sessionId === undefined ? getRunWork(store.db, run.id) : undefined;

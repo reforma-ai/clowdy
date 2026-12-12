@@ -33,6 +33,7 @@ import {
     prepareWorkspace,
     samePlace,
 } from '../domain/workspaces';
+import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, EngineFailure, errorMessage } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
@@ -84,6 +85,7 @@ import type {
     ToolDefinition,
 } from '../engine/types';
 import type { GitNetwork } from '../github/gitTransport';
+import type { McpService } from '../mcp/service';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
@@ -102,6 +104,7 @@ export interface DriverDeps {
     agents: AgentRegistry;
     /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
     attachments: AttachmentsService;
+    mcp?: Pick<McpService, 'serversForProject'>;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
     /** The message that makes the engine's agent compact its conversation, or `undefined` for an agent with no such command. */
@@ -793,11 +796,14 @@ export class RunDriver {
         // are, as the role's settings say. The engine refuses a session it cannot remove them from.
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
         const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
+        const omitOptionalMcp = snapshot?.contextPolicy?.mcpServers === false;
+        const mcpServers = !omitOptionalMcp ? this.deps.mcp?.serversForProject(project.id) : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
             ...(roleContext && { roleContext }),
+            ...(mcpServers?.length && { mcpServers }),
             additionalDirectories: additionalFolders(project, cwd, ownChat?.workspace, gitDir, terminalsDir),
             systemPrompt: [
                 systemPrompt(
@@ -1451,6 +1457,8 @@ export class RunDriver {
     ): Promise<string | undefined> {
         const { runs } = this.deps;
         const native = live.native as NativeAgents;
+        const compacting = this.isCompactCommand(run.engine, live.prompt);
+        const beforeUsed = compacting ? runs.require(run.id).context?.used : undefined;
         let context: RunContext | undefined;
         let result: string | undefined;
         let answered = false;
@@ -1539,11 +1547,26 @@ export class RunDriver {
                                 this.settleFinished(run, live, writer, native);
                             }
 
+                            const toolEvent =
+                                event.name === COMPACT_TOOL &&
+                                compacting &&
+                                event.state === 'done' &&
+                                event.output === undefined &&
+                                beforeUsed !== undefined &&
+                                context?.used !== undefined &&
+                                context.used > 0 &&
+                                context.used < beforeUsed
+                                    ? {
+                                          ...event,
+                                          output: JSON.stringify({ preTokens: beforeUsed, postTokens: context.used }),
+                                      }
+                                    : event;
+
                             // The call of a command the person stopped ends failed with whatever the agent says about the kill: it was stopped, as a Stop of the run reads.
                             writer.tool(
-                                event.state === 'error' && live.stopped?.has(event.toolCallId)
-                                    ? { ...event, error: STOPPED_TOOL }
-                                    : event
+                                toolEvent.state === 'error' && live.stopped?.has(toolEvent.toolCallId)
+                                    ? { ...toolEvent, error: STOPPED_TOOL }
+                                    : toolEvent
                             );
                         } else {
                             native.stream({ ...event, agentId: event.agentId });

@@ -1468,6 +1468,14 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                         })
                     );
                     break;
+                case 'mcp-info':
+                    await say(
+                        JSON.stringify({
+                            servers: session.mcpServers.map(server => server.name),
+                            mcpServers: session.mcpServers,
+                        })
+                    );
+                    break;
                 case 'history':
                     await say(
                         `history: ${(recall(session.id) ?? []).map(entry => `${entry.role}: ${entry.text}`).join(' | ')}`
@@ -1619,7 +1627,10 @@ const app = agent({ name: 'fake-acp-agent-v2' })
             info: { name: 'fake-acp-agent-v2', version: '1.0.0' },
             capabilities: {
                 session: {
-                    mcp: { stdio: {} },
+                    mcp: {
+                        stdio: {},
+                        ...(process.env.FAKE_ACP_MCP_HTTP === '1' && { http: {} }),
+                    },
                     ...(process.env.FAKE_ACP_IMAGES === '1' && { prompt: { image: {} } }),
                     ...(process.env.FAKE_ACP_SYSTEM_PROMPT !== '0' && { systemPrompt: {} }),
                     ...(process.env.FAKE_ACP_DIRECTORIES === '1' && { additionalDirectories: {} }),

@@ -225,6 +225,7 @@ export async function prepareEdit(
                 handoffs: input.handoffs,
                 handoffDoc: input.handoffDoc,
                 fresh: sessionId === undefined,
+                preservePaused: true,
             });
 
             if (unnamed) {

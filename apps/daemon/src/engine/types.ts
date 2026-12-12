@@ -3,6 +3,7 @@ import type {
     ApprovalSubject,
     BackgroundItem,
     EngineId,
+    McpServerConfig,
     RunUsage,
     ToolImageData,
     ToolState,
@@ -46,6 +47,7 @@ export interface EngineForkOptions {
     additionalDirectories?: string[];
     systemPrompt?: string;
     tools?: ToolDefinition[];
+    mcpServers?: McpServerConfig[];
     nativeToolDeny?: NativeToolDeny;
     roleContext?: RoleContextChoice;
     /** Aborted when the fork is no longer wanted; the job ends promptly. */
@@ -146,6 +148,8 @@ export interface EngineStartOptions {
     promptSuggestions?: boolean;
     /** Tools the runtime executes itself. The engine exposes them to the model and calls `execute`. */
     tools: ToolDefinition[];
+    /** Clowdy-configured MCP servers passed into the session alongside the internal bridge. */
+    mcpServers?: McpServerConfig[];
     /** Tools of the agent's own that this session may not have (a delegated role's denial); absent or empty denies none. */
     nativeToolDeny?: NativeToolDeny;
     /** What a delegated role leaves out of the agent's session; absent leaves the agent's own configuration as it is. */

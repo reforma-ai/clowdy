@@ -17,6 +17,7 @@ import { requireChat } from '../domain/chats';
 import { CommandError, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
+import { mcpHandlers } from './mcp';
 import { projectHandlers } from './project';
 import { runHandlers } from './run';
 import { skillsHandlers } from './skills';
@@ -45,6 +46,7 @@ const handlers: Handlers = {
     ...chatHandlers,
     ...taskHandlers,
     ...runHandlers,
+    ...mcpHandlers,
     ...skillsHandlers,
     ...agentsHandlers,
     ...workspaceHandlers,
@@ -80,6 +82,7 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
         type.startsWith('project.') ||
         type.startsWith('agent.') ||
         type.startsWith('agents.') ||
+        type.startsWith('mcp.') ||
         type.startsWith('skills.')
     ) {
         assertMachineOwner(actor, 'Only the machine owner can change workspace configuration');

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
 /**
@@ -69,11 +70,42 @@ interface FakeSession {
     prompting: boolean;
     /** Steers taken and not yet run, as the text of their prompts. */
     steers: string[];
+    /** When `FAKE_ACP_PROMPT_STEER=1`, resolves the running prompt handler so a mid-turn `session/prompt` takes over completion. */
+    handover?: (response: { stopReason: 'end_turn' }) => void;
+    /** Settles once the running prompt script itself finishes, for the latest steer prompt to resolve with. */
+    turnDone?: Promise<{
+        stopReason: 'end_turn' | 'cancelled';
+        usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+    }>;
     /** The title the client gave with `session/set_title`; the agent names the session only while it has none. */
     title?: string;
 }
 
 const sessions = new Map<string, FakeSession>();
+interface HistoryEntry {
+    role: 'user' | 'assistant';
+    text: string;
+    id?: string;
+}
+const sessionStore = () => process.env.FAKE_ACP_STORE;
+const log = (line: string) => {
+    if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `${line}\n`);
+};
+const storeFile = (id: string) => (sessionStore() ? join(sessionStore()!, `${id}.json`) : undefined);
+const recall = (id: string): HistoryEntry[] | undefined => {
+    const file = storeFile(id);
+    return file && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as HistoryEntry[]) : undefined;
+};
+const keep = (id: string, history: HistoryEntry[]): void => {
+    const file = storeFile(id);
+    if (!file) return;
+    mkdirSync(sessionStore()!, { recursive: true });
+    writeFileSync(file, JSON.stringify(history));
+};
+const record = (id: string, entry: HistoryEntry): void => {
+    const entries = recall(id);
+    if (entries) keep(id, [...entries, entry]);
+};
 /** What the client said it can do in `initialize`, for the `capabilities` directive. */
 let clientCapabilities: unknown;
 let counter = 0;
@@ -268,8 +300,15 @@ const app = agent({ name: 'fake-acp-agent' })
             agentCapabilities: {
                 loadSession: resumeMode === 'load',
                 ...(process.env.FAKE_ACP_IMAGES === '1' && { promptCapabilities: { image: true } }),
+                ...((process.env.FAKE_ACP_MCP_HTTP === '1' || process.env.FAKE_ACP_MCP_SSE === '1') && {
+                    mcpCapabilities: {
+                        ...(process.env.FAKE_ACP_MCP_HTTP === '1' && { http: true }),
+                        ...(process.env.FAKE_ACP_MCP_SSE === '1' && { sse: true }),
+                    },
+                }),
                 sessionCapabilities: {
                     ...(resumeMode === 'resume' && { resume: {} }),
+                    ...(process.env.FAKE_ACP_FORK && { fork: {} }),
                     ...(process.env.FAKE_ACP_SYSTEM_PROMPT !== '0' && { systemPrompt: {} }),
                     ...(process.env.FAKE_ACP_DIRECTORIES === '1' && { additionalDirectories: {} }),
                     ...(process.env.FAKE_ACP_TITLES === '1' && { title: {} }),
@@ -307,11 +346,15 @@ const app = agent({ name: 'fake-acp-agent' })
         const id = `fake-${++counter}`;
 
         open(id, params);
+        keep(id, []);
 
         return { sessionId: id, ...sessionOptions() };
     })
     .onRequest(methods.agent.session.resume, ({ params, client }) => {
         lose();
+        if (sessionStore() && !recall(params.sessionId)) {
+            throw new RequestError(-32002, 'Session not found');
+        }
         open(params.sessionId, params);
 
         // Codex's adapter warns right after the response when the session was recorded with another model.
@@ -434,11 +477,72 @@ const app = agent({ name: 'fake-acp-agent' })
 
         sessions.get(params.sessionId)?.cancel.abort();
     })
+    .onRequest(methods.agent.session.fork, async ({ params }) => {
+        log(
+            `fork-request ${JSON.stringify({ cwd: params.cwd, directories: params.additionalDirectories, servers: (params.mcpServers ?? []).map(server => server.name), systemPrompt: systemText(params.systemPrompt?.content), meta: params._meta })}`
+        );
+        log(`fork-process ${process.pid}`);
+
+        if (process.env.FAKE_ACP_FORK === 'hang') {
+            await new Promise<never>(() => undefined);
+        }
+
+        const point = (
+            params._meta as
+                | { jetbrains?: { air?: { fork?: { version?: number; messageId?: string } } } }
+                | null
+                | undefined
+        )?.jetbrains?.air?.fork;
+        const source = recall(params.sessionId);
+
+        if (!source) {
+            throw new RequestError(-32002, 'Session not found');
+        }
+
+        if (point?.version !== 1 || !point.messageId?.trim()) {
+            throw RequestError.invalidParams(undefined, 'The fork point is not { version: 1, messageId }');
+        }
+
+        const at = source.findIndex(entry => entry.role === 'assistant' && entry.id === point.messageId);
+
+        if (at < 0) {
+            throw RequestError.invalidParams(
+                { messageId: point.messageId },
+                `Fork point message ${point.messageId} was not found in session ${params.sessionId}`
+            );
+        }
+
+        const id = `fork-${crypto.randomUUID().slice(0, 8)}`;
+
+        keep(id, source.slice(0, at + 1));
+        open(id, params);
+        log(`fork ${params.sessionId} ${point.messageId} ${id}`);
+
+        return { sessionId: id, ...sessionOptions() };
+    })
+    .onRequest(methods.agent.session.close, ({ params }) => {
+        log(`close ${params.sessionId}`);
+
+        return {};
+    })
     .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
         const session = sessions.get(params.sessionId);
 
         if (!session) {
             throw new RequestError(-32002, 'Resource not found');
+        }
+
+        const text = params.prompt.map(block => (block.type === 'text' ? block.text : '')).join('\n');
+
+        if (session.prompting && process.env.FAKE_ACP_PROMPT_STEER === '1') {
+            log(`prompt-steer ${text.replaceAll('\n', ' | ')}`);
+            session.steers.push(text);
+            const prevHandover = session.handover;
+            const handed = new Promise<{ stopReason: 'end_turn' }>(resolve => {
+                session.handover = resolve;
+            });
+            prevHandover?.({ stopReason: 'end_turn' });
+            return await Promise.race([handed, session.turnDone!]);
         }
 
         session.cancel = new AbortController();
@@ -459,8 +563,10 @@ const app = agent({ name: 'fake-acp-agent' })
                     });
                 }
             }
+
+            record(sessionId, { role: 'assistant', text, id: messageId });
         };
-        const text = params.prompt.map(block => (block.type === 'text' ? block.text : '')).join('\n');
+        record(sessionId, { role: 'user', text });
         if (process.env.FAKE_ACP_IMAGE_LOG)
             appendFileSync(
                 process.env.FAKE_ACP_IMAGE_LOG,
@@ -473,520 +579,553 @@ const app = agent({ name: 'fake-acp-agent' })
         const lines = scriptLines(text);
 
         session.prompting = true;
+        const handed = new Promise<{ stopReason: 'end_turn' }>(resolve => {
+            session.handover = resolve;
+        });
 
-        try {
-            for (let index = 0; ; index++) {
-                // A steer runs where the agent took it: after the line that was running, before the rest of the prompt.
-                lines.splice(index, 0, ...session.steers.splice(0).flatMap(steer => steer.split('\n')));
+        const turnPromise = (async () => {
+            try {
+                for (let index = 0; ; index++) {
+                    // A steer runs where the agent took it: after the line that was running, before the rest of the prompt.
+                    lines.splice(index, 0, ...session.steers.splice(0).flatMap(steer => steer.split('\n')));
 
-                if (index >= lines.length) {
-                    break;
-                }
-
-                const line = lines[index];
-                const [command, ...rest] = line.trim().split(' ');
-                const argument = rest.join(' ');
-
-                switch (command) {
-                    case 'say':
-                        await say(argument);
-                        break;
-                    case 'tool': {
-                        const [name, ...json] = rest;
-                        const toolCallId = `t${session.count}-${++calls}`;
-                        const input = json.length > 0 ? JSON.parse(json.join(' ')) : {};
-
-                        await send({
-                            sessionUpdate: 'tool_call',
-                            toolCallId,
-                            title: name,
-                            kind: 'read',
-                            status: 'in_progress',
-                            rawInput: input,
-                        });
-                        await send({
-                            sessionUpdate: 'tool_call_update',
-                            toolCallId,
-                            status: 'completed',
-                            rawOutput: { output: `${name} finished` },
-                        });
+                    if (index >= lines.length) {
                         break;
                     }
-                    case 'subagent': {
-                        const [type, ...brief] = rest;
-                        const agentId = `a${session.count}-${++calls}`;
-                        const readId = `${agentId}-read`;
-                        const child = { claudeCode: { parentToolUseId: agentId } };
 
-                        await send({
-                            sessionUpdate: 'tool_call',
-                            toolCallId: agentId,
-                            title: brief.join(' '),
-                            kind: 'think',
-                            status: 'in_progress',
-                            rawInput: { subagent_type: type, description: brief.join(' '), prompt: 'Look around' },
-                            _meta: { claudeCode: { toolName: 'Agent' } },
-                        });
-                        await send({
-                            sessionUpdate: 'agent_message_chunk',
-                            messageId: crypto.randomUUID(),
-                            content: { type: 'text', text: 'Looking around.' },
-                            _meta: child,
-                        });
-                        await send({
-                            sessionUpdate: 'tool_call',
-                            toolCallId: readId,
-                            title: 'Read README.md',
-                            kind: 'read',
-                            status: 'in_progress',
-                            rawInput: { file_path: 'README.md' },
-                            _meta: { claudeCode: { toolName: 'Read', parentToolUseId: agentId } },
-                        });
-                        // A later update of the sub-agent's call can lose the stamp.
-                        await send({
-                            sessionUpdate: 'tool_call_update',
-                            toolCallId: readId,
-                            status: 'completed',
-                            rawOutput: '# Readme',
-                        });
-                        await send({
-                            sessionUpdate: 'tool_call_update',
-                            toolCallId: agentId,
-                            status: 'completed',
-                            content: [
-                                { type: 'content', content: { type: 'text', text: `${type} found the readme.` } },
-                            ],
-                            _meta: { claudeCode: { toolName: 'Agent' } },
-                        });
-                        break;
-                    }
-                    case 'call': {
-                        const [tool, ...json] = rest;
-                        const server = session.mcpServers[0];
+                    const line = lines[index];
+                    const [command, ...rest] = line.trim().split(' ');
+                    const argument = rest.join(' ');
 
-                        if (!server || !('command' in server)) {
-                            await say('no mcp server');
+                    switch (command) {
+                        case 'say':
+                            await say(argument);
+                            break;
+                        case 'tool': {
+                            const [name, ...json] = rest;
+                            const toolCallId = `t${session.count}-${++calls}`;
+                            const input = json.length > 0 ? JSON.parse(json.join(' ')) : {};
+
+                            await send({
+                                sessionUpdate: 'tool_call',
+                                toolCallId,
+                                title: name,
+                                kind: 'read',
+                                status: 'in_progress',
+                                rawInput: input,
+                            });
+                            await send({
+                                sessionUpdate: 'tool_call_update',
+                                toolCallId,
+                                status: 'completed',
+                                rawOutput: { output: `${name} finished` },
+                            });
                             break;
                         }
+                        case 'subagent': {
+                            const [type, ...brief] = rest;
+                            const agentId = `a${session.count}-${++calls}`;
+                            const readId = `${agentId}-read`;
+                            const child = { claudeCode: { parentToolUseId: agentId } };
 
-                        const toolCallId = `c${session.count}-${++calls}`;
-                        const input = json.length > 0 ? JSON.parse(json.join(' ')) : {};
-                        const mcp = new Client(
-                            { name: 'fake-agent', version: '1' },
-                            process.env.FAKE_ACP_ELICIT === '1'
-                                ? { capabilities: { elicitation: { form: {} } } }
-                                : undefined
-                        );
-                        if (process.env.FAKE_ACP_ELICIT === '1') {
-                            mcp.setRequestHandler(ElicitRequestSchema, async request => {
-                                const { _meta: _, ...answer } = await client.request(
-                                    methods.client.elicitation.create,
-                                    { sessionId, ...request.params } as never
-                                );
-                                return answer;
+                            await send({
+                                sessionUpdate: 'tool_call',
+                                toolCallId: agentId,
+                                title: brief.join(' '),
+                                kind: 'think',
+                                status: 'in_progress',
+                                rawInput: { subagent_type: type, description: brief.join(' '), prompt: 'Look around' },
+                                _meta: { claudeCode: { toolName: 'Agent' } },
                             });
+                            await send({
+                                sessionUpdate: 'agent_message_chunk',
+                                messageId: crypto.randomUUID(),
+                                content: { type: 'text', text: 'Looking around.' },
+                                _meta: child,
+                            });
+                            await send({
+                                sessionUpdate: 'tool_call',
+                                toolCallId: readId,
+                                title: 'Read README.md',
+                                kind: 'read',
+                                status: 'in_progress',
+                                rawInput: { file_path: 'README.md' },
+                                _meta: { claudeCode: { toolName: 'Read', parentToolUseId: agentId } },
+                            });
+                            // A later update of the sub-agent's call can lose the stamp.
+                            await send({
+                                sessionUpdate: 'tool_call_update',
+                                toolCallId: readId,
+                                status: 'completed',
+                                rawOutput: '# Readme',
+                            });
+                            await send({
+                                sessionUpdate: 'tool_call_update',
+                                toolCallId: agentId,
+                                status: 'completed',
+                                content: [
+                                    { type: 'content', content: { type: 'text', text: `${type} found the readme.` } },
+                                ],
+                                _meta: { claudeCode: { toolName: 'Agent' } },
+                            });
+                            break;
                         }
+                        case 'call': {
+                            const [tool, ...json] = rest;
+                            const server = session.mcpServers[0];
 
-                        await send({
-                            sessionUpdate: 'tool_call',
-                            toolCallId,
-                            title: `Tool: ${server.name}/${tool}`,
-                            kind: 'other',
-                            status: 'in_progress',
-                            rawInput: input,
-                        });
-                        await mcp.connect(
-                            new StdioClientTransport({
-                                command: server.command,
-                                args: server.args,
-                                env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
-                            })
-                        );
+                            if (!server || !('command' in server)) {
+                                await say('no mcp server');
+                                break;
+                            }
 
-                        const result = await mcp.callTool({ name: tool, arguments: input });
-                        if (process.env.FAKE_ACP_TOOL_IMAGE_LOG)
-                            appendFileSync(
-                                process.env.FAKE_ACP_TOOL_IMAGE_LOG,
-                                `${JSON.stringify((result.content as { type: string; data?: string }[]).map(block => (block.type === 'image' && block.data ? `image:${createHash('sha256').update(Buffer.from(block.data, 'base64')).digest('hex')}` : block.type)))}\n`
+                            const toolCallId = `c${session.count}-${++calls}`;
+                            const input = json.length > 0 ? JSON.parse(json.join(' ')) : {};
+                            const mcp = new Client(
+                                { name: 'fake-agent', version: '1' },
+                                process.env.FAKE_ACP_ELICIT === '1'
+                                    ? { capabilities: { elicitation: { form: {} } } }
+                                    : undefined
                             );
-                        const content = result.content as { type: string; text?: string }[];
+                            if (process.env.FAKE_ACP_ELICIT === '1') {
+                                mcp.setRequestHandler(ElicitRequestSchema, async request => {
+                                    const { _meta: _, ...answer } = await client.request(
+                                        methods.client.elicitation.create,
+                                        { sessionId, ...request.params } as never
+                                    );
+                                    return answer;
+                                });
+                            }
 
-                        await mcp.close();
-                        await send({
-                            sessionUpdate: 'tool_call_update',
-                            toolCallId,
-                            status: result.isError ? 'failed' : 'completed',
-                            rawOutput: content.map(block => block.text).join(''),
-                        });
-                        await say(
-                            `${result.isError ? 'error' : 'result'}: ${content.map(block => block.text).join('')}`
-                        );
-                        break;
-                    }
-                    case 'question': {
-                        try {
-                            const result = await client.request(methods.client.elicitation.create, {
-                                sessionId,
-                                mode: 'form',
-                                message: 'Clowdy question',
-                                requestedSchema: {
-                                    type: 'object',
-                                    properties: {
-                                        clowdy_answer: {
-                                            type: 'string',
-                                            description: JSON.stringify({
-                                                title: 'Choose?',
-                                                options: [{ id: 'a', label: 'A' }],
-                                            }),
-                                        },
-                                    },
-                                    required: ['clowdy_answer'],
-                                },
-                            });
-                            await say(`question: ${result.action}`);
-                        } catch (error) {
-                            await say(`question error: ${(error as Error).message}`);
-                        }
-                        break;
-                    }
-                    case 'perm': {
-                        // `perm [kind [json]]`: the optional kind of the call it asks about, and extra fields of it (title, rawInput, locations, content) as JSON.
-                        const [kind, ...extra] = rest;
-                        const answer = await client.request(methods.client.session.requestPermission, {
-                            sessionId,
-                            toolCall: {
-                                toolCallId: `p${++calls}`,
-                                title: 'Run a command',
-                                ...(kind && { kind: kind as 'execute' }),
-                                ...(extra.length > 0 ? (JSON.parse(extra.join(' ')) as Record<string, unknown>) : {}),
-                            },
-                            options: [
-                                { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
-                                { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
-                                { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
-                            ],
-                        });
-
-                        await say(
-                            `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
-                        );
-                        break;
-                    }
-                    case 'pi-select': {
-                        const count = Number(rest[0]);
-                        const answer = (await client.request(methods.client.session.requestPermission, {
-                            sessionId,
-                            toolCall: {
-                                toolCallId: 'pi-ui-select',
-                                title: 'Select an option',
+                            await send({
+                                sessionUpdate: 'tool_call',
+                                toolCallId,
+                                title: `Tool: ${server.name}/${tool}`,
                                 kind: 'other',
-                                rawInput: { method: 'select' },
-                            },
-                            options: Array.from({ length: count }, (_, index) => ({
-                                optionId: `choice-${index}`,
-                                name: `Choice ${index}`,
-                                kind: 'allow_once' as const,
-                            })),
-                        })) as { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } };
-                        await say(
-                            `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
-                        );
-                        break;
-                    }
-                    case 'permcancel': {
-                        // The agent takes its request back after a moment (`$/cancel_request`); the client answers it `cancelled`.
-                        const withdraw = new AbortController();
-                        const asked = client.request(
-                            methods.client.session.requestPermission,
-                            {
+                                status: 'in_progress',
+                                rawInput: input,
+                            });
+                            await mcp.connect(
+                                new StdioClientTransport({
+                                    command: server.command,
+                                    args: server.args,
+                                    env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+                                })
+                            );
+
+                            const result = await mcp.callTool({ name: tool, arguments: input });
+                            if (process.env.FAKE_ACP_TOOL_IMAGE_LOG)
+                                appendFileSync(
+                                    process.env.FAKE_ACP_TOOL_IMAGE_LOG,
+                                    `${JSON.stringify((result.content as { type: string; data?: string }[]).map(block => (block.type === 'image' && block.data ? `image:${createHash('sha256').update(Buffer.from(block.data, 'base64')).digest('hex')}` : block.type)))}\n`
+                                );
+                            const content = result.content as { type: string; text?: string }[];
+
+                            await mcp.close();
+                            await send({
+                                sessionUpdate: 'tool_call_update',
+                                toolCallId,
+                                status: result.isError ? 'failed' : 'completed',
+                                rawOutput: content.map(block => block.text).join(''),
+                            });
+                            await say(
+                                `${result.isError ? 'error' : 'result'}: ${content.map(block => block.text).join('')}`
+                            );
+                            break;
+                        }
+                        case 'question': {
+                            try {
+                                const result = await client.request(methods.client.elicitation.create, {
+                                    sessionId,
+                                    mode: 'form',
+                                    message: 'Clowdy question',
+                                    requestedSchema: {
+                                        type: 'object',
+                                        properties: {
+                                            clowdy_answer: {
+                                                type: 'string',
+                                                description: JSON.stringify({
+                                                    title: 'Choose?',
+                                                    options: [{ id: 'a', label: 'A' }],
+                                                }),
+                                            },
+                                        },
+                                        required: ['clowdy_answer'],
+                                    },
+                                });
+                                await say(`question: ${result.action}`);
+                            } catch (error) {
+                                await say(`question error: ${(error as Error).message}`);
+                            }
+                            break;
+                        }
+                        case 'perm': {
+                            // `perm [kind [json]]`: the optional kind of the call it asks about, and extra fields of it (title, rawInput, locations, content) as JSON.
+                            const [kind, ...extra] = rest;
+                            const answer = await client.request(methods.client.session.requestPermission, {
                                 sessionId,
                                 toolCall: {
                                     toolCallId: `p${++calls}`,
                                     title: 'Run a command',
-                                    kind: 'execute',
-                                    rawInput: { command: 'ls' },
+                                    ...(kind && { kind: kind as 'execute' }),
+                                    ...(extra.length > 0
+                                        ? (JSON.parse(extra.join(' ')) as Record<string, unknown>)
+                                        : {}),
                                 },
                                 options: [
                                     { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
-                                    { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
-                                ],
-                            },
-                            { cancellationSignal: withdraw.signal }
-                        );
-
-                        setTimeout(() => withdraw.abort(), 150);
-
-                        const answer = await asked;
-
-                        await say(
-                            `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
-                        );
-                        break;
-                    }
-                    case 'perm2': {
-                        // Two requests at once, as an agent that runs two tools in parallel sends them.
-                        const ask = (title: string) =>
-                            client.request(methods.client.session.requestPermission, {
-                                sessionId,
-                                toolCall: {
-                                    toolCallId: `p${++calls}`,
-                                    title,
-                                    kind: 'execute',
-                                    rawInput: { command: title },
-                                },
-                                options: [
-                                    { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+                                    { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
                                     { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
                                 ],
                             });
-                        const answers = (await Promise.all([ask('first'), ask('second')])) as {
-                            outcome: { outcome: string; optionId?: string };
-                        }[];
 
-                        await say(
-                            `permissions: ${answers.map(answer => (answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome)).join(',')}`
-                        );
-                        break;
-                    }
-                    case 'usage': {
-                        const [input, output, cost] = rest.map(Number);
-
-                        usage = {
-                            inputTokens: (usage?.inputTokens ?? 0) + input,
-                            outputTokens: (usage?.outputTokens ?? 0) + output,
-                            totalTokens: (usage?.totalTokens ?? 0) + input + output,
-                        };
-                        session.cost += cost;
-                        await send({
-                            sessionUpdate: 'usage_update',
-                            used: input + output,
-                            size: 200_000,
-                            cost: { amount: session.cost, currency: 'USD' },
-                        });
-                        break;
-                    }
-                    case 'context': {
-                        const [used, size] = rest;
-
-                        await send({ sessionUpdate: 'usage_update', used: Number(used), size: Number(size) });
-                        break;
-                    }
-                    case '/compact': {
-                        // What Claude's adapter reports for its own command: a tool call with the counts, a smaller window, and no words.
-                        const toolCallId = `k${session.count}`;
-                        const rawOutput = { trigger: 'manual', preTokens: 22_062, postTokens: 6111, durationMs: 4200 };
-
-                        await send({
-                            sessionUpdate: 'tool_call',
-                            toolCallId,
-                            title: 'Compact conversation',
-                            kind: 'think',
-                            status: 'in_progress',
-                            _meta: { claudeCode: { toolName: 'compact' } },
-                        });
-                        await send({
-                            sessionUpdate: 'tool_call_update',
-                            toolCallId,
-                            status: 'completed',
-                            rawOutput,
-                            _meta: { claudeCode: { toolName: 'compact' } },
-                        });
-                        await send({ sessionUpdate: 'usage_update', used: 6111, size: 1_000_000 });
-                        break;
-                    }
-                    case 'limit': {
-                        const [status, resetsAt] = rest;
-
-                        await send({
-                            sessionUpdate: 'usage_update',
-                            used: 1,
-                            size: 200_000,
-                            _meta: {
-                                '_claude/rateLimit': {
-                                    status,
-                                    rateLimitType: 'five_hour',
-                                    utilization: 0.95,
-                                    resetsAt: Number(resetsAt),
-                                },
-                            },
-                        });
-                        break;
-                    }
-                    case 'compaction': {
-                        const [status, reason, messageId, type, ...message] = rest;
-
-                        await send({
-                            sessionUpdate: 'session_info_update',
-                            _meta: {
-                                'opencode/compaction': {
-                                    status,
-                                    reason,
-                                    messageId,
-                                    ...(type && { error: { type, message: message.join(' ') } }),
-                                },
-                            },
-                        });
-                        break;
-                    }
-                    case 'title':
-                        // An agent names a session only when the client has not.
-                        if (session.title === undefined) {
-                            await send({ sessionUpdate: 'session_info_update', title: argument });
-                        }
-
-                        break;
-                    case 'echo':
-                        echoed = true;
-                        break;
-                    case 'late':
-                        later.push({ ms: Number(rest[0]), title: rest.slice(1).join(' ') });
-                        break;
-                    case 'info':
-                        await say(
-                            JSON.stringify({
-                                title: session.title,
-                                cwd: session.cwd,
-                                directories: session.directories,
-                                servers: session.mcpServers.map(server => server.name),
-                                systemPrompt: session.systemPrompt,
-                                meta: session.meta,
-                                promptFile: process.env.FAKE_ACP_PROMPT_FILE,
-                                model: session.model,
-                                prompts: session.count,
-                            })
-                        );
-                        break;
-                    case 'capabilities':
-                        await say(JSON.stringify(clientCapabilities));
-                        break;
-                    case 'choice':
-                        await say(
-                            JSON.stringify({
-                                model: session.model,
-                                effort: session.effort,
-                                sets: session.sets,
-                                ...(session.mode && { mode: session.mode }),
-                            })
-                        );
-                        break;
-                    case 'prompt':
-                        await say(JSON.stringify(text));
-                        break;
-                    case 'env':
-                        await say(`${argument}=${process.env[argument] ?? ''}`);
-                        break;
-                    case 'shell': {
-                        const child = Bun.spawn(['sh', '-c', argument], {
-                            cwd: session.cwd,
-                            env: process.env,
-                            stdin: 'ignore',
-                            stdout: 'pipe',
-                            stderr: 'pipe',
-                        });
-                        const [stdout, stderr, code] = await Promise.all([
-                            new Response(child.stdout).text(),
-                            new Response(child.stderr).text(),
-                            child.exited,
-                        ]);
-
-                        await say(JSON.stringify({ code, stdout, stderr }));
-                        break;
-                    }
-                    case 'tools': {
-                        const server = session.mcpServers[0];
-
-                        if (!server || !('command' in server)) {
-                            await say('no mcp server');
+                            await say(
+                                `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
+                            );
                             break;
                         }
-
-                        const mcp = new Client({ name: 'fake-agent', version: '1' });
-
-                        await mcp.connect(
-                            new StdioClientTransport({
-                                command: server.command,
-                                args: server.args,
-                                env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
-                            })
-                        );
-                        await say(JSON.stringify((await mcp.listTools()).tools.map(entry => entry.name)));
-                        await mcp.close();
-                        break;
-                    }
-                    case 'fail': {
-                        const [code, ...message] = rest;
-
-                        throw new RequestError(Number(code), message.join(' '));
-                    }
-                    case 'sleep': {
-                        const { signal } = session.cancel;
-
-                        await new Promise<void>(resolve => {
-                            const timer = setTimeout(resolve, Number(argument));
-
-                            signal.addEventListener(
-                                'abort',
-                                () => {
-                                    clearTimeout(timer);
-                                    resolve();
+                        case 'pi-select': {
+                            const count = Number(rest[0]);
+                            const answer = (await client.request(methods.client.session.requestPermission, {
+                                sessionId,
+                                toolCall: {
+                                    toolCallId: 'pi-ui-select',
+                                    title: 'Select an option',
+                                    kind: 'other',
+                                    rawInput: { method: 'select' },
                                 },
-                                { once: true }
+                                options: Array.from({ length: count }, (_, index) => ({
+                                    optionId: `choice-${index}`,
+                                    name: `Choice ${index}`,
+                                    kind: 'allow_once' as const,
+                                })),
+                            })) as { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } };
+                            await say(
+                                `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
                             );
-                        });
-
-                        if (signal.aborted) {
-                            return { stopReason: 'cancelled' as const };
+                            break;
                         }
+                        case 'permcancel': {
+                            // The agent takes its request back after a moment (`$/cancel_request`); the client answers it `cancelled`.
+                            const withdraw = new AbortController();
+                            const asked = client.request(
+                                methods.client.session.requestPermission,
+                                {
+                                    sessionId,
+                                    toolCall: {
+                                        toolCallId: `p${++calls}`,
+                                        title: 'Run a command',
+                                        kind: 'execute',
+                                        rawInput: { command: 'ls' },
+                                    },
+                                    options: [
+                                        { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+                                        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+                                    ],
+                                },
+                                { cancellationSignal: withdraw.signal }
+                            );
 
-                        break;
+                            setTimeout(() => withdraw.abort(), 150);
+
+                            const answer = await asked;
+
+                            await say(
+                                `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
+                            );
+                            break;
+                        }
+                        case 'perm2': {
+                            // Two requests at once, as an agent that runs two tools in parallel sends them.
+                            const ask = (title: string) =>
+                                client.request(methods.client.session.requestPermission, {
+                                    sessionId,
+                                    toolCall: {
+                                        toolCallId: `p${++calls}`,
+                                        title,
+                                        kind: 'execute',
+                                        rawInput: { command: title },
+                                    },
+                                    options: [
+                                        { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+                                        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+                                    ],
+                                });
+                            const answers = (await Promise.all([ask('first'), ask('second')])) as {
+                                outcome: { outcome: string; optionId?: string };
+                            }[];
+
+                            await say(
+                                `permissions: ${answers.map(answer => (answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome)).join(',')}`
+                            );
+                            break;
+                        }
+                        case 'usage': {
+                            const [input, output, cost] = rest.map(Number);
+
+                            usage = {
+                                inputTokens: (usage?.inputTokens ?? 0) + input,
+                                outputTokens: (usage?.outputTokens ?? 0) + output,
+                                totalTokens: (usage?.totalTokens ?? 0) + input + output,
+                            };
+                            session.cost += cost;
+                            await send({
+                                sessionUpdate: 'usage_update',
+                                used: input + output,
+                                size: 200_000,
+                                cost: { amount: session.cost, currency: 'USD' },
+                            });
+                            break;
+                        }
+                        case 'context': {
+                            const [used, size] = rest;
+
+                            await send({ sessionUpdate: 'usage_update', used: Number(used), size: Number(size) });
+                            break;
+                        }
+                        case '/compact': {
+                            // What Claude's adapter reports for its own command: a tool call with the counts, a smaller window, and no words.
+                            const toolCallId = `k${session.count}`;
+                            const rawOutput = {
+                                trigger: 'manual',
+                                preTokens: 22_062,
+                                postTokens: 6111,
+                                durationMs: 4200,
+                            };
+
+                            await send({
+                                sessionUpdate: 'tool_call',
+                                toolCallId,
+                                title: 'Compact conversation',
+                                kind: 'think',
+                                status: 'in_progress',
+                                _meta: { claudeCode: { toolName: 'compact' } },
+                            });
+                            await send({
+                                sessionUpdate: 'tool_call_update',
+                                toolCallId,
+                                status: 'completed',
+                                rawOutput,
+                                _meta: { claudeCode: { toolName: 'compact' } },
+                            });
+                            await send({ sessionUpdate: 'usage_update', used: 6111, size: 1_000_000 });
+                            break;
+                        }
+                        case 'limit': {
+                            const [status, resetsAt] = rest;
+
+                            await send({
+                                sessionUpdate: 'usage_update',
+                                used: 1,
+                                size: 200_000,
+                                _meta: {
+                                    '_claude/rateLimit': {
+                                        status,
+                                        rateLimitType: 'five_hour',
+                                        utilization: 0.95,
+                                        resetsAt: Number(resetsAt),
+                                    },
+                                },
+                            });
+                            break;
+                        }
+                        case 'compaction': {
+                            const [status, reason, messageId, type, ...message] = rest;
+
+                            await send({
+                                sessionUpdate: 'session_info_update',
+                                _meta: {
+                                    'opencode/compaction': {
+                                        status,
+                                        reason,
+                                        messageId,
+                                        ...(type && { error: { type, message: message.join(' ') } }),
+                                    },
+                                },
+                            });
+                            break;
+                        }
+                        case 'title':
+                            // An agent names a session only when the client has not.
+                            if (session.title === undefined) {
+                                await send({ sessionUpdate: 'session_info_update', title: argument });
+                            }
+
+                            break;
+                        case 'echo':
+                            echoed = true;
+                            break;
+                        case 'late':
+                            later.push({ ms: Number(rest[0]), title: rest.slice(1).join(' ') });
+                            break;
+                        case 'info':
+                            await say(
+                                JSON.stringify({
+                                    title: session.title,
+                                    cwd: session.cwd,
+                                    directories: session.directories,
+                                    servers: session.mcpServers.map(server => server.name),
+                                    systemPrompt: session.systemPrompt,
+                                    meta: session.meta,
+                                    promptFile: process.env.FAKE_ACP_PROMPT_FILE,
+                                    model: session.model,
+                                    prompts: session.count,
+                                })
+                            );
+                            break;
+                        case 'mcp-info':
+                            await say(
+                                JSON.stringify({
+                                    servers: session.mcpServers.map(server => server.name),
+                                    mcpServers: session.mcpServers,
+                                })
+                            );
+                            break;
+                        case 'capabilities':
+                            await say(JSON.stringify(clientCapabilities));
+                            break;
+                        case 'choice':
+                            await say(
+                                JSON.stringify({
+                                    model: session.model,
+                                    effort: session.effort,
+                                    sets: session.sets,
+                                    ...(session.mode && { mode: session.mode }),
+                                })
+                            );
+                            break;
+                        case 'prompt':
+                            await say(JSON.stringify(text));
+                            break;
+                        case 'history':
+                            await say(
+                                (recall(sessionId) ?? []).map(entry => `${entry.role}: ${entry.text}`).join(' | ')
+                            );
+                            break;
+                        case 'env':
+                            await say(`${argument}=${process.env[argument] ?? ''}`);
+                            break;
+                        case 'shell': {
+                            const child = Bun.spawn(['sh', '-c', argument], {
+                                cwd: session.cwd,
+                                env: process.env,
+                                stdin: 'ignore',
+                                stdout: 'pipe',
+                                stderr: 'pipe',
+                            });
+                            const [stdout, stderr, code] = await Promise.all([
+                                new Response(child.stdout).text(),
+                                new Response(child.stderr).text(),
+                                child.exited,
+                            ]);
+
+                            await say(JSON.stringify({ code, stdout, stderr }));
+                            break;
+                        }
+                        case 'tools': {
+                            const server = session.mcpServers[0];
+
+                            if (!server || !('command' in server)) {
+                                await say('no mcp server');
+                                break;
+                            }
+
+                            const mcp = new Client({ name: 'fake-agent', version: '1' });
+
+                            await mcp.connect(
+                                new StdioClientTransport({
+                                    command: server.command,
+                                    args: server.args,
+                                    env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+                                })
+                            );
+                            await say(JSON.stringify((await mcp.listTools()).tools.map(entry => entry.name)));
+                            await mcp.close();
+                            break;
+                        }
+                        case 'fail': {
+                            const [code, ...message] = rest;
+
+                            throw new RequestError(Number(code), message.join(' '));
+                        }
+                        case 'sleep': {
+                            const { signal } = session.cancel;
+
+                            await new Promise<void>(resolve => {
+                                const timer = setTimeout(resolve, Number(argument));
+
+                                signal.addEventListener(
+                                    'abort',
+                                    () => {
+                                        clearTimeout(timer);
+                                        resolve();
+                                    },
+                                    { once: true }
+                                );
+                            });
+
+                            if (signal.aborted) {
+                                return { stopReason: 'cancelled' as const };
+                            }
+
+                            break;
+                        }
+                        case 'crash':
+                            process.stderr.write('boom: the fake agent crashed\n');
+                            process.exit(3);
+                            break;
+                        default:
+                            if (line.trim()) {
+                                await say('ok');
+                            }
                     }
-                    case 'crash':
-                        process.stderr.write('boom: the fake agent crashed\n');
-                        process.exit(3);
-                        break;
-                    default:
-                        if (line.trim()) {
-                            await say('ok');
-                        }
                 }
+            } finally {
+                session.prompting = false;
+                session.handover = undefined;
             }
-        } finally {
-            session.prompting = false;
-        }
 
-        if (
-            process.env.FAKE_ACP_PREDICTION &&
-            (clientCapabilities as { session?: { promptSuggestions?: object } })?.session?.promptSuggestions
-        ) {
-            setTimeout(
-                () =>
-                    void send({
-                        sessionUpdate: 'prompt_suggestions_update',
-                        suggestions: [
-                            { prompt: [{ type: 'text', text: '   ' }] },
-                            { prompt: [{ type: 'text', text: 'Check the result' }] },
-                            { prompt: [{ type: 'text', text: 'Another prediction' }] },
-                        ],
-                    }),
-                process.env.FAKE_ACP_PREDICTION === 'slow' ? 1500 : 20
-            );
-        }
-
-        // What an agent gives once the prompt is answered: its first message as the title, then a name of its own a moment later.
-        if (session.title === undefined) {
-            if (echoed) {
+            if (
+                process.env.FAKE_ACP_PREDICTION &&
+                (clientCapabilities as { session?: { promptSuggestions?: object } })?.session?.promptSuggestions
+            ) {
                 setTimeout(
-                    () => void send({ sessionUpdate: 'session_info_update', title: text.replace(/\s+/g, ' ').trim() }),
-                    5
+                    () =>
+                        void send({
+                            sessionUpdate: 'prompt_suggestions_update',
+                            suggestions: [
+                                { prompt: [{ type: 'text', text: '   ' }] },
+                                { prompt: [{ type: 'text', text: 'Check the result' }] },
+                                { prompt: [{ type: 'text', text: 'Another prediction' }] },
+                            ],
+                        }),
+                    process.env.FAKE_ACP_PREDICTION === 'slow' ? 1500 : 20
                 );
             }
 
-            for (const { ms, title } of later) {
-                setTimeout(() => void send({ sessionUpdate: 'session_info_update', title }), ms);
-            }
-        }
+            // What an agent gives once the prompt is answered: its first message as the title, then a name of its own a moment later.
+            if (session.title === undefined) {
+                if (echoed) {
+                    setTimeout(
+                        () =>
+                            void send({
+                                sessionUpdate: 'session_info_update',
+                                title: text.replace(/\s+/g, ' ').trim(),
+                            }),
+                        5
+                    );
+                }
 
-        return { stopReason: 'end_turn' as const, ...(usage && { usage }) };
+                for (const { ms, title } of later) {
+                    setTimeout(() => void send({ sessionUpdate: 'session_info_update', title }), ms);
+                }
+            }
+
+            return { stopReason: 'end_turn' as const, ...(usage && { usage }) };
+        })();
+
+        session.turnDone = turnPromise;
+        return await Promise.race([handed, turnPromise]);
     });
 
 app.connect(

@@ -130,6 +130,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/gitlab(?:\/|$)/,
     /^\/v1\/github(?:\/|$)/,
     /^\/v1\/skills\/briefback(?:\/|$)/,
+    /^\/v1\/mcp(?:\/|$)/,
     /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish|sync|fetch|pull|push|update|abort|merge|pull-request\/create|message)$/,
 ];
 
@@ -311,7 +312,7 @@ function integerParam(raw: string | null, name: string, fallback: number): numbe
 
 export function createRoutes(context: RouteContext): Route[] {
     const { services } = context;
-    const { store, files, skills, attachments } = services;
+    const { store, files, skills, mcp, attachments } = services;
     const actorOf = (request: Request) => requestActor(context, request);
     const requireOwner = (request: Request) =>
         assertMachineOwner(actorOf(request), 'Only the machine owner can access this endpoint');
@@ -1775,6 +1776,39 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (projectId !== null) assertProjectAccess(actorOf(request), projectId);
 
                 return json(skills.catalog(projectId === null ? undefined : requireProject(store, projectId)));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/mcp$/,
+            handle: async (request, url) => {
+                const projectId = url.searchParams.get('projectId');
+                if (projectId !== null) assertProjectAccess(actorOf(request), projectId);
+
+                return json(await mcp.catalog(projectId === null ? undefined : requireProject(store, projectId)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/mcp\/provider-config$/,
+            handle: async request => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        providerId: z.string().min(1).max(64),
+                        projectId: z.string().min(1).optional(),
+                        folderId: z.string().min(1).optional(),
+                    })
+                );
+                if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                const project = body.projectId ? requireProject(store, body.projectId) : undefined;
+                return json(
+                    await mcp.ensureProviderConfig({
+                        providerId: body.providerId,
+                        project,
+                        folderId: body.folderId,
+                    })
+                );
             },
         },
     ];

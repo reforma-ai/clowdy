@@ -207,6 +207,8 @@ export interface RunPromptSuggestion {
  * GET  /v1/skills/briefback               -> BriefbackStatus
  * POST /v1/skills/briefback               -> BriefbackStatus (body: { fingerprint })
  * GET  /v1/skills/briefback/update?fingerprint= -> BriefbackUpdateStatus
+ * GET  /v1/mcp?projectId=                 -> McpCatalog (global Clowdy MCP servers and provider config paths; with `projectId`, that Space's servers and folder configs)
+ * POST /v1/mcp/provider-config            -> { path: string } (ensures a provider's MCP config file exists so it can be opened; body: { providerId, projectId?, folderId? })
  * GET  /v1/agents/:id/models              -> AgentModels (cached for ten minutes; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
@@ -317,6 +319,8 @@ export const ROUTES = {
     skills: '/v1/skills',
     briefback: '/v1/skills/briefback',
     briefbackUpdate: '/v1/skills/briefback/update',
+    mcp: '/v1/mcp',
+    mcpProviderConfig: '/v1/mcp/provider-config',
     agents: '/v1/agents',
     agentModels: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/models`,
     /** `POST` opens a terminal with the agent's sign-in command typed and run (`AgentInfo.canSignInInTerminal`); see `terminals.ts`. */

@@ -1,0 +1,216 @@
+// @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
+import { FixtureTransport } from '../../../daemon/fixtureTransport';
+import { overrideTransport } from '../../../daemon/testing';
+import { RootStore, RootStoreProvider } from '../../../stores';
+import { McpSection } from './McpSection';
+
+import type { McpCatalog } from '@clowdy/protocol';
+import type { Transport } from '../../../daemon/transport';
+
+vi.mock('@clowdy/components/Select', async () => {
+    const { createElement, Fragment } = await import('react');
+    return {
+        Select: (props: any) =>
+            createElement(
+                'select',
+                {
+                    'aria-label': props['aria-label'],
+                    value: props.selectedKey,
+                    onChange: (event: any) => props.onSelectionChange(event.target.value),
+                },
+                props.items.map((item: any) => createElement(Fragment, { key: item.id }, props.children(item)))
+            ),
+    };
+});
+vi.mock('@clowdy/components/List', async () => {
+    const { createElement } = await import('react');
+    return { ListBoxItem: (props: any) => createElement('option', { value: props.id, key: props.id }, props.text) };
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLDivElement;
+let reactRoot: Root;
+let store: RootStore;
+
+const flush = () =>
+    act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+const select = async (id: string) => {
+    const element = container.querySelector('select')!;
+    await act(async () => {
+        element.value = id;
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+};
+
+const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((yes, no) => {
+        resolve = yes;
+        reject = no;
+    });
+    return { promise, resolve, reject };
+};
+
+async function open(overrides: Partial<Transport> = {}) {
+    const base = new FixtureTransport();
+    store = new RootStore(overrideTransport(base, overrides), { storage: { getItem: () => null, setItem: () => {} } });
+    await store.load();
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <McpSection />
+            </RootStoreProvider>
+        )
+    );
+}
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    reactRoot = createRoot(container);
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+});
+
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
+    vi.restoreAllMocks();
+    act(() => reactRoot.unmount());
+    container.remove();
+    store?.dispose();
+    delete (window as { desktop?: unknown }).desktop;
+    document.body.innerHTML = '';
+});
+
+describe('McpSection', () => {
+    it('shows loading skeletons while MCP catalogs are in flight', async () => {
+        const waiting = deferred<McpCatalog>();
+        await open({ getMcp: () => waiting.promise });
+        expect(container.querySelector('[aria-label="Loading MCP configuration"]')).not.toBeNull();
+    });
+
+    it('switches global and Space scopes with counts without changing the selected project', async () => {
+        await open();
+        await flush();
+
+        const before = store.selectedProject?.project.id;
+        const options = [...container.querySelectorAll('option')].map(option => option.textContent);
+        expect(options[0]).toBe('Global MCPs (1)');
+        expect(container.textContent).toContain('filesystem');
+        expect(container.querySelector('[title="/Users/dev/.claude.json"]')).not.toBeNull();
+
+        await select(FIXTURE_PROJECT_ID);
+        expect(container.textContent).toContain('postgres');
+        expect(container.textContent).not.toContain('filesystem');
+        expect(container.querySelector('[title="/Users/dev/car-rental/.mcp.json"]')).not.toBeNull();
+
+        await select(FIXTURE_EMPTY_PROJECT_ID);
+        expect(container.textContent).toContain('No MCP servers configured in Clowdy');
+        expect(store.selectedProject?.project.id).toBe(before);
+    });
+
+    it('toggles an MCP server and opens or creates provider config files via desktop bridge', async () => {
+        const openPath = vi.fn(async () => undefined);
+        (window as { desktop?: unknown }).desktop = {
+            getOpenApps: async () => ({
+                editors: [{ id: 'cursor', name: 'Cursor' }],
+                terminals: [],
+                fileManagers: [{ id: 'system', name: 'Finder' }],
+            }),
+            openPath,
+        };
+
+        await open();
+        await flush();
+
+        const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Use filesystem"]')!;
+        expect(toggle.checked).toBe(true);
+        await act(async () => {
+            toggle.click();
+        });
+        await flush();
+        expect(container.querySelector<HTMLInputElement>('input[aria-label="Use filesystem"]')!.checked).toBe(false);
+
+        await select(FIXTURE_PROJECT_ID);
+        await flush();
+
+        const openClaude = container.querySelector<HTMLButtonElement>('button[aria-label="Open Claude Code config"]')!;
+        await act(async () => {
+            openClaude.click();
+        });
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/car-rental/.mcp.json', { kind: 'editor', id: 'cursor' });
+
+        const createCodex = container.querySelector<HTMLButtonElement>(
+            'button[aria-label="Create & open Codex config"]'
+        )!;
+        await act(async () => {
+            createCodex.click();
+        });
+        await flush();
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/car-rental/.codex/config.toml', {
+            kind: 'editor',
+            id: 'cursor',
+        });
+    });
+
+    it('adds a new MCP server through the modal dialog and refreshes the catalog', async () => {
+        await open();
+        await flush();
+
+        const addButton = [...container.querySelectorAll('button')].find(btn =>
+            btn.textContent?.includes('Add MCP server')
+        )!;
+        await act(async () => {
+            addButton.click();
+        });
+        await flush();
+
+        const nameInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+        const commandInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Command"]')!;
+        const argsInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Arguments"]')!;
+        const envArea = document.body.querySelector<HTMLTextAreaElement>(
+            'textarea[aria-label="Environment variables"]'
+        )!;
+        const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+        expect(submit.disabled).toBe(true);
+
+        const setInput = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+            const proto =
+                el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            setter?.call(el, value);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+
+        await act(async () => {
+            setInput(nameInput, 'github');
+            setInput(commandInput, 'npx');
+            setInput(argsInput, '-y @modelcontextprotocol/server-github');
+            setInput(envArea, 'GITHUB_TOKEN=secret');
+        });
+
+        expect(submit.disabled).toBe(false);
+        await act(async () => {
+            document.body
+                .querySelector('form')!
+                .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+        await flush();
+
+        expect(container.textContent).toContain('github');
+        expect(container.textContent).toContain('npx -y @modelcontextprotocol/server-github');
+        expect(container.textContent).toContain('1 env variable');
+    });
+});

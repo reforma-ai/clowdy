@@ -10,6 +10,9 @@ import {
     MAX_TASK_REFERENCES,
     NO_PROJECT_ICON,
 } from './domain';
+import { MCP_SERVER_NAME, MCP_TRANSPORTS, RESERVED_MCP_SERVER_NAME } from './mcp';
+
+export { MCP_SERVER_NAME };
 
 /**
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
@@ -167,7 +170,6 @@ export const delegationToolDenySchema = z
     .strict();
 export type DelegationToolDeny = z.infer<typeof delegationToolDenySchema>;
 /** A name an agent's MCP server can have in a selection: the characters Codex accepts in a `mcp_servers.<name>` key, so a name is never a path. */
-export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /**
  * Legacy: what one agent loaded into a delegated chat's session, as roles saved it per agent before `contextPolicy`. Still read and applied, so a
  * restriction saved that way stays until the person changes that part in the role; new choices go into `contextPolicy`. A part the agent cannot apply
@@ -417,6 +419,67 @@ const browserContext = z
         title: z.string().max(512),
     })
     .strict();
+
+const mcpKeyValueRecord = z
+    .record(z.string().trim().min(1).max(200), z.string().max(16000))
+    .refine(record => Object.keys(record).length <= 100, 'Too many entries');
+
+export const mcpServerInputSchema = z
+    .object({
+        id: z.string().min(1).max(120).optional(),
+        name: z
+            .string()
+            .trim()
+            .regex(MCP_SERVER_NAME, 'Server name may only use letters, digits, _ and -')
+            .refine(
+                name => name.toLowerCase() !== RESERVED_MCP_SERVER_NAME,
+                `The name "${RESERVED_MCP_SERVER_NAME}" is reserved`
+            ),
+        transport: z.enum(MCP_TRANSPORTS),
+        enabled: z.boolean().optional(),
+        command: z.string().trim().max(2000).optional(),
+        args: z.array(z.string().max(4000)).max(200).optional(),
+        env: mcpKeyValueRecord.optional(),
+        url: z.string().trim().max(4000).optional(),
+        headers: mcpKeyValueRecord.optional(),
+    })
+    .strict()
+    .superRefine((server, context) => {
+        if (server.transport === 'stdio') {
+            if (!server.command) {
+                context.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['command'],
+                    message: 'Command is required for stdio servers',
+                });
+            }
+            return;
+        }
+        if (!server.url) {
+            context.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['url'],
+                message: 'URL is required for HTTP and SSE servers',
+            });
+            return;
+        }
+        try {
+            const parsed = new URL(server.url);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                context.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['url'],
+                    message: 'URL must use http or https',
+                });
+            }
+        } catch {
+            context.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['url'],
+                message: 'Enter a valid URL',
+            });
+        }
+    });
 
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
@@ -1033,6 +1096,30 @@ export const commandSchema = z.discriminatedUnion('type', [
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */
     z.object({ ...base, type: z.literal('skills.setEnabled'), name: z.string().min(1), enabled: z.boolean() }),
+
+    /* MCP servers */
+    /** Creates or updates a Clowdy-configured MCP server globally or for one Space (`projectId`). */
+    z.object({
+        ...base,
+        type: z.literal('mcp.upsert'),
+        projectId: z.string().min(1).optional(),
+        server: mcpServerInputSchema,
+    }),
+    /** Switches a Clowdy-configured MCP server on or off for its scope. */
+    z.object({
+        ...base,
+        type: z.literal('mcp.setEnabled'),
+        id: z.string().min(1),
+        projectId: z.string().min(1).optional(),
+        enabled: z.boolean(),
+    }),
+    /** Removes a Clowdy-configured MCP server from its scope. */
+    z.object({
+        ...base,
+        type: z.literal('mcp.remove'),
+        id: z.string().min(1),
+        projectId: z.string().min(1).optional(),
+    }),
 ]);
 
 export type Command = z.infer<typeof commandSchema>;

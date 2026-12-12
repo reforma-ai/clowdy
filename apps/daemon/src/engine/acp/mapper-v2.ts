@@ -11,6 +11,7 @@ import { boundImageContent } from './images';
 import {
     boundedRawOutput,
     COMPACT_TOOL,
+    COMPACTION_STATES,
     Gauges,
     isRecord,
     Message,
@@ -43,14 +44,6 @@ const MAX_BACKGROUND_TITLE = 200;
 
 /** The states in which a tool call is over. */
 const FINAL_STATES = new Set(['completed', 'failed', 'cancelled']);
-
-/** The state of a tool call for each state a compaction is in; one the draft adds later is taken as still going. */
-const COMPACTION_STATES: Record<string, string> = {
-    in_progress: 'in_progress',
-    completed: 'completed',
-    failed: 'failed',
-    cancelled: 'cancelled',
-};
 
 /** A tool call that holds the session until a time the agent named in it (`timed.ts`): the item the runtime shows for it, and how long the layer holds it. */
 export interface Timed {

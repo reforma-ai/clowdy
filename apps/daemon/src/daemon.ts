@@ -51,6 +51,7 @@ import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
 import { WorktreeCleanup, type WorktreeCleanupOptions } from './maintenance/worktreeCleanup';
+import { McpService } from './mcp/service';
 import { PowerService, type SleepBlocker } from './power';
 import { inheritedEnv } from './process/env';
 import { announceAgentsChanged } from './providers/announce';
@@ -157,6 +158,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
         const agents = options.agents ?? new AgentRegistry({ dataDir: config.dataDir });
+        const mcp = new McpService(store, config, agents);
         // Before the engines: the agents of sessions with shell commands get the `clowdy` command on their `PATH`.
         const shim = installShimOrWarn(config.dataDir);
         const created = options.engines ? undefined : createEngines(config, agents, process.env, shim);
@@ -215,6 +217,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             engines,
             agents,
             attachments,
+            mcp,
             tools: (run, mode) =>
                 toolsFor(
                     {
@@ -353,6 +356,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),
             attachments,
+            mcp,
             skills,
             agents,
             providers,

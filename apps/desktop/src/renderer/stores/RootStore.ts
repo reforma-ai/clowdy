@@ -297,6 +297,8 @@ export class RootStore {
     communicationRecovered = false;
     /** Counts `skills.changed` events; the Skills settings refetch the catalog when it changes. */
     skillsRevision = 0;
+    /** Counts `mcp.changed` events; the MCP settings refetch the catalog when it changes. */
+    mcpRevision = 0;
     /** The agents the daemon knows, with who is signed in to each, their usage and settings. Loaded at start, and again on every `agents.changed`. */
     agents: AgentInfo[] = [];
     /** `loading` until the first answer; `failed` when the last fetch failed (`agents` then keeps what was known). */
@@ -1872,6 +1874,8 @@ export class RootStore {
             this.#notify?.({ level: data.level, text: data.text });
         } else if (data.type === 'skills.changed') {
             this.skillsRevision++;
+        } else if (data.type === 'mcp.changed') {
+            this.mcpRevision++;
         } else if (data.type === 'settings.worktreeStart.changed') {
             this.setWorktreeStart(data.value);
         } else if (data.type === 'agents.changed') {

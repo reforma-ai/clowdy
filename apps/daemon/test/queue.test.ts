@@ -376,7 +376,7 @@ describe('Stop and failure', () => {
         expect(engine.turns).toHaveLength(1);
     });
 
-    test('a message to a chat at rest goes out at once and leaves a paused queue paused', async () => {
+    test('a message to a chat at rest clears a paused queue and lets remaining messages follow after that turn', async () => {
         const { h, engine, send, chatNow, queue, start, release } = await setup();
         const runId = await start();
 
@@ -387,14 +387,43 @@ describe('Stop and failure', () => {
         await waitFor(() => engine.turns.length === 2, 'the fresh message');
 
         expect(engine.turns[1].prompt).toBe(withAttribution('a fresh start'));
-        expect(chatNow().queuePaused).toBe('stopped');
+        expect(chatNow().queuePaused).toBeUndefined();
 
         release(2);
-        await waitFor(() => h.run(runId).status === 'succeeded', 'the fresh turn to end');
-        await Bun.sleep(30);
+        await waitFor(() => engine.turns.length === 3, 'the held message after the turn');
 
-        expect(engine.turns).toHaveLength(2);
-        expect(queue().map(brief)).toEqual([['queue', 'held back']]);
+        expect(engine.turns[2].prompt).toBe(withAttribution('held back'));
+        expect(queue()).toEqual([]);
+        expect(chatNow().queuePaused).toBeUndefined();
+    });
+
+    test('stopping with two queued messages, editing the first and sending it unpauses the second', async () => {
+        const { h, engine, chat, send, chatNow, queue, start, release } = await setup();
+        const runId = await start();
+
+        send('first');
+        send('second');
+        h.ok('run.cancel', { runId });
+        await waitFor(() => h.run(runId).status === 'cancelled', 'the stop');
+
+        expect(chatNow().queuePaused).toBe('stopped');
+
+        const first = queue()[0];
+        h.ok('chat.removeQueued', { chatId: chat.id, itemId: first.id });
+        expect(chatNow().queuePaused).toBe('stopped');
+
+        send('edited first');
+        await waitFor(() => engine.turns.length === 2, 'the edited message');
+
+        expect(engine.turns[1].prompt).toBe(withAttribution('edited first'));
+        expect(chatNow().queuePaused).toBeUndefined();
+        expect(queue().map(brief)).toEqual([['queue', 'second']]);
+
+        release(2);
+        await waitFor(() => engine.turns.length === 3, 'the second queued message');
+
+        expect(engine.turns[2].prompt).toBe(withAttribution('second'));
+        expect(queue()).toEqual([]);
     });
 
     test('Stop with nothing queued holds nothing', async () => {

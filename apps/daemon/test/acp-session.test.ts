@@ -528,6 +528,54 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(events.at(-1)).toMatchObject({ type: 'done' });
     });
 
+    test.skipIf(protocol === 'v2')(
+        'synthesizes a `compact` call when an agent runs its compact command without reporting one',
+        async () => {
+            const runtime = use();
+            const resolve = runtime.registry.resolve.bind(runtime.registry);
+            runtime.registry.resolve = async id => {
+                const found = await resolve(id);
+                return found.ok ? { ...found, agent: { ...found.agent, compact: 'context 14000 1048576' } } : found;
+            };
+            const { session } = runtime.start('context 14000 1048576');
+            const events = await collect(session);
+
+            await session.close();
+
+            expect(events.filter(event => event.type === 'tool')).toEqual([
+                {
+                    type: 'tool',
+                    toolCallId: expect.stringMatching(/^compact-/),
+                    name: 'compact',
+                    input: {},
+                    state: 'done',
+                },
+            ]);
+            expect(events.at(-1)).toEqual({ type: 'done', result: undefined });
+        }
+    );
+
+    test.skipIf(protocol === 'v2')(
+        'synthesizes a `compact` call when context shrinks sharply mid-turn without an explicit compact event',
+        async () => {
+            const { session } = use().start('context 120000 1048576\ncontext 24000 1048576');
+            const events = await collect(session);
+
+            await session.close();
+
+            expect(events.filter(event => event.type === 'tool')).toEqual([
+                {
+                    type: 'tool',
+                    toolCallId: expect.stringMatching(/^compact-auto-/),
+                    name: 'compact',
+                    input: {},
+                    state: 'done',
+                    output: JSON.stringify({ preTokens: 120_000, postTokens: 24_000 }),
+                },
+            ]);
+        }
+    );
+
     test('a rate limit signal in the Claude adapter format becomes a limit event', async () => {
         const { session } = use().start('limit rejected 1900000000\nlimit allowed 1');
         const events = await collect(session);
@@ -953,6 +1001,45 @@ eachProtocol('steering', protocol => {
     test('an agent that says in its handshake that it can steer says so, and is taken to until it has spoken', async () => {
         expect(await canSteerAround({ agentEnv: { FAKE_ACP_STEERING: '1' } })).toEqual({ before: true, after: true });
     });
+
+    test.skipIf(protocol === 'v2')(
+        'a v1 agent with promptSteer stays steerable and injects consecutive steers via concurrent session/prompt without ending the turn early',
+        async () => {
+            const log = join(mkdtempSync(join(tmpdir(), 'clowdy-prompt-steer-')), 'requests');
+            const runtime = use({ agentEnv: { FAKE_ACP_PROMPT_STEER: '1', FAKE_ACP_LOG: log } });
+            const resolve = runtime.registry.resolve.bind(runtime.registry);
+            runtime.registry.resolve = async id => {
+                const found = await resolve(id);
+                return found.ok ? { ok: true, agent: { ...found.agent, promptSteer: true } } : found;
+            };
+            const { session } = runtime.start('say first\nsleep 200\nsay last');
+            const events: EngineEvent[] = [];
+            let steer1: Promise<boolean> | undefined;
+            let steer2: Promise<boolean> | undefined;
+            let canSteerAfterSession: boolean | undefined;
+
+            for await (const event of session) {
+                events.push(event);
+                if (event.type === 'session') canSteerAfterSession = session.canSteer;
+                if (!steer1 && textOf(events).includes('first')) {
+                    steer1 = session.steer!('say one');
+                    await steer1;
+                    steer2 = session.steer!('say two');
+                }
+                if (event.type === 'done' || event.type === 'error') break;
+            }
+
+            await session.close();
+
+            expect(canSteerAfterSession).toBe(true);
+            expect(await steer1).toBe(true);
+            expect(await steer2).toBe(true);
+            expect(types(events).filter(type => type === 'done')).toHaveLength(1);
+            expect(textOf(events)).toBe('firstonetwolast');
+            expect(readFileSync(log, 'utf8')).toBe('prompt-steer say one\nprompt-steer say two\n');
+            rmSync(dirname(log), { recursive: true, force: true });
+        }
+    );
 
     test.skipIf(protocol === 'v2')(
         'an agent that does not say it can steer cannot, once its handshake is answered',

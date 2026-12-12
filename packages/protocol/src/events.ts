@@ -88,6 +88,11 @@ export type EventData =
      * User-level changes are announced once per project. Clients refetch `GET /v1/skills`.
      */
     | { type: 'skills.changed' }
+    /**
+     * Clowdy-configured MCP servers changed (added, updated, toggled, or removed).
+     * Global changes are announced once per project; Space changes to that project. Clients refetch `GET /v1/mcp`.
+     */
+    | { type: 'mcp.changed' }
     /** The agents the daemon can run changed (one was added, removed, switched, or found again). Clients refetch `GET /v1/agents`. */
     | { type: 'agents.changed' }
     /** What Settings > Source control > GitHub shows changed (a program installed or being installed, a sign-in that printed its code or ended). Clients refetch `GET /v1/github`. */

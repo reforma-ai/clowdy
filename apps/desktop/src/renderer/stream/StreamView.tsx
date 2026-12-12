@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
+import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
 import { ArrowDown } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -179,13 +180,19 @@ export const StreamView = observer(function StreamView({
     const cutoff = useMemo(() => {
         if (!trimCompactedHistory) return 0;
         let seen = 0;
+        let compactionCutoff = 0;
         for (let index = allItems.length - 1; index >= 0; index--) {
             const body = allItems[index].body;
             if (body.kind === 'tool' && body.name === COMPACT_TOOL && body.state === 'done' && ++seen === 2) {
-                return index;
+                compactionCutoff = index;
+                break;
             }
         }
-        return 0;
+        if (compactionCutoff === 0) return 0;
+        const latestHumanUser = allItems.findLastIndex(item => item.body.kind === 'user' && !item.body.from);
+        const latestUser =
+            latestHumanUser >= 0 ? latestHumanUser : allItems.findLastIndex(item => item.body.kind === 'user');
+        return latestUser >= 0 ? Math.min(compactionCutoff, latestUser) : compactionCutoff;
     }, [allItems, trimCompactedHistory]);
     const boundary = cutoff > 0 ? allItems[cutoff].id : undefined;
     const [expandedBoundary, setExpandedBoundary] = useState<string>();
@@ -370,21 +377,25 @@ export const StreamView = observer(function StreamView({
                         <ContentColumn ref={contentRef} className={styles.content}>
                             {history && (
                                 <>
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        isPending={history.loading}
-                                        onPress={() => {
-                                            if (scroller.current)
-                                                olderPosition.current = captureScrollPosition(
-                                                    scroller.current,
-                                                    surfaceInset
-                                                );
-                                            void history.load();
-                                        }}
-                                    >
-                                        Load older messages
-                                    </Button>
+                                    <Marker variant="separator">
+                                        <MarkerContent>
+                                            <Button
+                                                variant="inline"
+                                                isPending={history.loading}
+                                                spinnerPlacement="start"
+                                                onPress={() => {
+                                                    if (scroller.current)
+                                                        olderPosition.current = captureScrollPosition(
+                                                            scroller.current,
+                                                            surfaceInset
+                                                        );
+                                                    void history.load();
+                                                }}
+                                            >
+                                                Load older messages
+                                            </Button>
+                                        </MarkerContent>
+                                    </Marker>
                                     {history.error && (
                                         <Alert>
                                             <AlertDescription>{history.error}</AlertDescription>
@@ -393,9 +404,13 @@ export const StreamView = observer(function StreamView({
                                 </>
                             )}
                             {hidden && (
-                                <Button variant="ghost" size="sm" onPress={() => setExpandedBoundary(boundary)}>
-                                    Show older messages
-                                </Button>
+                                <Marker variant="separator">
+                                    <MarkerContent>
+                                        <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
+                                            Show older messages
+                                        </Button>
+                                    </MarkerContent>
+                                </Marker>
                             )}
                             {items.length === 0 && emptyState}
                             {blocks.map(block => {

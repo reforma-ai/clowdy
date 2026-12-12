@@ -30,14 +30,14 @@ export const projectHandlers: Pick<
         return { project, ...(existing && { existing: true }) };
     },
 
-    'project.update': ({ store, runs, skills, config }, command) => {
+    'project.update': ({ store, runs, skills, mcp, config }, command) => {
         if (command.aiMember && backendLinkOf(config.dataDir, command.projectId))
             throw invalid('Manage AI members on the Space backend');
         if (command.folders) {
             assertProjectChatsAvailable(store, command.projectId);
             for (const folder of command.folders) if ('path' in folder) assertWorkspaceAvailable(store, folder.path);
         }
-        const project = updateProject(store, command.projectId, command, { skills });
+        const project = updateProject(store, command.projectId, command, { skills, mcp });
 
         // A changed parallel-run limit may free slots.
         store.afterCommit(() => runs.tick());
@@ -51,7 +51,7 @@ export const projectHandlers: Pick<
     },
 
     'project.delete': (services, command) => {
-        const { store, attachments, skills } = services;
+        const { store, attachments, skills, mcp } = services;
 
         assertProjectChatsAvailable(store, command.projectId);
 
@@ -72,7 +72,7 @@ export const projectHandlers: Pick<
             projectChatRoots(store, command.projectId),
             'The space that started the workflow was deleted'
         );
-        deleteProject(store, command.projectId, { attachments, skills });
+        deleteProject(store, command.projectId, { attachments, skills, mcp });
 
         return { projectId: command.projectId };
     },
