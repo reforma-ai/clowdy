@@ -1,9 +1,48 @@
 @reference '@clowdy/styles/rulesets';
 
-.list {
+.cloudHero {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    align-items: center;
+    gap: var(--spacing-xl);
+    padding: var(--spacing-32) var(--spacing-xl);
+    text-align: center;
+}
+
+.cloudBadge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-48);
+    height: var(--spacing-48);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.cloudCopy {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.cloudActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-md);
+}
+
+.cloudSignIn {
+    --clowdy-button-padding-inline: var(--spacing-20);
+}
+
+.selfHostedLink {
+    display: flex;
+    justify-content: center;
 }
 
 /* Keep names and statuses readable when the settings pane is narrow. */
@@ -26,6 +65,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.description {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
 }
 
 .address {
@@ -62,7 +107,30 @@
     gap: var(--spacing-md);
 }
 
-.sectionAction {
+.computerHeader {
     display: flex;
-    margin-inline-start: auto;
+    align-items: center;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.computerBadge {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-40);
+    height: var(--spacing-40);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.computerIdentity {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
 }

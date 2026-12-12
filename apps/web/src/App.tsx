@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { Administration } from './administration/Administration';
-import { AuthError, auth, readEntry, type Session } from './auth';
+import { AuthError, auth, readEntry, type Session, takeDesktopPort } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
 import { administrationTarget } from './navigation';
@@ -20,6 +20,15 @@ export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
+if (entry.desktop && entry.desktop.port === undefined) {
+    const restored = takeDesktopPort(entry.desktop.id, entry.desktop.state);
+    if (restored !== undefined) {
+        entry.desktop = { ...entry.desktop, port: restored };
+        const query = new URLSearchParams(window.location.search);
+        query.set('port', String(restored));
+        window.history.replaceState(null, '', `${window.location.pathname}?${query}${window.location.hash}`);
+    }
+}
 // Restore only validated local page paths before BrowserRouter reads its initial location.
 if (entry.social || entry.socialLinked || entry.socialError) {
     const saved = window.sessionStorage.getItem('clowdy-auth-return');
@@ -42,6 +51,7 @@ export function AppContent() {
         const query = new URLSearchParams(location.search);
         query.delete('desktop');
         query.delete('state');
+        query.delete('port');
         // Keep the completed consent result visible; the query cleanup is not a page change.
         void routerNavigate({ pathname: location.pathname, search: query.size ? `?${query}` : '' }, { replace: true });
     }
@@ -80,15 +90,25 @@ export function AppContent() {
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
     const [finished, setFinished] = useState<{ title: string; message: string } | null>(null);
     const [code, setCode] = useState('');
+    const [grantError, setGrantError] = useState('');
+    const grantedFor = useRef('');
+    const desktopKeyRef = useRef('');
     /** The signed-in account's name, for the pages that ask the person to confirm who they are. */
     const [named, setNamed] = useState<{ userId: string; name: string } | null>(null);
-    async function refresh() {
+    async function checkSession() {
         const generation = ++epoch.current;
-        setSession(null);
         try {
             const current = await auth<Session>('session');
             if (generation !== epoch.current) return;
-            setSession(current);
+            setSession(previous =>
+                previous &&
+                previous.backendId === current.backendId &&
+                previous.userId === current.userId &&
+                previous.csrf === current.csrf &&
+                previous.expiresAt === current.expiresAt
+                    ? previous
+                    : current
+            );
         } catch (cause) {
             if (generation !== epoch.current) return;
             if (cause instanceof AuthError && cause.status === 401) {
@@ -96,9 +116,11 @@ export function AppContent() {
             } else throw cause;
         }
     }
+    const refresh = () => checkSession();
     async function run(action: () => Promise<void>) {
         if (busy.current) return;
         busy.current = true;
+        ++epoch.current;
         setPending(true);
         setError('');
         setNotice('');
@@ -122,6 +144,18 @@ export function AppContent() {
         setSession(null);
         if (busy.current) recheck.current = true;
         else void run(refresh);
+    }, []);
+    const handleStorage = useCallback(
+        (event: StorageEvent) => {
+            if (event.key !== null && event.key !== 'clowdy-session-proof') return;
+            accountChanged();
+        },
+        [accountChanged]
+    );
+    const handleFocus = useCallback(() => {
+        if (busy.current) return;
+        // Revalidate quietly on focus so switching back from Clowdy never flashes the sign-in form.
+        void checkSession().catch(() => undefined);
     }, []);
     useEffect(() => {
         void run(async () => {
@@ -153,14 +187,13 @@ export function AppContent() {
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
             if (entry.socialLinked) setNotice('Provider connected');
         });
-        const revalidate = accountChanged;
-        window.addEventListener('storage', revalidate);
-        window.addEventListener('focus', revalidate);
+        window.addEventListener('storage', handleStorage);
+        window.addEventListener('focus', handleFocus);
         return () => {
-            window.removeEventListener('storage', revalidate);
-            window.removeEventListener('focus', revalidate);
+            window.removeEventListener('storage', handleStorage);
+            window.removeEventListener('focus', handleFocus);
         };
-    }, []);
+    }, [handleFocus, handleStorage]);
     const userId = session?.userId;
     useEffect(() => {
         if (!userId || (!desktop && !invitation && emailFlow?.kind !== 'email')) return;
@@ -182,8 +215,46 @@ export function AppContent() {
     }, [loaded, session, route, token, invitation, entryFlow, finished, desktop]);
     const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
+    const desktopKey =
+        loaded && session && desktop?.port && !finished && !token && !invitation && !entryFlow
+            ? `${desktop.id}:${desktop.state}:${desktop.port}`
+            : '';
+    desktopKeyRef.current = desktopKey;
+    useEffect(() => {
+        if (!desktopKey || !session || !desktop?.port || grantedFor.current === desktopKey) return;
+        grantedFor.current = desktopKey;
+        const port = desktop.port;
+        const target = { id: desktop.id, state: desktop.state };
+        setGrantError('');
+        void auth<{ grant: string }>('desktop/grant', target, session.csrf)
+            .then(({ grant }) => {
+                if (desktopKeyRef.current !== desktopKey) return;
+                window.location.assign(
+                    `http://127.0.0.1:${port}/callback?state=${encodeURIComponent(target.state)}&grant=${encodeURIComponent(grant)}`
+                );
+            })
+            .catch(cause => {
+                if (desktopKeyRef.current !== desktopKey) return;
+                if (cause instanceof AuthError && cause.status === 404) {
+                    setDesktop(target);
+                    return;
+                }
+                if (cause instanceof AuthError && cause.status === 401) {
+                    setSession(null);
+                    return;
+                }
+                setGrantError(
+                    cause instanceof AuthError && cause.status === 409
+                        ? 'This sign-in request expired or was cancelled. Start again from Clowdy.'
+                        : cause instanceof AuthError
+                          ? cause.message
+                          : 'Couldn’t complete sign-in. Return to Clowdy and try again.'
+                );
+            });
+    }, [desktopKey, session, desktop]);
     function cancelDesktop() {
         setDesktop(null);
+        setGrantError('');
         forgetDesktopRequest();
         setFinished({
             title: 'Request dismissed',
@@ -334,11 +405,20 @@ export function AppContent() {
         );
     if (token || !session) {
         const setup = !!token;
+        // Public servers without mail offer only social sign-in (which auto-registers), so hide the password form and redundant Create account link.
+        const showPasswordForm =
+            setup ||
+            !(
+                capabilities?.mode === 'public' &&
+                !capabilities.registration &&
+                !capabilities.passwordRecovery &&
+                providers.length > 0
+            );
         return (
             <AuthCard
                 title={setup ? 'Set up your account' : desktop ? 'Sign in to authorize Clowdy' : 'Sign in'}
                 caption={
-                    !setup && (capabilities?.registration || capabilities?.socialRegistration) ? (
+                    !setup && capabilities?.registration ? (
                         <>
                             Don't have an account?{' '}
                             <a
@@ -376,95 +456,117 @@ export function AppContent() {
                 {!setup && providers.length > 0 && (
                     <>
                         {socialButtons('sign-in')}
-                        <div className={authStyles.divider}>or</div>
+                        {showPasswordForm && <div className={authStyles.divider}>or</div>}
                     </>
                 )}
-                <form
-                    className={authStyles.form}
-                    onSubmit={event => {
-                        event.preventDefault();
-                        void run(async () => {
-                            try {
-                                if (token) {
-                                    await auth('setup', { token, login, password });
-                                    setToken('');
-                                    entry.token = '';
-                                    setSession(null);
-                                    setNotice('Password saved. Sign in to continue.');
-                                } else {
-                                    setSession(await auth<Session>('login', { login, password }));
-                                    await refresh();
-                                }
-                            } finally {
-                                setPassword('');
-                            }
-                        });
-                    }}
-                >
-                    <AuthField
-                        type="text"
-                        label={setup ? 'Login' : 'Email or username'}
-                        value={login}
-                        onChange={setLogin}
-                        isRequired
-                        minLength={setup ? 3 : 1}
-                        maxLength={setup ? 64 : 254}
-                        pattern={setup ? LOGIN_PATTERN : undefined}
-                        autoComplete="username"
-                        isDisabled={pending}
-                    />
-                    <AuthField
-                        type="password"
-                        label="Password"
-                        description={setup ? '6 to 256 characters' : undefined}
-                        value={password}
-                        onChange={setPassword}
-                        isRequired
-                        minLength={6}
-                        maxLength={256}
-                        autoComplete={setup ? 'new-password' : 'current-password'}
-                        isDisabled={pending}
-                    />
-                    {!setup && capabilities?.passwordRecovery && (
-                        <a
-                            href={'/forgot-password' + (desktop ? window.location.search : '')}
-                            className={authStyles.forgot}
-                            onClick={event => {
-                                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                                    return;
-                                event.preventDefault();
-                                navigate('/forgot-password');
-                            }}
-                        >
-                            Forgot password?
-                        </a>
-                    )}
-                    <div className={authStyles.actions}>
-                        <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
-                            {setup ? 'Save password' : 'Sign in'}
-                        </Button>
-                        {setup && (
-                            <Button
-                                size="lg"
-                                variant="bordered"
-                                fullWidth
-                                isDisabled={pending}
-                                onPress={() => {
-                                    setToken('');
-                                    entry.token = '';
+                {showPasswordForm ? (
+                    <form
+                        className={authStyles.form}
+                        onSubmit={event => {
+                            event.preventDefault();
+                            void run(async () => {
+                                try {
+                                    if (token) {
+                                        await auth('setup', { token, login, password });
+                                        setToken('');
+                                        entry.token = '';
+                                        setSession(null);
+                                        setNotice('Password saved. Sign in to continue.');
+                                    } else {
+                                        setSession(await auth<Session>('login', { login, password }));
+                                        await refresh();
+                                    }
+                                } finally {
                                     setPassword('');
+                                }
+                            });
+                        }}
+                    >
+                        <AuthField
+                            type="text"
+                            label={setup ? 'Login' : 'Email or username'}
+                            value={login}
+                            onChange={setLogin}
+                            isRequired
+                            minLength={setup ? 3 : 1}
+                            maxLength={setup ? 64 : 254}
+                            pattern={setup ? LOGIN_PATTERN : undefined}
+                            autoComplete="username"
+                            isDisabled={pending}
+                        />
+                        <AuthField
+                            type="password"
+                            label="Password"
+                            description={setup ? '6 to 256 characters' : undefined}
+                            value={password}
+                            onChange={setPassword}
+                            isRequired
+                            minLength={6}
+                            maxLength={256}
+                            autoComplete={setup ? 'new-password' : 'current-password'}
+                            isDisabled={pending}
+                        />
+                        {!setup && capabilities?.passwordRecovery && (
+                            <a
+                                href={'/forgot-password' + (desktop ? window.location.search : '')}
+                                className={authStyles.forgot}
+                                onClick={event => {
+                                    if (
+                                        event.button ||
+                                        event.metaKey ||
+                                        event.ctrlKey ||
+                                        event.shiftKey ||
+                                        event.altKey
+                                    )
+                                        return;
+                                    event.preventDefault();
+                                    navigate('/forgot-password');
                                 }}
                             >
-                                Cancel setup
-                            </Button>
+                                Forgot password?
+                            </a>
                         )}
-                        {desktop && !setup && (
+                        <div className={authStyles.actions}>
+                            <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
+                                {setup ? 'Save password' : 'Sign in'}
+                            </Button>
+                            {setup && (
+                                <Button
+                                    size="lg"
+                                    variant="bordered"
+                                    fullWidth
+                                    isDisabled={pending}
+                                    onPress={() => {
+                                        setToken('');
+                                        entry.token = '';
+                                        setPassword('');
+                                    }}
+                                >
+                                    Cancel setup
+                                </Button>
+                            )}
+                            {desktop && !setup && (
+                                <Button
+                                    size="lg"
+                                    variant="bordered"
+                                    fullWidth
+                                    isDisabled={pending}
+                                    onPress={cancelDesktop}
+                                >
+                                    Cancel desktop request
+                                </Button>
+                            )}
+                        </div>
+                    </form>
+                ) : (
+                    desktop && (
+                        <div className={authStyles.actions}>
                             <Button size="lg" variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
                                 Cancel desktop request
                             </Button>
-                        )}
-                    </div>
-                </form>
+                        </div>
+                    )
+                )}
                 {!setup &&
                     capabilities?.mode !== 'public' &&
                     !capabilities?.registration &&
@@ -476,7 +578,29 @@ export function AppContent() {
             </AuthCard>
         );
     }
-    if (desktop)
+    if (desktop) {
+        if (desktop.port !== undefined)
+            return (
+                <AuthCard title="Signing in to Clowdy desktop">
+                    {grantError ? (
+                        <Text role="alert" color="danger">
+                            {grantError}
+                        </Text>
+                    ) : (
+                        <>
+                            <div style={{ display: 'grid', placeItems: 'center', paddingBlock: '0.5rem' }}>
+                                <Spinner size="lg" />
+                            </div>
+                            <Text align="center">Returning to Clowdy…</Text>
+                        </>
+                    )}
+                    <div className={authStyles.actions}>
+                        <Button variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                            Cancel desktop request
+                        </Button>
+                    </div>
+                </AuthCard>
+            );
         return (
             <AuthCard title="Authorize Clowdy desktop?">
                 <Text>
@@ -490,7 +614,12 @@ export function AppContent() {
                         event.preventDefault();
                         void run(async () => {
                             try {
-                                await write('desktop/authorize', { ...desktop, consent: true, code });
+                                await write('desktop/authorize', {
+                                    id: desktop.id,
+                                    state: desktop.state,
+                                    consent: true,
+                                    code,
+                                });
                             } catch (cause) {
                                 // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
                                 if (cause instanceof AuthError && cause.status === 409)
@@ -532,6 +661,7 @@ export function AppContent() {
                 </form>
             </AuthCard>
         );
+    }
     return (
         <Administration
             key={`${session.backendId}:${session.userId}`}

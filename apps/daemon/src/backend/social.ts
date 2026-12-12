@@ -291,8 +291,9 @@ export class BackendSocialAuth {
             touch();
             userId = identity.userId;
         } else {
-            if (flow.intent !== 'register') return { error: 'no_account' };
-            if (backendAuthMode(this.config) !== 'public') return { error: 'registration_closed' };
+            // Public servers auto-register on `sign-in` too, so "Continue with Google/GitHub" works for first-time users without a detour through `/signup`.
+            if (backendAuthMode(this.config) !== 'public')
+                return { error: flow.intent === 'register' ? 'registration_closed' : 'no_account' };
             const email = profile.email;
             if (!email) return { error: 'email_unverified' };
             // Never merged: an address with an account, verified or as its login, stays with that account.

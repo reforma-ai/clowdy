@@ -3,7 +3,13 @@ import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 import { reasonOf } from '../remote/remoteActions';
 import { isConnected, membershipOn } from './backendsView';
 
-import type { BackendMachineView, BackendPairing, BackendSpace, BackendTeam } from '@clowdy/protocol';
+import type {
+    BackendControllerPairing,
+    BackendMachineView,
+    BackendPairing,
+    BackendSpace,
+    BackendTeam,
+} from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
@@ -316,4 +322,65 @@ export async function setMachineWorkspaceGrant(
         canonical.workspace.grants?.some(grant => grant.userId === userId) !== granted
     )
         throw new Error("Couldn't confirm workspace access; refresh machine settings");
+}
+
+/** Creates a short-lived XXXX-XXXX controller pairing code and enables controller approval on the machine. */
+export async function createControllerPairing(
+    store: Backends,
+    connection: BackendConnection,
+    machineId: string
+): Promise<BackendControllerPairing> {
+    assertCurrentConnection(store, connection);
+    const pairing = await store.request<BackendControllerPairing>(
+        connection.id,
+        'POST',
+        `/v1/machines/${encodeURIComponent(machineId)}/controller-pairings`,
+        {}
+    );
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return pairing;
+}
+
+/** Enrolls this computer on `connection` (if needed) and issues a controller pairing code for another device. */
+export async function enableRemoteControl(
+    store: Backends,
+    connection: BackendConnection
+): Promise<{ machineId: string; pairing: BackendControllerPairing }> {
+    const machineId = await pairThisComputer(store, connection);
+    const pairing = await createControllerPairing(store, connection, machineId);
+    return { machineId, pairing };
+}
+
+/** Disables controller approval on the backend and disconnects this computer from that backend. */
+export async function disableRemoteControl(
+    store: Backends,
+    connection: BackendConnection,
+    machine: Pick<BackendMachineView, 'id'>
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    try {
+        await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machine.id)}`, {
+            controllerRequired: false,
+        });
+    } catch {
+        // Unpairing below also clears controller access if the machine update failed on a stale record.
+    }
+    await unpairMachine(store, connection, machine);
+}
+
+/** Revokes a single approved controller device from a machine. */
+export async function revokeControllerDevice(
+    store: Backends,
+    connection: BackendConnection,
+    machineId: string,
+    controllerId: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(
+        connection.id,
+        'DELETE',
+        `/v1/machines/${encodeURIComponent(machineId)}/controllers/${encodeURIComponent(controllerId)}`
+    );
+    await store.refreshDirectory(connection);
 }

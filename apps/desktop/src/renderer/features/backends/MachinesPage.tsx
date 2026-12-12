@@ -1,181 +1,316 @@
+import { Button } from '@clowdy/components/Button';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
-import { useEffect } from 'react';
+import { toast } from '@clowdy/components/Toast';
+import { Refresh } from '@clowdy/icons/14';
+import { OsLinux, OsWindows } from '@clowdy/icons/assets';
+import { Apple } from '@clowdy/icons/logo';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useState } from 'react';
 
-import { type BackendConnection, isBuiltinConnection } from '../../../shared/backends';
-import { EnvironmentsPage } from '../remote/EnvironmentsPage';
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
+import { reasonOf } from '../remote/remoteActions';
+import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
+import { formatAgo } from '../tasks/taskView';
 import styles from './Backends.module.css';
+import { createControllerPairing, disableRemoteControl, revokeControllerDevice } from './backendActions';
 import { backends } from './backendsStore';
-import { connectionNextStep, connectionStatus, isThisComputer } from './backendsView';
-import { MachineRow } from './MachineRow';
-import { PairMachine } from './PairMachine';
-import { Waiting } from './Waiting';
+import { isConnected, isThisComputer, platformLabel } from './backendsView';
+import { openRemoteControlDialog } from './RemoteControlDialogs';
+import { RowTitle } from './RowTitle';
 
-import type { Backends } from './backendsStore';
+import type { BackendMachineController, BackendMachinePlatform, BackendMachineView } from '@clowdy/protocol';
+import type { BackendConnection } from '../../../shared/backends';
+import type { ComputerInfo } from '../../../shared/bridge';
 
-const DESCRIPTION = 'Manage the computers that run Clowdy and its agents';
+const DESCRIPTION = 'Control this computer remotely and manage your machines';
+const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
+const POLL_MS = 10_000;
 
-/** How often the list is read again while the page is open: no push stream exists. */
-export const MACHINES_POLL_MS = 10_000;
+function localPlatform(platform: string | undefined = globalThis.window?.desktop?.platform): BackendMachinePlatform {
+    if (platform === 'win32') return 'windows';
+    if (platform === 'linux') return 'linux';
+    return 'darwin';
+}
 
-/** Reads the machines now and every `MACHINES_POLL_MS` while the page is open and the window is visible. */
-export function useMachinesPolling(store: Backends, intervalMs = MACHINES_POLL_MS): void {
+function findMachineOn(connection: BackendConnection | undefined): BackendMachineView | undefined {
+    if (!connection || !isConnected(connection)) return undefined;
+    const machines = backends.directories.get(connection.id)?.machines ?? [];
+    return machines.find(machine => isThisComputer(machine, connection.backendId, backends.worker.memberships));
+}
+
+function findFallbackLocalMachine(): BackendMachineView | undefined {
+    const ordered = [
+        ...backends.connected.filter(connection => connection.kind === 'local'),
+        ...backends.connected.filter(connection => connection.kind !== 'local'),
+    ];
+    for (const connection of ordered) {
+        const match = findMachineOn(connection);
+        if (match) return match;
+    }
+    return undefined;
+}
+
+function controllerDetails(controller: BackendMachineController, now: number): string {
+    const parts = [platformLabel(controller.platform), controller.userName];
+    if (controller.lastSeenAt !== null) parts.push(`active ${formatAgo(controller.lastSeenAt, now)}`);
+    return parts.join(', ');
+}
+
+function splitModel(model: string | undefined): { title?: string; detail?: string } {
+    if (!model) return {};
+    const trimmed = model.trim();
+    const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
+    if (!match) return { title: trimmed };
+    const detail = match[2]?.split(',')[0]?.trim();
+    return { title: match[1]?.trim(), ...(detail && { detail }) };
+}
+
+function machineSubtitle(
+    osSummary: string,
+    computerInfo: ComputerInfo | undefined,
+    modelDetail: string | undefined
+): string {
+    if (!computerInfo) return `Your current device, ${osSummary}`;
+    const parts: string[] = [];
+    if (modelDetail) parts.push(modelDetail);
+    if (computerInfo.memory) parts.push(computerInfo.memory);
+    if (computerInfo.chip) parts.push(computerInfo.chip.replace(/^Apple\s+/i, ''));
+    parts.push(computerInfo.osVersion ?? osSummary);
+    return parts.join(', ');
+}
+
+/**
+ * Settings > Machines: shows this computer, lets you attach other devices to control it through Clowdy Cloud,
+ * and lists every approved device that can control it.
+ */
+export const MachinesPage = observer(function MachinesPage() {
+    const [openingPairing, setOpeningPairing] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
+
     useEffect(() => {
-        let timer: ReturnType<typeof setInterval> | undefined;
+        let active = true;
+        void window.desktop
+            ?.computerInfo?.()
+            .then(info => {
+                if (active) setComputerInfo(info);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!backends.bridge) return;
         const tick = () => {
-            if (document.visibilityState !== 'hidden') void store.refresh();
+            if (document.visibilityState !== 'hidden') void backends.refresh();
         };
         const onVisibility = () => {
             if (document.visibilityState === 'visible') tick();
         };
-
         tick();
-        timer = setInterval(tick, intervalMs);
+        const timer = setInterval(tick, POLL_MS);
         document.addEventListener('visibilitychange', onVisibility);
-
         return () => {
             clearInterval(timer);
             document.removeEventListener('visibilitychange', onVisibility);
         };
-    }, [store, intervalMs]);
-}
+    }, []);
 
-function BackendMachines({ store, connection }: { store: Backends; connection: BackendConnection }) {
-    const directory = store.directories.get(connection.id);
-    const { memberships } = store.worker;
-    const machines = directory?.machines ?? [];
+    const cloud = backends.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloudMachine = findMachineOn(cloud);
+    const machine = cloudMachine ?? findFallbackLocalMachine();
+    const computerTitle = thisComputerName();
+    const computerPhrase = thisComputerInSentence();
+    const name = machine?.name ?? computerTitle;
+    const platform = machine?.platform ?? localPlatform();
+    const PlatformIcon = PLATFORM_ICONS[platform];
+    const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
+    const { title: modelTitle, detail: modelDetail } = splitModel(computerInfo?.model);
+    const headline = modelTitle ?? name;
+    const subtitle = machineSubtitle(osSummary, computerInfo, modelDetail);
+    const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
+    const controllers = cloudMachine?.controllers ?? [];
 
-    return (
-        <div className={styles.list}>
-            <SettingsLayout.Card>
-                <SettingsLayout.Row
-                    title={connection.name}
-                    description={
-                        isBuiltinConnection(connection)
-                            ? connection.kind === 'local'
-                                ? 'Local backend'
-                                : 'Hosted backend'
-                            : `${connection.kind === 'local' ? 'Local backend' : 'Hosted backend'}: ${connection.url}${connection.ssh ? ` via SSH ${connection.ssh.host}` : ''}`
-                    }
-                />
-                <SettingsLayout.Row
-                    title={connection.user?.name ?? 'Account unavailable'}
-                    description={connection.user?.id ?? connectionNextStep(connection) ?? 'Account unavailable'}
-                />
-            </SettingsLayout.Card>
-            <PairMachine
-                key={`${connection.backendId}:${connection.user?.id}:${connection.networkUrl}`}
-                store={store}
-                connection={connection}
-            />
-            {!directory && <Waiting />}
-            {directory?.error && (
-                <Text variant="sm" color="danger" role="alert">
-                    {directory.error}
-                </Text>
-            )}
-            {directory && machines.length === 0 && !directory.error && (
-                <SettingsLayout.EmptyCard label="No machines yet" />
-            )}
-            {machines.map(machine => (
-                <section key={machine.id} aria-label={machine.name}>
-                    <MachineRow
-                        store={store}
-                        connection={connection}
-                        machine={machine}
-                        teams={directory?.teams ?? []}
-                        isThisComputer={isThisComputer(machine, connection.backendId, memberships)}
-                        now={store.now}
-                    />
-                </section>
-            ))}
-        </div>
+    const openPairingCode = async () => {
+        if (!cloud || !cloudMachine || openingPairing) return;
+        setOpeningPairing(true);
+        try {
+            const pairing = await createControllerPairing(backends, cloud, cloudMachine.id);
+            openRemoteControlDialog({ store: backends, initialPairing: { machineId: cloudMachine.id, pairing } });
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setOpeningPairing(false);
+        }
+    };
+
+    const refreshDevices = async () => {
+        if (!backends.bridge || refreshing) return;
+        setRefreshing(true);
+        try {
+            await backends.refresh();
+        } finally {
+            setRefreshing(false);
+        }
+    };
+
+    const confirmTurnOffRemoteControl = () => {
+        if (!cloud || !cloudMachine) return;
+        openConfirmModal({
+            title: `Turn off remote connections to ${computerPhrase}?`,
+            message: `Connected devices will lose remote access to ${computerPhrase} immediately`,
+            confirmLabel: 'Turn off',
+            destructive: true,
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                try {
+                    await disableRemoteControl(backends, cloud, cloudMachine);
+                } catch (error) {
+                    throw new Error(reasonOf(error));
+                }
+            },
+        });
+    };
+
+    const onToggleRemoteControl = (next: boolean) => {
+        if (next) {
+            openRemoteControlDialog({ store: backends });
+            return;
+        }
+        confirmTurnOffRemoteControl();
+    };
+
+    const confirmRevokeController = (controller: BackendMachineController) => {
+        if (!cloud || !cloudMachine) return;
+        openConfirmModal({
+            title: `Remove ${controller.name}?`,
+            message: `${controller.name} will no longer be able to control ${computerPhrase}`,
+            confirmLabel: 'Remove',
+            destructive: true,
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                try {
+                    await revokeControllerDevice(backends, cloud, cloudMachine.id, controller.id);
+                } catch (error) {
+                    throw new Error(reasonOf(error));
+                }
+            },
+        });
+    };
+
+    const addDeviceButton = (
+        <Button
+            variant="bordered"
+            color="secondary"
+            size="sm"
+            isPending={openingPairing}
+            onPress={() => void openPairingCode()}
+        >
+            Add device
+        </Button>
     );
-}
 
-/**
- * Settings > Machines: for each connected backend, the machines the person can see, and the ways to
- * add one. Personal machines are only ever the person's own. The page reads the lists again every few seconds while it is open.
- */
-export function MachinesPage() {
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
-            <EnvironmentsPage />
-            <BackendMachineSections />
+            <SettingsLayout.Section
+                title={computerTitle}
+                description={`Let another computer or phone connect to ${computerPhrase} remotely`}
+            >
+                <SettingsLayout.Card as="section" divided aria-label={name}>
+                    <SettingsLayout.Block>
+                        <div className={styles.computerHeader}>
+                            <div className={styles.computerBadge} aria-hidden>
+                                <PlatformIcon size={20} />
+                            </div>
+                            <div className={styles.computerIdentity}>
+                                <RowTitle
+                                    name={headline}
+                                    chips={
+                                        remoteControlOn ? [{ label: 'Remote access on', tone: 'success' }] : undefined
+                                    }
+                                />
+                                <Text variant="xs" color="secondary">
+                                    {subtitle}
+                                </Text>
+                            </div>
+                        </div>
+                    </SettingsLayout.Block>
+                    {backends.bridge && cloud && (
+                        <SettingsLayout.Row
+                            title={`Allow remote connections to ${computerPhrase}`}
+                            description={
+                                remoteControlOn
+                                    ? `Approved devices can connect through Clowdy Cloud and control ${computerPhrase}`
+                                    : `Turn on to attach another device and control ${computerPhrase} remotely`
+                            }
+                        >
+                            <Switch size="sm" isSelected={remoteControlOn} onChange={onToggleRemoteControl} />
+                        </SettingsLayout.Row>
+                    )}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+
+            {remoteControlOn && (
+                <SettingsLayout.Section
+                    title={`Devices that can control ${computerPhrase}`}
+                    description="Only devices paired with a code can connect"
+                    action={
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            iconOnly
+                            aria-label="Refresh devices"
+                            isPending={refreshing}
+                            onPress={() => void refreshDevices()}
+                        >
+                            <Refresh size={14} aria-hidden />
+                        </Button>
+                    }
+                >
+                    {controllers.length === 0 ? (
+                        <SettingsLayout.EmptyCard
+                            label={`Add a device to control ${computerPhrase} remotely`}
+                            action={addDeviceButton}
+                        />
+                    ) : (
+                        <>
+                            <SettingsLayout.Card divided>
+                                {controllers.map(controller => {
+                                    const ControllerIcon = PLATFORM_ICONS[controller.platform];
+                                    return (
+                                        <SettingsLayout.Row
+                                            key={controller.id}
+                                            title={
+                                                <RowTitle
+                                                    icon={<ControllerIcon size={14} aria-hidden />}
+                                                    name={controller.name}
+                                                />
+                                            }
+                                            description={controllerDetails(controller, backends.now)}
+                                        >
+                                            <Button
+                                                variant="bordered"
+                                                color="secondary"
+                                                size="sm"
+                                                aria-label={`Remove ${controller.name}`}
+                                                onPress={() => confirmRevokeController(controller)}
+                                            >
+                                                Remove
+                                            </Button>
+                                        </SettingsLayout.Row>
+                                    );
+                                })}
+                            </SettingsLayout.Card>
+                            <SettingsLayout.ListActions>{addDeviceButton}</SettingsLayout.ListActions>
+                        </>
+                    )}
+                </SettingsLayout.Section>
+            )}
         </SettingsLayout.Page>
     );
-}
-
-function BackendMachineSections() {
-    const { bridge, loaded, readFailed, connected, connections, workerFailed } = backends;
-
-    useMachinesPolling(backends);
-
-    if (!bridge) {
-        return (
-            <>
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Machines are unavailable"
-                        description="This version of Clowdy can't connect to Clowdy Cloud or self-hosted servers"
-                    />
-                </SettingsLayout.Card>
-            </>
-        );
-    }
-
-    if (!loaded) {
-        return (
-            <>
-                {readFailed ? (
-                    <Text variant="sm" color="danger" role="alert">
-                        Couldn't read your connections
-                    </Text>
-                ) : (
-                    <Waiting />
-                )}
-            </>
-        );
-    }
-
-    return (
-        <>
-            {connections
-                .filter(connection => connection.status !== 'connected')
-                .map(connection => (
-                    <SettingsLayout.Card key={connection.id}>
-                        <SettingsLayout.Row
-                            title={connection.name}
-                            description={[connectionStatus(connection).label, connectionNextStep(connection)]
-                                .filter(Boolean)
-                                .join(': ')}
-                        />
-                        {connection.detail && (
-                            <SettingsLayout.Block>
-                                <Text variant="sm" color="danger">
-                                    {connection.detail}
-                                </Text>
-                            </SettingsLayout.Block>
-                        )}
-                    </SettingsLayout.Card>
-                ))}
-            {workerFailed && (
-                <Text variant="sm" color="danger" role="alert">
-                    Couldn't ask the daemon which backends this computer is a machine of
-                </Text>
-            )}
-            {connected.length === 0 ? (
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Not connected"
-                        description="Sign in to Clowdy Cloud or connect a server in Settings > Clowdy Cloud to see its machines"
-                    />
-                </SettingsLayout.Card>
-            ) : (
-                connected.map(connection => (
-                    <BackendMachines key={connection.id} store={backends} connection={connection} />
-                ))
-            )}
-        </>
-    );
-}
+});

@@ -2,7 +2,7 @@ import { For } from '@clowdy/components/For';
 import { Menu, MenuItem, MenuSeparator, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { ChevronRight } from '@clowdy/icons/8';
-import { Follow, NewChat, Trash } from '@clowdy/icons/14';
+import { Archive, Follow, NewChat, Trash } from '@clowdy/icons/14';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { worktreeLabel } from '../agents/workspaceChoice';
@@ -23,6 +23,7 @@ import type { OpenAction, OpenTarget } from '../openWith';
 
 const NEW_CHAT = 'newChat';
 const OPEN_IN = 'openIn';
+const ARCHIVE = 'archive';
 const REMOVE = 'remove';
 
 export interface WorktreeMenuProps {
@@ -32,17 +33,27 @@ export interface WorktreeMenuProps {
     worktree: WorktreeInfo;
     onNewChat: (folder: ProjectFolder, worktree: WorktreeInfo) => void;
     onRemove: (group: FolderWorktrees, worktree: WorktreeInfo) => void;
+    onOpenArchive: () => void;
     /** Called when an item is pressed, before it runs: a menu that is not in a `MenuTrigger` (the row's right-click) shuts itself here. */
     onClose?: () => void;
 }
 
 /**
  * The menu of a row's More button, to go inside a `Popover`: a new chat in the worktree, the copy of its path, `Open in…` (a submenu of the programs of the computer that open
- * it: the editor, the file manager, the terminal, GitHub), and, under a separator, Remove, which the folder's own checkout does not have. The dialog covers the window's places,
+ * it: the editor, the file manager, the terminal, GitHub), then Archived chats when present and Remove for additional worktrees. Settings covers the window's places,
  * so it has no Open in Files and no Open in Terminal, which would act behind it, and so it is built here from `openActions` and not as `OpenWithMenu`, which offers them. It reads
  * the folder's git, for the GitHub link, once it is open (a popover builds its content then), and not for every row on the list. A Remove that is off says why under its name.
  */
-export function WorktreeMenu({ projectId, group, folder, worktree, onNewChat, onRemove, onClose }: WorktreeMenuProps) {
+export function WorktreeMenu({
+    projectId,
+    group,
+    folder,
+    worktree,
+    onNewChat,
+    onRemove,
+    onOpenArchive,
+    onClose,
+}: WorktreeMenuProps) {
     const transport = useOptionalPlaceTransport();
     const apps = useOpenApps();
     const { remote } = useRemoteMode(transport);
@@ -63,11 +74,13 @@ export function WorktreeMenu({ projectId, group, folder, worktree, onNewChat, on
     const outside = actions.filter(action => action.group === 'outside');
     const hint = removeHint(worktree);
     const label = worktreeLabel(worktree);
+    const hasArchivedChats = worktree.chats.some(chat => chat.archived);
     const run = (key: string) => {
         onClose?.();
 
         if (key === NEW_CHAT) onNewChat(folder, worktree);
         else if (key === REMOVE) onRemove(group, worktree);
+        else if (key === ARCHIVE) onOpenArchive();
         else actions.find(action => action.id === key)?.run();
     };
     const item = (action: OpenAction) => (
@@ -117,9 +130,15 @@ export function WorktreeMenu({ projectId, group, folder, worktree, onNewChat, on
                         </Popover>
                     </SubmenuTrigger>
                 )}
-                {!worktree.main && (
+                {hasArchivedChats && (
                     <>
                         <MenuSeparator />
+                        <MenuItem id={ARCHIVE} icon={<Archive aria-hidden="true" />} text="Archived chats" />
+                    </>
+                )}
+                {!worktree.main && (
+                    <>
+                        {!hasArchivedChats && <MenuSeparator />}
                         <MenuItem
                             id={REMOVE}
                             icon={<Trash aria-hidden="true" />}

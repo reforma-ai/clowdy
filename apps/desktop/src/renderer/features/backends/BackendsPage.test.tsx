@@ -49,7 +49,8 @@ async function draw(bridge: MockBackends | undefined) {
     await settle();
 }
 
-const row = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+const row = (name: string) =>
+    container.querySelector<HTMLElement>(`section[aria-label="${name}"], li[aria-label="${name}"]`)!;
 const text = (node: Element | null | undefined) => node?.textContent ?? '';
 const field = (label: string) => document.body.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
 
@@ -85,29 +86,32 @@ describe('Clowdy Cloud page', () => {
         const sections = [...container.querySelectorAll<HTMLElement>('section')].map(
             section => section.getAttribute('aria-label') ?? section.querySelector('h2')?.textContent
         );
-        expect(sections[0]).toBe('Clowdy Cloud');
-        expect(sections[1]).toBe('Self-hosted');
-        expect(sections.slice(2)).toEqual(['Design team', 'Old server']);
+        expect(sections).toEqual(['Clowdy Cloud', 'Self-hosted']);
+        const selfHostedItems = [...container.querySelectorAll<HTMLElement>('li[aria-label]')].map(item =>
+            item.getAttribute('aria-label')
+        );
+        expect(selfHostedItems).toEqual(['Design team', 'Old server']);
 
-        expect(buttonNamed(row('Old server'), 'Manage server')?.disabled).toBe(true);
+        expect(buttonNamed(row('Old server'), 'Manage server')).toBeUndefined();
         await press(buttonNamed(row('Clowdy Cloud'), 'Manage account')!);
         expect(bridge.openAdministration).toHaveBeenCalledWith(CLOUD_IN.id, undefined);
         await press(buttonNamed(row('Design team'), 'Manage server')!);
         expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id, undefined);
     });
 
-    it('shows an empty Self-hosted card when no custom servers are added', async () => {
+    it('hides the Self-hosted section behind a link when no custom servers are added', async () => {
         await draw(mockBackends([LOCAL, CLOUD_OUT]));
 
-        expect(text(container)).toContain('Self-hosted');
-        expect(text(container)).toContain('No self-hosted servers');
-        expect(buttonNamed(container, 'Add server')).toBeDefined();
+        expect(text(container)).not.toContain('Self-hosted');
+        expect(buttonNamed(container, 'Add server')).toBeUndefined();
+        expect(buttonNamed(container, 'Connect to a self-hosted server')).toBeDefined();
     });
 
     it('says Clowdy Cloud is unavailable where the app has no bridge', async () => {
         await draw(undefined);
 
         expect(text(container)).toContain('Clowdy Cloud is unavailable');
+        expect(buttonNamed(container, 'Connect to a self-hosted server')).toBeUndefined();
         expect(buttonNamed(container, 'Add server')).toBeUndefined();
     });
 
@@ -119,14 +123,16 @@ describe('Clowdy Cloud page', () => {
         expect(text(row('Old server'))).toContain('The connection timed out');
     });
 
-    it('keeps Clowdy Cloud non-removable without showing its address, while preserving Sign in and Sign out', async () => {
+    it('renders a sign-in hero card without Manage account when signed out, and switches to account controls once signed in', async () => {
         const bridge = mockBackends([LOCAL, CLOUD_OUT]);
 
         await draw(bridge);
 
-        expect(text(row('Clowdy Cloud'))).toContain('Signed out');
+        expect(text(row('Clowdy Cloud'))).toContain('Connect to Clowdy Cloud');
+        expect(text(row('Clowdy Cloud'))).toContain('Connect your devices and keep your Spaces and tasks in sync');
         expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
+        expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Rename Clowdy Cloud')).toBeUndefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
 
@@ -139,6 +145,39 @@ describe('Clowdy Cloud page', () => {
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
+    });
+
+    it('signs in from the Clowdy Cloud card and shows verification code progress', async () => {
+        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+
+        await draw(bridge);
+        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
+        await press(buttonNamed(row('Clowdy Cloud'), 'Sign in'));
+
+        expect(bridge.signIn).toHaveBeenCalledWith({ connectionId: CLOUD_OUT.id });
+
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: CLOUD_OUT.id,
+                url: CLOUD_OUT.url,
+                verificationCode: 'WXYZ-1234',
+                expiresAt: 1,
+            })
+        );
+        expect(text(row('Clowdy Cloud'))).toContain('Type this code in your browser: WXYZ-1234');
+        expect(buttonNamed(row('Clowdy Cloud'), 'Cancel sign-in')).toBeDefined();
+
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: CLOUD_OUT.id,
+                url: CLOUD_OUT.url,
+                verificationCode: 'WXYZ-1234',
+                loopback: true,
+                expiresAt: 1,
+            })
+        );
+        expect(text(row('Clowdy Cloud'))).toContain('Continue in your browser');
+        expect(text(row('Clowdy Cloud'))).not.toContain('WXYZ-1234');
     });
 
     it('offers Retry only when a connection is not up', async () => {
@@ -284,7 +323,7 @@ describe('Edit SSH backend', () => {
 describe('Add server', () => {
     const open = async (bridge = mockBackends([LOCAL]), mode: 'browser' | 'credential' = 'credential') => {
         await draw(bridge);
-        await press(buttonNamed(container, 'Add server'));
+        await press(buttonNamed(container, 'Connect to a self-hosted server'));
         await settle();
 
         if (mode === 'credential') {

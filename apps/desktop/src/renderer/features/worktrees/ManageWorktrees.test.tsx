@@ -145,8 +145,14 @@ async function newChatFrom(path: string) {
 }
 
 async function openChats() {
-    await click(textButton(row(CLOWDY_WORKTREE), '1 chat + 1 archived chat')!);
+    await click(textButton(row(CLOWDY_WORKTREE), '1 chat')!);
     await settle();
+}
+
+async function openArchive() {
+    await openMore(CLOWDY_WORKTREE);
+    await click(item('Archived chats')!);
+    return until(() => document.querySelector('[aria-label="Archived chats"]'), 'The shared archive did not open');
 }
 
 /** Opens the More menu of a row, reads its items (their text and whether each is off), and shuts it again, so the next row's menu is the only one on the page. */
@@ -399,10 +405,11 @@ describe('Manage worktrees', () => {
         await open();
 
         const worktree = row(CLOWDY_WORKTREE);
-        const count = textButton(worktree, '1 chat + 1 archived chat')!;
+        const count = textButton(worktree, '1 chat')!;
 
         expect(worktree.textContent).toContain('3 changes');
-        expect(worktree.textContent).toContain('1 chat + 1 archived chat');
+        expect(worktree.textContent).toContain('1 archived chat');
+        expect(textButton(worktree, '1 archived chat')).toBeUndefined();
         expect(worktree.textContent).not.toContain('·');
         expect(worktree.textContent).not.toContain('Weekend surcharge in a worktree');
         expect(textButton(row(FOUND_WORKTREE), '0 chats')).toBeUndefined();
@@ -416,6 +423,7 @@ describe('Manage worktrees', () => {
     it('opens the chat that works in a worktree when it is pressed, and closes the dialog', async () => {
         await open();
         await openChats();
+        expect(item('Show the weekend surcharge in the form')).toBeUndefined();
         await click(item('Weekend surcharge in a worktree')!);
         await flush();
 
@@ -425,8 +433,14 @@ describe('Manage worktrees', () => {
 
     it('brings an archived chat out of the archive, as a link to one does, when it is pressed', async () => {
         await open();
-        await openChats();
-        await click(item('Show the weekend surcharge in the form')!);
+        const archive = await openArchive();
+        expect(archive.querySelector(`[data-key="${FIXTURE_WORKSPACE_CHAT_ID}"]`)).toBeNull();
+        const chat = archive.querySelector<HTMLElement>(`[data-key="${FIXTURE_WORKTREE_SECOND_CHAT_ID}"]`)!;
+        await act(async () => {
+            chat.focus();
+            chat.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            chat.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
         await flush();
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
@@ -436,6 +450,17 @@ describe('Manage worktrees', () => {
             store.projectState(FIXTURE_PROJECT_ID)!.chats.get(FIXTURE_WORKTREE_SECOND_CHAT_ID)!.archivedAt
         ).toBeUndefined();
         expect(isOpen()).toBe(false);
+    });
+
+    it('updates the worktree count after restoring a chat from its archive', async () => {
+        await open();
+        const archive = await openArchive();
+        await click(archive.querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
+        await click(await until(() => item('Unarchive'), 'The archive row actions did not open'));
+
+        await until(() => textButton(row(CLOWDY_WORKTREE), '2 chats'), 'The worktree did not refresh');
+        expect(row(CLOWDY_WORKTREE).textContent).not.toContain('archived chat');
+        expect(store.ui.settingsOpen).toBe(true);
     });
 
     it('opens the new-chat page in the worktree, in its folder, when New chat is chosen from its menu, and closes the dialog', async () => {
