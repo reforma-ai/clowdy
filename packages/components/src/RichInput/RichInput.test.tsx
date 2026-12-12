@@ -60,9 +60,11 @@ describe('RichInput', () => {
             enter(true);
             type(inlineLine);
             enter(true);
-            type('```**bold** and `literal` characters');
+            type('```');
         });
 
+        expect(editable.querySelector('[data-code-preview="block"] [data-code-delimiter]')?.textContent).toBe('```');
+        act(() => type('**bold** and `literal` characters'));
         expect(editable.querySelector('[data-code-preview="block"]')?.textContent).toBe(
             '```**bold** and `literal` characters'
         );
@@ -85,6 +87,7 @@ describe('RichInput', () => {
         expect(editable.querySelector('[data-code-preview="block"]')?.textContent).toBe(
             '```**bold** and `literal` characters```'
         );
+        expect(editable.querySelectorAll('[data-code-delimiter]')).toHaveLength(2);
         expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('inline **literal**');
         expect(editable.querySelector('strong')?.textContent).toBe('bold');
         expect([...editable.querySelectorAll('pre > code')].map(node => node.textContent)).toEqual([

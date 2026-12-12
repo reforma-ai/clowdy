@@ -91,10 +91,16 @@ export const ComposerCodeBlock = CodeBlock.extend({
                                 /^```(?!`)/.test(node.textContent)
                             ) {
                                 const text = node.textContent;
-                                if (!text.slice(3).includes('```') || singleLineFence.test(text)) {
+                                const closed = singleLineFence.test(text);
+                                if (!text.slice(3).includes('```') || closed) {
                                     previews.push(
-                                        Decoration.node(pos, pos + node.nodeSize, { 'data-code-preview': 'block' })
+                                        Decoration.node(pos, pos + node.nodeSize, { 'data-code-preview': 'block' }),
+                                        Decoration.inline(pos + 1, pos + 4, { 'data-code-delimiter': '' })
                                     );
+                                    if (closed) {
+                                        const end = pos + node.nodeSize - 1;
+                                        previews.push(Decoration.inline(end - 3, end, { 'data-code-delimiter': '' }));
+                                    }
                                     return false;
                                 }
                             }
