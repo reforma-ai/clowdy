@@ -37,6 +37,43 @@ it('shows a progress description only when it differs from the title', async () 
     element.remove();
 });
 
+it('keeps a toast and its action available when opening its link', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const action = vi.fn();
+    const href = 'https://example.com/changes';
+
+    await act(async () => root.render(<ToastRegion />));
+    let key = '';
+    try {
+        await act(async () => {
+            key = toast.info({
+                title: 'Update',
+                actionLink: { label: 'Changes', href },
+                action: { label: 'Apply', onPress: action },
+            });
+        });
+        const link = document.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!;
+        expect(link.target).toBe('_blank');
+        link.addEventListener('click', event => event.preventDefault());
+        await act(async () => link.click());
+        expect(action).not.toHaveBeenCalled();
+
+        const dialog = link.closest('[role="alertdialog"]')!;
+        const button = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent === 'Apply')!;
+        await act(async () => button.click());
+        expect(action).toHaveBeenCalledOnce();
+        expect(link.isConnected).toBe(false);
+    } finally {
+        await act(async () => {
+            toast.queue.close(key);
+            root.unmount();
+        });
+        element.remove();
+    }
+});
+
 it('opens a pressable toast and keeps its close button independent', async () => {
     const element = document.createElement('div');
     document.body.append(element);

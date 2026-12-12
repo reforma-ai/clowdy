@@ -51,6 +51,7 @@ export interface RunningBundle {
 /**
  * `current` is the installed bundle to run, `previous` the one to fall back to; null means the app's own copy.
  * `unconfirmed`: `current` has not called `ready()` since it took over. A rejected version is never installed again.
+ * `announceOnLaunch`: `current` was installed in the background and needs a confirmation when it first runs.
  * `proven`: bundles whose daemon came up healthy once, so a later failure of theirs is no reason to go back.
  * `shell`: the shell version whose first launch has had its catch-up.
  */
@@ -58,17 +59,27 @@ interface OtaState {
     current: number | null;
     previous: number | null;
     unconfirmed: boolean;
+    announceOnLaunch: boolean;
     rejected: number[];
     proven: number[];
     shell: string | null;
 }
 
-const NO_STATE: OtaState = { current: null, previous: null, unconfirmed: false, rejected: [], proven: [], shell: null };
+const NO_STATE: OtaState = {
+    current: null,
+    previous: null,
+    unconfirmed: false,
+    announceOnLaunch: false,
+    rejected: [],
+    proven: [],
+    shell: null,
+};
 
 /** A launch waiting for a bundle: its progress, 0 to 1 once the download begins, and how long it waits. */
 interface Waiting {
     onProgress: (fraction: number) => void;
     wait: { manifest: number; install: number };
+    announceOnLaunch?: boolean;
 }
 
 export interface OtaOptions {
@@ -175,14 +186,21 @@ export function createOta(options: OtaOptions) {
         }
     }
 
-    /** The running bundle's page rendered: it stays, and the check its trial held back runs. */
-    async function ready(): Promise<void> {
-        if (!onTrial) return;
+    /** Confirms a bundle on first render and tells that page whether to announce the applied update. */
+    async function ready(): Promise<boolean> {
+        if (!onTrial) return false;
 
         onTrial = false;
         clearTimeout(readyTimer);
-        await changeState(state => ({ ...state, unconfirmed: false }));
+        let announce = false;
+        await changeState(state => {
+            if (state.current !== running.version) return state;
+
+            announce = state.announceOnLaunch;
+            return { ...state, unconfirmed: false, announceOnLaunch: false };
+        });
         check().catch((error: unknown) => log(`The update check failed: ${errorText(error)}`));
+        return announce;
     }
 
     async function rollBack(): Promise<void> {
@@ -209,6 +227,7 @@ export function createOta(options: OtaOptions) {
                 current: back,
                 previous: null,
                 unconfirmed: back !== null,
+                announceOnLaunch: false,
                 rejected: [...state.rejected, running.version],
             };
         });
@@ -277,6 +296,7 @@ export function createOta(options: OtaOptions) {
             // Check it in the background too, so an installed bundle still opens without waiting for the network.
             const version = await installBest({
                 onProgress: () => undefined,
+                announceOnLaunch: true,
                 wait: {
                     manifest: (options.catchUpMs ?? CATCH_UP_MS).manifest,
                     install: options.backgroundInstallMs ?? BACKGROUND_INSTALL_MS,
@@ -417,7 +437,13 @@ export function createOta(options: OtaOptions) {
         // The state switches in the same turn as the install, so a prune never sees the new folder without the state that keeps it.
         await exclusive(async () => {
             await install(manifest, signed, source, waiting);
-            await changeState(state => ({ ...state, current: manifest.version, previous, unconfirmed: true }));
+            await changeState(state => ({
+                ...state,
+                current: manifest.version,
+                previous,
+                unconfirmed: true,
+                announceOnLaunch: waiting?.announceOnLaunch === true,
+            }));
         });
         await prune();
     }
@@ -582,6 +608,7 @@ export function createOta(options: OtaOptions) {
                 current: version(state.current),
                 previous: version(state.previous),
                 unconfirmed: state.unconfirmed === true,
+                announceOnLaunch: state.announceOnLaunch === true,
                 rejected: Array.isArray(state.rejected) ? state.rejected.filter(Number.isSafeInteger) : [],
                 proven: Array.isArray(state.proven) ? state.proven.filter(Number.isSafeInteger) : [],
                 shell: typeof state.shell === 'string' ? state.shell : null,

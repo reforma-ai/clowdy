@@ -7,6 +7,7 @@ import { useColorScheme } from './shared/useColorScheme';
 import { Shell } from './shell/Shell';
 import { RootStoreProvider } from './stores';
 import { toastWheelInversion } from './toastWheelInversion';
+import { showUpdateApplied } from './updateOffer';
 
 /** Read the device setting for the latest native scroll event when available. */
 function wheelInversion(event: WheelEvent): boolean | undefined {
@@ -21,7 +22,11 @@ export function App() {
     const scheme = useColorScheme();
 
     // After the first render: an update on its first launch that never gets here is rolled back.
-    useEffect(() => void window.desktop?.ready(), []);
+    useEffect(() => {
+        void window.desktop?.ready().then(announce => {
+            if (announce) showUpdateApplied();
+        });
+    }, []);
 
     return (
         <RootStoreProvider value={root}>

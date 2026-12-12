@@ -109,8 +109,8 @@ export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
     /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
     getDaemon: (daemonId?: string) => Promise<DesktopBridge['daemon']>;
-    /** The page rendered: an OTA bundle on its first launch stays. */
-    ready: () => Promise<void>;
+    /** Confirms the rendered bundle and reports whether to announce the applied update. */
+    ready: () => Promise<boolean | undefined>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
     restartToUpdate: () => void;
     /** What is known about updates now. */
@@ -378,7 +378,7 @@ export function registerIpc(
 
     ipcMain.handle(IPC_CHANNELS.ready, async event => {
         assertTrustedSender(event, trustedOrigin);
-        await ready();
+        return ready();
     });
 
     ipcMain.handle(IPC_CHANNELS.restartToUpdate, event => {

@@ -591,12 +591,12 @@ describe('find in page', () => {
 
 describe('OTA updates', () => {
     test("the app's own page can say it is ready and restart into an update", async () => {
-        const ready = vi.fn(async () => undefined);
+        const ready = vi.fn(async () => true);
         const restartToUpdate = vi.fn();
         const { handlers } = register({ ready, restartToUpdate });
         const event = callFrom({ url: `${TRUSTED}/` });
 
-        await handlers.get(IPC_CHANNELS.ready)!(event);
+        await expect(handlers.get(IPC_CHANNELS.ready)!(event)).resolves.toBe(true);
         await handlers.get(IPC_CHANNELS.restartToUpdate)!(event);
 
         expect(ready).toHaveBeenCalledOnce();
