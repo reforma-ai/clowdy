@@ -4,14 +4,15 @@ import { mergeProps } from 'react-aria';
 import { useMergedRef } from '../hooks/useMergedRef';
 import styles from './Scrollable.module.css';
 
-import type { HTMLAttributes, ReactNode, Ref } from 'react';
+import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
 
 export type ScrollChromeRootProps = {
     children: ReactNode;
     className?: string;
     vertical?: boolean;
     horizontal?: boolean;
-    edgeFade?: boolean;
+    /** True masks the scroll edges. A solid CSS color paints the fades over that surface. */
+    edgeFade?: boolean | string;
     ref?: Ref<HTMLDivElement | null>;
     rootPointerHandlers: {
         onPointerEnter: () => void;
@@ -28,10 +29,12 @@ export function ScrollChromeRoot({
     ref: userRef,
     rootPointerHandlers,
     rootRef,
+    style,
     ...attrs
 }: ScrollChromeRootProps & { rootRef: Ref<HTMLDivElement | null> }) {
     const isVerticalEnabled = vertical ?? true;
     const isHorizontalEnabled = horizontal ?? false;
+    const hasSolidFade = typeof edgeFade === 'string';
 
     // A new callback ref on every render would detach/reattach the node (e.g. motion mid-animation).
     const rootMergedRef = useMergedRef(rootRef, userRef);
@@ -43,11 +46,15 @@ export function ScrollChromeRoot({
                 className: cn(styles.root, className, {
                     [styles.scrollV]: isVerticalEnabled,
                     [styles.scrollH]: isHorizontalEnabled,
-                    [styles.edgeFade]: edgeFade,
+                    [styles.edgeFade]: edgeFade === true,
+                    [styles.solidEdgeFade]: hasSolidFade,
                 }),
                 onPointerEnter: rootPointerHandlers.onPointerEnter,
                 onPointerLeave: rootPointerHandlers.onPointerLeave,
             })}
+            style={
+                hasSolidFade ? ({ ...style, '--scrollable-edge-fade-background': edgeFade } as CSSProperties) : style
+            }
         >
             {children}
         </div>

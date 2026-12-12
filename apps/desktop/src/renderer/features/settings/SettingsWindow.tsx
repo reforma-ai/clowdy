@@ -142,6 +142,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     return (
         <SettingsLayout
             items={PAGES}
+            edgeFade="var(--modal-background)"
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}
             stack={project ? [{ id: project.id, label: project.name }] : []}

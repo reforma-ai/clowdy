@@ -13,6 +13,7 @@ import { useScrollChrome } from './useScrollChrome';
 
 import type { HTMLAttributes, ReactNode, Ref } from 'react';
 import type { StickToBottomOptions } from '../hooks/useStickToBottom';
+import type { ScrollChromeRootProps } from './ScrollChromeRoot';
 import type { ScrollableContextValue } from './scrollable-context';
 
 /** `slot` value for children rendered in the overlay layer (with {@link useScrollable}), same pattern as {@link filterSlots}. */
@@ -50,7 +51,7 @@ export type ScrollableProps = {
      * - `true` / options — active; pause with `enabled: false` or `setEnabled(false)` without tearing down refs
      */
     stickToBottom?: boolean | StickToBottomOptions;
-    edgeFade?: boolean;
+    edgeFade?: ScrollChromeRootProps['edgeFade'];
 } & Omit<React.HTMLAttributes<HTMLDivElement>, 'onScroll'>;
 
 /**
