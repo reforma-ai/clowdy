@@ -41,7 +41,8 @@ import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
-import { createBackendService } from './backends';
+import { type BackendService, createBackendService } from './backends';
+import { daemonCaller } from './backends/localBackend';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { attachAnnotationSurface, registerAnnotationSurfaceIpc } from './browser/annotationSurface';
 import { BrowserViews } from './browser/browser';
@@ -576,10 +577,32 @@ function start(): void {
 
         const release = releaseConfig(app.isPackaged, process.env);
         const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'remote', 'known_hosts'));
+        let backendsRef: BackendService | undefined;
+        let lastLocalBackendPort: number | undefined;
         // The environments of remote hosts and their SSH tunnels. Made first: a relaunch ends them too.
         const remote = await createRemoteService({
             dir: path.join(app.getPath('userData'), 'remote'),
             known: knownHosts,
+            overrides: {
+                reverseTarget: () => backendsRef?.localBackendTarget()?.port,
+                pairDaemon: async (environment, address) => {
+                    if (!backendsRef || address.relayPort === undefined) return;
+                    const result = await backendsRef.pairLocalDaemon({
+                        daemon: daemonCaller({
+                            port: Number(new URL(address.url).port),
+                            token: address.token,
+                            protocol: PROTOCOL_VERSION,
+                        }),
+                        name: environment.name,
+                        relayPort: address.relayPort,
+                    });
+                    if (result.kind === 'failed') throw new Error(result.detail);
+                    return result.machineId ? { machineId: result.machineId } : undefined;
+                },
+                onMachineRemoved: async machineId => {
+                    await backendsRef?.revokeLocalMachine(machineId);
+                },
+            },
             log: message => console.info(`[remote] ${message}`),
         });
 
@@ -719,6 +742,7 @@ function start(): void {
             known: knownHosts,
             log: message => console.info(`[backends] ${message}`),
         });
+        backendsRef = backends;
 
         // Only the app's own page hears the backends, and of a sign-in only its code: no poll secret, state or credential.
         const toAppWindows = (channel: string, value: unknown) =>
@@ -728,7 +752,14 @@ function start(): void {
 
         backends.onWorkspaceStatus(event => toAppWindows(BACKEND_CHANNELS.workspaceStatus, event));
         app.on('will-quit', () => backends.dispose());
-        backends.onChange(connections => toAppWindows(BACKEND_CHANNELS.changed, connections));
+        backends.onChange(connections => {
+            const localPort = backends.localBackendTarget()?.port;
+            if (localPort !== undefined && localPort !== lastLocalBackendPort) {
+                lastLocalBackendPort = localPort;
+                remote.syncLocalBackend(localPort);
+            }
+            toAppWindows(BACKEND_CHANNELS.changed, connections);
+        });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));

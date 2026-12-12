@@ -241,7 +241,14 @@ afterEach(() => {
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
-async function harness(options: { trusted?: boolean; environment?: RemoteEnvironment; host?: FakeHost } = {}) {
+async function harness(
+    options: {
+        trusted?: boolean;
+        environment?: RemoteEnvironment;
+        host?: FakeHost;
+        reverseTarget?: () => number | undefined;
+    } = {}
+) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-connection-'));
 
     folders.push(dir);
@@ -266,6 +273,7 @@ async function harness(options: { trusted?: boolean; environment?: RemoteEnviron
 
             return nextPort++;
         },
+        ...(options.reverseTarget && { reverseTarget: options.reverseTarget }),
         now: () => Date.now(),
         log: message => logs.push(message),
         timings: {
@@ -1070,5 +1078,23 @@ describe('ending the connection', () => {
         await Promise.all([connection.start(), connection.start()]);
 
         expect(host.tunnels).toHaveLength(1);
+    });
+
+    test('forwards the local backend with -R when reverseTarget is set, and rotates relay port on bind collision', async () => {
+        const host = new FakeHost();
+        host.bindFailures = 1;
+        const { connection } = await harness({ host, reverseTarget: () => 5500 });
+
+        const status = await connection.start();
+
+        expect(status.state).toBe('connected');
+        expect(host.tunnels).toHaveLength(2);
+        const firstRelay = host.tunnels[0].args[host.tunnels[0].args.indexOf('-R') + 1];
+        const secondRelay = host.tunnels[1].args[host.tunnels[1].args.indexOf('-R') + 1];
+        expect(firstRelay).toMatch(/^127\.0\.0\.1:\d+:127\.0\.0\.1:5500$/);
+        expect(secondRelay).toMatch(/^127\.0\.0\.1:\d+:127\.0\.0\.1:5500$/);
+        expect(secondRelay).not.toBe(firstRelay);
+        expect(connection.address?.relayPort).toBe(Number(secondRelay.split(':')[1]));
+        expect(connection.address?.reverseLocalPort).toBe(5500);
     });
 });

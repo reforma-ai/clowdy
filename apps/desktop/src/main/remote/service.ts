@@ -38,6 +38,10 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     timings?: Partial<ConnectionTimings>;
     /** Called when an active connection's daemon address changes. */
     daemonChanged?: (environmentId: string, address: DaemonAddress) => void;
+    /** Pairs a connected SSH daemon into the local backend through its reverse tunnel. */
+    pairDaemon?: (environment: RemoteEnvironment, address: DaemonAddress) => Promise<{ machineId?: string } | void>;
+    /** Cleans up an enrolled machine on the local backend when its SSH entry is removed. */
+    onMachineRemoved?: (machineId: string) => Promise<void> | void;
     /** For tests: how a connection is made. */
     createConnection?: (
         environment: RemoteEnvironment,
@@ -58,7 +62,10 @@ export class RemoteService implements RemoteActions {
     readonly #statuses = new Map<string, RemoteStatus>();
     readonly #disconnectGeneration = new Map<string, number>();
     readonly #pendingChecks = new Map<string, { abort: AbortController; promise: Promise<void> }>();
+    readonly #pairedSignatures = new Map<string, string>();
+    readonly #machineIds = new Map<string, string>();
     #queue: Promise<unknown> = Promise.resolve();
+    #pairQueue: Promise<unknown> = Promise.resolve();
     #disposed = false;
     #packageSource?: PackageSource;
     #installAbort?: AbortController;
@@ -112,6 +119,7 @@ export class RemoteService implements RemoteActions {
         for (const connection of this.#connections.values()) connection.dispose();
         this.#connections.clear();
         this.#statuses.clear();
+        this.#pairedSignatures.clear();
     }
 
     save = (input: unknown): Promise<RemoteEnvironment> => {
@@ -145,9 +153,12 @@ export class RemoteService implements RemoteActions {
 
             if (store.get(environmentId)?.transport === 'direct')
                 throw new RemoteInputError('Retired Direct records are preserved');
+            const machineId = this.#machineIds.get(environmentId);
+            this.#machineIds.delete(environmentId);
             await this.#end(environmentId);
             await store.remove(environmentId);
             await known.removeEnvironment(environmentId);
+            if (machineId) await this.#deps.onMachineRemoved?.(machineId);
             this.#emit();
         });
     };
@@ -427,22 +438,37 @@ export class RemoteService implements RemoteActions {
     }
 
     async #create(environment: RemoteEnvironment): Promise<RemoteConnection> {
-        const { runner, paths, known, get, freePort, hold, now, log, timings, daemonChanged, createConnection } =
-            this.#deps;
+        const {
+            runner,
+            paths,
+            known,
+            get,
+            freePort,
+            hold,
+            reverseTarget,
+            now,
+            log,
+            timings,
+            daemonChanged,
+            createConnection,
+        } = this.#deps;
         let connection: RemoteConnection | undefined;
         const listener = {
             status: (status: RemoteStatus) => {
-                if (this.#connections.get(environment.id) !== connection) return;
+                if (!connection || this.#connections.get(environment.id) !== connection) return;
 
                 if (status.state === 'idle') this.#statuses.delete(environment.id);
                 else this.#statuses.set(environment.id, status);
                 this.#emit();
+                if (status.state === 'connected') this.#onConnected(environment, connection);
             },
             address: (address: DaemonAddress) => {
-                if (this.#connections.get(environment.id) === connection) daemonChanged?.(environment.id, address);
+                if (!connection || this.#connections.get(environment.id) !== connection) return;
+                daemonChanged?.(environment.id, address);
+                if (connection.status.state === 'connected') this.#onConnected(environment, connection);
             },
         };
-        const deps: ConnectionDeps = { runner, paths, known, get, freePort, hold, now, log, timings };
+        const deps: ConnectionDeps = { runner, paths, known, get, freePort, hold, reverseTarget, now, log, timings };
 
         if (environment.transport === 'direct')
             throw new RemoteInputError('Direct connections have been retired. Enroll the machine through a backend');
@@ -453,12 +479,50 @@ export class RemoteService implements RemoteActions {
         return connection;
     }
 
+    /** Ensures connected SSH tunnels match the current local backend port (`-R`). */
+    syncLocalBackend(localPort: number | undefined): void {
+        if (localPort === undefined || this.#disposed) return;
+        for (const [id, connection] of this.#connections) {
+            if (connection.status.state === 'connected' && connection.address?.reverseLocalPort !== localPort) {
+                void this.connect(id).catch(() => undefined);
+            }
+        }
+    }
+
+    #onConnected(environment: RemoteEnvironment, connection: RemoteConnection): void {
+        const address = connection.address;
+        if (!address || this.#disposed) return;
+        const desiredReverse = this.#deps.reverseTarget?.();
+        if (desiredReverse !== undefined && address.reverseLocalPort !== desiredReverse) {
+            void this.connect(environment.id).catch(() => undefined);
+            return;
+        }
+        const pairDaemon = this.#deps.pairDaemon;
+        if (!pairDaemon || address.relayPort === undefined) return;
+        const signature = `${address.url}|${address.token}|${address.relayPort}|${address.reverseLocalPort ?? ''}|${environment.name}`;
+        if (this.#pairedSignatures.get(environment.id) === signature) return;
+        this.#pairQueue = this.#pairQueue
+            .then(async () => {
+                if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
+                if (this.#pairedSignatures.get(environment.id) === signature) return;
+                const result = await pairDaemon(environment, address);
+                if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
+                this.#pairedSignatures.set(environment.id, signature);
+                if (result?.machineId) this.#machineIds.set(environment.id, result.machineId);
+            })
+            .catch(error => {
+                const detail = error instanceof Error ? error.message : String(error);
+                this.#deps.log(`Pairing ${environment.name} with the local backend failed: ${detail}`);
+            });
+    }
+
     /** Stops the connection for `id`. */
     async #end(id: string): Promise<void> {
         const connection = this.#connections.get(id);
 
         this.#connections.delete(id);
         this.#statuses.delete(id);
+        this.#pairedSignatures.delete(id);
         await connection?.stop();
     }
 

@@ -939,3 +939,57 @@ test('built-in Clowdy Cloud preset stays non-removable, signs in and out, and su
         backendId: null,
     });
 });
+
+test('pairs an SSH daemon into the local backend through its reverse relay URL and revokes it on removal', async () => {
+    const local = await backend();
+    const seen: { method?: string; url?: string; body?: unknown }[] = [];
+    const originalListeners = local.server.listeners('request').slice();
+    local.server.removeAllListeners('request');
+    local.server.on('request', (request, response) => {
+        const chunks: Buffer[] = [];
+        request.on('data', chunk => chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
+        request.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            seen.push({ method: request.method, url: request.url, body: raw ? JSON.parse(raw) : undefined });
+            if (request.url === '/v1/pairings' && request.method === 'POST') {
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ code: 'SSH_PAIR_CODE' }));
+                return;
+            }
+            if (request.url === '/v1/machines/m_ssh_1' && request.method === 'DELETE') {
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ ok: true }));
+                return;
+            }
+            for (const listener of originalListeners) listener.call(local.server, request, response);
+        });
+    });
+
+    const { instance } = await service(local);
+    await instance.prepareLocalWorkspace();
+
+    const paired: { urlPath: string; body: unknown }[] = [];
+    const result = await instance.pairLocalDaemon({
+        name: 'Linux GPU',
+        relayPort: 45123,
+        daemon: async (method, urlPath, body) => {
+            paired.push({ urlPath, body });
+            if (method === 'GET' && urlPath === '/v1/backend-worker') {
+                return { status: 200, body: { memberships: [], links: [] } };
+            }
+            if (method === 'POST' && urlPath === '/v1/backend-worker/pair') {
+                return { status: 200, body: { backendId: 'local-backend', machine: { id: 'm_ssh_1' } } };
+            }
+            return { status: 404, body: {} };
+        },
+    });
+
+    expect(result).toEqual({ kind: 'paired', machineId: 'm_ssh_1' });
+    expect(paired).toContainEqual({
+        urlPath: '/v1/backend-worker/pair',
+        body: { url: 'http://127.0.0.1:45123', code: 'SSH_PAIR_CODE', name: 'Linux GPU' },
+    });
+
+    await instance.revokeLocalMachine('m_ssh_1');
+    expect(seen).toContainEqual({ method: 'DELETE', url: '/v1/machines/m_ssh_1', body: undefined });
+});

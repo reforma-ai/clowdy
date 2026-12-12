@@ -122,6 +122,13 @@ describe('the arguments of every ssh run', () => {
         expect(args.join(' ')).not.toMatch(/ClearAllForwardings=yes|-R|-D|ForwardAgent=yes|-A\b/);
         expect(args).toEqual(expect.arrayContaining(['-N', '-T']));
         expect(() => tunnelArguments(TARGET, PATHS, 51000, Number.NaN)).toThrow();
+
+        const withReverse = tunnelArguments(TARGET, PATHS, 51000, 4310, { remotePort: 45123, localPort: 6200 });
+        expect(withReverse.filter(arg => arg === '-R')).toHaveLength(1);
+        expect(withReverse[withReverse.indexOf('-R') + 1]).toBe('127.0.0.1:45123:127.0.0.1:6200');
+        expect(() =>
+            tunnelArguments(TARGET, PATHS, 51000, 4310, { remotePort: Number.NaN, localPort: 6200 })
+        ).toThrow();
     });
 
     test('hold no token: the discovery gets the folder on its standard input, not in the command', () => {
@@ -471,6 +478,10 @@ describe('what ssh says when it fails', () => {
         expect(problem.message).toContain('closed the connection');
         // Without a code it is not known to be ssh's own silence.
         expect(classify('', null).failure).toBe('unknown');
+    });
+
+    test('treats failed remote port forwarding as a bind collision so another relay port can be tried', () => {
+        expect(classify('Error: remote port forwarding failed for listen port 45123').failure).toBe('bind');
     });
 
     test('a taken local port is `bind`: retried with another, never shown', () => {

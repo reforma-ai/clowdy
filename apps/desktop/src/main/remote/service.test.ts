@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { sha256 } from '../bundleManifest';
 import { signServerManifest } from '../serverManifest';
 import { type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
-import { RemoteService } from './service';
+import { RemoteService, type RemoteServiceDeps } from './service';
 import { parseHostKey, type SshRunner, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
 import { KnownHosts } from './trust';
@@ -52,6 +52,8 @@ interface Script {
     outcome: 'connected' | 'needs-trust' | 'failed' | 'no-daemon' | 'hang';
     port?: number;
     token?: string;
+    relayPort?: number;
+    reverseLocalPort?: number;
 }
 
 class FakeConnection {
@@ -82,6 +84,10 @@ class FakeConnection {
             this.address = {
                 url: `http://127.0.0.1:${this.script.port ?? 51000}`,
                 token: this.script.token ?? 'token-a',
+                ...(this.script.relayPort !== undefined && {
+                    relayPort: this.script.relayPort,
+                    reverseLocalPort: this.script.reverseLocalPort ?? 5500,
+                }),
             };
             this.#set({ state: 'connected', serverVersion: '1', protocol: 1 });
         }
@@ -113,7 +119,8 @@ const folders: string[] = [];
 async function setup(
     scripts: Record<string, Script> = {},
     sshRunner: SshRunner = runner,
-    health: number | undefined = undefined
+    health: number | undefined = undefined,
+    extra: Partial<RemoteServiceDeps> = {}
 ) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-remote-service-'));
 
@@ -151,6 +158,7 @@ async function setup(
         now: () => Date.now(),
         log: () => undefined,
         daemonChanged,
+        ...extra,
         createConnection: (environment, _deps: ConnectionDeps, listener) => {
             const connection = new FakeConnection(
                 environment,
@@ -843,4 +851,36 @@ test('refuses new Direct connection inputs', async () => {
         service.save({ transport: 'direct', host: '127.0.0.1', port: 4321, token: 'secret' })
     ).rejects.toBeInstanceOf(RemoteInputError);
     expect(store.list()).toEqual([]);
+});
+
+test('pairs connected SSH environments into the local backend and revokes removed ones', async () => {
+    let backendPort: number | undefined = 5500;
+    const pairDaemon = vi.fn(async (env: RemoteEnvironment) => ({ machineId: `m_${env.host}` }));
+    const onMachineRemoved = vi.fn(async () => undefined);
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+    };
+    const { service, connections } = await setup(scripts, runner, undefined, {
+        reverseTarget: () => backendPort,
+        pairDaemon,
+        onMachineRemoved,
+    });
+    const env = await service.save({ name: 'Build GPU', host: 'build' });
+
+    await service.connect(env.id);
+    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
+    expect(pairDaemon).toHaveBeenCalledWith(
+        expect.objectContaining({ id: env.id, name: 'Build GPU' }),
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 })
+    );
+
+    // Local backend restarting on a new port re-wires the SSH tunnel and re-pairs it.
+    backendPort = 5600;
+    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
+    service.syncLocalBackend(5600);
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
+
+    await service.remove(env.id);
+    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
 });

@@ -319,14 +319,28 @@ export function configArguments(target: SshTarget, paths: SshPaths): string[] {
     return [...baseArguments(target, paths), '-G', '--', target.host];
 }
 
+export interface ReverseForward {
+    remotePort: number;
+    localPort: number;
+}
+
 /**
- * The tunnel: one forward from a loopback port here to the daemon's loopback port there, no session, no terminal.
- * `ClearAllForwardings=yes` is not an option: it clears this `-L` as well (the command line is not exempt), so a config's own
- * forwards are refused instead (`resolveHost`), and `ClearAllForwardings=no` (in the common options) keeps this one when
- * the config asks to clear all.
+ * The tunnel: one forward from a loopback port here to the daemon's loopback port there (and optionally a reverse
+ * forward from a loopback port there to the local backend here), no session, no terminal.
+ * `ClearAllForwardings=yes` is not an option: it clears these forwards as well (the command line is not exempt), so a
+ * config's own forwards are refused instead (`resolveHost`), and `ClearAllForwardings=no` (in the common options) keeps
+ * them when the config asks to clear all.
  */
-export function tunnelArguments(target: SshTarget, paths: SshPaths, localPort: number, remotePort: number): string[] {
+export function tunnelArguments(
+    target: SshTarget,
+    paths: SshPaths,
+    localPort: number,
+    remotePort: number,
+    reverse?: ReverseForward
+): string[] {
     if (!Number.isInteger(localPort) || !Number.isInteger(remotePort)) throw new Error('A forward needs two ports');
+    if (reverse && (!Number.isInteger(reverse.remotePort) || !Number.isInteger(reverse.localPort)))
+        throw new Error('A reverse forward needs two ports');
 
     return [
         ...baseArguments(target, paths),
@@ -334,6 +348,7 @@ export function tunnelArguments(target: SshTarget, paths: SshPaths, localPort: n
         '-T',
         '-L',
         `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+        ...(reverse ? ['-R', `127.0.0.1:${reverse.remotePort}:127.0.0.1:${reverse.localPort}`] : []),
         '--',
         target.host,
     ];
@@ -530,7 +545,11 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
         };
     }
 
-    if (/Address already in use|cannot listen to port|Could not request local forwarding|bind \[/i.test(text)) {
+    if (
+        /Address already in use|cannot listen to port|Could not request local forwarding|remote port forwarding failed|bind \[/i.test(
+            text
+        )
+    ) {
         return { failure: 'bind', message: 'The local port for the tunnel is taken' };
     }
 

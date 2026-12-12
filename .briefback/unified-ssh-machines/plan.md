@@ -41,7 +41,7 @@
 
 **Done when:** No UI, IPC, main-process route, or store switches the window's primary daemon (`local`) or reads global `remoteEnvironments.remote`.
 **Verify:** `bun run --cwd apps/desktop typecheck`, `bun run lint`, and affected Vitest suites under `apps/desktop`.
-**Commits:** Pending Stage 1 commit (541 tests across 23 desktop files passed + `BrowserVisuals.test.tsx -t loopback` passed; `typecheck` & `lint` passed).
+**Commits:** `24f1d3771` (`refactor(desktop): remove window-switching SSH`; 541 tests across 23 desktop files passed + `BrowserVisuals.test.tsx -t loopback` passed; `typecheck` & `lint` passed).
 
 ---
 
@@ -51,15 +51,15 @@
 
 **This stage:** Wire `RemoteService` and `RemoteConnection` to hold multiple concurrent SSH connections (`Map<string, RemoteConnection>`), each opening both `-L` (to reach the remote daemon's `/v1/health` and `/v1/backend-worker`) and `-R` (forwarding a remote loopback port to the Mac/Windows local backend), and automatically pairing the remote daemon onto the local backend via `ensureLocalWorkerPairing`.
 
-- [ ] Complete
+- [x] Complete
   - [x] Refactor `RemoteService` to track `Map<string, RemoteConnection>` and independent per-environment status/trust/install/update lifecycles (completed during Stage 1)
-  - [ ] Extend `ssh.ts` (`tunnelArguments`) and `connection.ts` (`RemoteConnection`) to attach `-R 127.0.0.1:<remoteRelayPort>:127.0.0.1:<localBackendPort>` when local backend info is available, reusing/updating `relayPort` safely on collisions or local backend port changes
-  - [ ] Automatically pair connected SSH daemons to the local backend (`ensureLocalWorkerPairing`) and refresh `BackendService` machine directories so connected SSH hosts immediately appear in `MachinesPage` and `DraftMachineSelect` as `enrolled:local:<machineId>`
-  - [ ] Unpair / disconnect cleanly on `disconnect(id)` and `remove(id)`, and handle local backend startup/restart by reconnecting/re-pairing active SSH tunnels
+  - [x] Extend `ssh.ts` (`tunnelArguments`, `classifySsh`) and `connection.ts` (`RemoteConnection`) to attach `-R 127.0.0.1:<remoteRelayPort>:127.0.0.1:<localBackendPort>` when local backend info is available, reusing/updating `relayPort` safely on collisions or local backend port changes
+  - [x] Automatically pair connected SSH daemons to the local backend (`pairLocalDaemon` -> `ensureLocalWorkerPairing`) and refresh `BackendService` / renderer directories (`root.ts`) so connected SSH hosts appear in `MachinesPage` and `DraftMachineSelect` as `enrolled:local:<machineId>`
+  - [x] Revoke / disconnect cleanly on `disconnect(id)` and `remove(id)`, and handle local backend startup/restart by reconnecting/re-pairing active SSH tunnels (`syncLocalBackend`)
 
 **Done when:** Multiple SSH Linux hosts can connect concurrently without switching the window, auto-pair into the local backend, and run chats/worktrees/Files/Terminal/Changes inside Spaces via `DraftMachineSelect`.
 **Verify:** `apps/desktop` main `remote` & `backends` unit tests + `typecheck` + `lint`.
-**Commits:** None yet.
+**Commits:** Pending Stage 2 commit (423 tests across 16 `main/remote` + `main/backends` files passed; `typecheck` & `lint` passed).
 
 ---
 

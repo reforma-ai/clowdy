@@ -6,6 +6,12 @@ import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
 import { InteractiveBackendPool } from './interactive';
+import {
+    type DaemonCall,
+    ensureLocalWorkerPairing,
+    type LocalBackendResult,
+    type LocalPairingResult,
+} from './localBackend';
 import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
 import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
 import { BackendTunnels, checkBackendSsh } from './ssh';
@@ -27,7 +33,6 @@ import type {
     BackendWorkspaceStatus,
 } from '../../shared/backends';
 import type { BackendCall } from './client';
-import type { DaemonCall, LocalBackendResult } from './localBackend';
 
 export const BACKEND_METHODS: readonly BackendMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const MAX_PATH = 2048;
@@ -274,6 +279,49 @@ export class BackendService implements BackendsBridge {
     prepareLocalWorkspace(): Promise<void> {
         this.#assertOpen();
         return this.#runLocal();
+    }
+
+    /** Current loopback target of the local backend when running, or undefined. */
+    localBackendTarget(): { backendId: string; url: string; port: number; token: string } | undefined {
+        const { status, backendId, url, token } = this.#local;
+        if (status !== 'connected' || !backendId || !url || !token) return undefined;
+        return { backendId, url, port: Number(new URL(url).port), token };
+    }
+
+    /** Pairs an SSH-tunneled daemon with the local backend via its reverse-forwarded loopback URL. */
+    async pairLocalDaemon(options: {
+        daemon: DaemonCall;
+        name: string;
+        relayPort: number;
+    }): Promise<LocalPairingResult> {
+        if (this.#closed) return { kind: 'failed', detail: 'Backend connections are shutting down' };
+        if (!this.localBackendTarget()) {
+            await this.prepareLocalWorkspace().catch(() => undefined);
+        }
+        const target = this.localBackendTarget();
+        if (!target) {
+            return { kind: 'failed', detail: this.#local.detail ?? 'The local backend is unavailable' };
+        }
+        const relayUrl = `http://127.0.0.1:${options.relayPort}`;
+        const result = await ensureLocalWorkerPairing({
+            endpoint: { backendId: target.backendId, url: relayUrl, port: options.relayPort, pid: 0 },
+            backend: call => this.#call({ url: target.url, ca: null, token: target.token }, call),
+            daemon: options.daemon,
+            name: options.name,
+        });
+        if (result.kind === 'paired') this.#emit();
+        return result;
+    }
+
+    /** Removes a machine record from the local backend (best-effort when deleting an SSH connection). */
+    async revokeLocalMachine(machineId: string): Promise<void> {
+        if (this.#closed) return;
+        const target = this.localBackendTarget();
+        if (!target) return;
+        await this.#call(
+            { url: target.url, ca: null, token: target.token },
+            { method: 'DELETE', path: `/v1/machines/${encodeURIComponent(machineId)}`, timeoutMs: 8000 }
+        ).catch(() => undefined);
     }
 
     /** Starts the local backend and checks every saved connection, in the background. Never rejects. */

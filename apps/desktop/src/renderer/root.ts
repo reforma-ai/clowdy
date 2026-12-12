@@ -120,6 +120,22 @@ const backendsStarted = backends.start(bridge ?? fixtureBackendsBridge, transpor
 
 void backendsStarted.loaded.then(() => backends.refresh());
 
+// When SSH hosts connect or disconnect, refresh the local backend directory so Spaces and pickers see them promptly.
+let remoteRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+const stopRemoteRefresh = reaction(
+    () =>
+        Object.entries(remoteEnvironments.state?.statuses ?? {})
+            .filter(([, status]) => status.state === 'connected')
+            .map(([id]) => id)
+            .sort()
+            .join(','),
+    () => {
+        void backends.refresh();
+        clearTimeout(remoteRefreshTimer);
+        remoteRefreshTimer = setTimeout(() => void backends.refresh(), 2200);
+    }
+);
+
 // Dictation on this computer, from the desktop's bridge (or in memory on a development page with `?fixtures&speech=<scenario>`). A shell without it shows no microphone.
 let fixtureSpeechParts: import('./features/chats/dictation/fixtureSpeech').FixtureSpeech | undefined;
 
@@ -163,6 +179,8 @@ import.meta.hot?.dispose(() => {
     stopDictation();
     remote.stop();
     backendsStarted.stop();
+    clearTimeout(remoteRefreshTimer);
+    stopRemoteRefresh();
     stopWatchingLinks();
     stopGitHubPolicy();
     root.dispose();
