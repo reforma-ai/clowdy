@@ -203,12 +203,23 @@ describe('McpService and provider config files', () => {
                 launch: 'cursor',
                 settings: [],
             },
+            {
+                id: 'grok',
+                name: 'Grok Build',
+                custom: false,
+                enabled: false,
+                status: 'disabled',
+                launch: 'grok',
+                settings: [],
+            },
         ];
 
-        // Global configs include installed agents (and any uninstalled agent whose config already exists).
+        // Even when config files exist on disk, missing or disabled providers stay hidden.
         const existingCursorGlobal = join(home, '.cursor', 'mcp.json');
         mkdirSync(join(home, '.cursor'), { recursive: true });
         writeFileSync(existingCursorGlobal, '{"mcpServers":{"custom":{}}}\n');
+        mkdirSync(join(home, '.grok'), { recursive: true });
+        writeFileSync(join(home, '.grok', 'config.toml'), '');
 
         const globalConfigs = listProviderConfigs(agents, {
             dataDir,
@@ -218,10 +229,10 @@ describe('McpService and provider config files', () => {
         expect(globalConfigs.map(c => [c.providerId, c.exists, c.path])).toEqual([
             ['claude', false, join(home, '.claude.json')],
             ['codex', false, join(home, '.codex', 'config.toml')],
-            ['cursor', true, existingCursorGlobal],
         ]);
 
         // Ensuring a missing global config writes a minimal stub; ensuring an existing file preserves it.
+        const existingClaudeGlobal = join(home, '.claude.json');
         const createdClaude = ensureProviderConfigFile(agents, {
             providerId: 'claude',
             dataDir,
@@ -229,13 +240,14 @@ describe('McpService and provider config files', () => {
             env: { HOME: home },
         });
         expect(readFileSync(createdClaude.path, 'utf8')).toBe('{\n  "mcpServers": {}\n}\n');
+        writeFileSync(existingClaudeGlobal, '{"mcpServers":{"custom":{}}}\n');
         ensureProviderConfigFile(agents, {
-            providerId: 'cursor',
+            providerId: 'claude',
             dataDir,
             platform: 'linux',
             env: { HOME: home },
         });
-        expect(readFileSync(existingCursorGlobal, 'utf8')).toBe('{"mcpServers":{"custom":{}}}\n');
+        expect(readFileSync(existingClaudeGlobal, 'utf8')).toBe('{"mcpServers":{"custom":{}}}\n');
 
         // Space configs resolve per folder and create nested parent folders cleanly.
         const prj = project('prj_space', spaceDir);

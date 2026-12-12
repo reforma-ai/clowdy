@@ -23,6 +23,10 @@ function homeDir(env: Env): string {
     return env.HOME || env.USERPROFILE || homedir();
 }
 
+function isActiveProvider(agent: AgentInfo | undefined): agent is AgentInfo {
+    return agent !== undefined && agent.enabled && agent.status !== 'missing';
+}
+
 function globalTargets(
     agents: readonly AgentInfo[],
     dataDir: string | undefined,
@@ -116,22 +120,22 @@ function globalTargets(
         },
     ];
 
-    return candidates
-        .map(item => {
-            const agent = byId.get(item.providerId);
-            const installed = agent !== undefined && agent.status !== 'missing';
-            const exists = existsSync(item.path);
-            return {
+    return candidates.flatMap(item => {
+        const agent = byId.get(item.providerId);
+        if (!isActiveProvider(agent)) return [];
+        const exists = existsSync(item.path);
+        return [
+            {
                 providerId: item.providerId,
-                providerName: agent?.name ?? item.fallbackName,
-                installed,
+                providerName: agent.name,
+                installed: true,
                 path: item.path,
                 exists,
                 description: item.description,
                 stub: item.stub,
-            };
-        })
-        .filter(item => item.installed || item.exists);
+            },
+        ];
+    });
 }
 
 function projectTargets(agents: readonly AgentInfo[], project: Project): ResolvedProviderTarget[] {
@@ -178,14 +182,13 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
         if (!existsSync(folder.path)) continue;
         for (const item of specs) {
             const agent = byId.get(item.providerId);
-            const installed = agent !== undefined && agent.status !== 'missing';
+            if (!isActiveProvider(agent)) continue;
             const path = join(folder.path, item.relativePath);
             const exists = existsSync(path);
-            if (!installed && !exists) continue;
             targets.push({
                 providerId: item.providerId,
-                providerName: agent?.name ?? item.fallbackName,
-                installed,
+                providerName: agent.name,
+                installed: true,
                 path,
                 exists,
                 folderId: folder.id,

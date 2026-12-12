@@ -207,9 +207,19 @@ export interface AccountLine {
 /** Who is signed in to `agent`, or what is wrong, as one line for a person. */
 export function accountLine(agent: AgentInfo): AccountLine {
     if (agent.status === 'missing') {
+        if (agent.overrides?.path) {
+            return {
+                text: 'Program not found',
+                tone: 'warning',
+                detail: agent.detail,
+            };
+        }
+
+        const canOfferSetup = Boolean(agent.canInstall || agent.canInstallGlobally || agent.installGuide);
+
         return {
-            text: agent.overrides?.path ? 'Program not found' : 'Not installed',
-            tone: 'warning',
+            text: canOfferSetup ? 'Not installed, turn on to install' : 'Not installed',
+            tone: 'muted',
             detail: agent.detail,
         };
     }

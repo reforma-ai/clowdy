@@ -2359,10 +2359,15 @@ export class FixtureTransport implements Transport {
                 ? 0
                 : this.#data.mcpServers.filter(entry => entry.scope === 'global' && entry.enabled).length;
         const folderIds = new Set(project?.folders.map(folder => folder.id));
-        const providerConfigs = this.#data.mcpProviderConfigs.filter(config =>
-            projectId === undefined
-                ? config.folderId === undefined
-                : config.folderId !== undefined && folderIds.has(config.folderId)
+        const activeAgents = new Set(
+            this.#data.agents.filter(agent => agent.enabled && agent.status !== 'missing').map(agent => agent.id)
+        );
+        const providerConfigs = this.#data.mcpProviderConfigs.filter(
+            config =>
+                activeAgents.has(config.providerId) &&
+                (projectId === undefined
+                    ? config.folderId === undefined
+                    : config.folderId !== undefined && folderIds.has(config.folderId))
         );
         return structuredClone({ servers, inheritedCount, providerConfigs, warnings: [] });
     }
@@ -2374,8 +2379,12 @@ export class FixtureTransport implements Transport {
     }): Promise<{ path: string }> {
         const project = input.projectId !== undefined ? this.#project(input.projectId) : undefined;
         const folderIds = new Set(project?.folders.map(folder => folder.id));
+        const activeAgents = new Set(
+            this.#data.agents.filter(agent => agent.enabled && agent.status !== 'missing').map(agent => agent.id)
+        );
         const match = this.#data.mcpProviderConfigs.find(
             config =>
+                activeAgents.has(config.providerId) &&
                 config.providerId === input.providerId &&
                 (input.projectId === undefined
                     ? config.folderId === undefined

@@ -116,5 +116,9 @@ describe('FixtureTransport MCP', () => {
         expect(
             (await transport.getMcp(FIXTURE_PROJECT_ID)).providerConfigs.find(c => c.providerId === 'codex')?.exists
         ).toBe(true);
+
+        // Disabling a provider hides its config file from MCP settings.
+        await transport.command({ type: 'agent.update', id: 'codex', enabled: false });
+        expect((await transport.getMcp()).providerConfigs.map(c => c.providerId)).toEqual(['claude']);
     });
 });
