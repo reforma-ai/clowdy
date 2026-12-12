@@ -166,6 +166,18 @@ describe('Clowdy Cloud page', () => {
         );
         expect(text(row('Clowdy Cloud'))).toContain('Type this code in your browser: WXYZ-1234');
         expect(buttonNamed(row('Clowdy Cloud'), 'Cancel sign-in')).toBeDefined();
+
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: CLOUD_OUT.id,
+                url: CLOUD_OUT.url,
+                verificationCode: 'WXYZ-1234',
+                loopback: true,
+                expiresAt: 1,
+            })
+        );
+        expect(text(row('Clowdy Cloud'))).toContain('Continue in your browser');
+        expect(text(row('Clowdy Cloud'))).not.toContain('WXYZ-1234');
     });
 
     it('offers Retry only when a connection is not up', async () => {

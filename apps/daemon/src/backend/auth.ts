@@ -37,6 +37,8 @@ interface Desktop {
     userId: string | null;
     code: string;
     attempts: number;
+    grantHash: string | null;
+    grantUserId: string | null;
 }
 const sameDigest = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const deny = (): never => {
@@ -142,7 +144,10 @@ export class BackendAuth {
                     "DELETE FROM credentials WHERE json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
                     [userId]
                 );
-                this.store.db.run('DELETE FROM desktop_authorizations WHERE userId=?', [userId]);
+                this.store.db.run('DELETE FROM desktop_authorizations WHERE userId=? OR grantUserId=?', [
+                    userId,
+                    userId,
+                ]);
                 // Pending address changes and resets were asked for under the old credentials.
                 this.store.db.run("DELETE FROM email_links WHERE userId=? AND purpose IN ('email','reset')", [userId]);
                 // Provider round trips in flight end too: a link started by an ended session, a sign-in not yet exchanged.
@@ -347,7 +352,34 @@ export class BackendAuth {
             .immediate();
         if (!authorized) throw new BackendError('conflict');
     }
-    poll(id: string, pollSecret: string, state: string, cancel = false) {
+    /**
+     * Issues a one-time loopback grant for the signed-in browser without authorizing the transaction yet. Only the desktop
+     * that started it (holding `pollSecret`) can exchange the grant for a credential, so a phishing link sent to a signed-in
+     * browser cannot complete authorization for an attacker.
+     */
+    grant(userId: string, id: string, state: string): { grant: string } {
+        if (!this.store.isActiveUser(userId)) deny();
+        const grant = secret();
+        const issued = this.store.db
+            .transaction(() => {
+                const row = this.store.db
+                    .query(
+                        'SELECT id FROM desktop_authorizations WHERE id=? AND state=? AND expiresAt>? AND userId IS NULL'
+                    )
+                    .get(id, digest(state), Date.now()) as { id: string } | null;
+                if (!row) return false;
+                this.store.db.run('UPDATE desktop_authorizations SET grantHash=?,grantUserId=? WHERE id=?', [
+                    digest(grant),
+                    userId,
+                    id,
+                ]);
+                return true;
+            })
+            .immediate();
+        if (!issued) throw new BackendError('conflict');
+        return { grant };
+    }
+    poll(id: string, pollSecret: string, state: string, cancel = false, grant?: unknown) {
         return this.store.db
             .transaction(() => {
                 const row = this.store.db
@@ -356,23 +388,36 @@ export class BackendAuth {
                 if (!row) return deny();
                 if (cancel) {
                     this.store.db.run('DELETE FROM desktop_authorizations WHERE id=?', [id]);
-                    this.audit('desktop.cancelled', row.userId);
+                    this.audit('desktop.cancelled', row.userId ?? row.grantUserId);
                     return { status: 'cancelled' as const };
                 }
-                if (!row.userId) return { status: 'pending' as const };
-                if (!this.store.isActiveUser(row.userId)) return deny();
+                let authorizedUserId = row.userId;
+                if (grant !== undefined) {
+                    if (
+                        typeof grant !== 'string' ||
+                        grant.length === 0 ||
+                        !row.grantHash ||
+                        !row.grantUserId ||
+                        !sameDigest(digest(grant), row.grantHash)
+                    )
+                        throw new BackendError('conflict');
+                    authorizedUserId = row.grantUserId;
+                }
+                if (!authorizedUserId) return { status: 'pending' as const };
+                if (!this.store.isActiveUser(authorizedUserId)) return deny();
                 this.store.db.run('DELETE FROM desktop_authorizations WHERE id=?', [id]);
+                if (!row.userId) this.audit('desktop.authorized', authorizedUserId);
                 const credential = this.store.issue({
                     backendId: this.store.backendId,
                     kind: 'client',
-                    userId: row.userId,
+                    userId: authorizedUserId,
                 });
                 const expiresAt = Date.now() + 90 * DAY;
                 this.store.db.run('UPDATE credential_lifecycle SET expiresAt=? WHERE hash=?', [
                     expiresAt,
                     digest(credential.token),
                 ]);
-                this.audit('desktop.completed', row.userId);
+                this.audit('desktop.completed', authorizedUserId);
                 return { status: 'complete' as const, backendId: this.store.backendId, state, credential, expiresAt };
             })
             .immediate();

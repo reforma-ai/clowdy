@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 
 import { BACKEND_TOKEN } from './secrets';
 
@@ -12,6 +13,7 @@ export const SIGN_IN_LIMIT_MS = 5 * 60_000 + 10_000;
 
 const TRANSACTION_ID = /^[A-Za-z0-9-]{8,128}$/;
 const POLL_SECRET = /^[A-Za-z0-9_-]{20,200}$/;
+const GRANT = /^[A-Za-z0-9_-]{16,256}$/;
 /** What `start` gives to show: `XXXX-XXXX` without 0/O and 1/I. */
 export const VERIFICATION_CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const LIFETIME_MS = 5 * 60_000;
@@ -64,8 +66,10 @@ export interface DesktopSignInOptions {
     call: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     /** Opens the page in the system browser. */
     open: (url: string) => Promise<void>;
-    /** The code the person types on the consent page, before the page opens; never the poll secret or the state. */
-    onPending?: (pending: { verificationCode: string; expiresAt: number }) => void;
+    /** The code the person types on the consent page (or loopback flag when no manual code is needed), before the page opens; never the poll secret or the state. */
+    onPending?: (pending: { verificationCode: string; expiresAt: number; loopback?: boolean }) => void;
+    /** Listen on an ephemeral localhost port for an automatic browser callback (default true). */
+    loopback?: boolean;
     /** Resolves after `ms`, or early once `signal` aborts. */
     wait?: (ms: number, signal: AbortSignal) => Promise<void>;
     now?: () => number;
@@ -96,12 +100,13 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
         ? (value as Record<string, unknown>)
         : undefined;
 
-/** The page of the backend's web surface that asks the person to approve: the root, with only the transaction id and the state. */
-export function consentUrl(origin: string, id: string, state: string): string {
+/** The page of the backend's web surface that asks the person to approve: the root, with transaction id, state, and optional loopback port. */
+export function consentUrl(origin: string, id: string, state: string, port?: number): string {
     const url = new URL('/', origin);
 
     url.searchParams.set('desktop', id);
     url.searchParams.set('state', state);
+    if (port !== undefined) url.searchParams.set('port', String(port));
 
     return url.toString();
 }
@@ -183,6 +188,65 @@ export class DesktopSignIn {
         }
 
         const proof = { id, pollSecret, state };
+        const loopback =
+            this.#options.loopback === false ? undefined : await startLoopbackServer(state).catch(() => undefined);
+        let loopbackOutcome: Promise<SignedIn> | undefined;
+        let resolveLoopback:
+            | ((value: { kind: 'done'; signed: SignedIn } | { kind: 'error'; error: unknown }) => void)
+            | undefined;
+        const loopbackDone = loopback
+            ? new Promise<{ kind: 'done'; signed: SignedIn } | { kind: 'error'; error: unknown }>(resolve => {
+                  resolveLoopback = resolve;
+              })
+            : undefined;
+
+        loopback?.onCallback((grant, response) => {
+            if (loopbackOutcome) {
+                void loopbackOutcome.then(
+                    () => sendLoopbackHtml(response, 200, LOOPBACK_SUCCESS_HTML),
+                    () => sendLoopbackHtml(response, 409, LOOPBACK_ERROR_HTML)
+                );
+                return;
+            }
+
+            const attempt = this.#options
+                .call(this.#target(), {
+                    method: 'POST',
+                    path: '/auth/desktop/poll',
+                    body: { ...proof, grant },
+                    timeoutMs: 8000,
+                })
+                .then(polled => {
+                    if (!polled.ok) {
+                        if (polled.status === 401 || polled.status === 409) {
+                            throw new SignInError('refused', 'The sign-in expired or was refused. Try again');
+                        }
+                        throw new SignInError('refused', 'The backend refused the sign-in');
+                    }
+                    const answer = record(polled.body);
+                    if (answer?.status !== 'complete') {
+                        throw new SignInError(
+                            'mismatch',
+                            'The backend answered the sign-in in a way this app does not know'
+                        );
+                    }
+                    return completion(answer, backendId, state);
+                });
+
+            loopbackOutcome = attempt;
+            void attempt.then(
+                signed => {
+                    sendLoopbackHtml(response, 200, LOOPBACK_SUCCESS_HTML);
+                    resolveLoopback?.({ kind: 'done', signed });
+                    this.#wake.abort();
+                },
+                error => {
+                    sendLoopbackHtml(response, 409, LOOPBACK_ERROR_HTML);
+                    resolveLoopback?.({ kind: 'error', error });
+                    this.#wake.abort();
+                }
+            );
+        });
 
         try {
             // A backend without the code predates the consent check that needs it: do not open a page that cannot finish.
@@ -194,10 +258,15 @@ export class DesktopSignIn {
 
             if (this.#cancelled) throw cancelled();
 
-            this.#options.onPending?.({ verificationCode, expiresAt: this.#now() + LIFETIME_MS });
+            this.#options.onPending?.({
+                verificationCode,
+                expiresAt: this.#now() + LIFETIME_MS,
+                ...(loopback && { loopback: true }),
+            });
 
-            await this.#options.open(consentUrl(this.#options.url, id, state));
+            await this.#options.open(consentUrl(this.#options.url, id, state, loopback?.port));
         } catch (error) {
+            await loopback?.close();
             await this.#drop(proof);
 
             throw error;
@@ -205,64 +274,81 @@ export class DesktopSignIn {
 
         const deadline = this.#now() + SIGN_IN_LIMIT_MS;
 
-        for (;;) {
-            if (!this.#cancelled) await this.#wait(SIGN_IN_POLL_MS, this.#wake.signal);
+        try {
+            for (;;) {
+                const waitOutcome = await (loopbackDone
+                    ? Promise.race([
+                          this.#wait(SIGN_IN_POLL_MS, this.#wake.signal).then(() => ({ kind: 'tick' as const })),
+                          loopbackDone,
+                      ])
+                    : this.#wait(SIGN_IN_POLL_MS, this.#wake.signal).then(() => ({ kind: 'tick' as const })));
 
-            if (this.#cancelled) {
-                await this.#drop(proof);
+                if (waitOutcome.kind === 'done') return waitOutcome.signed;
+                if (waitOutcome.kind === 'error') throw waitOutcome.error;
 
-                throw cancelled();
-            }
+                if (this.#cancelled) {
+                    if (loopbackOutcome) return await loopbackOutcome;
+                    await this.#drop(proof);
 
-            if (this.#now() > deadline) {
-                await this.#drop(proof);
+                    throw cancelled();
+                }
 
-                throw new SignInError('expired', 'The sign-in expired. Try again');
-            }
+                if (this.#now() > deadline) {
+                    if (loopbackOutcome) return await loopbackOutcome;
+                    await this.#drop(proof);
 
-            const polled = await this.#options.call(this.#target(), {
-                method: 'POST',
-                path: '/auth/desktop/poll',
-                body: proof,
-                timeoutMs: 8000,
-            });
+                    throw new SignInError('expired', 'The sign-in expired. Try again');
+                }
 
-            if (polled.ok) {
-                const answer = record(polled.body);
+                if (loopbackOutcome) return await loopbackOutcome;
 
-                // A credential the backend issued completes the sign-in, even when cancel came while the poll was out.
-                if (answer?.status === 'complete') {
-                    try {
-                        return completion(answer, backendId, state);
-                    } catch (error) {
-                        // A credential the backend issued but this sign-in refuses is revoked, not left valid.
-                        const token = record(answer.credential)?.token;
+                const polled = await this.#options.call(this.#target(), {
+                    method: 'POST',
+                    path: '/auth/desktop/poll',
+                    body: proof,
+                    timeoutMs: 8000,
+                });
 
-                        if (typeof token === 'string' && BACKEND_TOKEN.test(token)) {
-                            await revokeOwnCredential(this.#options.call, { ...this.#target(), token });
+                if (polled.ok) {
+                    const answer = record(polled.body);
+
+                    // A credential the backend issued completes the sign-in, even when cancel came while the poll was out.
+                    if (answer?.status === 'complete') {
+                        try {
+                            return completion(answer, backendId, state);
+                        } catch (error) {
+                            // A credential the backend issued but this sign-in refuses is revoked, not left valid.
+                            const token = record(answer.credential)?.token;
+
+                            if (typeof token === 'string' && BACKEND_TOKEN.test(token)) {
+                                await revokeOwnCredential(this.#options.call, { ...this.#target(), token });
+                            }
+
+                            throw error;
                         }
-
-                        throw error;
                     }
+
+                    if (answer?.status === 'cancelled') throw cancelled();
+
+                    if (answer?.status !== 'pending') {
+                        throw new SignInError(
+                            'mismatch',
+                            'The backend answered the sign-in in a way this app does not know'
+                        );
+                    }
+                } else if (polled.status === 401) {
+                    if (loopbackOutcome) return await loopbackOutcome;
+                    // The transaction is gone: it expired, was cancelled elsewhere, or the account cannot sign in now.
+                    throw new SignInError('refused', 'The sign-in expired or was refused. Try again');
+                } else if (polled.status !== 0 && polled.status < 500) {
+                    await this.#drop(proof);
+
+                    throw new SignInError('refused', 'The backend refused the sign-in');
                 }
-
-                if (answer?.status === 'cancelled') throw cancelled();
-
-                if (answer?.status !== 'pending') {
-                    throw new SignInError(
-                        'mismatch',
-                        'The backend answered the sign-in in a way this app does not know'
-                    );
-                }
-            } else if (polled.status === 401) {
-                // The transaction is gone: it expired, was cancelled elsewhere, or the account cannot sign in now.
-                throw new SignInError('refused', 'The sign-in expired or was refused. Try again');
-            } else if (polled.status !== 0 && polled.status < 500) {
-                await this.#drop(proof);
-
-                throw new SignInError('refused', 'The backend refused the sign-in');
+                // No answer or a server error: keep waiting until the deadline.
             }
-            // No answer or a server error: keep waiting until the deadline.
+        } finally {
+            await loopback?.close();
         }
     }
 
@@ -318,5 +404,121 @@ function completion(answer: Record<string, unknown>, backendId: string, state: s
         userId,
         token,
         expiresAt: typeof answer.expiresAt === 'number' ? answer.expiresAt : 0,
+    };
+}
+
+const LOOPBACK_SUCCESS_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clowdy desktop is signed in</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8f7f5; color: #1b1c1d; }
+  @media (prefers-color-scheme: dark) { body { background: #171718; color: #f8f7f5; } .card { background: #202022; border-color: rgba(255,255,255,0.1); } .muted { color: rgba(248,247,245,0.68); } }
+  .card { max-width: 24rem; padding: 2rem; border-radius: 0.75rem; border: 1px solid rgba(27,28,29,0.1); background: #fff; text-align: center; }
+  h1 { margin: 0 0 0.5rem; font-size: 1.125rem; font-weight: 500; }
+  .muted { margin: 0; font-size: 0.875rem; color: rgba(27,28,29,0.65); }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Clowdy desktop is signed in</h1>
+    <p class="muted">You can close this page and return to Clowdy</p>
+  </main>
+</body>
+</html>`;
+
+const LOOPBACK_ERROR_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign-in could not be completed</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8f7f5; color: #1b1c1d; }
+  @media (prefers-color-scheme: dark) { body { background: #171718; color: #f8f7f5; } .card { background: #202022; border-color: rgba(255,255,255,0.1); } .muted { color: rgba(248,247,245,0.68); } }
+  .card { max-width: 24rem; padding: 2rem; border-radius: 0.75rem; border: 1px solid rgba(27,28,29,0.1); background: #fff; text-align: center; }
+  h1 { margin: 0 0 0.5rem; font-size: 1.125rem; font-weight: 500; }
+  .muted { margin: 0; font-size: 0.875rem; color: rgba(27,28,29,0.65); }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Sign-in could not be completed</h1>
+    <p class="muted">Return to Clowdy and try again</p>
+  </main>
+</body>
+</html>`;
+
+function sendLoopbackHtml(response: ServerResponse, status: number, body: string): void {
+    if (response.writableEnded) return;
+    response.writeHead(status, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+    });
+    response.end(body);
+}
+
+interface LoopbackListener {
+    port: number;
+    onCallback: (handler: (grant: string, response: ServerResponse) => void) => void;
+    close: () => Promise<void>;
+}
+
+async function startLoopbackServer(expectedState: string): Promise<LoopbackListener> {
+    let handler: ((grant: string, response: ServerResponse) => void) | undefined;
+    const server: Server = createServer((request, response) => {
+        if (request.method !== 'GET') {
+            response.writeHead(404);
+            response.end();
+            return;
+        }
+        const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+        if (url.pathname !== '/callback') {
+            response.writeHead(404);
+            response.end();
+            return;
+        }
+        const state = url.searchParams.get('state');
+        const grant = url.searchParams.get('grant');
+        if (state !== expectedState || !grant || !GRANT.test(grant) || !handler) {
+            sendLoopbackHtml(response, 400, LOOPBACK_ERROR_HTML);
+            return;
+        }
+        handler(grant, response);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => {
+            server.off('error', reject);
+            resolve();
+        });
+    });
+
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+        await new Promise(resolve => server.close(resolve));
+        throw new Error('Could not determine loopback port');
+    }
+
+    let closed = false;
+    return {
+        port: address.port,
+        onCallback(next) {
+            handler = next;
+        },
+        close() {
+            if (closed) return Promise.resolve();
+            closed = true;
+            server.closeAllConnections?.();
+            return new Promise<void>(resolve => server.close(() => resolve()));
+        },
     };
 }

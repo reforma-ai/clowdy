@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
-import { consentUrl } from './signIn';
+import { consentUrl, DesktopSignIn } from './signIn';
 import { ConnectionStore } from './store';
 
 import type { SecureStorage } from '../remote/directSecrets';
@@ -196,6 +197,7 @@ async function service(options: { localBackendId?: string } = {}) {
         store,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         daemon: async () => daemon,
+        pool: new BackendPool(),
         startLocal: async () =>
             options.localBackendId
                 ? {
@@ -227,7 +229,11 @@ describe('browser sign-in', () => {
         const state = start!.body.state as string;
 
         expect(state).toMatch(/^[A-Za-z0-9_-]{32,128}$/);
-        expect(opened).toEqual([`${fake.url}/?desktop=${ID}&state=${state}`]);
+        const openedUrl = new URL(opened[0]!);
+        expect(`${openedUrl.origin}${openedUrl.pathname}`).toBe(`${fake.url}/`);
+        expect(openedUrl.searchParams.get('desktop')).toBe(ID);
+        expect(openedUrl.searchParams.get('state')).toBe(state);
+        expect(Number(openedUrl.searchParams.get('port'))).toBeGreaterThanOrEqual(1024);
         expect(opened[0]).not.toContain(POLL_SECRET);
 
         // Native routes: no Origin, no bearer, the protocol header and a JSON body.
@@ -524,6 +530,7 @@ describe('browser sign-in', () => {
             connectionId: null,
             url: fake.url,
             verificationCode: CODE,
+            loopback: true,
             expiresAt: expect.any(Number),
         });
 
@@ -584,6 +591,56 @@ describe('browser sign-in', () => {
         } finally {
             await new Promise(resolve => plain.close(resolve));
         }
+    });
+    test('completes immediately via loopback callback with grant and rejects mismatched state', async () => {
+        let openedUrl = '';
+        const pool = new BackendPool();
+
+        fake.polls.push(complete());
+
+        const flow = new DesktopSignIn({
+            url: fake.url,
+            ca: null,
+            checkBackend: () => undefined,
+            call: (target, request) => pool.call(target, request),
+            open: async url => {
+                openedUrl = url;
+                const parsed = new URL(url);
+                const port = parsed.searchParams.get('port');
+                const state = parsed.searchParams.get('state');
+
+                // Mismatched state is rejected with 400 and does not consume the sign-in.
+                const bad = await fetch(`http://127.0.0.1:${port}/callback?state=wrong&grant=${'g'.repeat(24)}`);
+                expect(bad.status).toBe(400);
+
+                // Valid state + grant triggers immediate completion poll carrying the grant.
+                const good = await fetch(
+                    `http://127.0.0.1:${port}/callback?state=${encodeURIComponent(state!)}&grant=${'g'.repeat(24)}`
+                );
+                expect(good.status).toBe(200);
+                expect(await good.text()).toContain('Clowdy desktop is signed in');
+            },
+            wait: (_ms, signal) =>
+                new Promise(resolve => {
+                    const timer = setTimeout(resolve, 60_000);
+                    signal.addEventListener('abort', () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                }),
+        });
+
+        const signed = await flow.done;
+        expect(signed.token).toBe(ISSUED);
+        expect(new URL(openedUrl).searchParams.get('port')).toBeTruthy();
+        const poll = desktopRoutes().find(request => request.url === '/auth/desktop/poll');
+        expect(poll?.body).toMatchObject({ id: ID, pollSecret: POLL_SECRET, grant: 'g'.repeat(24) });
+    });
+
+    test('includes port in consentUrl only when supplied', () => {
+        expect(consentUrl('https://backend.example:8443', 'id-1', 'state_1', 54321)).toBe(
+            'https://backend.example:8443/?desktop=id-1&state=state_1&port=54321'
+        );
     });
 });
 

@@ -36,7 +36,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 26;
+export const SCHEMA_VERSION = 27;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode =
@@ -220,6 +220,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 26 &&
             version !== 25 &&
             version !== 24 &&
             version !== 23 &&
@@ -566,6 +567,34 @@ export class BackendStore {
                         JSON.stringify({ from: 25, to: 26, backup: basename(backup) }),
                     ]);
                     this.db.exec('PRAGMA user_version=26');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 26) {
+            const backup = join(directory, `backend.v26-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 26)
+                        return;
+                    const authColumns = this.db.query('PRAGMA table_info(desktop_authorizations)').all() as {
+                        name: string;
+                    }[];
+                    if (!authColumns.some(column => column.name === 'grantHash'))
+                        this.db.exec('ALTER TABLE desktop_authorizations ADD COLUMN grantHash TEXT');
+                    if (!authColumns.some(column => column.name === 'grantUserId'))
+                        this.db.exec(
+                            'ALTER TABLE desktop_authorizations ADD COLUMN grantUserId TEXT REFERENCES users(id)'
+                        );
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 26, to: 27, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=27');
                 })
                 .immediate();
             this.upgradeBackup ??= backup;
@@ -940,7 +969,7 @@ export class BackendStore {
                     [userId]
                 );
                 this.db.run('DELETE FROM browser_sessions WHERE userId=?', [userId]);
-                this.db.run('DELETE FROM desktop_authorizations WHERE userId=?', [userId]);
+                this.db.run('DELETE FROM desktop_authorizations WHERE userId=? OR grantUserId=?', [userId, userId]);
                 this.audit(actor, 'credential.reset', null, userId, this.teamsOf(userId));
                 return { credential: this.issue({ backendId: this.backendId, kind: 'client', userId }) };
             })

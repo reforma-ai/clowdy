@@ -192,7 +192,13 @@ export class BackendAuthHttp {
             if (path === '/auth/desktop/start') return reply(this.auth.start(string('state')));
             if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel')
                 return reply(
-                    this.auth.poll(string('id'), string('pollSecret'), string('state'), path.endsWith('/cancel'))
+                    this.auth.poll(
+                        string('id'),
+                        string('pollSecret'),
+                        string('state'),
+                        path.endsWith('/cancel'),
+                        path.endsWith('/poll') ? body.grant : undefined
+                    )
                 );
             if (path === '/auth/invitations/inspect') return reply(invitations.inspect(string('token')));
             if (path === '/auth/invitations/register')
@@ -454,7 +460,10 @@ export class BackendAuthHttp {
             } else if (path === '/auth/credential-revoke') this.auth.revokeCredential(session.userId, string('id'));
             else if (path === '/auth/desktop/authorize')
                 this.auth.authorize(session.userId, string('id'), string('state'), body.consent === true, body.code);
-            else throw new BackendError('not_found');
+            else if (path === '/auth/desktop/grant') {
+                only('id', 'state');
+                return reply(this.auth.grant(session.userId, string('id'), string('state')));
+            } else throw new BackendError('not_found');
             return reply({ ok: true });
         }
         throw new BackendError('not_found');

@@ -289,7 +289,12 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                     />
                 </FormField>
             )}
-            {waiting && <SignInWaiting code={pending?.connectionId === null ? pending.verificationCode : undefined} />}
+            {waiting && (
+                <SignInWaiting
+                    code={pending?.connectionId === null ? pending.verificationCode : undefined}
+                    loopback={pending?.connectionId === null ? pending.loopback : undefined}
+                />
+            )}
             {failure && (
                 <Text variant="sm" color={trustStep ? 'secondary' : 'danger'} role={trustStep ? 'status' : 'alert'}>
                     {failure}

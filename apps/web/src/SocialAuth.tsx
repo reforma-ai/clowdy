@@ -1,7 +1,7 @@
 import github from '../../../packages/icons/src/logo/github.svg';
 import google from '../../../packages/icons/src/logo/google..svg';
 import { authStyles, AuthButton as Button } from './AuthCard';
-import { auth } from './auth';
+import { auth, type DesktopRequest, saveDesktopPort } from './auth';
 import { administrationTarget } from './navigation';
 
 import type { BackendSocialProviderId } from '@clowdy/protocol';
@@ -35,7 +35,7 @@ export function SocialButtons({
     providers: BackendSocialProviderId[];
     returnTo?: string;
     intent: 'sign-in' | 'register';
-    desktop: { id: string; state: string } | null;
+    desktop: DesktopRequest | null;
     pending: boolean;
     start: (action: () => Promise<void>) => void;
 }) {
@@ -54,8 +54,9 @@ export function SocialButtons({
                             const result = await auth<{ url: string }>('social/start', {
                                 provider,
                                 intent,
-                                ...(desktop ? { desktop } : {}),
+                                ...(desktop ? { desktop: { id: desktop.id, state: desktop.state } } : {}),
                             });
+                            saveDesktopPort(desktop);
                             window.sessionStorage.setItem(
                                 'clowdy-auth-return',
                                 administrationTarget(window.location.pathname, window.location.search) ??

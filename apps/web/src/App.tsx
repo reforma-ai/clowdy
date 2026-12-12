@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { Administration } from './administration/Administration';
-import { AuthError, auth, readEntry, type Session } from './auth';
+import { AuthError, auth, readEntry, type Session, takeDesktopPort } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
 import { administrationTarget } from './navigation';
@@ -20,6 +20,15 @@ export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
+if (entry.desktop && entry.desktop.port === undefined) {
+    const restored = takeDesktopPort(entry.desktop.id, entry.desktop.state);
+    if (restored !== undefined) {
+        entry.desktop = { ...entry.desktop, port: restored };
+        const query = new URLSearchParams(window.location.search);
+        query.set('port', String(restored));
+        window.history.replaceState(null, '', `${window.location.pathname}?${query}${window.location.hash}`);
+    }
+}
 // Restore only validated local page paths before BrowserRouter reads its initial location.
 if (entry.social || entry.socialLinked || entry.socialError) {
     const saved = window.sessionStorage.getItem('clowdy-auth-return');
@@ -42,6 +51,7 @@ export function AppContent() {
         const query = new URLSearchParams(location.search);
         query.delete('desktop');
         query.delete('state');
+        query.delete('port');
         // Keep the completed consent result visible; the query cleanup is not a page change.
         void routerNavigate({ pathname: location.pathname, search: query.size ? `?${query}` : '' }, { replace: true });
     }
@@ -80,6 +90,9 @@ export function AppContent() {
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
     const [finished, setFinished] = useState<{ title: string; message: string } | null>(null);
     const [code, setCode] = useState('');
+    const [grantError, setGrantError] = useState('');
+    const grantedFor = useRef('');
+    const desktopKeyRef = useRef('');
     /** The signed-in account's name, for the pages that ask the person to confirm who they are. */
     const [named, setNamed] = useState<{ userId: string; name: string } | null>(null);
     async function checkSession() {
@@ -202,8 +215,46 @@ export function AppContent() {
     }, [loaded, session, route, token, invitation, entryFlow, finished, desktop]);
     const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
+    const desktopKey =
+        loaded && session && desktop?.port && !finished && !token && !invitation && !entryFlow
+            ? `${desktop.id}:${desktop.state}:${desktop.port}`
+            : '';
+    desktopKeyRef.current = desktopKey;
+    useEffect(() => {
+        if (!desktopKey || !session || !desktop?.port || grantedFor.current === desktopKey) return;
+        grantedFor.current = desktopKey;
+        const port = desktop.port;
+        const target = { id: desktop.id, state: desktop.state };
+        setGrantError('');
+        void auth<{ grant: string }>('desktop/grant', target, session.csrf)
+            .then(({ grant }) => {
+                if (desktopKeyRef.current !== desktopKey) return;
+                window.location.assign(
+                    `http://127.0.0.1:${port}/callback?state=${encodeURIComponent(target.state)}&grant=${encodeURIComponent(grant)}`
+                );
+            })
+            .catch(cause => {
+                if (desktopKeyRef.current !== desktopKey) return;
+                if (cause instanceof AuthError && cause.status === 404) {
+                    setDesktop(target);
+                    return;
+                }
+                if (cause instanceof AuthError && cause.status === 401) {
+                    setSession(null);
+                    return;
+                }
+                setGrantError(
+                    cause instanceof AuthError && cause.status === 409
+                        ? 'This sign-in request expired or was cancelled. Start again from Clowdy.'
+                        : cause instanceof AuthError
+                          ? cause.message
+                          : 'Couldn’t complete sign-in. Return to Clowdy and try again.'
+                );
+            });
+    }, [desktopKey, session, desktop]);
     function cancelDesktop() {
         setDesktop(null);
+        setGrantError('');
         forgetDesktopRequest();
         setFinished({
             title: 'Request dismissed',
@@ -527,7 +578,29 @@ export function AppContent() {
             </AuthCard>
         );
     }
-    if (desktop)
+    if (desktop) {
+        if (desktop.port !== undefined)
+            return (
+                <AuthCard title="Signing in to Clowdy desktop">
+                    {grantError ? (
+                        <Text role="alert" color="danger">
+                            {grantError}
+                        </Text>
+                    ) : (
+                        <>
+                            <div style={{ display: 'grid', placeItems: 'center', paddingBlock: '0.5rem' }}>
+                                <Spinner size="lg" />
+                            </div>
+                            <Text align="center">Returning to Clowdy…</Text>
+                        </>
+                    )}
+                    <div className={authStyles.actions}>
+                        <Button variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                            Cancel desktop request
+                        </Button>
+                    </div>
+                </AuthCard>
+            );
         return (
             <AuthCard title="Authorize Clowdy desktop?">
                 <Text>
@@ -541,7 +614,12 @@ export function AppContent() {
                         event.preventDefault();
                         void run(async () => {
                             try {
-                                await write('desktop/authorize', { ...desktop, consent: true, code });
+                                await write('desktop/authorize', {
+                                    id: desktop.id,
+                                    state: desktop.state,
+                                    consent: true,
+                                    code,
+                                });
                             } catch (cause) {
                                 // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
                                 if (cause instanceof AuthError && cause.status === 409)
@@ -583,6 +661,7 @@ export function AppContent() {
                 </form>
             </AuthCard>
         );
+    }
     return (
         <Administration
             key={`${session.backendId}:${session.userId}`}

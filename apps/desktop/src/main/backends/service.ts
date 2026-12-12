@@ -1113,13 +1113,14 @@ export class BackendService implements BackendsBridge {
             ca: target.ca,
             call: this.#call,
             open: this.#openBrowser,
-            onPending: ({ verificationCode, expiresAt }) => {
+            onPending: ({ verificationCode, expiresAt, loopback }) => {
                 if (this.#signIn?.flow !== flow) return;
 
                 this.#setPending({
                     connectionId: existing?.id ?? (target.isCloud ? CLOUD_BACKEND_CONNECTION_ID : null),
                     url: target.url,
                     verificationCode,
+                    ...(loopback && { loopback: true }),
                     expiresAt,
                 });
             },

@@ -20,6 +20,8 @@ afterEach(() => {
     dispose();
     Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
     vi.resetModules();
     document.body.innerHTML = '';
 });
@@ -673,4 +675,112 @@ it.each([
     expect(window.sessionStorage.getItem('clowdy-auth-return')).toBeNull();
     expect(window.location.hash).toBe('');
     expect(reads).toContain('/auth/social/exchange');
+});
+
+it('completes desktop loopback login automatically via grant redirect', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof&port=54321');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    const writes: { path: string; body: unknown; csrf: string | null }[] = [];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST') {
+            writes.push({
+                path,
+                body: JSON.parse(init.body as string),
+                csrf: new Headers(init.headers).get('x-clowdy-csrf'),
+            });
+        }
+        return Response.json(
+            path === '/auth/session'
+                ? { backendId: 'b', userId: 'u', csrf: 'rotated', expiresAt: 1 }
+                : path === '/auth/desktop/grant'
+                  ? { grant: 'one-time-grant' }
+                  : []
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(writes).toEqual([
+        {
+            path: '/auth/desktop/grant',
+            body: { id: 'request', state: 'proof' },
+            csrf: 'rotated',
+        },
+    ]);
+    expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=one-time-grant');
+    expect(host.textContent).toContain('Signing in to Clowdy desktop');
+});
+
+it('restores desktop loopback port after social callback and redirects', async () => {
+    window.sessionStorage.setItem(
+        'clowdy-desktop-callback',
+        JSON.stringify({ id: 'request', state: 'proof', port: 54321 })
+    );
+    window.history.replaceState(null, '', '/?desktop=request&state=proof#social=single-use-code');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    const writes: { path: string; body: unknown }[] = [];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST') writes.push({ path, body: JSON.parse(init.body as string) });
+        return Response.json(
+            path === '/auth/session' || path === '/auth/social/exchange'
+                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }
+                : path === '/auth/desktop/grant'
+                  ? { grant: 'social-grant' }
+                  : []
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(writes).toContainEqual({ path: '/auth/desktop/grant', body: { id: 'request', state: 'proof' } });
+    expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=social-grant');
+    expect(window.sessionStorage.getItem('clowdy-desktop-callback')).toBeNull();
+});
+
+it('falls back to manual verification code when server does not support desktop grant', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof&port=54321');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) => {
+        if (path === '/auth/desktop/grant') return new Response('Not found', { status: 404 });
+        return Response.json(path === '/auth/session' ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 } : []);
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(assign).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+    expect(host.querySelector('input[aria-label="Verification code"]')).not.toBeNull();
+});
+
+it('shows error and cancel action when desktop grant fails', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof&port=54321');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) => {
+        if (path === '/auth/desktop/grant') {
+            return Response.json({ message: 'This desktop sign-in request has expired' }, { status: 409 });
+        }
+        return Response.json(path === '/auth/session' ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 } : []);
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(assign).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('expired or was cancelled');
+    expect(host.textContent).toContain('Cancel desktop request');
 });
