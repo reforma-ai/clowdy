@@ -11,9 +11,11 @@ import type { ProjectUi } from './UiStore';
 
 const RootStoreContext = createContext<RootStore | null>(null);
 const ProjectContext = createContext<ProjectState | null>(null);
+const ProjectUiContext = createContext<ProjectUi | null>(null);
 
 export const RootStoreProvider = RootStoreContext.Provider;
 export const ProjectProvider = ProjectContext.Provider;
+export const ProjectUiProvider = ProjectUiContext.Provider;
 
 export function useOptionalRootStore(): RootStore | null {
     return use(RootStoreContext);
@@ -49,12 +51,14 @@ export function useOptionalProjectState(): ProjectState | undefined {
 /** What the selected project's window shows: the section, and what is selected in it. */
 export function useProjectUi(): ProjectUi {
     const root = useRootStore();
+    const uiOverride = use(ProjectUiContext);
+    if (uiOverride) return uiOverride;
     const override = use(ProjectContext);
 
     const projectId = override?.id ?? root.selectedProjectId;
     if (!projectId) throw new Error('No space is selected');
 
-    return root.ui.forProject(projectId);
+    return root.projectUi(projectId);
 }
 
 /** A run's stream, fetched on first use and kept current by the event feed while the component shows it. */

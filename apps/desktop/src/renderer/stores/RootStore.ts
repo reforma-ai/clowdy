@@ -27,6 +27,7 @@ import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
 import type {
     AgentInfo,
+    BackendSpaceEnsureResult,
     ChatId,
     ClowdyEvent,
     CommandResult,
@@ -108,6 +109,21 @@ export interface DaemonProjectBinding {
     transport: Transport;
     project: Project;
     state?: ProjectState;
+}
+
+export interface DaemonMachineChoice {
+    daemonId: string;
+    isLocal: boolean;
+    name: string;
+    machineId?: string;
+    connectionId?: string;
+    backendId?: string;
+    spaceId?: string;
+    online: boolean;
+    linked: boolean;
+    status: DaemonEntryStatus;
+    error?: string;
+    binding?: DaemonProjectBinding;
 }
 
 export interface Notice {
@@ -330,6 +346,7 @@ export class RootStore {
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
     readonly #canonicalLocalSpaces: boolean;
+    readonly #hasEnrolledFactory: boolean;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
@@ -349,6 +366,7 @@ export class RootStore {
     ) {
         this.#backends = backends;
         this.#canonicalLocalSpaces = canonicalLocalSpaces;
+        this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
@@ -366,10 +384,11 @@ export class RootStore {
             () => this.browserSettings.enabled,
             {
                 placeKey: (projectId, ui) => {
-                    const project = this.projectState(projectId);
+                    const project = this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId);
                     return project && project.project.folders.length > 0 ? placeKey(panelPlace(project, ui)) : null;
                 },
-                chatKey: (projectId, ui) => resolveChatPanelKey(this.projectState(projectId), ui),
+                chatKey: (projectId, ui) =>
+                    resolveChatPanelKey(this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId), ui),
             }
         );
         this.activity = new ActivityStore({
@@ -605,6 +624,58 @@ export class RootStore {
         };
     }
 
+    get backends(): Backends | undefined {
+        return this.#backends;
+    }
+
+    /** Maps a daemon-local project ID to its Space/sidebar UI project ID when represented inside a Space. */
+    uiProjectIdFor(projectId: ProjectId): ProjectId {
+        if (this.#states.has(projectId) || this.projects.some(candidate => candidate.id === projectId))
+            return projectId;
+        for (const peer of this.enrolled.values()) {
+            const link = peer.spaceLinks.find(candidate => candidate.projectId === projectId);
+            if (!link) continue;
+            const local = this.projects.find(candidate => {
+                const own = this.#backends?.linkOf(candidate.id);
+                return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
+            });
+            if (local) return local.id;
+            const shared = this.sharedSpaces.find(
+                choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
+            );
+            if (shared) return keyOf(shared);
+        }
+        return projectId;
+    }
+
+    /** The `ProjectUi` owning a sidebar Space or project ID. */
+    projectUi(projectId: ProjectId): ProjectUi {
+        return this.ui.forProject(this.uiProjectIdFor(projectId));
+    }
+
+    /** Display name of a daemon (`This computer` or its machine name). */
+    daemonLabel(daemonId: string): string {
+        if (daemonId === this.daemons.primaryId) {
+            const own = this.#backends?.worker.memberships[0];
+            if (own) {
+                const conn = this.#backends?.connectionOfBackend(own.backendId);
+                const machine = conn
+                    ? this.#backends?.directories.get(conn.id)?.machines.find(m => m.id === own.machineId)
+                    : undefined;
+                if (machine) return machine.name;
+            }
+            return 'This computer';
+        }
+        const parsed = parseEnrolledDaemonId(daemonId);
+        if (parsed) {
+            const machine = this.#backends?.directories
+                .get(parsed.connectionId)
+                ?.machines.find(m => m.id === parsed.machineId);
+            if (machine) return machine.name;
+        }
+        return 'Remote machine';
+    }
+
     /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */
     spaceForUiProject(uiProjectId: ProjectId): { backendId: string; spaceId: string } | undefined {
         const local = this.#backends?.linkOf(uiProjectId);
@@ -656,7 +727,7 @@ export class RootStore {
                     isLocal: false,
                     status: entry?.status ?? 'connecting',
                     ...(entry?.error && { error: entry.error }),
-                    transport: peer.transport,
+                    transport: entry ? this.daemons.transportOf(peer.daemonId) : peer.transport,
                     project,
                     state: peer.states.get(project.id),
                 });
@@ -690,9 +761,136 @@ export class RootStore {
             : undefined;
     }
 
-    /** A project's state, once the project was selected. */
+    /** All online/known machines available for starting chats in a sidebar project/Space. */
+    spaceMachineChoices(uiProjectId: ProjectId): DaemonMachineChoice[] {
+        const bindings = this.projectBindings(uiProjectId);
+        const space = this.spaceForUiProject(uiProjectId);
+        const choices: DaemonMachineChoice[] = [];
+        const seen = new Set<string>();
+        const localBinding = bindings.find(binding => binding.isLocal);
+        if (localBinding) {
+            seen.add(localBinding.daemonId);
+            const conn = space ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
+            const ownMachine =
+                conn && this.#backends?.directories.get(conn.id)?.machines.find(m => m.id === localBinding.machineId);
+            choices.push({
+                daemonId: localBinding.daemonId,
+                isLocal: true,
+                name: ownMachine?.name ?? 'This computer',
+                ...(localBinding.machineId && { machineId: localBinding.machineId }),
+                ...(space && { backendId: space.backendId, spaceId: space.spaceId }),
+                online: true,
+                linked: true,
+                status: localBinding.status,
+                ...(localBinding.error && { error: localBinding.error }),
+                binding: localBinding,
+            });
+        }
+        if (space) {
+            const conn = this.#backends?.connectionOfBackend(space.backendId);
+            const ownMachineId = this.#backends?.worker.memberships.find(
+                m => m.backendId === space.backendId
+            )?.machineId;
+            const machines = conn ? (this.#backends?.directories.get(conn.id)?.machines ?? []) : [];
+            for (const machine of machines) {
+                if (machine.id === ownMachineId) continue;
+                const access = machine.workspace?.access;
+                if (access !== 'owner' && access !== 'granted') continue;
+                const binding = bindings.find(candidate => candidate.machineId === machine.id);
+                if (machine.spaceIds ? !machine.spaceIds.includes(space.spaceId) : !binding) continue;
+                const daemonId = binding?.daemonId ?? `enrolled:${conn!.id}:${machine.id}`;
+                if (seen.has(daemonId)) continue;
+                seen.add(daemonId);
+                choices.push({
+                    daemonId,
+                    isLocal: false,
+                    name: machine.name,
+                    machineId: machine.id,
+                    connectionId: conn!.id,
+                    backendId: space.backendId,
+                    spaceId: space.spaceId,
+                    online: machine.online,
+                    linked: Boolean(binding),
+                    status: binding?.status ?? (machine.online ? 'connected' : 'offline'),
+                    ...(binding?.error && { error: binding.error }),
+                    ...(binding && { binding }),
+                });
+            }
+        }
+        for (const binding of bindings) {
+            if (seen.has(binding.daemonId)) continue;
+            seen.add(binding.daemonId);
+            choices.push({
+                daemonId: binding.daemonId,
+                isLocal: binding.isLocal,
+                name: this.daemonLabel(binding.daemonId),
+                ...(binding.machineId && { machineId: binding.machineId }),
+                ...(binding.backendId && { backendId: binding.backendId }),
+                ...(binding.spaceId && { spaceId: binding.spaceId }),
+                online: binding.status === 'connected',
+                linked: true,
+                status: binding.status,
+                ...(binding.error && { error: binding.error }),
+                binding,
+            });
+        }
+        return choices;
+    }
+
+    /** Resolves which daemon project binding is active for the currently displayed chat, run, or draft in `uiProjectId`. */
+    activePlaceBinding(
+        uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined
+    ): DaemonProjectBinding | undefined {
+        if (!uiProjectId) return undefined;
+        const bindings = this.projectBindings(uiProjectId);
+        if (bindings.length === 0) return undefined;
+        const ui = this.ui.forProject(uiProjectId);
+        if (ui.draft) {
+            if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
+            return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+        }
+        if (ui.runId !== null) {
+            const owner = bindings.find(binding => binding.state?.runs.has(ui.runId!));
+            if (owner) return owner;
+        }
+        if (ui.chatId !== null) {
+            const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
+            if (owner) return owner;
+        }
+        for (const binding of bindings) {
+            if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
+                return binding;
+            }
+        }
+        return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+    }
+
+    /** Resolves the daemon binding shown in the SidePanel (`ui.sidePanelPlace` if explicitly opened, else the active chat/draft). */
+    panelPlaceBinding(
+        uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined
+    ): DaemonProjectBinding | undefined {
+        if (!uiProjectId) return undefined;
+        const bindings = this.projectBindings(uiProjectId);
+        const ui = this.ui.forProject(uiProjectId);
+        const selectedFolderId = ui.sidePanelPlace?.folder.id;
+        if (selectedFolderId) {
+            const byFolder = bindings.find(binding =>
+                binding.project.folders.some(folder => folder.id === selectedFolderId)
+            );
+            if (byFolder) return byFolder;
+        }
+        return this.activePlaceBinding(uiProjectId);
+    }
+
+    /** A project's state, once the project was selected (including enrolled peer project IDs). */
     projectState(projectId: ProjectId): ProjectState | undefined {
-        return this.#states.get(projectId);
+        const direct = this.#states.get(projectId);
+        if (direct) return direct;
+        for (const peer of this.enrolled.values()) {
+            const peerState = peer.states.get(projectId);
+            if (peerState) return peerState;
+        }
+        return undefined;
     }
 
     /** Fetches the project list and follows the event feed. Called at start and by the retry button. */
@@ -790,18 +988,50 @@ export class RootStore {
         }
 
         // Also prepare/load any connected enrolled peer project linked to the same Space.
-        const space = this.spaceForUiProject(projectId);
-        if (space) {
-            for (const peer of this.enrolled.values()) {
-                const link = peer.spaceLinks.find(
-                    candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
-                );
-                const remoteProject = link && peer.projects.find(candidate => candidate.id === link.projectId);
-                if (remoteProject) void this.#ensurePeerProjectLoaded(peer, remoteProject);
-            }
-        }
+        this.#connectSpaceEnrolledPeers(projectId);
 
         return this.#states.get(projectId);
+    }
+
+    #connectSpaceEnrolledPeers(projectId: ProjectId | null | undefined): void {
+        if (!projectId) return;
+        const space = this.spaceForUiProject(projectId);
+        if (!space) return;
+        for (const peer of this.enrolled.values()) {
+            const link = peer.spaceLinks.find(
+                candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
+            );
+            const remoteProject = link && peer.projects.find(candidate => candidate.id === link.projectId);
+            if (remoteProject && this.#states.has(projectId)) void this.#ensurePeerProjectLoaded(peer, remoteProject);
+        }
+        const canAutoOpen =
+            this.#hasEnrolledFactory || (typeof window !== 'undefined' && Boolean(window.desktop?.backends));
+        if (!canAutoOpen) return;
+        const conn = this.#backends?.connected.find(c => c.backendId === space.backendId);
+        if (!conn) return;
+        const dir = this.#backends?.directories.get(conn.id);
+        if (!dir) {
+            void this.#backends?.refreshDirectory(conn).catch(() => undefined);
+            return;
+        }
+        const ownMachineId = this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
+        for (const machine of dir.machines) {
+            if (
+                machine.id === ownMachineId ||
+                !machine.online ||
+                (machine.workspace?.access !== 'owner' && machine.workspace?.access !== 'granted') ||
+                !machine.spaceIds?.includes(space.spaceId)
+            )
+                continue;
+            const daemonId = `enrolled:${conn.id}:${machine.id}`;
+            if (!this.enrolled.has(daemonId) && !this.#enrolledConnecting.has(daemonId)) {
+                void this.openEnrolledDaemon({
+                    connectionId: conn.id,
+                    machineId: machine.id,
+                    backendId: space.backendId,
+                }).catch(() => undefined);
+            }
+        }
     }
 
     /**
@@ -917,9 +1147,18 @@ export class RootStore {
         if (!backends) return () => undefined;
 
         return reaction(
-            () => JSON.stringify([backends.worker.links, backends.connected.map(c => [c.id, c.backendId, c.user?.id])]),
+            () =>
+                JSON.stringify([
+                    backends.worker.links,
+                    backends.connected.map(c => [c.id, c.backendId, c.user?.id]),
+                    [...backends.directories.entries()].map(([id, dir]) => [
+                        id,
+                        dir.machines.map(m => [m.id, m.online, m.spaceIds, m.workspace?.access]),
+                    ]),
+                ]),
             () => {
                 this.#states.forEach(state => this.#syncSource(state));
+                this.#connectSpaceEnrolledPeers(this.selectedProjectId);
                 void this.refreshSharedSpaces(true);
             },
             { fireImmediately: true }
@@ -1087,6 +1326,36 @@ export class RootStore {
         }
         this.#disposeCallbacks.add(callback);
         return () => this.#disposeCallbacks.delete(callback);
+    }
+
+    /** Provisions (or finds) a Space project on an enrolled machine and opens its project state ready for drafts/panels. */
+    async ensureEnrolledSpace({
+        connectionId,
+        machineId,
+        backendId,
+        spaceId,
+    }: {
+        connectionId: string;
+        machineId: string;
+        backendId?: string;
+        spaceId: string;
+    }): Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }> {
+        if (!this.#backends) throw new Error('Backends are unavailable');
+        const ensured = await this.#backends.request<BackendSpaceEnsureResult>(
+            connectionId,
+            'POST',
+            `/v1/machines/${machineId}/spaces/${spaceId}/ensure`,
+            {}
+        );
+        const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId });
+        if (peer.phase !== 'ready') throw new Error(peer.loadError || 'This remote machine is unavailable');
+        if (!peer.projects.some(candidate => candidate.id === ensured.projectId)) {
+            await this.#resyncPeer(peer);
+        }
+        const project = peer.projects.find(candidate => candidate.id === ensured.projectId);
+        if (!project) throw new Error('The provisioned Space project was not reported by the machine');
+        const state = await this.#ensurePeerProjectLoaded(peer, project);
+        return { peer, project, state };
     }
 
     /** Opens (or reuses) a live enrolled daemon session, loads its snapshot & active Space states, and subscribes to its feed. */

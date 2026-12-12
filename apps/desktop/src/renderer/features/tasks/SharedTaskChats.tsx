@@ -23,6 +23,8 @@ export const SharedTaskChats = observer(function SharedTaskChats({
     source,
     onOpenLocal,
     localChatOf,
+    onOpenRemote,
+    remoteChatOf,
 }: {
     taskId: string;
     source: BackendTaskSource;
@@ -30,6 +32,10 @@ export const SharedTaskChats = observer(function SharedTaskChats({
     onOpenLocal?: (localChatId: string) => void;
     /** Finds the member's own local chat on this computer: its title never comes from the backend. */
     localChatOf?: (machineId: string, localChatId: string) => { title: string } | undefined;
+    /** Opens the member's own chat hosted on an enrolled remote machine. */
+    onOpenRemote?: (machineId: string, chatId: string) => void;
+    /** Resolves an own chat hosted on another enrolled machine. */
+    remoteChatOf?: (machineId: string, localChatId: string) => { title?: string; canOpen: boolean } | undefined;
 }) {
     const [state, setState] = useState<{ taskId: string; activity?: BackendTaskChatActivity[]; error?: string }>({
         taskId,
@@ -74,6 +80,7 @@ export const SharedTaskChats = observer(function SharedTaskChats({
         );
     const rows = taskChatActivityRows(current.activity ?? [], userId => source.memberName(userId), {
         localChatOf,
+        remoteChatOf,
         machineName: machineId => source.machineNames.get(machineId),
     });
     if (rows.length === 0) return null;
@@ -89,13 +96,21 @@ export const SharedTaskChats = observer(function SharedTaskChats({
                         textValue={`${row.title}, ${row.who}, ${row.status}`}
                         icon={row.private ? <EyeOff aria-label="Private" /> : undefined}
                         description={
-                            row.localChatId || row.chatId
-                                ? row.who
-                                : row.where
-                                  ? `${row.who}, ${row.where}`
-                                  : `${row.who}, only they can open it`
+                            row.where && row.remote
+                                ? `${row.who}, ${row.where}`
+                                : row.localChatId || row.chatId
+                                  ? row.who
+                                  : row.where
+                                    ? `${row.who}, ${row.where}`
+                                    : `${row.who}, only they can open it`
                         }
-                        onAction={row.localChatId && onOpenLocal ? () => onOpenLocal(row.localChatId!) : undefined}
+                        onAction={
+                            row.remote && row.machineId && row.localChatId && onOpenRemote
+                                ? () => onOpenRemote(row.machineId!, row.localChatId!)
+                                : !row.remote && row.localChatId && onOpenLocal
+                                  ? () => onOpenLocal(row.localChatId!)
+                                  : undefined
+                        }
                         endAffix={
                             <Chip
                                 tone="neutral"

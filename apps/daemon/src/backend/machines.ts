@@ -318,7 +318,19 @@ export class BackendMachines {
                 access: userId === null ? 'none' : 'owner',
                 grants: this.workspaceGrants(machine),
             };
-        } else view.workspace = { access: this.workspaceAccess(machine, userId) };
+        } else {
+            const access = this.workspaceAccess(machine, userId);
+            view.workspace = { access };
+            if (access === 'granted') {
+                view.spaceIds = (
+                    this.db
+                        .query('SELECT spaceId FROM machine_grants WHERE machineId=? ORDER BY spaceId')
+                        .all(machine.id) as { spaceId: string }[]
+                )
+                    .map(row => row.spaceId)
+                    .filter(spaceId => this.store.access.canUseSpace(spaceId, userId));
+            }
+        }
         return view;
     }
 

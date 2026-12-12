@@ -23,6 +23,7 @@ import type { ReplyMessage } from '../stream/MessageActions';
 
 export interface NewChatDraft {
     readonly id: string;
+    readonly daemonId?: string;
     readonly folderId: FolderId | null;
     readonly workspace: ChatWorkspaceChoice | null;
     readonly doc: ComposerDoc;
@@ -145,6 +146,7 @@ function restore(value: unknown): NewChatDraft[] {
                 (item.model !== undefined && typeof item.model !== 'string') ||
                 (item.effort !== undefined && typeof item.effort !== 'string') ||
                 (item.fast !== undefined && typeof item.fast !== 'boolean') ||
+                (item.daemonId !== undefined && typeof item.daemonId !== 'string') ||
                 (item.taskId !== undefined && typeof item.taskId !== 'string') ||
                 (item.attachments !== undefined &&
                     (!Array.isArray(item.attachments) ||
@@ -176,6 +178,7 @@ function restore(value: unknown): NewChatDraft[] {
         .map(
             ({
                 id,
+                daemonId,
                 folderId,
                 workspace,
                 doc,
@@ -199,6 +202,7 @@ function restore(value: unknown): NewChatDraft[] {
                 taskId,
             }) => ({
                 id,
+                ...(daemonId && { daemonId }),
                 folderId,
                 workspace,
                 doc,
@@ -268,31 +272,56 @@ export class NewChatDrafts {
         makeAutoObservable(this, { drafts: observableRef });
     }
 
-    createOrOpen(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): NewChatDraft {
-        const existing = this.findPlace(folderId, workspace);
+    createOrOpen(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null, daemonId?: string): NewChatDraft {
+        const existing = this.findPlace(folderId, workspace, daemonId);
         if (existing) return existing;
-        const draft: NewChatDraft = { id: crypto.randomUUID(), folderId, workspace, doc: emptyComposerDoc() };
+        const draft: NewChatDraft = {
+            id: crypto.randomUUID(),
+            ...(daemonId && { daemonId }),
+            folderId,
+            workspace,
+            doc: emptyComposerDoc(),
+        };
         this.drafts = [...this.drafts, draft];
         this.persist();
         return draft;
     }
 
-    findPlace(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): NewChatDraft | undefined {
-        return this.findPlaces(folderId, workspace)[0];
+    findPlace(
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId?: string
+    ): NewChatDraft | undefined {
+        return this.findPlaces(folderId, workspace, daemonId)[0];
     }
 
     /** A task's draft is not the page of a place: a chat opened in that place must not be made for the task. */
-    findPlaces(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): readonly NewChatDraft[] {
+    findPlaces(
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId?: string
+    ): readonly NewChatDraft[] {
         return this.drafts.filter(
-            draft => !draft.taskId && draft.folderId === folderId && sameWorkspace(draft.workspace, workspace)
+            draft =>
+                !draft.taskId &&
+                (draft.daemonId ?? undefined) === (daemonId ?? undefined) &&
+                draft.folderId === folderId &&
+                sameWorkspace(draft.workspace, workspace)
         );
     }
 
     /** The draft of the chat for a task: the one that is open for it already, with what was written in it, else a new one that starts with `doc`. */
-    forTask(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null): NewChatDraft {
+    forTask(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null, daemonId?: string): NewChatDraft {
         const existing = this.drafts.find(draft => draft.taskId === taskId);
         if (existing) return existing;
-        const draft: NewChatDraft = { id: crypto.randomUUID(), folderId: null, workspace, doc, taskId };
+        const draft: NewChatDraft = {
+            id: crypto.randomUUID(),
+            ...(daemonId && { daemonId }),
+            folderId: null,
+            workspace,
+            doc,
+            taskId,
+        };
         this.drafts = [...this.drafts, draft];
         this.persist();
         return draft;
@@ -302,8 +331,23 @@ export class NewChatDrafts {
         return this.drafts.find(draft => draft.id === id);
     }
 
-    updatePlace(id: string, folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): void {
-        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, folderId, workspace } : draft));
+    updatePlace(
+        id: string,
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId?: string | null
+    ): void {
+        this.drafts = this.drafts.map(draft => {
+            if (draft.id !== id) return draft;
+            if (daemonId === undefined) return { ...draft, folderId, workspace };
+            const next = { ...draft, folderId, workspace };
+            if (daemonId === null) {
+                delete next.daemonId;
+            } else {
+                next.daemonId = daemonId;
+            }
+            return next;
+        });
         this.persist();
     }
 

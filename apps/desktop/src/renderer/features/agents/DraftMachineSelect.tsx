@@ -1,0 +1,91 @@
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
+import { Check, Laptop, Server } from '@clowdy/icons/14';
+
+import { ChipTrigger } from './ChipTrigger';
+
+import type { DaemonMachineChoice } from '../../stores/RootStore';
+
+export interface DraftMachineSelectProps {
+    choices: readonly DaemonMachineChoice[];
+    selectedDaemonId: string;
+    ensuring?: boolean;
+    disabled?: boolean;
+    disabledReason?: string;
+    onPick: (choice: DaemonMachineChoice) => void;
+}
+
+/**
+ * Selects which machine hosts a new chat and its worktree when a Space spans multiple machines.
+ * Shows only when more than one machine is available or configured for the Space.
+ */
+export function DraftMachineSelect({
+    choices,
+    selectedDaemonId,
+    ensuring = false,
+    disabled = false,
+    disabledReason,
+    onPick,
+}: DraftMachineSelectProps) {
+    const selected = choices.find(choice => choice.daemonId === selectedDaemonId) ?? choices[0];
+    if (!selected) return null;
+
+    const trigger = (
+        <ChipTrigger
+            icon={selected.isLocal ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
+            label={ensuring ? `Connecting ${selected.name}…` : selected.name}
+            aria-label={`Machine: ${selected.name}`}
+            isDisabled={disabled || ensuring}
+            disabledReason={disabledReason}
+        />
+    );
+
+    if (disabled || ensuring) return trigger;
+
+    return (
+        <MenuTrigger>
+            {trigger}
+            <Popover placement="bottom start" spacing="xs" width={240}>
+                <Menu
+                    aria-label="Machines"
+                    size="md"
+                    selectionMode="single"
+                    selectedKeys={[selected.daemonId]}
+                    disallowEmptySelection
+                    onSelectionChange={keys => {
+                        const chosen =
+                            keys === 'all' ? undefined : choices.find(candidate => keys.has(candidate.daemonId));
+                        if (chosen && chosen.online && chosen.status !== 'revoked') onPick(chosen);
+                    }}
+                >
+                    {choices.map(choice => {
+                        const unavailable = !choice.online || choice.status === 'revoked';
+                        const description =
+                            choice.status === 'revoked'
+                                ? 'Workspace access was revoked'
+                                : !choice.online
+                                  ? 'Offline'
+                                  : undefined;
+                        return (
+                            <MenuItem
+                                key={choice.daemonId}
+                                id={choice.daemonId}
+                                text={choice.name}
+                                icon={choice.isLocal ? <Laptop /> : <Server />}
+                                isDisabled={unavailable}
+                                endAffix={
+                                    choice.daemonId === selected.daemonId ? <Check aria-hidden="true" /> : undefined
+                                }
+                                {...(description && {
+                                    description,
+                                    stacked: true,
+                                    'data-align': 'center',
+                                })}
+                            />
+                        );
+                    })}
+                </Menu>
+            </Popover>
+        </MenuTrigger>
+    );
+}

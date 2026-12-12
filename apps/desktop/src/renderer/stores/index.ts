@@ -2,6 +2,7 @@ export { GitHubStore } from './GitHubStore';
 export { GitLabStore } from './GitLabStore';
 export {
     ProjectProvider,
+    ProjectUiProvider,
     RootStoreProvider,
     useAgentModels,
     useAgents,

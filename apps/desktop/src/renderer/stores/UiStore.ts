@@ -77,6 +77,8 @@ export interface ProjectView {
     /** Agents: the new-chat row is selected, and no chat exists yet. */
     draft: boolean;
     draftId?: string | null;
+    /** Agents: the daemon owning the new chat draft (`null` for the project's primary daemon). Meaningful only with `draft`. */
+    draftDaemonId?: string | null;
     /** Agents: the folder the new chat is for, `null` for the main folder. Meaningful only with `draft`. */
     draftFolderId: FolderId | null;
     /** Agents: where the new chat works in its folder, `null` for the folder's own checkout. Meaningful only with `draft`. */
@@ -262,6 +264,8 @@ export class ProjectUi {
     runId: RunId | null = null;
     /** Agents: the new-chat row is selected, and the chat it starts does not exist until its first message is sent. Not kept between sessions. */
     draft = false;
+    /** Agents: the daemon owning the new-chat page (`null` for default). Not kept between sessions. */
+    draftDaemonId: string | null = null;
     /** Agents: the folder the new-chat page is for, `null` for the main folder. Not kept between sessions. */
     draftFolderId: FolderId | null = null;
     /** The page the Browser tab shows now, not its new tab page or a blank one, for a message to carry; none while the tab is not mounted. Not kept between sessions. */
@@ -676,6 +680,7 @@ export class ProjectUi {
             runId: this.runId,
             draft: this.draft,
             draftId: this.draftId,
+            ...(this.draftDaemonId !== null && { draftDaemonId: this.draftDaemonId }),
             draftFolderId: this.draftFolderId,
             draftWorkspace: this.draftWorkspace,
             draftEngine: this.draftEngine,
@@ -683,7 +688,16 @@ export class ProjectUi {
     }
 
     /** Shows a place kept from `view`, as one change. */
-    show({ chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
+    show({
+        chatId,
+        runId,
+        draft,
+        draftId,
+        draftDaemonId,
+        draftFolderId,
+        draftWorkspace,
+        draftEngine,
+    }: ProjectView): void {
         this.navigationVersion++;
         this.sidePanelPlace = null;
         const changed = chatId !== this.chatId || runId !== this.runId || draft !== this.draft;
@@ -694,6 +708,7 @@ export class ProjectUi {
         const saved = draftId ? this.newChatDrafts.get(draftId) : undefined;
         this.draftId = saved?.id ?? null;
         this.draft = draft && !!saved;
+        this.draftDaemonId = saved ? (saved.daemonId ?? null) : (draftDaemonId ?? null);
         this.draftFolderId = saved ? saved.folderId : draftFolderId;
         this.draftWorkspace = saved ? saved.workspace : draftWorkspace;
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
@@ -710,6 +725,7 @@ export class ProjectUi {
         this.runId = null;
         this.draft = false;
         this.draftId = null;
+        this.draftDaemonId = null;
         this.draftFolderId = null;
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;
@@ -727,23 +743,36 @@ export class ProjectUi {
         attach: readonly File[] = [],
         folderId: FolderId | null = null,
         workspace: ChatWorkspaceChoice | null = null,
-        engine: string | null = null
+        engine: string | null = null,
+        daemonId: string | null = null
     ): void {
-        this.#showDraft(this.newChatDrafts.createOrOpen(folderId, workspace).id, folderId, workspace, engine, attach);
+        this.#showDraft(
+            this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
+            folderId,
+            workspace,
+            engine,
+            attach,
+            daemonId
+        );
     }
 
     /**
      * Shows the new-chat row of a task's Start: a draft for a chat that is made for the task and starts on nothing until the person sends its first message. The draft that is
      * open for the task already is shown as it was left; otherwise a new one starts with `doc` and `workspace` (where the chat works: a new worktree, say).
      */
-    openTaskDraft(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null): void {
-        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace).id);
+    openTaskDraft(
+        taskId: string,
+        doc: ComposerDoc,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId: string | null = null
+    ): void {
+        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId ?? undefined).id);
     }
 
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;
-        this.#showDraft(id, item.folderId, item.workspace, null, []);
+        this.#showDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
     }
 
     #showDraft(
@@ -751,13 +780,15 @@ export class ProjectUi {
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
         engine: string | null,
-        attach: readonly File[]
+        attach: readonly File[],
+        daemonId: string | null = null
     ): void {
         this.navigationVersion++;
         this.sidePanelPlace = null;
         this.runId = null;
         this.draft = true;
         this.draftId = id;
+        this.draftDaemonId = daemonId;
         if (engine) this.newChatDrafts.updateEngine(id, engine);
         this.draftFolderId = folderId;
         this.draftWorkspace = workspace;
@@ -766,6 +797,20 @@ export class ProjectUi {
 
         if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
         this.showChat();
+    }
+
+    /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
+    setDraftDaemon(daemonId: string | null): void {
+        if (!this.draft || this.draftPlaceLocked()) return;
+        if (daemonId !== this.draftDaemonId) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
+            this.draftFolderId = null;
+            this.draftWorkspace = null;
+            this.draftWorkspaceRow = null;
+        }
+        this.draftDaemonId = daemonId;
+        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
     }
 
     /**
@@ -876,6 +921,7 @@ export class ProjectUi {
         this.runId = runId;
         this.draft = false;
         this.draftId = null;
+        this.draftDaemonId = null;
         this.draftFolderId = null;
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;

@@ -104,6 +104,31 @@ describe('shared task chats', () => {
             expect(onOpenLocal).not.toHaveBeenCalled();
             await act(async () => rows[0].click());
             expect(onOpenLocal).toHaveBeenCalledWith('chat_local');
+
+            // Clicking an own chat on another enrolled machine opens via `onOpenRemote(machineId, chatId)`.
+            const onOpenRemote = vi.fn();
+            await act(async () =>
+                root.render(
+                    <SharedTaskChats
+                        taskId="tsk_1"
+                        source={source}
+                        onOpenLocal={onOpenLocal}
+                        onOpenRemote={onOpenRemote}
+                        localChatOf={(machineId, id) =>
+                            machineId === 'machine_here' && id === 'chat_local' ? { title: 'Footer fix' } : undefined
+                        }
+                        remoteChatOf={machineId =>
+                            machineId === 'machine_other' ? { title: 'Studio chat', canOpen: true } : undefined
+                        }
+                    />
+                )
+            );
+            await settle();
+            const updatedRows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+            expect(updatedRows[1].textContent).toContain('Studio chat');
+            expect(updatedRows[1].textContent).toContain('On Studio Mac');
+            await act(async () => updatedRows[1].click());
+            expect(onOpenRemote).toHaveBeenCalledWith('machine_other', 'chat_elsewhere');
         } finally {
             act(() => root.unmount());
             container.remove();

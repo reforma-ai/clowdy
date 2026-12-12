@@ -58,6 +58,7 @@ async function mountLinked(link = true) {
             }),
     });
     await wait();
+    await draw();
 }
 
 beforeEach(() => {

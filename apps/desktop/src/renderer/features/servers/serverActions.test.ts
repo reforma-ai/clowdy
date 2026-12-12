@@ -566,4 +566,14 @@ describe('showing a server’s output', () => {
         ).toMatchObject({ ok: false });
         expect(list).not.toHaveBeenCalled();
     });
+
+    it('permits reachable links on an enrolled daemon and blocks loopback links', () => {
+        const remoteTransport = Object.assign(transport, { isLocal: false });
+        const reachable = { kind: 'link', status: 'running', url: 'https://dev.example.test/app' } as ServerInfo;
+        const loopback = { kind: 'link', status: 'running', url: 'http://localhost:3000' } as ServerInfo;
+        expect(whyNotOpen(FIXTURE_PROJECT_ID, reachable, false, remoteTransport)).toBeUndefined();
+        expect(whyNotOpen(FIXTURE_PROJECT_ID, loopback, false, remoteTransport)).toBe(
+            'Use an address reachable from this computer'
+        );
+    });
 });

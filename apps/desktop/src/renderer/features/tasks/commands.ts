@@ -63,12 +63,42 @@ export function taskDraftDoc({ key, title }: Task): ComposerDoc {
  * so the person picks the agent and the model and changes where it works before sending. The chat works in a new worktree unless they choose otherwise.
  * Returns whether the page was opened (false for a task the project does not have).
  */
-export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId): boolean {
+export function startTask(
+    project: ProjectState,
+    ui: ProjectUi,
+    taskId: TaskId,
+    root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'>
+): boolean {
     const task = project.tasks.get(taskId);
 
     if (!task) return false;
 
-    if (project.source || project.backendOnly) return false;
+    if (project.source) {
+        if (!project.source.supports('start')) {
+            toast.error({ message: project.source.whyNot('start') ?? 'Chat creation is unavailable for this Space' });
+            return false;
+        }
+        const backendId = project.source.target?.backendId;
+        const signedIn = Boolean(
+            backendId && root?.backends?.connections.some(c => c.backendId === backendId && Boolean(c.user))
+        );
+        if (!signedIn) {
+            toast.error({ message: 'Sign in to the backend of this Space to start its chats' });
+            return false;
+        }
+        if (project.backendOnly) {
+            const ready = root?.spaceMachineChoices(project.id).find(c => c.online && c.status !== 'revoked');
+            if (!ready) {
+                toast.error({ message: 'No machine is available for this Space yet' });
+                return false;
+            }
+            ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
+            return true;
+        }
+    } else if (project.backendOnly) {
+        return false;
+    }
+
     ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' });
 
     return true;

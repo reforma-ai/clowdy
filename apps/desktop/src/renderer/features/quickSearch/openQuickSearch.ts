@@ -26,9 +26,13 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
     if (Modal.visible.length > 0) return;
 
     const projectId = root.selectedProjectId;
-    const project = root.selectedProject;
+    const spaceProject = root.selectedProject;
 
-    if (!projectId || !project) return;
+    if (!projectId || !spaceProject) return;
+
+    const binding = root.panelPlaceBinding(projectId);
+    const project = binding?.state ?? spaceProject;
+    if (project.backendOnly) return;
 
     const ui = root.ui.forProject(projectId);
     const place = currentPlace(project, ui);
@@ -55,7 +59,7 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
     );
 
     if (tab === 'text') {
-        void selectedText(root, projectId, place).then(text => {
+        void selectedText(root, project.id, place).then(text => {
             if (text && current === model && model.blank) model.setQuery(text);
         });
     }

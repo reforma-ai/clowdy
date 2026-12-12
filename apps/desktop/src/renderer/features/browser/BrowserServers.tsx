@@ -30,7 +30,7 @@ export interface BrowserServersView extends ServersView {
 export function useBrowserServers(): BrowserServersView {
     const root = useOptionalRootStore();
     const project = useOptionalProjectState();
-    const ui = root?.selectedProjectUi;
+    const ui = project ? root?.projectUi(project.id) : root?.selectedProjectUi;
     const place = project && ui ? currentPlace(project, ui) : undefined;
     const view = useServers(project?.id, place);
     const openFile = async (file: string) => {

@@ -91,7 +91,7 @@ export async function openFound(
 
 /** What a person has selected in the open file of the Files tab, on one line: what a search of the text starts with. Nothing when the tab is not on show. */
 export async function selectedText(root: RootStore, projectId: ProjectId, place: Place): Promise<string | undefined> {
-    const ui = root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
 
     // The Docs tab is the same editor, over tabs of its own: the selection is the one of the tab on show.
     if (!ui.sidePanelOpen || (ui.sidePanelTab !== 'files' && ui.sidePanelTab !== 'docs') || !isPlaceReady(place))
@@ -121,14 +121,15 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
     const { folder } = place;
     const workspaceId = place.workspace?.id;
     const ready = isPlaceReady(place);
-    const transport = root.transportFor({ projectId, workspaceId });
+    const transport =
+        typeof root.transportFor === 'function' ? root.transportFor({ projectId, workspaceId }) : root.transport;
     let manager: FileManager | undefined;
     // The documents are read from the disk once for the palette that is open: it is a few seconds of someone typing, not a watch.
     let documents: Promise<DocsTree> | undefined;
 
     return {
         chats: query => {
-            const ui = root.ui.forProject(projectId);
+            const ui = root.projectUi(projectId);
 
             return foundChats(project, query).map(found => ({
                 ...found,
@@ -200,7 +201,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
             return search.result ?? { files: [], truncated: false };
         },
         open: found => {
-            if (found.kind === 'chat') void openChat(root, project, root.ui.forProject(projectId), found.chatId);
+            if (found.kind === 'chat') void openChat(root, project, root.projectUi(projectId), found.chatId);
             else if (found.kind === 'doc')
                 void openFound(root, projectId, place, { kind: 'file', id: found.id, path: found.path });
             else void openFound(root, projectId, place, found);

@@ -22,10 +22,12 @@ export interface RailChanges extends ChangesSummary {
  */
 export function useChangesSummary(): RailChanges | undefined {
     const root = useRootStore();
-    const project = root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined;
-    const ui = project ? root.ui.forProject(project.id) : undefined;
+    const binding = root.projectScreenReady ? root.panelPlaceBinding(root.selectedProjectId ?? undefined) : undefined;
+    const project =
+        binding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined);
+    const ui = root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
     const place = project && ui ? currentPlace(project, ui) : undefined;
-    const facts = useGitFacts(project?.id, place);
+    const facts = useGitFacts(project?.id, place, binding?.transport);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
     // The folder's pull requests are not asked of `gh` while a chat of it uses another GitHub identity, or is not known yet.

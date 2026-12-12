@@ -2,9 +2,16 @@ import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
-import { lazy, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense } from 'react';
 
-import { useProjectUi } from '../../stores';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import {
+    ProjectProvider,
+    ProjectUiProvider,
+    useOptionalProjectState,
+    useOptionalRootStore,
+    useProjectUi,
+} from '../../stores';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
@@ -30,7 +37,26 @@ const BrowserTab = lazy(() => import('../browser/BrowserTab'));
  * width for the panel to come back to.
  */
 export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
+    const root = useOptionalRootStore();
+    const spaceProject = useOptionalProjectState();
     const ui = useProjectUi();
+    const binding = root && spaceProject ? root.panelPlaceBinding(spaceProject.id) : undefined;
+    const activeProject = binding?.state ?? spaceProject;
+    const activeTransport = binding?.transport;
+    const withPlace = (content: ReactNode) => {
+        if (!activeProject) return content;
+        return (
+            <ProjectUiProvider value={ui}>
+                <ProjectProvider value={activeProject}>
+                    {activeTransport ? (
+                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    ) : (
+                        content
+                    )}
+                </ProjectProvider>
+            </ProjectUiProvider>
+        );
+    };
     const { tab: chosen, noHalf, setSize } = useSidePanel();
     return (
         <aside
@@ -66,44 +92,49 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             )}
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
-                    {chosen === 'info' && <InfoTab />}
-                    {(chosen === 'files' || chosen === 'docs') && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <FilesTab variant={chosen} />
-                        </Suspense>
-                    )}
-                    {chosen === 'terminal' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <TerminalTab />
-                        </Suspense>
-                    )}
+                    {chosen === 'info' && withPlace(<InfoTab />)}
+                    {(chosen === 'files' || chosen === 'docs') &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <FilesTab variant={chosen} />
+                            </Suspense>
+                        )}
+                    {chosen === 'terminal' &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <TerminalTab />
+                            </Suspense>
+                        )}
                     {chosen === 'tasks' && (
                         <Suspense fallback={<PanelLoadingState />}>
                             <TasksTab />
                         </Suspense>
                     )}
-                    {chosen === 'changes' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <ChangesTab />
-                        </Suspense>
-                    )}
-                    {chosen === 'browser' && (
-                        <Suspense fallback={<PanelLoadingState />}>
-                            <BrowserTab key={ui.projectId} />
-                        </Suspense>
-                    )}
-                    {chosen === 'sideChats' && (
-                        <SideChatsView
-                            docked
-                            onDock={() => {
-                                const store = sideChatsOf(ui.projectId);
-                                ui.closeSidePanel();
-                                ui.showSidePanelTab(store.previousPanelTab);
-                                store.setDocked(false);
-                            }}
-                            onClose={() => ui.closeSidePanel()}
-                        />
-                    )}
+                    {chosen === 'changes' &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <ChangesTab />
+                            </Suspense>
+                        )}
+                    {chosen === 'browser' &&
+                        withPlace(
+                            <Suspense fallback={<PanelLoadingState />}>
+                                <BrowserTab key={activeProject?.id ?? ui.projectId} />
+                            </Suspense>
+                        )}
+                    {chosen === 'sideChats' &&
+                        withPlace(
+                            <SideChatsView
+                                docked
+                                onDock={() => {
+                                    const store = sideChatsOf(ui.projectId);
+                                    ui.closeSidePanel();
+                                    ui.showSidePanelTab(store.previousPanelTab);
+                                    store.setDocked(false);
+                                }}
+                                onClose={() => ui.closeSidePanel()}
+                            />
+                        )}
                 </div>
             </section>
         </aside>

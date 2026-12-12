@@ -338,3 +338,7 @@
 .worktreeHeader[data-pending] {
     color: var(--color-secondary-muted-text);
 }
+
+.worktreeMachine {
+    flex-shrink: 0;
+}

@@ -154,16 +154,16 @@
 
 **This stage:** Wire the existing standard chat, worktree sidebar, composer, side panels, `Cmd+K` quick search, and task panels onto the per-worktree daemon bindings with minimal UI additions (a small machine badge on non-local `WorktreeCardHeader` groups).
 
-- [ ] Complete
-  - [ ] Choose target machine (`This computer` or online granted enrolled machine) when creating a chat/worktree in `DraftChat` / `WorktreeCardHeader` (calling `space.ensure` on first use when needed)
-  - [ ] Display unified worktree cards across local + enrolled machines of the active project/Space in `AgentList`, adding a small machine marker badge on non-local `WorktreeCardHeader` rows (`@clowdy/components/List`)
-  - [ ] Automatically route `ChatView`, `Composer`, `Cmd+K` quick search, `SidePanel` (`Files`, `Docs`, `Terminal`, `Changes`, `Browser` server controls), and `RemoveWorktreeDialog` to the active chat/worktree's bound `Transport`
-  - [ ] Re-enable `Start in new chat` on Space tasks (`DetailPanel.tsx`, `tasks/commands.ts`, `taskSource.ts`) and restore `onOpen` in `SharedTaskChats.tsx` for own chats across local & enrolled machines while keeping teammates' chats unopenable (`Private chat`)
-  - [ ] Allow starting/stopping remote dev servers via native `/v1/servers*`, keeping only a small device-aware URL reachability note for `localhost` links
+- [x] Complete
+  - [x] Choose target machine (`This computer` or online granted enrolled machine) when creating a chat/worktree in `DraftChat` / `WorktreeCardHeader` (calling `space.ensure` on first use when needed)
+  - [x] Display unified worktree cards across local + enrolled machines of the active project/Space in `AgentList`, adding a small machine marker badge on non-local `WorktreeCardHeader` rows (`@clowdy/components/List`)
+  - [x] Automatically route `ChatView`, `Composer`, `Cmd+K` quick search, `SidePanel` (`Files`, `Docs`, `Terminal`, `Changes`, `Browser` server controls), and `RemoveWorktreeDialog` to the active chat/worktree's bound `Transport`
+  - [x] Re-enable `Start in new chat` on Space tasks (`DetailPanel.tsx`, `tasks/commands.ts`, `taskSource.ts`) and restore `onOpen` in `SharedTaskChats.tsx` for own chats across local & enrolled machines while keeping teammates' chats unopenable (`Private chat`)
+  - [x] Allow starting/stopping remote dev servers via native `/v1/servers*`, keeping only a small device-aware URL reachability note for `localhost` links
 
 **Done when:** Creating and selecting local and enrolled remote chats seamlessly operates composer, transcript, `Cmd+K`, Files, Docs, Terminal, Changes, worktree removal, and server controls on the bound daemon with a small machine marker on remote worktree groups and private-only activity for teammates' chats.
-**Verify:** Focused desktop UI tests (`AgentList`, `Composer`, `SidePanel`, `SharedTaskChats`, `quickSearch`) + `bunx turbo run typecheck lint --filter=@clowdy/desktop`.
-**Commits:** None yet.
+**Verify:** Focused desktop UI tests (`AgentList`, `Composer`, `SidePanel`, `SharedTaskChats`, `quickSearch`) + `bunx turbo run typecheck lint --filter=@clowdy/desktop` (Verified: `bun run lint` 12 packages + root, `bun run --cwd apps/desktop typecheck`, `apps/daemon` `backend-machines` 13/13 + `backend-real-adapter` 2/2, 21 desktop test files / 843 tests passed).
+**Commits:** Committed on `clowdy/dev`.
 
 ---
 

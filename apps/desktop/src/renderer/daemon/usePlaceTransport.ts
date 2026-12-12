@@ -23,18 +23,21 @@ export function useOptionalPlaceTransport(target?: PlaceTransportTarget): Transp
     const bound = use(PlaceTransportContext);
     const project = useOptionalProjectState();
 
-    if (root && target) return root.transportFor(target);
+    if (root && target) {
+        return typeof root.transportFor === 'function' ? root.transportFor(target) : root.transport;
+    }
     if (bound) return bound;
     if (root) {
         if (project) {
             const ui = root.ui.forProject(project.id);
-            return root.transportFor({
+            const resolvedTarget = {
                 projectId: project.id,
                 chatId: ui.chatId,
                 workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
-            });
+            };
+            return typeof root.transportFor === 'function' ? root.transportFor(resolvedTarget) : root.transport;
         }
-        return root.transportFor();
+        return typeof root.transportFor === 'function' ? root.transportFor() : root.transport;
     }
     return project?.transport;
 }

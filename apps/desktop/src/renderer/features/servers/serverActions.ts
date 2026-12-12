@@ -213,6 +213,8 @@ export function whyNotOpen(
 
     if (projectId === undefined) return 'No project is open';
 
+    if (transport?.isLocal === false) return whyNotOpenRemoteServer(server);
+
     if (server.url === null) return 'This server has no address';
 
     // A link opens whether or not its port answers: the page it leads to says so.
@@ -242,10 +244,12 @@ export async function openServer(
     root: RootStore,
     projectId: ProjectId | undefined,
     server: ServerInfo,
-    mode: OpenMode
+    mode: OpenMode,
+    transport?: Pick<Transport, 'isLocal'>
 ): Promise<ServerResult> {
     const enabled = root.browserSettings.enabled;
-    const why = whyNotOpen(projectId, server, enabled);
+    const bound = transport ?? (projectId !== undefined ? root.transportFor?.({ projectId }) : undefined);
+    const why = whyNotOpen(projectId, server, enabled, bound);
     const browser = window.desktop?.browser;
 
     if (why !== undefined || projectId === undefined || server.url === null)
@@ -260,7 +264,7 @@ export async function openServer(
 
     if (!browser) return refused('The browser is available in the desktop app');
 
-    if (mode !== 'navigate') root.ui.forProject(projectId).openSidePanelTab('browser');
+    if (mode !== 'navigate') root.projectUi(projectId).openSidePanelTab('browser');
 
     try {
         await browser.command(
@@ -289,7 +293,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
 
     if (terminalId === null) return refused('This server has no output');
 
-    const ui = root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
     const version = ui.beginSidePanelNavigation();
     const navigation = ui.navigationVersion;
     const current = () => ui.sidePanelPlaceVersion === version && ui.navigationVersion === navigation;

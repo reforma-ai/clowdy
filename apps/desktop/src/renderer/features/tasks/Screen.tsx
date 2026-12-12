@@ -275,15 +275,22 @@ export function Screen() {
             // Read from the stores when asked, so a key hint that asks whether Start is available follows the runs.
             tasks: () => project.taskList,
             statuses: () => project.statuses,
-            startBlocked: taskId =>
-                source
-                    ? 'Chat creation is unavailable for this Space'
-                    : startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf),
+            startBlocked: taskId => {
+                if (source && !source.supports('start'))
+                    return source.whyNot('start') ?? 'Chat creation is unavailable';
+                if (source && project.backendOnly) {
+                    const choices = root.spaceMachineChoices(project.id);
+                    if (choices.length > 0 && !choices.some(c => c.online && c.status !== 'revoked')) {
+                        return 'No machine is available for this Space yet';
+                    }
+                }
+                return startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf);
+            },
             supports: capability => !waiting && !unavailable && (source?.supports(capability) ?? true),
             send: inputs => sendWithUndo(root, project, inputs),
             // Only this project's changes: the stack is the window's, an entry belongs to the project it was made in.
             undo: { canUndo: () => undoStack.canUndo(project.id), undoLatest: () => undoStack.undoLatest(project.id) },
-            start: taskId => startTask(project, ui, taskId),
+            start: taskId => startTask(project, ui, taskId, root),
             openPicker: request =>
                 setPicker({
                     request,

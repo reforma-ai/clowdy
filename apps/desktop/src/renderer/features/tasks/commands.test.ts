@@ -142,6 +142,31 @@ describe('startTask', () => {
         });
     });
 
+    it('starts a task of a backend-only Space on an online granted remote machine', () => {
+        const remoteOnly = {
+            id: '["team","space_site"]',
+            backendOnly: true,
+            project: { name: 'Website' },
+            tasks: new Map([[task.id, task]]),
+            source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
+        } as unknown as ProjectState;
+        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const mockRoot = {
+            backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceMachineChoices: () => [
+                { daemonId: 'enrolled:team:m1', isLocal: false, online: true, status: 'connected' },
+            ],
+        } as unknown as Parameters<typeof startTask>[3];
+
+        expect(startTask(remoteOnly, ui, 't-1', mockRoot)).toBe(true);
+        expect(ui.openTaskDraft).toHaveBeenCalledExactlyOnceWith(
+            't-1',
+            taskDraftDoc(task),
+            { mode: 'new' },
+            'enrolled:team:m1'
+        );
+    });
+
     it('opens nothing for a task the project does not have', () => {
         const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
 

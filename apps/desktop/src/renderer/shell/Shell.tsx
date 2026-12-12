@@ -51,7 +51,8 @@ export function Shell() {
     useCommands(
         'app',
         quickSearchCommands({
-            available: () => root.showsProjectScreen && !root.backendOnlySelected,
+            available: () =>
+                root.showsProjectScreen && (!root.backendOnlySelected || Boolean(root.panelPlaceBinding()?.state)),
             open: tab => openQuickSearch(root, tab),
         })
     );
@@ -126,7 +127,9 @@ function Outlet() {
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
-    return project.backendOnly ? <TasksScreen /> : <AgentsScreen />;
+    const hasAgentBindings =
+        root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
+    return project.backendOnly && !hasAgentBindings ? <TasksScreen /> : <AgentsScreen />;
 }
 
 function Loading() {

@@ -15,8 +15,12 @@ export interface TaskChatActivityRow {
     claim: boolean;
     /** The chat to open; absent when the member cannot read it. */
     chatId?: string;
-    /** The member's own local chat on this computer, to open in the project's local chats. */
+    /** The member's own local chat on this computer or another enrolled machine. */
     localChatId?: string;
+    /** True when `localChatId` lives on a non-local enrolled machine. */
+    remote?: boolean;
+    /** Machine hosting `localChatId` when known. */
+    machineId?: string;
     /** Where the member's own local chat is, when it is not on this computer. */
     where?: string;
 }
@@ -25,6 +29,8 @@ export interface TaskChatActivityRow {
 export interface TaskChatActivityOptions {
     /** The local chat when `machineId` is this computer's machine on the backend and the chat exists in the selected project. */
     localChatOf?: (machineId: string, localChatId: string) => { title: string } | undefined;
+    /** Resolves an own chat hosted on another enrolled machine. */
+    remoteChatOf?: (machineId: string, localChatId: string) => { title?: string; canOpen: boolean } | undefined;
     machineName?: (machineId: string) => string | undefined;
 }
 
@@ -67,7 +73,7 @@ export function activityStatus(activity: Pick<BackendTaskChatActivity, 'state' |
 export function taskChatActivityRows(
     activity: readonly BackendTaskChatActivity[],
     nameOf: (userId: string) => string,
-    { localChatOf, machineName }: TaskChatActivityOptions = {}
+    { localChatOf, remoteChatOf, machineName }: TaskChatActivityOptions = {}
 ): TaskChatActivityRow[] {
     return activity.map((item, index) =>
         item.readable
@@ -86,6 +92,7 @@ export function taskChatActivityRows(
                     index,
                     nameOf,
                     localChatOf?.(item.localChat.machineId, item.localChat.localChatId),
+                    remoteChatOf?.(item.localChat.machineId, item.localChat.localChatId),
                     machineName
                 )
               : {
@@ -99,12 +106,13 @@ export function taskChatActivityRows(
     );
 }
 
-/** The member's own local chat: its title is read on this computer only, and never leaves it. */
+/** The member's own local or enrolled machine chat: its title comes directly from its owning daemon. */
 function localRow(
     item: Extract<BackendTaskChatActivity, { readable: false }>,
     index: number,
     nameOf: (userId: string) => string,
     own: { title: string } | undefined,
+    remote: { title?: string; canOpen: boolean } | undefined,
     machineName: ((machineId: string) => string | undefined) | undefined
 ): TaskChatActivityRow {
     const { machineId, localChatId } = item.localChat!;
@@ -115,7 +123,16 @@ function localRow(
         private: true,
         claim: item.claim,
     };
-    if (own) return { ...base, title: own.title, localChatId };
+    if (own) return { ...base, title: own.title, localChatId, machineId };
     const name = machineName?.(machineId);
-    return { ...base, title: 'Local chat', where: name ? `On ${name}` : 'On another machine' };
+    const where = name ? `On ${name}` : 'On another machine';
+    if (remote) {
+        return {
+            ...base,
+            title: remote.title ?? 'Local chat',
+            ...(remote.canOpen && localChatId ? { localChatId, remote: true, machineId } : {}),
+            where,
+        };
+    }
+    return { ...base, title: 'Local chat', where };
 }

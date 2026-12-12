@@ -2,7 +2,7 @@ import { makeAutoObservable } from 'mobx';
 
 import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
 import { Fact } from '../changes/gitFacts';
-import { isRemoteDaemon } from '../remote/useRemoteMode';
+import { remoteEnvironments } from '../remote/remoteStore';
 
 import type { FolderId, ProjectId, ServerFileProblem, ServerInfo, ServerList, WorkspaceId } from '@clowdy/protocol';
 
@@ -21,8 +21,11 @@ export const SERVERS_EXTERNAL_NOTE = 'Running outside Clowdy';
 /** What every surface says, quietly, when the last read of the list failed and its rows are from an earlier one. */
 export const SERVERS_STALE_NOTE = 'Couldn’t refresh the list';
 
-/** Whether the daemon for this place runs on another machine, where local preview servers cannot run. */
-export const serversAreRemote = (transport?: Pick<Transport, 'isLocal'>): boolean => isRemoteDaemon(transport);
+/**
+ * Whether legacy whole-window SSH mode blocks local preview servers.
+ * Enrolled daemons (`transport.isLocal === false`) run native `/v1/servers*` and only guard loopback links via `whyNotOpenRemoteServer`.
+ */
+export const serversAreRemote = (_transport?: Pick<Transport, 'isLocal'>): boolean => remoteEnvironments.remote;
 
 /** The place a server belongs to: a folder's own checkout, or the worktree of it. A server belongs to its place, never to a chat, so every chat of a worktree shares it. */
 export interface ServerPlaceKey {

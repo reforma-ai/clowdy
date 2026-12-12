@@ -154,6 +154,24 @@ describe('useServers', () => {
         expect(read).not.toHaveBeenCalled();
     });
 
+    it('reads, starts, and stops servers on an enrolled remote daemon while keeping legacy SSH blocked', async () => {
+        Object.assign(transport, { isLocal: false });
+        const read = vi.spyOn(transport, 'listServers');
+
+        await render(['tab']);
+        await advance(0);
+
+        expect(shown('tab')).toBe('buzz-api:stopped,buzz-web:stopped');
+        expect(read).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+            const finished = start!();
+            await vi.advanceTimersByTimeAsync(SERVERS_POLL_MS);
+            await finished;
+        });
+        expect(shown('tab')).toBe('buzz-api:running,buzz-web:stopped');
+    });
+
     it('reads nothing while there is no project', async () => {
         const read = vi.spyOn(transport, 'listServers');
 

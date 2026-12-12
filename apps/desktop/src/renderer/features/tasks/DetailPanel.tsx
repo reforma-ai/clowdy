@@ -99,8 +99,16 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
     const { source } = project;
-    // The backend's words for what a Space of it cannot do yet; the local project can do everything.
-    const whyNotStart = source ? 'Chat creation is unavailable for this Space' : undefined;
+    const machineChoices = source && project.backendOnly ? root.spaceMachineChoices(project.id) : [];
+    const whyNotStart = source
+        ? !source.supports('start')
+            ? source.whyNot('start')
+            : project.backendOnly &&
+                machineChoices.length > 0 &&
+                !machineChoices.some(c => c.online && c.status !== 'revoked')
+              ? 'No machine is available for this Space yet'
+              : undefined
+        : undefined;
     const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
@@ -109,7 +117,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const update = async (changes: TaskChanges) =>
         (await sendWithUndo(root, project, [{ type: 'task.update', taskId: task.id, ...changes }]))[0].ok;
 
-    const start = () => startTask(project, ui, task.id);
+    const start = () => startTask(project, ui, task.id, root);
     const canArchive = source?.supports('archive') ?? true;
     const canDelete = source?.supports('delete') ?? true;
 
@@ -248,10 +256,60 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                             backends.worker.memberships,
                             project.chats
                         )}
+                        remoteChatOf={(machineId, localChatId) => {
+                            const binding = root
+                                .projectBindings(project.id)
+                                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                            if (binding?.state) {
+                                const chat = binding.state.chats.get(localChatId);
+                                return {
+                                    ...(chat && { title: chat.title }),
+                                    canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
+                                };
+                            }
+                            const choice = root
+                                .spaceMachineChoices(project.id)
+                                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                            return choice?.online && choice.status !== 'revoked' ? { canOpen: true } : undefined;
+                        }}
                         onOpenLocal={localChatId => {
                             // The member's own local chat lives in the linked project's local chats, not in the shared ones.
                             if (project.backendOnly) return;
                             void openChat(root, project, ui, localChatId);
+                        }}
+                        onOpenRemote={(machineId, chatId) => {
+                            void (async () => {
+                                const existing = root
+                                    .projectBindings(project.id)
+                                    .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                                if (existing?.state && existing.status !== 'offline' && existing.status !== 'revoked') {
+                                    await openChat(root, existing.state, ui, chatId);
+                                    return;
+                                }
+                                const choice = root
+                                    .spaceMachineChoices(project.id)
+                                    .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+                                if (!choice?.connectionId || !choice.online || choice.status === 'revoked') {
+                                    toast.error({ message: 'This remote machine is unavailable' });
+                                    return;
+                                }
+                                try {
+                                    const ensured = await root.ensureEnrolledSpace({
+                                        connectionId: choice.connectionId,
+                                        machineId,
+                                        backendId: choice.backendId,
+                                        spaceId: source.target.spaceId,
+                                    });
+                                    await openChat(root, ensured.state, ui, chatId);
+                                } catch (error) {
+                                    toast.error({
+                                        message:
+                                            error instanceof Error
+                                                ? error.message
+                                                : 'This remote machine is unavailable',
+                                    });
+                                }
+                            })();
                         }}
                     />
                 ) : (
@@ -292,18 +350,16 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
             <div className={styles.foot}>
                 <div className={styles.actions}>
                     {/* The keys act on the cursor task, which is this one while the panel follows the cursor. A task that cannot start has no hint (the command is off). */}
-                    {!source && (
-                        <Button
-                            color="primary"
-                            size="sm"
-                            isDisabled={blocked !== null}
-                            disabledReason={blocked ?? undefined}
-                            tooltip={commandTooltip('Start in new chat', 'tasks.start')}
-                            onPress={start}
-                        >
-                            Start in new chat
-                        </Button>
-                    )}
+                    <Button
+                        color="primary"
+                        size="sm"
+                        isDisabled={blocked !== null}
+                        disabledReason={blocked ?? undefined}
+                        tooltip={commandTooltip('Start in new chat', 'tasks.start')}
+                        onPress={start}
+                    >
+                        Start in new chat
+                    </Button>
                     <span className={styles.spacer} />
                     <MenuTrigger>
                         <Button iconOnly size="sm" variant="filling" aria-label="Task actions" tooltip="Task actions">
