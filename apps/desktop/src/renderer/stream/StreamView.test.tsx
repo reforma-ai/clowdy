@@ -2106,7 +2106,15 @@ describe('StreamView', () => {
 
             try {
                 await act(async () =>
-                    root.render(<StreamView items={[asked, open]} active questionOpen onAnswerQuestions={vi.fn()} />)
+                    root.render(
+                        <StreamView
+                            items={[asked, open]}
+                            active
+                            questionOpen
+                            composerInset={4}
+                            onAnswerQuestions={vi.fn()}
+                        />
+                    )
                 );
 
                 // 400 - 24 = 376, clamped inside [0, 1400], NOT 1400 (the bottom).
@@ -2116,6 +2124,8 @@ describe('StreamView', () => {
                         .querySelector('button[aria-label="Scroll to latest messages"]')
                         ?.hasAttribute('data-hidden')
                 ).toBe(true);
+                // The hidden composer's clearance spacer is omitted while an open question provides its own footer.
+                expect(container.querySelector('[class*="clearance"]')).toBeNull();
             } finally {
                 vi.restoreAllMocks();
             }

@@ -63,9 +63,13 @@
     height: calc(var(--composer-inset) + 48px + var(--spacing-xxl));
 }
 
-/* An open question is answered in the stream, with the composer hidden, so no bottom fade is needed. */
+/* An open question is answered in the stream, with the composer hidden, so no bottom fade or composer clearance is needed. */
 .root[data-question-open][data-composer-overlay]::after {
     --composer-fade-height: 0px;
+}
+
+.root[data-question-open] .content {
+    padding-block-end: var(--spacing-md);
 }
 
 /* Scroll to the latest message: there while the stream is not at its end. */

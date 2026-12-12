@@ -560,7 +560,7 @@ export const StreamView = observer(function StreamView({
                                 <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
                             )}
                             {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
-                            {inset > 0 && <div className={styles.clearance} aria-hidden="true" />}
+                            {inset > 0 && !questionOpen && <div className={styles.clearance} aria-hidden="true" />}
                         </ContentColumn>
                     </div>
 
