@@ -50,16 +50,31 @@ export function backendDataDir(input: DataDirInput): string {
 
 /**
  * Where Clowdy stores user-facing config files (`agents.json`, `skills.json`, `.mcp.json`).
- * Defaults to `~/.clowdy` (shared across dev and release builds, even when `CLOWDY_DATA_DIR` is set by the desktop shell);
- * `CLOWDY_CONFIG_DIR` overrides it.
+ * Defaults to `~/.clowdy` (shared across dev and release builds, even when Electron pins the default
+ * `daemonDataDir` via `CLOWDY_DATA_DIR`). Explicit custom `CLOWDY_DATA_DIR` isolates test/throwaway runs, and
+ * `CLOWDY_CONFIG_DIR` overrides everything.
  */
-export function userConfigDir({ home, env }: Pick<DataDirInput, 'home' | 'env'>): string {
+export function userConfigDir({ platform, home, env }: DataDirInput): string {
     if (env.CLOWDY_CONFIG_DIR) return env.CLOWDY_CONFIG_DIR;
+    if (env.CLOWDY_DATA_DIR && !isDefaultDaemonDataDir({ platform, home, env })) {
+        return env.CLOWDY_DATA_DIR;
+    }
 
     const base = trimTrailingSeparators(home);
     const separator = base.includes('\\') && !base.includes('/') ? '\\' : '/';
 
     return `${base}${separator}.clowdy`;
+}
+
+function isDefaultDaemonDataDir({ platform, home, env }: DataDirInput): boolean {
+    const target = trimTrailingSeparators(env.CLOWDY_DATA_DIR ?? '');
+    if (!target) return false;
+
+    const baseEnv = { ...env, CLOWDY_DATA_DIR: undefined };
+    const prod = daemonDataDir({ platform, home, env: { ...baseEnv, CLOWDY_PROFILE: undefined } });
+    const dev = daemonDataDir({ platform, home, env: { ...baseEnv, CLOWDY_PROFILE: 'dev' } });
+
+    return target === prod || target === dev;
 }
 
 function trimTrailingSeparators(folder: string): string {

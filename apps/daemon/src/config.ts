@@ -152,7 +152,7 @@ export function loadConfig(
 
     return {
         dataDir: daemonDataDir({ platform, home: homedir(), env }),
-        configDir: userConfigDir({ home: homedir(), env }),
+        configDir: userConfigDir({ platform, home: homedir(), env }),
         projectsDir: env.CLOWDY_PROJECTS_DIR || join(homedir(), 'Clowdy', 'projects'),
         personalDir: env.CLOWDY_PERSONAL_DIR || join(homedir(), 'Clowdy', 'Personal'),
         workspacesDir: env.CLOWDY_WORKSPACES_DIR || join(homedir(), 'Clowdy', 'workspaces'),

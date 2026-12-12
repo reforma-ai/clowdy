@@ -93,16 +93,56 @@ describe('backendDataDir', () => {
 });
 
 describe('userConfigDir', () => {
-    test('uses ~/.clowdy for both prod and dev builds, ignoring CLOWDY_DATA_DIR', () => {
-        expect(userConfigDir({ home: '/Users/a', env: {} })).toBe('/Users/a/.clowdy');
-        expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_PROFILE: 'dev' } })).toBe('/Users/a/.clowdy');
-        expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_DATA_DIR: '/tmp/isolated' } })).toBe('/Users/a/.clowdy');
-        expect(userConfigDir({ home: 'C:\\Users\\a', env: {} })).toBe('C:\\Users\\a\\.clowdy');
-    });
-
-    test('lets CLOWDY_CONFIG_DIR override everything', () => {
+    test('uses ~/.clowdy for both prod and dev builds, including when Electron pins the default daemon data dir', () => {
+        expect(userConfigDir({ platform: 'darwin', home: '/Users/a', env: {} })).toBe('/Users/a/.clowdy');
+        expect(userConfigDir({ platform: 'darwin', home: '/Users/a', env: { CLOWDY_PROFILE: 'dev' } })).toBe(
+            '/Users/a/.clowdy'
+        );
         expect(
             userConfigDir({
+                platform: 'darwin',
+                home: '/Users/a',
+                env: {
+                    CLOWDY_PROFILE: 'dev',
+                    CLOWDY_DATA_DIR: '/Users/a/Library/Application Support/Clowdy Dev/daemon',
+                },
+            })
+        ).toBe('/Users/a/.clowdy');
+        expect(
+            userConfigDir({
+                platform: 'darwin',
+                home: '/Users/a',
+                env: { CLOWDY_DATA_DIR: '/Users/a/Library/Application Support/Clowdy/daemon' },
+            })
+        ).toBe('/Users/a/.clowdy');
+        expect(userConfigDir({ platform: 'win32', home: 'C:\\Users\\a', env: {} })).toBe('C:\\Users\\a\\.clowdy');
+        expect(
+            userConfigDir({
+                platform: 'win32',
+                home: 'C:\\Users\\a',
+                env: { CLOWDY_DATA_DIR: 'C:\\Users\\a\\AppData\\Local\\Clowdy\\daemon' },
+            })
+        ).toBe('C:\\Users\\a\\.clowdy');
+        expect(
+            userConfigDir({
+                platform: 'linux',
+                home: '/home/a',
+                env: { CLOWDY_DATA_DIR: '/home/a/.local/share/clowdy/daemon' },
+            })
+        ).toBe('/home/a/.clowdy');
+    });
+
+    test('isolates custom CLOWDY_DATA_DIR runs and lets CLOWDY_CONFIG_DIR override everything', () => {
+        expect(
+            userConfigDir({
+                platform: 'darwin',
+                home: '/Users/a',
+                env: { CLOWDY_DATA_DIR: '/tmp/isolated' },
+            })
+        ).toBe('/tmp/isolated');
+        expect(
+            userConfigDir({
+                platform: 'darwin',
                 home: '/Users/a',
                 env: { CLOWDY_DATA_DIR: '/tmp/isolated', CLOWDY_CONFIG_DIR: '/tmp/cfg' },
             })
