@@ -72,7 +72,7 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
     }
 
     return (
-        <div className={styles.question}>
+        <div className={styles.question} data-open-question={question.questionId}>
             <QuestionPanel
                 question={question}
                 itemId={itemId}

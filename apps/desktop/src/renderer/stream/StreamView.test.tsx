@@ -2067,4 +2067,58 @@ describe('StreamView', () => {
             expect(container.querySelector('[data-turn-card]')).toBeNull();
         });
     });
+
+    describe('keeping the first question visible when a tall question opens', () => {
+        it('scrolls the first question to the top instead of sticking to the bottom, and hides the scroll-to-latest button', async () => {
+            const asked = item(0, { kind: 'user', text: 'Configure cloud' });
+            const open = item(1, {
+                kind: 'question',
+                questionId: 'q-tall',
+                title: 'First question?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'First question?', options: [{ id: 'a', label: 'Option A' }] },
+                    { id: 'q2', prompt: 'Second question?', options: [{ id: 'b', label: 'Option B' }] },
+                ],
+            });
+
+            await act(async () => root.render(<StreamView items={[asked]} active onAnswerQuestions={vi.fn()} />));
+
+            const scroll = container.querySelector<HTMLDivElement>('[data-stick-at-bottom]')!;
+            Object.defineProperty(scroll, 'clientHeight', { value: 600, configurable: true });
+            Object.defineProperty(scroll, 'scrollHeight', { value: 2000, configurable: true });
+            vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect);
+
+            const originalRects = HTMLElement.prototype.getClientRects;
+            const originalRect = HTMLElement.prototype.getBoundingClientRect;
+            vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+                if (this.dataset.openQuestion === 'q-tall') {
+                    return [{ width: 400, height: 1200 }] as unknown as DOMRectList;
+                }
+                return originalRects.call(this);
+            });
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+                if (this.dataset.openQuestion === 'q-tall') {
+                    return { top: 400 - scroll.scrollTop } as DOMRect;
+                }
+                return originalRect.call(this);
+            });
+
+            try {
+                await act(async () =>
+                    root.render(<StreamView items={[asked, open]} active questionOpen onAnswerQuestions={vi.fn()} />)
+                );
+
+                // 400 - 24 = 376, clamped inside [0, 1400], NOT 1400 (the bottom).
+                expect(scroll.scrollTop).toBe(376);
+                expect(
+                    container
+                        .querySelector('button[aria-label="Scroll to latest messages"]')
+                        ?.hasAttribute('data-hidden')
+                ).toBe(true);
+            } finally {
+                vi.restoreAllMocks();
+            }
+        });
+    });
 });
