@@ -117,8 +117,13 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const trimmedName = name.trim();
     const nameCheck = trimmedName ? mcpServerInputSchema.shape.name.safeParse(trimmedName) : undefined;
     const nameError = nameCheck && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
-    const scopeTarget = projectName ? `sessions in ${projectName}` : 'all agent sessions';
-    const description = server ? `Changes apply to new ${scopeTarget}` : `Available to ${scopeTarget}`;
+    const description = server
+        ? projectName
+            ? `Changes apply to new sessions in ${projectName}`
+            : 'Changes apply to new agent sessions'
+        : projectName
+          ? `Available to sessions in ${projectName}`
+          : 'Available to all agent sessions';
 
     const submit = async () => {
         if (pending || !candidate.input) return;
