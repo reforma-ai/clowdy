@@ -13,7 +13,7 @@ export function socialErrorMessage(code: string, provider: string | null | undef
         expired: 'This sign-in expired. Try again',
         cancelled: `Sign-in with ${name} was cancelled`,
         failed: `Couldn’t sign in with ${name}. Try again`,
-        no_account: `No account is connected to this ${name} account. Create an account or sign in another way`,
+        no_account: `No account is connected to this ${name} account. Sign in another way`,
         email_taken: `An account already uses this email. Sign in to it, then connect ${name} from your account`,
         email_unverified: `Your ${name} account has no verified email`,
         registration_closed: 'This server doesn’t create new accounts',

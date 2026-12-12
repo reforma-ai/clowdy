@@ -697,9 +697,9 @@ export interface BackendAuthCapabilities {
 /** A social sign-in provider: Google (OpenID Connect) or GitHub (OAuth). */
 export type BackendSocialProviderId = 'google' | 'github';
 /**
- * Why a provider round trip started with `POST /auth/social/start` ends: `sign-in` signs in an account already connected to
- * that provider account, `register` creates a new account from a provider-verified email (and signs in when the provider
- * account is already connected), `link` connects the provider account to the signed-in account.
+ * Why a provider round trip started with `POST /auth/social/start` ends: `sign-in` signs in a connected account or creates
+ * one when public social registration is open, `register` creates a new account from a provider-verified email (and
+ * signs in when the provider account is already connected), `link` connects the provider account to the signed-in account.
  */
 export type BackendSocialIntent = 'sign-in' | 'register' | 'link';
 /** A Desktop sign-in the page was opened for (`?desktop=<id>&state=<state>`); the callback leads back to it. */
