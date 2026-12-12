@@ -518,7 +518,7 @@ export class BrowserViews {
         setAnnotationSurfacePageVisible(this.#window, pageVisible);
     }
 
-    #create(existing: WebContents | undefined, activate: boolean, space: string | null): Tab {
+    #create(existing: WebContents | undefined, activate: boolean, space: string | null, initialLocalUrl?: string): Tab {
         const view = new WebContentsView(
             existing
                 ? { webContents: existing }
@@ -560,7 +560,7 @@ export class BrowserViews {
         if (space !== null && space === this.#space) {
             if (activate || this.#selected === null) this.#selected = tab.id;
         } else if (activate || !this.#selection.has(space)) this.#selection.set(space, tab.id);
-        this.#secure(contents);
+        this.#secure(contents, initialLocalUrl);
         contents.once('destroyed', () => {
             const closed = this.#userClosing.get(contents.id);
             this.#userClosing.delete(contents.id);
@@ -660,7 +660,7 @@ export class BrowserViews {
         return tab;
     }
 
-    #secure(contents: WebContents): void {
+    #secure(contents: WebContents, initialLocalUrl?: string): void {
         installBluetoothChooser(contents, id => this.windowFor(id));
         let externalPrompt = false;
         const offerExternal = (target: string) => {
@@ -693,13 +693,21 @@ export class BrowserViews {
                 });
         };
         contents.on('will-navigate', event => {
+            const targetFile = localFileUrl(event.url);
+            // The window-open handler checked this exact file against the local opener before the new tab had a URL.
+            const firstLocalNavigation = targetFile !== null && targetFile === initialLocalUrl;
+            initialLocalUrl = undefined;
             // A page that is a file of this computer may link to another file, as a folder of pages does; a web page never may.
-            if (localFileUrl(contents.getURL()) && localFileUrl(event.url)) return;
+            if (targetFile && (firstLocalNavigation || localFileUrl(contents.getURL()))) return;
             if (!browserUrl(event.url) || this.#remoteBlocked(contents, event.url)) {
                 event.preventDefault();
                 offerExternal(event.url);
             }
         });
+        if (initialLocalUrl)
+            contents.once('did-navigate', () => {
+                initialLocalUrl = undefined;
+            });
         contents.on('will-redirect', event => {
             if (!browserUrl(event.url) || this.#remoteBlocked(contents, event.url)) event.preventDefault();
         });
@@ -907,7 +915,7 @@ export class BrowserViews {
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
             // A page that is a file may open another file in a tab (a link with `target="_blank"` in a folder of pages), though not in a window; a web page may open no file.
-            const localTab = disposition !== 'new-window' && localFileUrl(contents.getURL()) && localFileUrl(url);
+            const localTab = disposition !== 'new-window' && localFileUrl(contents.getURL()) ? localFileUrl(url) : null;
             if (!browserUrl(url) && !localTab) {
                 offerExternal(url);
                 return { action: 'deny' };
@@ -929,8 +937,12 @@ export class BrowserViews {
                 action: 'allow',
                 createWindow: options => {
                     const existing = (options as typeof options & { webContents?: WebContents }).webContents;
-                    const opener = this.#tabs.find(item => item.view.webContents === contents);
-                    const tab = this.#create(existing, disposition !== 'background-tab', opener?.space ?? this.#space);
+                    const tab = this.#create(
+                        existing,
+                        disposition !== 'background-tab',
+                        sourceTab?.space ?? this.#space,
+                        existing && localTab ? localTab : undefined
+                    );
                     if (!existing) setImmediate(() => void tab.view.webContents.loadURL(url).catch(() => undefined));
                     return tab.view.webContents;
                 },
