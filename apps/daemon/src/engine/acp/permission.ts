@@ -47,7 +47,7 @@ function commandOf(input: unknown): string | undefined {
         return undefined;
     }
 
-    for (const key of ['command', 'cmd']) {
+    for (const key of ['command', 'cmd', 'CommandLine']) {
         const value = input[key];
 
         if (Array.isArray(value) && value.length > 0 && value.every(part => typeof part === 'string')) {
@@ -80,7 +80,7 @@ function pathsOf({ locations, content, rawInput }: PermissionParams['toolCall'])
     const found = [
         ...(locations ?? []).map(location => text(location?.path)),
         ...(content ?? []).flatMap(diffPaths),
-        firstText(rawInput, ['file_path', 'filePath', 'path']),
+        firstText(rawInput, ['file_path', 'filePath', 'path', 'Path']),
     ];
 
     return [...new Set(found.filter((path): path is string => path !== undefined))];
@@ -128,7 +128,7 @@ function subjectOf(call: PermissionParams['toolCall']): ApprovalSubject {
         const command = commandOf(call.rawInput) ?? text(call.title);
 
         if (command) {
-            const cwd = firstText(call.rawInput, ['cwd', 'workdir']);
+            const cwd = firstText(call.rawInput, ['cwd', 'workdir', 'Cwd']);
 
             return { kind: 'command', command, ...(cwd && { cwd }) };
         }

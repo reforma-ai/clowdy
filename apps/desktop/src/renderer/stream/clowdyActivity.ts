@@ -26,7 +26,12 @@ export function clowdyCommand(name: string, input: unknown): ClowdyCommand | und
         )
     )
         return undefined;
-    const command = typeof input === 'string' ? input : isRecord(input) ? (input.command ?? input.cmd) : undefined;
+    const command =
+        typeof input === 'string'
+            ? input
+            : isRecord(input)
+              ? (input.command ?? input.cmd ?? input.CommandLine)
+              : undefined;
     const argv = Array.isArray(command)
         ? command.every(part => typeof part === 'string')
             ? commandArgv(command)

@@ -625,6 +625,38 @@ describe('ToolCard', () => {
         expect(container.querySelector('pre')?.textContent).toBe('$ bun install\n\ndone');
     });
 
+    it('renders Antigravity run_command with toolSummary title, CommandLine body and clowdy activity', async () => {
+        await draw({
+            name: 'run_command',
+            input: { CommandLine: 'git status', WaitMsBeforeAsync: 5000, toolSummary: 'Git status check' },
+            output: 'On branch main',
+        });
+
+        expect(header().textContent).toContain('Git status check');
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ git status\n\nOn branch main');
+        expect(container.textContent).not.toContain('WaitMsBeforeAsync');
+
+        await draw({
+            name: 'run_command',
+            input: { CommandLine: 'clowdy task list', toolSummary: 'List tasks' },
+            output: '{"tasks":[]}',
+        });
+        expect(container.textContent).toContain('Listed 0 tasks');
+
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ cwd: '/work/project' }}>
+                    <ToolCard
+                        call={call({ name: 'read_file', input: { Path: '/work/project/src/a.ts', StartLine: 1 } })}
+                    />
+                </StreamLinksContext>
+            )
+        );
+        expect(container.textContent).toContain('Reading file');
+        expect(container.querySelector('code')?.textContent).toBe('src/a.ts');
+    });
+
     it('shows the command in the header when the description is missing or blank', async () => {
         for (const description of [undefined, '   ']) {
             await draw({ name: 'Bash', input: { command: 'bun install', description } });

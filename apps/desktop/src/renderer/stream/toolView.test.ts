@@ -150,6 +150,49 @@ describe('describeTool', () => {
 
     it('recognizes provider commands, web pages, file operations and skills', () => {
         expect(describeTool('exec_command', { cmd: 'pwd' })).toMatchObject({ icon: 'terminal', target: 'pwd' });
+        expect(
+            describeTool('run_command', {
+                CommandLine: 'git status',
+                WaitMsBeforeAsync: 5000,
+                toolSummary: 'Git status check',
+            })
+        ).toEqual({
+            icon: 'terminal',
+            verb: 'Git status check',
+            target: 'git status',
+        });
+        expect(describeTool('run_command', { CommandLine: 'pwd' })).toMatchObject({
+            icon: 'terminal',
+            verb: '',
+            target: 'pwd',
+        });
+        expect(describeTool('read_file', { Path: 'src/a.ts', StartLine: 1, EndLine: 5 })).toEqual({
+            icon: 'file',
+            verb: 'Reading file',
+            target: 'src/a.ts',
+            fileOperation: true,
+        });
+        expect(describeTool('edit_file', { Path: 'src/a.ts' })).toMatchObject({
+            icon: 'edit',
+            verb: 'Editing file',
+            target: 'src/a.ts',
+            fileOperation: true,
+        });
+        expect(describeTool('search_web', { query: 'clowdy acp' })).toMatchObject({
+            icon: 'search',
+            verb: 'Searching',
+            target: 'clowdy acp',
+        });
+        expect(describeTool('custom_action', { toolSummary: 'Check background queue', targetId: 'q-1' })).toEqual({
+            icon: 'tool',
+            verb: 'Check background queue',
+            target: 'q-1',
+            shownKeys: ['toolSummary', 'targetId'],
+        });
+        expect(classifyTool('read_file', { Path: 'a.ts' })).toEqual({ activity: 'read', target: 'a.ts' });
+        expect(classifyTool('write_file', { Path: 'b.ts' })).toEqual({ activity: 'edit', target: 'b.ts' });
+        expect(classifyTool('run_command', { CommandLine: 'ls' })).toEqual({ activity: 'command' });
+        expect(classifyTool('search_web', { query: 'clowdy' })).toEqual({ activity: 'search' });
         expect(classifyTool('exec_command', {})).toEqual({ activity: 'command' });
         expect(describeTool('WebFetch', { url: 'https://example.com' })).toMatchObject({
             icon: 'web',

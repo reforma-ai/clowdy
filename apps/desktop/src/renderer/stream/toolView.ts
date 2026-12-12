@@ -89,7 +89,7 @@ function diffStat(output: unknown): ToolView['diff'] {
 export function commandOf(input: unknown): string | undefined {
     if (typeof input === 'string' && input.trim()) return input;
     if (!isRecord(input)) return undefined;
-    for (const key of ['command', 'cmd']) {
+    for (const key of ['command', 'cmd', 'CommandLine']) {
         const value = input[key];
         if (typeof value === 'string' && value.trim()) return value;
         if (Array.isArray(value) && value.length > 0 && value.every(part => typeof part === 'string')) {
@@ -99,13 +99,13 @@ export function commandOf(input: unknown): string | undefined {
     return undefined;
 }
 
-const PATH_KEYS = ['file_path', 'path', 'file', 'filePath'];
+const PATH_KEYS = ['file_path', 'path', 'file', 'filePath', 'Path'];
 
 // The names agents give their tools, as `toolKey` writes them: lower case, letters and digits only.
 const READ_TOOLS = ['read', 'readfile', 'view', 'cat'];
 const EDIT_TOOLS = ['edit', 'multiedit', 'editfile', 'strreplace', 'strreplaceeditor', 'applypatch'];
 const WRITE_TOOLS = ['write', 'writefile', 'createfile'];
-const SEARCH_TOOLS = ['grep', 'search', 'ripgrep', 'websearch'];
+const SEARCH_TOOLS = ['grep', 'search', 'ripgrep', 'websearch', 'searchweb', 'grepsearch'];
 const GLOB_TOOLS = ['glob'];
 const LIST_TOOLS = ['ls', 'list', 'listdir', 'listdirectory'];
 const COMMAND_TOOLS = ['bash', 'shell', 'run', 'runcommand', 'exec', 'execcommand', 'terminal', 'command'];
@@ -203,7 +203,7 @@ export const isImageGenerationTool = (name: string) =>
 
 /** What the agent says a command does: one line, and not the command again. */
 function commandTitle(input: unknown, command?: string): string {
-    for (const key of ['description', 'title']) {
+    for (const key of ['description', 'toolSummary', 'title']) {
         const title = firstString(input, [key])?.split('\n')[0]?.trim();
 
         if (title && title !== command?.trim()) return title;
@@ -321,10 +321,18 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         return { icon: 'folder', verb: 'Creating folder', target: firstString(input, PATH_KEYS) };
 
     if (SEARCH_TOOLS.includes(key))
-        return { icon: 'search', verb: 'Searching', target: firstString(input, ['pattern', 'query', 'q']) };
+        return {
+            icon: 'search',
+            verb: 'Searching',
+            target: firstString(input, ['pattern', 'query', 'q', 'Pattern', 'Query']),
+        };
 
     if ([...GLOB_TOOLS, ...LIST_TOOLS].includes(key))
-        return { icon: 'search', verb: 'Finding files', target: firstString(input, ['pattern', 'path']) };
+        return {
+            icon: 'search',
+            verb: 'Finding files',
+            target: firstString(input, ['pattern', 'path', 'Path', 'SearchDirectory', 'DirectoryPath']),
+        };
 
     if (COMMAND_TOOLS.includes(key)) {
         const command = commandOf(input);
@@ -336,26 +344,30 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         };
     }
 
+    const summary = firstString(input, ['toolSummary']);
     const targetEntry = isRecord(input)
         ? Object.entries(input).find(
               (entry): entry is [string, string] =>
-                  typeof entry[1] === 'string' && entry[1] !== '' && entry[1].length <= 80
+                  entry[0] !== 'toolSummary' && typeof entry[1] === 'string' && entry[1] !== '' && entry[1].length <= 80
           )
         : undefined;
     const target = targetEntry?.[1];
 
     const mcp = /^mcp(?:__|[/. :])/i.test(name);
-    const verb = humanize(name) || 'Tool';
+    const verb = summary || humanize(name) || 'Tool';
+    const shownKeys = [summary ? 'toolSummary' : undefined, targetEntry?.[0]].filter(
+        (key): key is string => key !== undefined
+    );
 
     const waiting =
         ['wait', 'waitagent'].includes(key) || (key === 'taskoutput' && (!isRecord(input) || input.block !== false));
 
     return {
         icon: waiting ? 'clock' : mcp ? 'mcp' : 'tool',
-        verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb,
+        verb: mcp && !summary ? verb.replace(/^Mcp\b/, 'MCP') : verb,
         target,
         // The chip shows this value: the opened call keeps the rest of the input.
-        ...(targetEntry && { shownKeys: [targetEntry[0]] }),
+        ...(shownKeys.length > 0 && { shownKeys }),
     };
 }
 
@@ -382,7 +394,10 @@ export function classifyTool(name: string, input: unknown): { activity: ToolActi
 
     // A listing with no folder named is the working folder.
     if (LIST_TOOLS.includes(key))
-        return { activity: 'list', target: firstString(input, ['path', 'dir', 'directory']) ?? '.' };
+        return {
+            activity: 'list',
+            target: firstString(input, ['path', 'Path', 'dir', 'directory', 'DirectoryPath']) ?? '.',
+        };
 
     if (COMMAND_TOOLS.includes(key)) return { activity: 'command' };
 

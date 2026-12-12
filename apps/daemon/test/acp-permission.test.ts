@@ -39,6 +39,16 @@ describe('classify', () => {
             classify({ toolCall: { title: 'Run', kind: 'execute', rawInput: { cmd: 'pwd' } }, options: OPTIONS })
                 .subject
         ).toEqual({ kind: 'command', command: 'pwd' });
+        expect(
+            classify({
+                toolCall: {
+                    title: 'Run',
+                    kind: 'execute',
+                    rawInput: { CommandLine: 'git status', toolSummary: 'Check status' },
+                },
+                options: OPTIONS,
+            }).subject
+        ).toEqual({ kind: 'command', command: 'git status' });
     });
 
     test('a command that says nothing of its text is shown by the title the agent gave it', () => {
