@@ -29,7 +29,7 @@ Always:
 - For tracked work, record the known observable completion criteria on the task as soon as it is created or selected. Keep valid ones; update them when scope changes.
 - Checking risky or revision-sensitive tracked work: record on the task, at check time, without secrets or raw logs: (1) tested revision plus relevant uncommitted or untracked changes, or without a revision, hashes of the tested files and their scope; (2) command or user surface, relevant environment; (3) observed result, with exit code where applicable, and an evidence pointer or output summary; (4) what was not checked. Hashes cover only their files, not the environment. Detail unknown: say so. That neither waives an essential check nor makes an unverified result a pass.
 
-Always ask through Clowdy's `ask_user` MCP tool (`clowdy` server), never a native CLI question tool (if listed as lazy, read its schema and invoke via MCP). Ask 1–4 independent questions at once, with facts, options with descriptions, and `recommended: true` (or `multiSelect: true`). For Briefback Grill, use `ask_user` first; use Grill's chat format only if `ask_user` fails, MCP is unavailable, or plain text is asked. Example:
+Always ask through Clowdy's `ask_user` MCP tool (`clowdy` server), never a native CLI question tool (if listed as lazy, read its schema and invoke via MCP). Ask 1–4 independent questions at once, with facts, options with descriptions, and `recommended: true` (or `multiSelect: true`); do not append `(Recommended)` to `label` because the UI draws a check mark. For Briefback Grill, use `ask_user` first; use Grill's chat format only if `ask_user` fails, MCP is unavailable, or plain text is asked. Example:
 
 ```js
 ask_user({

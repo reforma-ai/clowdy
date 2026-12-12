@@ -45,3 +45,41 @@ test('pauseQuestion without a transport default keeps durable behavior', async (
     await tool.execute(input, AbortSignal.abort()).catch(() => undefined);
     expect(paused).toBe(true);
 });
+
+test('ask_user strips trailing "(Recommended)" text from labels and marks recommended: true', async () => {
+    let captured: unknown;
+    const tool = askUserTool(
+        {
+            directQuestionDefault: true,
+            pauseQuestion: (_runId: string, payload: unknown) => {
+                captured = payload;
+            },
+        } as unknown as ToolDeps,
+        { id: 'run' } as Run
+    );
+    await tool
+        .execute(
+            {
+                questions: [
+                    {
+                        id: 'pick',
+                        prompt: 'Choose one',
+                        options: [
+                            { id: 'direct', label: 'Direct SSH (Recommended)', recommended: true },
+                            { id: 'paired', label: 'Paired host (recommended)' },
+                        ],
+                    },
+                ],
+            },
+            AbortSignal.abort(),
+            true
+        )
+        .catch(() => undefined);
+    expect(captured).toMatchObject({
+        recommended: 'direct',
+        options: [
+            { id: 'direct', label: 'Direct SSH', recommended: true },
+            { id: 'paired', label: 'Paired host', recommended: true },
+        ],
+    });
+});

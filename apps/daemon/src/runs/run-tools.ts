@@ -15,12 +15,32 @@ export function isQuestionTool(name: string, titles: readonly string[] = []): bo
     return name === ASK_USER || titles.includes(name);
 }
 
+const TRAILING_RECOMMENDED = /\s+\(recommended\)\s*$/i;
+
+function normalizeOptionLabel(label: string, recommended?: boolean): { label: string; recommended?: boolean } {
+    if (!TRAILING_RECOMMENDED.test(label)) return { label, recommended };
+    const cleaned = label.replace(TRAILING_RECOMMENDED, '').trimEnd();
+    return {
+        label: cleaned || label,
+        recommended: true,
+    };
+}
+
 const optionSchema = z.object({
     id: z.string().trim().min(1).describe('Unique option id'),
-    label: z.string().trim().min(1).describe('Option label shown to the user'),
+    label: z
+        .string()
+        .trim()
+        .min(1)
+        .describe('Option label shown to the user; do not append "(Recommended)" when using recommended: true'),
     description: z.string().optional().describe('One short sentence under the label: what this choice means or costs'),
     consequence: z.string().optional().describe('Alias for description'),
-    recommended: z.boolean().optional().describe('True on an option you recommend: marks it as your recommendation'),
+    recommended: z
+        .boolean()
+        .optional()
+        .describe(
+            'True on an option you recommend: shows a check mark beside it instead of writing "(Recommended)" in the label'
+        ),
 });
 
 const questionSchema = z.object({
@@ -89,11 +109,12 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                 ...(question.multiSelect && { multiSelect: true }),
                 options: question.options.map(option => {
                     const description = option.description ?? option.consequence;
+                    const normalizedOption = normalizeOptionLabel(option.label, option.recommended);
                     return {
                         id: option.id,
-                        label: option.label,
+                        label: normalizedOption.label,
                         ...(description && { description }),
-                        ...(option.recommended && { recommended: true }),
+                        ...(normalizedOption.recommended && { recommended: true }),
                     };
                 }),
             }));

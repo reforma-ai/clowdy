@@ -85,6 +85,24 @@ describe('QuestionPanel', () => {
         expect(row('Everyone')?.querySelector('[aria-label="Recommended option"]')).toBeNull();
     });
 
+    it('hides redundant "(Recommended)" suffix from recommended option labels', async () => {
+        await draw(
+            {
+                options: [
+                    { id: 'admins', label: 'Admins only (Recommended)' },
+                    { id: 'everyone', label: 'Everyone (Recommended)' },
+                ],
+                recommended: 'admins',
+            },
+            vi.fn()
+        );
+
+        expect(row('Admins only')?.textContent).toBe('1Admins only');
+        expect(row('Admins only')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
+        // Unmarked rows keep their text if the option wasn't flagged as recommended.
+        expect(row('Everyone (Recommended)')?.textContent).toBe('2Everyone (Recommended)');
+    });
+
     it('requires an explicit choice before sending when starting unselected', async () => {
         const onAnswer = vi.fn();
 

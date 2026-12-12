@@ -100,15 +100,21 @@ export function QuestionProse({
     );
 }
 
+function stripRecommendedSuffix(label: string): string {
+    const stripped = label.replace(/\s+\(recommended\)\s*$/i, '').trimEnd();
+    return stripped || label;
+}
+
 /** The label of the option the agent recommends, with a check mark after it whose tip says so. The mark sticks to the last word, so it never wraps onto a line of its own. */
 function WithRecommendedMark({ label }: { label: string }) {
-    const split = label.lastIndexOf(' ') + 1;
+    const text = stripRecommendedSuffix(label);
+    const split = text.lastIndexOf(' ') + 1;
 
     return (
         <>
-            {label.slice(0, split)}
+            {text.slice(0, split)}
             <span className={styles.tail}>
-                {label.slice(split)}
+                {text.slice(split)}
                 <TooltipTrigger>
                     {/* The tip is for the pointer: the mark is no stop of its own in the list, and its meaning is in the name. */}
                     <Focusable excludeFromTabOrder>
