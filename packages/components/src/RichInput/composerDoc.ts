@@ -9,6 +9,31 @@ import type {
     RichInputTriggerItem,
 } from './types';
 
+export const singleLineFence = /^```(?!`)((?:(?!```)[^\n])+?)(?<!`)```$/;
+export const singleBacktickCode = /(?<![\\`])`([^`\s](?:[^`\n]*[^`\s])?)`(?!`)/;
+
+export function codeBlockFromText(text: string): ComposerDoc | undefined {
+    const normalized = text.replaceAll(/\r\n?/g, '\n').replace(/\n$/, '');
+    const multiline = /^(`{3,})([\w+-]*)\n(?:([\s\S]*?)\n)?\1`*$/.exec(normalized);
+    const singleLine = multiline ? null : singleLineFence.exec(normalized);
+    const code = multiline ? (multiline[3] ?? '') : singleLine?.[1];
+
+    if (code === undefined || (singleLine && !code.trim())) return;
+    // A clipboard selection spanning several fences is ordinary Markdown, not one block.
+    if (
+        multiline &&
+        code.split('\n').some(line => /^`{3,}[ \t]*$/.test(line) && line.trim().length >= multiline[1]!.length)
+    ) {
+        return;
+    }
+
+    return {
+        type: 'codeBlock',
+        attrs: { language: multiline?.[2] || null },
+        content: code ? [{ type: 'text', text: code }] : [],
+    };
+}
+
 export function emptyComposerDoc(): ComposerDoc {
     return {
         type: 'doc',
@@ -152,6 +177,17 @@ export function docToPlainText(doc: ComposerDoc, serializeMention?: RichInputMen
             for (const child of node.content ?? []) {
                 walkBlock(child);
             }
+
+            return;
+        }
+
+        if (node.type === 'codeBlock') {
+            const code = (node.content ?? []).map(child => child.text ?? '').join('');
+            const language =
+                typeof node.attrs?.language === 'string' ? node.attrs.language.replace(/[`\r\n]/g, '') : '';
+            const fenceLength = (code.match(/`+/g) ?? []).reduce((length, run) => Math.max(length, run.length + 1), 3);
+            const fence = '`'.repeat(fenceLength);
+            parts.push(`${fence}${language}\n${code}\n${fence}`);
 
             return;
         }

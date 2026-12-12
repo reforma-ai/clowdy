@@ -39,6 +39,16 @@ describe('classify', () => {
             classify({ toolCall: { title: 'Run', kind: 'execute', rawInput: { cmd: 'pwd' } }, options: OPTIONS })
                 .subject
         ).toEqual({ kind: 'command', command: 'pwd' });
+        expect(
+            classify({
+                toolCall: {
+                    title: 'Run',
+                    kind: 'execute',
+                    rawInput: { CommandLine: 'git status', toolSummary: 'Check status' },
+                },
+                options: OPTIONS,
+            }).subject
+        ).toEqual({ kind: 'command', command: 'git status' });
     });
 
     test('a command that says nothing of its text is shown by the title the agent gave it', () => {
@@ -72,6 +82,16 @@ describe('classify', () => {
                 options: OPTIONS,
             }).key
         ).toBe('file:/a\n/b');
+        expect(
+            classify({
+                toolCall: {
+                    title: 'Edit notebook',
+                    kind: 'edit',
+                    rawInput: { notebook_path: '/work/analysis.ipynb', new_source: 'print(1)' },
+                },
+                options: OPTIONS,
+            }).subject
+        ).toEqual({ kind: 'file_change', paths: ['/work/analysis.ipynb'] });
     });
 
     test('a version 2 diff names its files in its changes, a move with the old path and the new', () => {

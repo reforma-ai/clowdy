@@ -5,7 +5,7 @@ import { commandArgv } from './clowdyActivity/shell';
 import { formatTask } from './clowdyActivity/task';
 import { formatThread } from './clowdyActivity/thread';
 import { formatWorkflow } from './clowdyActivity/workflow';
-import { isRecord } from './toolView';
+import { COMMAND_TOOLS, isRecord, toolKey } from './toolView';
 
 import type { ClowdyActivity } from './clowdyActivity/types';
 
@@ -20,13 +20,13 @@ export interface ClowdyCommand {
 
 /** Recognize the invocation independently of its result and execution state. */
 export function clowdyCommand(name: string, input: unknown): ClowdyCommand | undefined {
-    if (
-        !['bash', 'shell', 'run', 'runcommand', 'exec', 'execcommand', 'terminal', 'command'].includes(
-            name.toLowerCase().replace(/[^a-z0-9]/g, '')
-        )
-    )
-        return undefined;
-    const command = typeof input === 'string' ? input : isRecord(input) ? (input.command ?? input.cmd) : undefined;
+    if (!COMMAND_TOOLS.includes(toolKey(name))) return undefined;
+    const command =
+        typeof input === 'string'
+            ? input
+            : isRecord(input)
+              ? (input.command ?? input.cmd ?? input.CommandLine)
+              : undefined;
     const argv = Array.isArray(command)
         ? command.every(part => typeof part === 'string')
             ? commandArgv(command)

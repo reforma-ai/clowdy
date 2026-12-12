@@ -1,6 +1,6 @@
 import { Chip } from '@clowdy/components/Chip';
 import { observer } from 'mobx-react-lite';
-import { use, useEffect, useState } from 'react';
+import { isValidElement, use, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
 import { SkillChip } from '../../../features/chats/MentionChip';
@@ -22,8 +22,15 @@ import { isExplicitSpacedPath, isSpacedPathCandidate, pathExists } from '../path
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
 import { TaskKeyChip } from '../TaskKeyChip';
 
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
+
+function plainText(node: ReactNode): string {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(plainText).join('');
+    if (isValidElement<{ children?: ReactNode }>(node)) return plainText(node.props.children);
+    return '';
+}
 
 type StreamdownInlineCodeProps = ComponentProps<'code'> &
     ExtraProps & {
@@ -42,7 +49,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const { taskOfKey, skillOfName, chatOfId, machineContentUnavailable } = use(StreamLinksContext);
     const attachments = use(AttachmentReferences);
     const annotations = use(AnnotationReferences);
-    const text = children?.toString() ?? '';
+    const text = plainText(children);
     if (annotations && text.startsWith('browser-comment:')) {
         const index = annotations.findIndex(item => item.id === text.slice('browser-comment:'.length));
         if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;

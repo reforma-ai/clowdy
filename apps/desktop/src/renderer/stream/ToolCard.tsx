@@ -38,7 +38,7 @@ import {
 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
-import { use, useCallback, useEffect, useState } from 'react';
+import { Fragment, use, useCallback, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { NativeSurface } from '../shared/NativeSurface';
@@ -57,6 +57,8 @@ import {
     isBrowserCall,
     isImageGenerationTool,
     isRecord,
+    mcpArguments,
+    mcpPayload,
     relativeToolPath,
     type ToolIcon,
 } from './toolView';
@@ -143,7 +145,17 @@ function payloadText(value: unknown): string {
 }
 
 /** A block of the opened call. A call with one block needs no label: what it is, is plain. */
-function Section({ label, text, danger }: { label?: string; text: string; danger?: boolean }) {
+function Section({
+    label,
+    text,
+    items,
+    danger,
+}: {
+    label?: string;
+    text?: string;
+    items?: readonly [string, unknown][];
+    danger?: boolean;
+}) {
     return (
         <div className={styles.section}>
             {label && (
@@ -151,9 +163,20 @@ function Section({ label, text, danger }: { label?: string; text: string; danger
                     {label}
                 </Text>
             )}
-            <pre className={styles.pre} data-danger={danger || undefined}>
-                {text}
-            </pre>
+            {items ? (
+                <dl className={styles.args}>
+                    {items.map(([key, value]) => (
+                        <Fragment key={key}>
+                            <dt>{key}</dt>
+                            <dd>{payloadText(value)}</dd>
+                        </Fragment>
+                    ))}
+                </dl>
+            ) : (
+                <pre className={styles.pre} data-danger={danger || undefined}>
+                    {text}
+                </pre>
+            )}
         </div>
     );
 }
@@ -713,10 +736,13 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
     const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
+    const mcpArgs = !hidesCommand && !log && !compactInput ? mcpArguments(call.name, call.input) : undefined;
+    const rawMcpInput =
+        !hidesCommand && !log && !compactInput && !mcpArgs ? mcpPayload(call.name, call.input) : undefined;
     const visual = !hideImages && isVisualAction(call) && (call.images?.length ?? 0) > 0;
     // The pictures of a browser call are shown small beside its title and in full when it is opened.
     const shots = browser && item && !hideImages ? (call.images ?? []) : [];
-    const blocks: { label: string; text: string; danger?: boolean }[] = [];
+    const blocks: { label: string; text?: string; items?: readonly [string, unknown][]; danger?: boolean }[] = [];
 
     if (command === undefined) {
         const edited = typeof oldText === 'string' || typeof newText === 'string';
@@ -724,13 +750,16 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
         if (typeof oldText === 'string') blocks.push({ label: 'Original text', text: payloadText(oldText) });
         if (typeof newText === 'string') blocks.push({ label: 'Requested text', text: payloadText(newText) });
         if (args) blocks.push({ label: 'Arguments', text: payloadText(args) });
+        if (mcpArgs && mcpArgs.length > 0) blocks.push({ label: 'Arguments', items: mcpArgs });
 
         // A browser call shows its code alone: its title is the header, and the rest of its input is the daemon's own bookkeeping.
         const body = browser
             ? firstString(call.input, ['code'])
-            : !hidesCommand && !log && !compactInput && !edited
-              ? inputText(call.input, shownKeys)
-              : undefined;
+            : rawMcpInput !== undefined
+              ? inputText(rawMcpInput)
+              : !hidesCommand && !log && !compactInput && !edited && !mcpArgs
+                ? inputText(call.input, shownKeys)
+                : undefined;
 
         if (body) blocks.push({ label: browser ? 'Code' : 'Input', text: payloadText(body) });
         if (hasOutput) blocks.push({ label: log ? 'Log' : 'Output', text: payloadText(call.output) });
@@ -776,6 +805,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
                                                 : block.label
                                         }
                                         text={block.text}
+                                        items={block.items}
                                         danger={block.danger}
                                     />
                                 ))}

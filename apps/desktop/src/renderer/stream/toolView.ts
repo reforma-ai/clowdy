@@ -89,7 +89,7 @@ function diffStat(output: unknown): ToolView['diff'] {
 export function commandOf(input: unknown): string | undefined {
     if (typeof input === 'string' && input.trim()) return input;
     if (!isRecord(input)) return undefined;
-    for (const key of ['command', 'cmd']) {
+    for (const key of ['command', 'cmd', 'CommandLine']) {
         const value = input[key];
         if (typeof value === 'string' && value.trim()) return value;
         if (Array.isArray(value) && value.length > 0 && value.every(part => typeof part === 'string')) {
@@ -99,20 +99,31 @@ export function commandOf(input: unknown): string | undefined {
     return undefined;
 }
 
-const PATH_KEYS = ['file_path', 'path', 'file', 'filePath'];
+const PATH_KEYS = ['file_path', 'path', 'file', 'filePath', 'Path', 'notebook_path', 'notebookPath'];
 
 // The names agents give their tools, as `toolKey` writes them: lower case, letters and digits only.
 const READ_TOOLS = ['read', 'readfile', 'view', 'cat'];
-const EDIT_TOOLS = ['edit', 'multiedit', 'editfile', 'strreplace', 'strreplaceeditor', 'applypatch'];
+const EDIT_TOOLS = ['edit', 'multiedit', 'editfile', 'notebookedit', 'strreplace', 'strreplaceeditor', 'applypatch'];
 const WRITE_TOOLS = ['write', 'writefile', 'createfile'];
-const SEARCH_TOOLS = ['grep', 'search', 'ripgrep', 'websearch'];
-const GLOB_TOOLS = ['glob'];
+const SEARCH_TOOLS = ['grep', 'search', 'ripgrep', 'websearch', 'searchweb', 'grepsearch'];
+const GLOB_TOOLS = ['glob', 'findbyname'];
 const LIST_TOOLS = ['ls', 'list', 'listdir', 'listdirectory'];
-const COMMAND_TOOLS = ['bash', 'shell', 'run', 'runcommand', 'exec', 'execcommand', 'terminal', 'command'];
+export const COMMAND_TOOLS = [
+    'bash',
+    'shell',
+    'run',
+    'runcommand',
+    'exec',
+    'execcommand',
+    'terminal',
+    'command',
+    'powershell',
+    'pwsh',
+];
 const DELETE_TOOLS = ['delete', 'deletefile', 'remove', 'removefile'];
 const MOVE_TOOLS = ['move', 'movefile', 'rename', 'renamefile'];
 
-const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+export const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** The daemon's browser call, not unrelated tools that happen to mention a browser. */
 export const isBrowserCall = (name: string) => name.toLowerCase() === 'browser';
@@ -197,13 +208,58 @@ export function relativeToolPath(path: string, cwd?: string): string {
     return a.startsWith(`${b}/`) ? target.slice(root.length + 1) : path;
 }
 
+const formatMcpTool = (tool: string) =>
+    tool
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+/** MCP tool invocation shape sent by Codex (`server`/`tool`), Antigravity (`ServerName`/`ToolName`), or Claude (`mcp__<server>__<tool>`). */
+function mcpCallOf(name: string, input: unknown): { server: string; tool: string; fromInput: boolean } | undefined {
+    const server = firstString(input, ['server', 'ServerName'])?.trim();
+    const tool = firstString(input, ['tool', 'ToolName'])?.trim();
+    if (server && tool) return { server, tool, fromInput: true };
+    if (!/^mcp__/i.test(name)) return undefined;
+    const rest = name.slice(5);
+    const separator = rest.indexOf('__');
+    if (separator <= 0) return undefined;
+    const namedTool = rest.slice(separator + 2);
+    return namedTool ? { server: rest.slice(0, separator), tool: namedTool, fromInput: false } : undefined;
+}
+
+/** Unwrapped argument payload of an MCP call across Codex (`arguments`), Antigravity (`Arguments`), and Claude (direct input). */
+export function mcpPayload(name: string, input: unknown): unknown {
+    const mcp = mcpCallOf(name, input);
+    if (!mcp || !isRecord(input)) return undefined;
+    if (!mcp.fromInput) return input;
+    return (
+        input.arguments ??
+        input.Arguments ??
+        Object.fromEntries(
+            Object.entries(input).filter(
+                ([key]) => !['server', 'tool', 'ServerName', 'ToolName', 'toolSummary'].includes(key)
+            )
+        )
+    );
+}
+
+/** Non-empty key-value argument rows of an MCP call when its unwrapped payload is a record. */
+export function mcpArguments(name: string, input: unknown): readonly [string, unknown][] | undefined {
+    const mcp = mcpCallOf(name, input);
+    if (!mcp) return undefined;
+    const payload = mcpPayload(name, input);
+    if (!isRecord(payload)) return undefined;
+    return Object.entries(payload).filter(([, value]) => value !== undefined && value !== null && value !== '');
+}
+
 /** Names delivered by providers for image generation, including ACP's display title. */
 export const isImageGenerationTool = (name: string) =>
     ['imagegeneration', 'imagegen', 'imagegenimagegen'].includes(toolKey(name));
 
 /** What the agent says a command does: one line, and not the command again. */
 function commandTitle(input: unknown, command?: string): string {
-    for (const key of ['description', 'title']) {
+    for (const key of ['description', 'toolSummary', 'title']) {
         const title = firstString(input, [key])?.split('\n')[0]?.trim();
 
         if (title && title !== command?.trim()) return title;
@@ -235,6 +291,15 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
                   : 'Prepared workspace';
 
         return { icon: 'workspace', verb, target: firstString(input, ['branch']), log: true };
+    }
+    const mcpCall = mcpCallOf(name, input);
+    if (mcpCall) {
+        return {
+            icon: 'mcp',
+            verb: 'Call',
+            target: formatMcpTool(mcpCall.tool),
+            ...(mcpCall.fromInput && { shownKeys: ['server', 'tool', 'ServerName', 'ToolName'] }),
+        };
     }
 
     const key = toolKey(name);
@@ -286,6 +351,12 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     if (['webfetch', 'fetch'].includes(key))
         return { icon: 'web', verb: 'Fetching page', target: firstString(input, ['url']) };
 
+    if (['listmcpresourcestool', 'listmcpresources', 'listresources'].includes(key))
+        return { icon: 'mcp', verb: 'Listing resources', target: firstString(input, ['server', 'ServerName']) };
+
+    if (['readmcpresourcetool', 'readmcpresource', 'readresource'].includes(key))
+        return { icon: 'mcp', verb: 'Reading resource', target: firstString(input, ['uri', 'Uri']) };
+
     if (key === 'toolsearch') {
         const query = firstString(input, ['query']);
         return { icon: 'search', verb: 'Searching tools', target: query?.replace(/^select:/i, ''), compactInput: true };
@@ -321,10 +392,18 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         return { icon: 'folder', verb: 'Creating folder', target: firstString(input, PATH_KEYS) };
 
     if (SEARCH_TOOLS.includes(key))
-        return { icon: 'search', verb: 'Searching', target: firstString(input, ['pattern', 'query', 'q']) };
+        return {
+            icon: 'search',
+            verb: 'Searching',
+            target: firstString(input, ['pattern', 'query', 'q', 'Pattern', 'Query']),
+        };
 
     if ([...GLOB_TOOLS, ...LIST_TOOLS].includes(key))
-        return { icon: 'search', verb: 'Finding files', target: firstString(input, ['pattern', 'path']) };
+        return {
+            icon: 'search',
+            verb: 'Finding files',
+            target: firstString(input, ['pattern', 'path', 'Path', 'SearchDirectory', 'DirectoryPath']),
+        };
 
     if (COMMAND_TOOLS.includes(key)) {
         const command = commandOf(input);
@@ -336,26 +415,30 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         };
     }
 
+    const summary = firstString(input, ['toolSummary']);
     const targetEntry = isRecord(input)
         ? Object.entries(input).find(
               (entry): entry is [string, string] =>
-                  typeof entry[1] === 'string' && entry[1] !== '' && entry[1].length <= 80
+                  entry[0] !== 'toolSummary' && typeof entry[1] === 'string' && entry[1] !== '' && entry[1].length <= 80
           )
         : undefined;
     const target = targetEntry?.[1];
 
     const mcp = /^mcp(?:__|[/. :])/i.test(name);
-    const verb = humanize(name) || 'Tool';
+    const verb = summary || humanize(name) || 'Tool';
+    const shownKeys = [summary ? 'toolSummary' : undefined, targetEntry?.[0]].filter(
+        (key): key is string => key !== undefined
+    );
 
     const waiting =
         ['wait', 'waitagent'].includes(key) || (key === 'taskoutput' && (!isRecord(input) || input.block !== false));
 
     return {
         icon: waiting ? 'clock' : mcp ? 'mcp' : 'tool',
-        verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb,
+        verb: mcp && !summary ? verb.replace(/^Mcp\b/, 'MCP') : verb,
         target,
         // The chip shows this value: the opened call keeps the rest of the input.
-        ...(targetEntry && { shownKeys: [targetEntry[0]] }),
+        ...(shownKeys.length > 0 && { shownKeys }),
     };
 }
 
@@ -367,6 +450,8 @@ export type ToolActivity = 'read' | 'list' | 'search' | 'edit' | 'command' | 'ot
  * (`WebSearch`, `WebFetch`); an edit covers writing, deleting and moving a file. Anything else is `other`.
  */
 export function classifyTool(name: string, input: unknown): { activity: ToolActivity; target?: string } {
+    if (mcpCallOf(name, input)) return { activity: 'other' };
+
     const key = toolKey(name);
     const titled = titledFile(name, input);
 
@@ -382,7 +467,10 @@ export function classifyTool(name: string, input: unknown): { activity: ToolActi
 
     // A listing with no folder named is the working folder.
     if (LIST_TOOLS.includes(key))
-        return { activity: 'list', target: firstString(input, ['path', 'dir', 'directory']) ?? '.' };
+        return {
+            activity: 'list',
+            target: firstString(input, ['path', 'Path', 'dir', 'directory', 'DirectoryPath']) ?? '.',
+        };
 
     if (COMMAND_TOOLS.includes(key)) return { activity: 'command' };
 

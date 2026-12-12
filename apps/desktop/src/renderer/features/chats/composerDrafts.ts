@@ -1,4 +1,10 @@
-import { type ComposerDoc, docToPlainText, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
+import {
+    type ComposerDoc,
+    codeBlockFromText,
+    docToPlainText,
+    emptyComposerDoc,
+    plainTextToDoc,
+} from '@clowdy/components/RichInput';
 import { startTransition, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { serializeMention } from './composerMentions';
@@ -162,25 +168,33 @@ export function hasDraftWords(doc: ComposerDoc): boolean {
 }
 
 /**
- * The document that holds a sent message's words, for editing it: a paragraph for each run of text between blank lines, as the message box writes what is
- * typed (Shift+Enter makes a paragraph, which `messageOf` joins with a blank line), and a line break for a single newline inside one. The two spaces that
- * end a line to break it in Markdown are left off, since `messageOf` writes them again: the words of a message that was not changed come back as they were
- * sent, except that the lines of a list or a fence, which the box has no node for, end with that line break, as a queued message's words do. An empty
- * message gives an empty draft.
+ * Recover editable code blocks and split prose into paragraphs at blank lines. The serializer restores
+ * the Markdown line break for each single newline in prose.
  */
 export function docOfMessage(text: string): ComposerDoc {
-    const paragraphs = text
-        .replaceAll(/\r\n?/g, '\n')
-        .trim()
-        .split(/\n(?:[ \t]*\n)+/)
-        .filter(paragraph => paragraph !== '');
-
-    if (paragraphs.length === 0) return emptyComposerDoc();
-
-    return {
-        type: 'doc',
-        content: paragraphs.flatMap(paragraph => plainTextToDoc(paragraph.replaceAll(/[ \t]+\n/g, '\n')).content ?? []),
+    const lines = text.replaceAll(/\r\n?/g, '\n').trim().split('\n');
+    const content: ComposerDoc[] = [];
+    const appendProse = (start: number, end: number) => {
+        const prose = lines
+            .slice(start, end)
+            .join('\n')
+            .replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '');
+        for (const paragraph of prose.split(/\n(?:[ \t]*\n)+/)) {
+            if (paragraph) content.push(...(plainTextToDoc(paragraph.replaceAll(/[ \t]+\n/g, '\n')).content ?? []));
+        }
     };
+
+    let proseStart = 0;
+    for (const { start, end } of codeFenceRanges(lines)) {
+        const block = codeBlockFromText(lines.slice(start, end).join('\n'));
+        if (!block) continue;
+        appendProse(proseStart, start);
+        content.push(block);
+        proseStart = end;
+    }
+    appendProse(proseStart, lines.length);
+
+    return content.length ? { type: 'doc', content } : emptyComposerDoc();
 }
 
 /**
@@ -195,27 +209,30 @@ export function withTextFirst(draft: ComposerDoc, text: string): ComposerDoc {
     return { ...draft, content: [...(plainTextToDoc(text).content ?? []), ...(draft.content ?? [])] };
 }
 
-/** For each line, whether it is a part of a fenced code block, its fences included: what a block holds is code, and a blank line in it is a line of the code. */
-function fencedLines(lines: readonly string[]): boolean[] {
+/** Line ranges of Markdown code fences, including their delimiters. */
+function* codeFenceRanges(lines: readonly string[]): Generator<{ start: number; end: number }> {
     let open = '';
+    let start = 0;
 
-    return lines.map(line => {
+    for (const [index, line] of lines.entries()) {
         const [, fence = '', rest = ''] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
 
         if (!open) {
-            // An info string of a backtick fence holds no backtick: ```a``` is a span of code.
-            if (!fence || (fence.startsWith('`') && rest.includes('`'))) return false;
+            if (!fence) continue;
+            if (fence.startsWith('`') && rest.includes('`')) {
+                if (fence === '```' && rest.endsWith('```')) yield { start: index, end: index + 1 };
+                continue;
+            }
 
             open = fence;
-
-            return true;
+            start = index;
+        } else if (fence.startsWith(open[0]!) && fence.length >= open.length && rest.trim() === '') {
+            yield { start, end: index + 1 };
+            open = '';
         }
+    }
 
-        // A fence of the same mark, at least as long, with nothing after it, closes the block.
-        if (fence.startsWith(open[0]!) && fence.length >= open.length && rest.trim() === '') open = '';
-
-        return true;
-    });
+    if (open) yield { start, end: lines.length };
 }
 
 /**
@@ -223,7 +240,8 @@ function fencedLines(lines: readonly string[]): boolean[] {
  */
 function quoteOf(text: string): string {
     const lines = text.replaceAll(/\r\n?/g, '\n').split('\n');
-    const fenced = fencedLines(lines);
+    const fenced = lines.map(() => false);
+    for (const { start, end } of codeFenceRanges(lines)) fenced.fill(true, start, end);
     const kept = lines.filter(
         (line, index) =>
             fenced[index] ||

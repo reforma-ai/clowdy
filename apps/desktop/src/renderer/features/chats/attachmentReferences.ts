@@ -102,7 +102,7 @@ export function restoreAttachmentReferences(
     let fence = '';
     let lineStart = true;
     const visit = (node: ComposerDoc) => {
-        if (!node.content) return;
+        if (!node.content || node.type === 'codeBlock') return;
         if (node.type === 'paragraph') lineStart = true;
         node.content = node.content.flatMap(child => {
             if (child.type === 'hardBreak') {

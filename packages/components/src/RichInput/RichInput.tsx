@@ -2,12 +2,9 @@
 
 import { clamp, cn } from '@clowdy/lib';
 import { mergeAttributes, Node, textblockTypeInputRule } from '@tiptap/core';
-import Bold from '@tiptap/extension-bold';
-import Code from '@tiptap/extension-code';
 import Document from '@tiptap/extension-document';
 import HardBreak from '@tiptap/extension-hard-break';
 import History from '@tiptap/extension-history';
-import Italic from '@tiptap/extension-italic';
 import { ListKit, OrderedList } from '@tiptap/extension-list';
 import Paragraph from '@tiptap/extension-paragraph';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -27,7 +24,9 @@ import {
 } from 'react';
 
 import { Hotkey } from '../Hotkey';
+import { ComposerBold, ComposerCode, ComposerCodeBlock, ComposerItalic } from './composerCode';
 import {
+    codeBlockFromText,
     docsEqual,
     docToPlainText,
     emptyComposerDoc,
@@ -499,9 +498,10 @@ export function RichInput({
                 History,
                 ...(markdown
                     ? [
-                          Bold,
-                          Italic,
-                          Code,
+                          ComposerBold,
+                          ComposerItalic,
+                          ComposerCode,
+                          ComposerCodeBlock,
                           ListKit.configure({ orderedList: false, taskItem: false, taskList: false }),
                           OrderedList.extend({
                               // CSS draws the numbers (see `.editor ol`); seed the counter from `start`.
@@ -647,7 +647,7 @@ export function RichInput({
                         closeMenu: () => bridge.setMenu(null),
                     });
                 },
-                handlePaste: (_view, event) => {
+                handlePaste: (view, event) => {
                     const files = event.clipboardData?.files;
 
                     if (files && files.length > 0 && bridge.onPasteFiles) {
@@ -665,6 +665,18 @@ export function RichInput({
                         return true;
                     }
 
+                    if (view.state.selection.$from.parent.type.spec.code) return false;
+
+                    const html = event.clipboardData?.getData('text/html');
+                    if (markdown && !html && /[\r\n]/.test(text.trimEnd())) {
+                        const code = codeBlockFromText(text);
+                        if (code) {
+                            event.preventDefault();
+                            bridge.insertContent([code, { type: 'paragraph' }]);
+                            return true;
+                        }
+                    }
+
                     const mention = bridge.triggers.find(trigger => trigger.char === '@');
 
                     if (!mention || !text || !/@https?:\/\/\S/i.test(text)) {
@@ -672,7 +684,6 @@ export function RichInput({
                     }
 
                     // Keep structured chips and the surrounding rich text when a copied message also contains an @ URL.
-                    const html = event.clipboardData?.getData('text/html');
                     if (html) {
                         const pasted = new DOMParser().parseFromString(html, 'text/html');
                         if (
