@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
+import { Separator } from '@clowdy/components/Separator';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -51,32 +52,33 @@ export const WorktreesPage = observer(function WorktreesPage() {
 
     return (
         <SettingsLayout.Page description="Set worktree defaults and manage checkouts by space">
-            <SettingsLayout.Section title="Defaults">
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="New chat worktree"
-                        description="Where the New chat button and shortcut start a chat"
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title="New chat worktree"
+                    description="Where the New chat button and shortcut start a chat"
+                >
+                    <Select
+                        aria-label="New chat worktree"
+                        size="sm"
+                        items={CHAT_WORKTREES}
+                        selectedKey={newChatDefaults.worktree}
+                        onSelectionChange={(key: unknown) => {
+                            const choice = CHAT_WORKTREES.find(option => option.id === key);
+                            if (choice) newChatDefaults.setWorktree(choice.id);
+                        }}
                     >
-                        <Select
-                            aria-label="New chat worktree"
-                            size="sm"
-                            items={CHAT_WORKTREES}
-                            selectedKey={newChatDefaults.worktree}
-                            onSelectionChange={(key: unknown) => {
-                                const choice = CHAT_WORKTREES.find(option => option.id === key);
-                                if (choice) newChatDefaults.setWorktree(choice.id);
-                            }}
-                        >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
-                        </Select>
-                    </SettingsLayout.Row>
-                    <WorktreeStartRow />
-                    <BranchPrefixRow />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+                        {option => <ListBoxItem id={option.id} text={option.label} />}
+                    </Select>
+                </SettingsLayout.Row>
+                <WorktreeStartRow />
+                <BranchPrefixRow />
+            </SettingsLayout.Card>
+
+            <Separator spacing={0} />
 
             <SettingsLayout.Section
                 title="Spaces and folders"
+                description="Choose a space to manage its worktrees and set up individual folders"
                 action={
                     project && (
                         <Select
