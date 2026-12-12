@@ -154,6 +154,12 @@ export interface AgentSpec {
      */
     fork?: boolean;
     /**
+     * This ACP v1 agent accepts mid-turn steering through a concurrent `session/prompt`: sending a new prompt settles the previous
+     * `session/prompt` request immediately (`end_turn`) and transfers turn completion to the steer prompt without ending active tool calls.
+     * Ignored when the agent advertises `_meta.steering.supported`, which uses `_session/steering`.
+     */
+    promptSteer?: boolean;
+    /**
      * How the agent reaches the task tools: `cli` (the default) gives it `clowdy task get|list|create|update` in its shell, like the thread commands; `mcp` names them
      * in the MCP server of its session instead. Both run the same tool through the tool bridge, so the choice is only about which door an agent can use: set `mcp`
      * only after a real check shows that the shell route fails for the agent or needs a person's approval on every call (`.briefback/task-cli/research/real-agents.md`).

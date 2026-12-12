@@ -1003,6 +1003,45 @@ eachProtocol('steering', protocol => {
     });
 
     test.skipIf(protocol === 'v2')(
+        'a v1 agent with promptSteer stays steerable and injects consecutive steers via concurrent session/prompt without ending the turn early',
+        async () => {
+            const log = join(mkdtempSync(join(tmpdir(), 'clowdy-prompt-steer-')), 'requests');
+            const runtime = use({ agentEnv: { FAKE_ACP_PROMPT_STEER: '1', FAKE_ACP_LOG: log } });
+            const resolve = runtime.registry.resolve.bind(runtime.registry);
+            runtime.registry.resolve = async id => {
+                const found = await resolve(id);
+                return found.ok ? { ok: true, agent: { ...found.agent, promptSteer: true } } : found;
+            };
+            const { session } = runtime.start('say first\nsleep 200\nsay last');
+            const events: EngineEvent[] = [];
+            let steer1: Promise<boolean> | undefined;
+            let steer2: Promise<boolean> | undefined;
+            let canSteerAfterSession: boolean | undefined;
+
+            for await (const event of session) {
+                events.push(event);
+                if (event.type === 'session') canSteerAfterSession = session.canSteer;
+                if (!steer1 && textOf(events).includes('first')) {
+                    steer1 = session.steer!('say one');
+                    await steer1;
+                    steer2 = session.steer!('say two');
+                }
+                if (event.type === 'done' || event.type === 'error') break;
+            }
+
+            await session.close();
+
+            expect(canSteerAfterSession).toBe(true);
+            expect(await steer1).toBe(true);
+            expect(await steer2).toBe(true);
+            expect(types(events).filter(type => type === 'done')).toHaveLength(1);
+            expect(textOf(events)).toBe('firstonetwolast');
+            expect(readFileSync(log, 'utf8')).toBe('prompt-steer say one\nprompt-steer say two\n');
+            rmSync(dirname(log), { recursive: true, force: true });
+        }
+    );
+
+    test.skipIf(protocol === 'v2')(
         'an agent that does not say it can steer cannot, once its handshake is answered',
         async () => {
             expect(await canSteerAround()).toEqual({ before: true, after: false });

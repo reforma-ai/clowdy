@@ -171,8 +171,10 @@ function isResumeWarningUpdate(update: SessionUpdate): boolean {
 export class V1Layer implements ProtocolLayer {
     private connection?: ClientConnection;
     private sessionId?: string;
-    /** What the agent said in `initialize` about taking a steer; unknown until it has answered. */
+    /** What the agent said in `initialize` about taking a steer, or `promptSteer` capability; unknown until it has answered. */
     private steerable?: boolean;
+    private promptSteer = false;
+    private handoverPrompt?: (prompt: ContentBlock[]) => Promise<boolean>;
     private imageCapable = false;
     /**
      * The agent said in `initialize` that it names sessions (`sessionCapabilities.title`) and this session is new: it takes a title from the client, and
@@ -203,6 +205,9 @@ export class V1Layer implements ProtocolLayer {
         try {
             const prompt = await promptImages(text, files, this.imageCapable);
             if (!host.promptRunning() || host.signal.aborted) return false;
+            if (this.handoverPrompt) {
+                return await this.handoverPrompt(prompt);
+            }
             return await steerByExtension(
                 () =>
                     connection.agent.request<SteerResponse, SteerRequest>(
@@ -421,6 +426,14 @@ export class V1Layer implements ProtocolLayer {
         // Either end of the process or the run also wakes the loop that waits for the agent's next word, so a cancelled session ends at once.
         const request = watchEnd(proc, signal, ending => channel.push({ kind: ending }));
 
+        let activePromptSeq = 0;
+        let nextPromptSeq = 0;
+        const handovers = new Map<number, (accepted: boolean) => void>();
+        const clearHandovers = () => {
+            for (const resolve of handovers.values()) resolve(false);
+            handovers.clear();
+        };
+
         try {
             const init = await answeredInTime(
                 request(
@@ -447,7 +460,9 @@ export class V1Layer implements ProtocolLayer {
             this.imageCapable = capabilities.promptCapabilities?.image === true;
             host.setImageCapability(this.imageCapable);
 
-            this.steerable = advertisesSteering(init);
+            const extensionSteering = advertisesSteering(init);
+            this.promptSteer = !extensionSteering && agent.promptSteer === true;
+            this.steerable = extensionSteering || this.promptSteer;
 
             const { shared, supportsSystemPrompt } = sessionRequest(host, capabilities.sessionCapabilities);
 
@@ -621,6 +636,57 @@ export class V1Layer implements ProtocolLayer {
             if (agent.v1Subagents)
                 children = new V1Subagents(mapper, { toolNames: options.tools.map(tool => tool.name), log: deps.log });
 
+            const watchPrompt = (seq: number, promise: Promise<PromptResponse>) => {
+                void promise.then(
+                    response => {
+                        const resolve = handovers.get(seq);
+                        handovers.delete(seq);
+                        // When a steer prompt already replaced `seq`, the agent resolves `seq` immediately (`end_turn`) to transfer turn completion.
+                        if (seq < activePromptSeq) {
+                            resolve?.(response.stopReason === 'end_turn');
+                            return;
+                        }
+                        activePromptSeq = 0;
+                        clearHandovers();
+                        channel.push({ kind: 'stop', response });
+                    },
+                    error => {
+                        const resolve = handovers.get(seq);
+                        handovers.delete(seq);
+                        if (seq < activePromptSeq) {
+                            resolve?.(false);
+                            return;
+                        }
+                        activePromptSeq = 0;
+                        clearHandovers();
+                        channel.push({ kind: 'failed', error });
+                    }
+                );
+            };
+            if (this.promptSteer) {
+                this.handoverPrompt = steerPrompt => {
+                    if (!activePromptSeq || signal.aborted) return Promise.resolve(false);
+                    const prevSeq = activePromptSeq;
+                    const seq = ++nextPromptSeq;
+                    activePromptSeq = seq;
+                    const handedOver = new Promise<boolean>(resolve => {
+                        handovers.set(prevSeq, resolve);
+                    });
+                    const promise = connection.agent.request(methods.agent.session.prompt, {
+                        sessionId: id,
+                        prompt: steerPrompt,
+                    });
+                    watchPrompt(seq, promise);
+                    return Promise.race([
+                        handedOver,
+                        promise.then(
+                            response => response.stopReason === 'end_turn',
+                            () => false
+                        ),
+                    ]);
+                };
+            }
+
             prompting = true;
             const prompt: ContentBlock[] = await promptImages(
                 `${preface}${options.prompt}`,
@@ -628,15 +694,14 @@ export class V1Layer implements ProtocolLayer {
                 this.imageCapable
             );
             if (signal.aborted) return;
-            void connection.agent
-                .request(methods.agent.session.prompt, {
+            activePromptSeq = ++nextPromptSeq;
+            watchPrompt(
+                activePromptSeq,
+                connection.agent.request(methods.agent.session.prompt, {
                     sessionId: id,
                     prompt,
                 })
-                .then(
-                    response => channel.push({ kind: 'stop', response }),
-                    error => channel.push({ kind: 'failed', error })
-                );
+            );
             host.promptIs('running');
 
             const isCompactPrompt = agent.compact !== undefined && options.prompt === agent.compact;
@@ -765,6 +830,9 @@ export class V1Layer implements ProtocolLayer {
             yield failureEvent(classifyThrown(error, context, await stderrOf(proc)));
         } finally {
             reading = false;
+            this.handoverPrompt = undefined;
+            activePromptSeq = 0;
+            clearHandovers();
         }
     }
 }

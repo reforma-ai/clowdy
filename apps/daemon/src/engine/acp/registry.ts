@@ -87,6 +87,8 @@ export interface ResolvedAgent {
     compact?: string;
     /** The agent supports `session/fork` with `_meta.jetbrains.air.fork` (`AgentSpec.fork`). */
     fork?: boolean;
+    /** The v1 agent accepts mid-turn steering through a concurrent `session/prompt` (`AgentSpec.promptSteer`). */
+    promptSteer?: boolean;
     /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice or its supported fallback. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
@@ -710,6 +712,7 @@ export class AgentRegistry {
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             ...(spec.compact && { compact: spec.compact }),
             ...(spec.fork && { fork: true }),
+            ...(spec.promptSteer && { promptSteer: true }),
             permission: permit.permission,
         };
 

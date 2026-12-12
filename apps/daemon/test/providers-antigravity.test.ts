@@ -43,6 +43,7 @@ describe('Antigravity provider', () => {
             login: 'agy acp --login',
             compact: '/compact',
             fork: true,
+            promptSteer: true,
         });
         // Its title is model-written, right after the first message: it goes to the chat's checks, and it has no switch for it.
         expect(antigravity.spec.settings?.map(setting => setting.id) ?? []).not.toContain('chatTitle');
