@@ -201,6 +201,21 @@ describe('describeTool', () => {
         expect(describeTool('Delete', { path: 'old.ts' })).toMatchObject({ icon: 'file', target: 'old.ts' });
         expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
         expect(describeTool('mcp__docs__read', {})).toMatchObject({ icon: 'mcp' });
+        expect(
+            describeTool('Bash', {
+                server: 'codegraph',
+                tool: 'codegraph_explore',
+                arguments: { query: 'RichInput', maxFiles: 6 },
+            })
+        ).toEqual({
+            icon: 'mcp',
+            verb: 'Call',
+            target: 'codegraph explore',
+            shownKeys: ['server', 'tool'],
+        });
+        expect(classifyTool('Bash', { server: 'codegraph', tool: 'codegraph_explore' })).toEqual({
+            activity: 'other',
+        });
     });
 
     it('keeps missing commands readable and does not claim failed edits changed lines', () => {

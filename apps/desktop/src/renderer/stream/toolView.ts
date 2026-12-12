@@ -236,6 +236,24 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
 
         return { icon: 'workspace', verb, target: firstString(input, ['branch']), log: true };
     }
+    if (
+        isRecord(input) &&
+        typeof input.server === 'string' &&
+        input.server.trim() &&
+        typeof input.tool === 'string' &&
+        input.tool.trim()
+    ) {
+        return {
+            icon: 'mcp',
+            verb: 'Call',
+            target: input.tool
+                .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+                .replace(/[_-]+/g, ' ')
+                .trim()
+                .toLowerCase(),
+            shownKeys: ['server', 'tool'],
+        };
+    }
 
     const key = toolKey(name);
 
@@ -379,6 +397,15 @@ export type ToolActivity = 'read' | 'list' | 'search' | 'edit' | 'command' | 'ot
  * (`WebSearch`, `WebFetch`); an edit covers writing, deleting and moving a file. Anything else is `other`.
  */
 export function classifyTool(name: string, input: unknown): { activity: ToolActivity; target?: string } {
+    if (
+        isRecord(input) &&
+        typeof input.server === 'string' &&
+        input.server.trim() &&
+        typeof input.tool === 'string' &&
+        input.tool.trim()
+    )
+        return { activity: 'other' };
+
     const key = toolKey(name);
     const titled = titledFile(name, input);
 

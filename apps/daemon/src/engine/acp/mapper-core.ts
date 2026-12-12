@@ -257,8 +257,10 @@ export class ToolLedger {
     private nameOf(update: ToolFacts, previous?: string): string {
         const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
         const input = isRecord(update.rawInput) ? update.rawInput : undefined;
-        if (input?.server === 'clowdy' && typeof input.tool === 'string' && this.toolNames.includes(input.tool))
-            return input.tool;
+        if (typeof input?.server === 'string' && input.server && typeof input.tool === 'string' && input.tool) {
+            if (input.server === 'clowdy' && this.toolNames.includes(input.tool)) return input.tool;
+            return `mcp__${input.server}__${input.tool}`;
+        }
         const candidates = [
             typeof claude === 'string' ? claude : undefined,
             update.name ?? undefined,
