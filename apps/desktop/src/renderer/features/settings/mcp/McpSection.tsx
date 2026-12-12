@@ -160,11 +160,6 @@ export const McpSection = observer(function McpSection() {
                                 onRemove={() => void remove(server.id, project?.id)}
                             />
                         ))}
-                        <SettingsLayout.Block as="li">
-                            <Button variant="filling" size="md" fullWidth onPress={() => openServerDialog()}>
-                                <Plus aria-hidden="true" /> Add MCP server
-                            </Button>
-                        </SettingsLayout.Block>
                     </SettingsLayout.Card>
                 ) : (
                     <SettingsLayout.Card>
@@ -175,13 +170,15 @@ export const McpSection = observer(function McpSection() {
                                     ? `No MCP servers configured in ${project.name}`
                                     : 'No global MCP servers configured'
                             }
-                            action={
-                                <Button variant="bordered" size="sm" onPress={() => openServerDialog()}>
-                                    <Plus aria-hidden="true" /> Add MCP server
-                                </Button>
-                            }
                         />
                     </SettingsLayout.Card>
+                )}
+                {active.status === 'ready' && (
+                    <div>
+                        <Button variant="filled" color="contrast" size="sm" onPress={() => openServerDialog()}>
+                            <Plus aria-hidden="true" /> Add MCP server
+                        </Button>
+                    </div>
                 )}
             </SettingsLayout.Section>
 
