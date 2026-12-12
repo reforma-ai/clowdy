@@ -31,7 +31,6 @@ import { McpSection } from './mcp';
 import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
-import styles from './SettingsWindow.module.css';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { SystemAccessPage } from './SystemAccessPage';
@@ -107,7 +106,7 @@ const PAGES: readonly PageView[] = [
         id: 'system-access',
         label: 'System Access',
         group: 'Clowdy',
-        icon: <Lock className={styles.lock} />,
+        icon: <Lock />,
         render: () => <SystemAccessPage />,
     },
     { id: 'about', label: 'About', group: 'Clowdy', icon: <Info />, render: () => <AboutPage /> },
