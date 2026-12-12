@@ -409,6 +409,30 @@ export function fixtureBackends(): BackendsBridge {
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
         if (method === 'POST' && path === '/v1/pairings')
             return answer({ code: 'K7QX-92MD', expiresAt: NOW + 10 * 60_000 });
+        const controllerPairingMatch = /^\/v1\/machines\/([^/]+)\/controller-pairings$/.exec(path);
+        if (method === 'POST' && controllerPairingMatch) {
+            const target = MACHINES.find(m => m.id === decodeURIComponent(controllerPairingMatch[1]!));
+            if (target) target.controllerRequired = true;
+            return answer({ code: 'GAW6-U78F', expiresAt: NOW + 10 * 60_000 });
+        }
+        const revokeControllerMatch = /^\/v1\/machines\/([^/]+)\/controllers\/([^/]+)$/.exec(path);
+        if (method === 'DELETE' && revokeControllerMatch) {
+            const target = MACHINES.find(m => m.id === decodeURIComponent(revokeControllerMatch[1]!));
+            if (target?.controllers) {
+                const controllerId = decodeURIComponent(revokeControllerMatch[2]!);
+                target.controllers = target.controllers.filter(c => c.id !== controllerId);
+            }
+            return answer({ ok: true });
+        }
+        const patchMachineMatch = /^\/v1\/machines\/([^/]+)$/.exec(path);
+        if (method === 'PATCH' && patchMachineMatch && body && typeof body === 'object') {
+            const target = MACHINES.find(m => m.id === decodeURIComponent(patchMachineMatch[1]!));
+            if (target && 'controllerRequired' in body) {
+                target.controllerRequired = Boolean((body as { controllerRequired?: unknown }).controllerRequired);
+                if (!target.controllerRequired) target.controllers = [];
+            }
+            if (target) return answer(target);
+        }
 
         let board = boards.get(connectionId);
         if (!board) {

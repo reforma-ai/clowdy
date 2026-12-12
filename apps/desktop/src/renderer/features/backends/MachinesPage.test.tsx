@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { settle } from '../remote/testing';
+import { buttonNamed, press, settle } from '../remote/testing';
 import { Backends } from './backendsStore';
 import { MachinesPage } from './MachinesPage';
 import {
+    CLOUD_IN,
+    CLOUD_OUT,
     LOCAL,
     type MockBackends,
     type MockDaemon,
@@ -14,13 +17,22 @@ import {
     mockBackends,
     mockDaemon,
     ok,
-    TEAM_BACKEND,
 } from './testing';
+
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+import type { BackendMachineView, WorkerBackendMembership } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const confirm = vi.hoisted(() => vi.fn());
+const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
 const shared = vi.hoisted(() => ({ store: undefined as unknown }));
 
+vi.mock('@clowdy/components/modals', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
+    openConfirmModal: confirm,
+}));
+vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 vi.mock('./backendsStore', async importOriginal => {
     const actual = await importOriginal<typeof import('./backendsStore')>();
     const store = new actual.Backends();
@@ -33,7 +45,7 @@ vi.mock('./backendsStore', async importOriginal => {
 const store = () => shared.store as Backends;
 
 const MINE = machine({ id: 'machine_me', name: 'Studio Mac', arch: 'arm64' });
-const OTHER = machine({ id: 'machine_box', name: 'Build box', platform: 'linux', teamId: 't1' });
+const OTHER = machine({ id: 'machine_other', name: 'Build box', platform: 'linux' });
 
 let container: HTMLDivElement;
 let root: Root;
@@ -42,18 +54,72 @@ let bridge: MockBackends;
 let daemon: MockDaemon;
 
 async function draw(
-    connections = [LOCAL, TEAM_BACKEND],
-    machines = [MINE, OTHER],
-    state: Parameters<typeof mockDaemon>[0] = {
-        memberships: [{ backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false }],
-        links: [],
-    }
+    connections = [LOCAL, CLOUD_OUT],
+    machines: BackendMachineView[] = [MINE, OTHER],
+    memberships: WorkerBackendMembership[] = [
+        { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+    ]
 ) {
+    let pairingCounter = 0;
+    let currentMachines = machines.map(item => ({ ...item }));
+    let currentMemberships = [...memberships];
+
     bridge = mockBackends(connections, {
-        'GET /v1/machines': ok(machines),
-        'GET /v1/teams': ok([{ id: 't1', name: 'Design' }]),
+        'GET /v1/machines': () => ok(currentMachines),
+        'GET /v1/teams': ok([]),
+        'POST /v1/pairings': ok({ code: 'K7QX-92MD', expiresAt: Date.now() + 10 * 60_000 }),
+        'POST /v1/machines/machine_me/controller-pairings': () => {
+            pairingCounter += 1;
+            currentMachines = currentMachines.map(item =>
+                item.id === 'machine_me' ? { ...item, controllerRequired: true } : item
+            );
+            return ok({
+                code: pairingCounter === 1 ? 'GAW6-U78F' : 'W9KP-4M2N',
+                expiresAt: Date.now() + 10 * 60_000,
+            });
+        },
+        'PATCH /v1/machines/machine_me': req => {
+            if (req.body && typeof req.body === 'object' && 'controllerRequired' in req.body) {
+                const required = Boolean((req.body as { controllerRequired?: unknown }).controllerRequired);
+                currentMachines = currentMachines.map(item =>
+                    item.id === 'machine_me'
+                        ? { ...item, controllerRequired: required, ...(!required && { controllers: [] }) }
+                        : item
+                );
+            }
+            return ok(currentMachines.find(item => item.id === 'machine_me') ?? MINE);
+        },
+        'DELETE /v1/machines/machine_me/controllers/ctrl_1': () => {
+            currentMachines = currentMachines.map(item =>
+                item.id === 'machine_me'
+                    ? { ...item, controllers: (item.controllers ?? []).filter(c => c.id !== 'ctrl_1') }
+                    : item
+            );
+            return ok({ ok: true });
+        },
     });
-    daemon = mockDaemon(state);
+    bridge.leave.mockImplementation(async id => {
+        if (id === 'cloud') {
+            currentMemberships = currentMemberships.filter(m => m.backendId !== 'backend_cloud');
+            daemon.transport.getBackendWorker = vi.fn(async () => ({
+                memberships: currentMemberships,
+                links: [],
+            }));
+        }
+        return CLOUD_IN;
+    });
+    daemon = mockDaemon({ memberships: currentMemberships, links: [] });
+    daemon.transport.pairBackendWorker = vi.fn(async () => {
+        currentMemberships = [
+            ...currentMemberships,
+            { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+        ];
+        daemon.transport.getBackendWorker = vi.fn(async () => ({
+            memberships: currentMemberships,
+            links: [],
+        }));
+        return { backendId: 'backend_cloud', machine: MINE };
+    });
 
     const started = store().start(bridge, daemon.transport);
 
@@ -69,9 +135,14 @@ beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    confirm.mockReset();
+    toasts.error.mockReset();
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     vi.restoreAllMocks();
     act(() => root.unmount());
     stop?.();
@@ -80,7 +151,7 @@ afterEach(() => {
 });
 
 describe('Machines page', () => {
-    it('shows only the fallback card for this computer when no backend machine is loaded', async () => {
+    it('shows only this computer card when no backend bridge is available', async () => {
         const started = store().start(undefined);
 
         stop = started.stop;
@@ -93,18 +164,93 @@ describe('Machines page', () => {
         expect(container.querySelectorAll('button')).toHaveLength(0);
     });
 
-    it('shows this computer with its name and platform while omitting other machines, SSH, and settings', async () => {
-        await draw();
+    it('guides through Clowdy Cloud sign-in, confirmation, and pairing code generation when signed out', async () => {
+        await draw([LOCAL, CLOUD_OUT]);
 
-        const sections = [...container.querySelectorAll('section[aria-label]')];
+        bridge.signIn.mockImplementation(async () => {
+            bridge.send([LOCAL, CLOUD_IN]);
+            return CLOUD_IN;
+        });
 
-        expect(sections.map(node => node.getAttribute('aria-label'))).toEqual(['Studio Mac']);
-        expect(text(sections[0])).toContain('Studio Mac');
-        expect(text(sections[0])).toContain('This Mac');
-        expect(text(sections[0])).toContain('macOS, arm64');
+        await press(buttonNamed(container, 'Connect another device'));
+        await settle();
+        expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
+
+        await press(buttonNamed(document.body, 'Sign in with browser'));
+        await settle();
+        expect(text(document.body)).toContain('Allow devices to control this Mac?');
+
+        await press(buttonNamed(document.body, 'Allow'));
+        await settle();
+        expect(daemon.transport.pairBackendWorker).toHaveBeenCalledTimes(1);
+        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
+
+        await press(buttonNamed(document.body, 'Generate new pairing code'));
+        await settle();
+        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
+
+        await press(buttonNamed(document.body, 'Phone'));
+        await settle();
+        expect(text(document.body)).toContain('QR pairing will appear here');
+    });
+
+    it('skips sign-in when already connected to Clowdy Cloud', async () => {
+        await draw([LOCAL, CLOUD_IN]);
+
+        await press(buttonNamed(container, 'Connect another device'));
+        await settle();
+        expect(text(document.body)).toContain('Allow devices to control this Mac?');
+
+        await press(buttonNamed(document.body, 'Allow'));
+        await settle();
+        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
+    });
+
+    it('lists controlling devices, supports individual removal, and disconnects with confirmation', async () => {
+        const now = Date.now();
+        const enrolledMine = machine({
+            id: 'machine_me',
+            name: 'Studio Mac',
+            arch: 'arm64',
+            controllerRequired: true,
+            controllers: [
+                {
+                    id: 'ctrl_1',
+                    userId: 'user_bob',
+                    userName: 'Bob',
+                    name: 'Travel MacBook',
+                    platform: 'darwin',
+                    createdAt: now - 600_000,
+                    lastSeenAt: now - 120_000,
+                },
+            ],
+        });
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [enrolledMine, OTHER],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+
+        expect(text(container)).toContain('Remote control on');
+        expect(text(container)).toContain('Devices that can control this Mac');
+        expect(text(container)).toContain('Travel MacBook');
+        expect(text(container)).toContain('macOS, Bob');
         expect(text(container)).not.toContain('Build box');
-        expect(text(container)).not.toContain('SSH machines');
-        expect(text(container)).not.toContain('Add a machine');
-        expect(container.querySelectorAll('button')).toHaveLength(0);
+
+        await press(buttonNamed(container, 'Remove Travel MacBook'));
+        const revokeModal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+        expect(revokeModal.title).toBe('Remove Travel MacBook?');
+        await act(async () => revokeModal.onConfirm?.());
+        await settle();
+        expect(text(container)).toContain('No devices connected yet');
+
+        await press(buttonNamed(container, 'Disconnect'));
+        const disconnectModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;
+        expect(disconnectModal.title).toBe('Disconnect this Mac?');
+        await act(async () => disconnectModal.onConfirm?.());
+        await settle();
+        expect(bridge.leave).toHaveBeenCalledWith('cloud');
+        expect(buttonNamed(container, 'Connect another device')).toBeDefined();
     });
 });
