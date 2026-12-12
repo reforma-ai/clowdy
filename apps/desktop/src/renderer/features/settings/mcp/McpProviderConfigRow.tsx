@@ -32,21 +32,21 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                         {config.providerName}
                     </Text>
                 </div>
-                <span className={styles.source}>
-                    <PathText path={config.path} variant="xs" color="secondary" />
-                </span>
-            </div>
-
-            <div className={styles.side}>
-                <Button
-                    variant={config.exists ? 'bordered' : 'ghost'}
-                    size="sm"
-                    isPending={isPending}
-                    aria-label={`${label} ${config.providerName} config`}
-                    onPress={canOpen ? onOpen : onCopy}
-                >
-                    {label}
-                </Button>
+                <Text as="span" variant="xs" className={styles.source}>
+                    <Button
+                        variant="inline"
+                        color="secondary"
+                        truncate
+                        isPending={isPending}
+                        spinnerPlacement="end"
+                        className={styles.pathButton}
+                        contentClassName={styles.pathContent}
+                        aria-label={`${label} ${config.providerName} config`}
+                        onPress={canOpen ? onOpen : onCopy}
+                    >
+                        <PathText path={config.path} variant="xs" color="inherit" className={styles.pathText} />
+                    </Button>
+                </Text>
             </div>
         </SettingsLayout.Block>
     );

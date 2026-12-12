@@ -3,7 +3,7 @@ import { Chip } from '@clowdy/components/Chip';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { Check, Trash } from '@clowdy/icons/14';
 
 import { formatCommandLine } from '../providers/commandLine';
@@ -64,8 +64,16 @@ export function McpServerRow({
                         </Text>
                     )}
                     {sourceLabel && (
-                        <Text variant="xs" color="secondary" whitespace="nowrap">
-                            {sourceLabel}
+                        <Text as="span" variant="xs">
+                            <Button
+                                variant="inline"
+                                color="secondary"
+                                className={inlineLink}
+                                onPress={onOpenSource}
+                                aria-label={`${canOpen ? 'Open' : 'Copy'} ${sourceLabel}`}
+                            >
+                                {sourceLabel}
+                            </Button>
                         </Text>
                     )}
                 </div>
@@ -74,54 +82,43 @@ export function McpServerRow({
                 </Text>
             </div>
 
-            <div className={styles.side}>
-                {server.sourceFile ? (
-                    <Button
-                        variant="bordered"
-                        size="sm"
-                        onPress={onOpenSource}
-                        aria-label={`${canOpen ? 'Open' : 'Copy'} ${sourceLabel}`}
-                    >
-                        {canOpen ? 'Open' : 'Copy path'}
-                    </Button>
-                ) : (
-                    <>
-                        <div className={styles.hoverActions}>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                isDisabled={isPending}
-                                onPress={onEdit}
-                                aria-label={`Edit ${server.name}`}
-                            >
-                                Edit
-                            </Button>
-                            <ConfirmButton
-                                variant="filling"
-                                color="danger"
-                                confirmVariant="filled"
-                                confirmColor="danger"
-                                confirmLabel={<Check aria-hidden="true" />}
-                                size="sm"
-                                iconOnly
-                                tooltip="Remove"
-                                isDisabled={isPending}
-                                onConfirm={onRemove}
-                                aria-label={`Remove ${server.name}`}
-                            >
-                                <Trash aria-hidden="true" />
-                            </ConfirmButton>
-                        </div>
-                        <Switch
+            {!server.sourceFile && (
+                <div className={styles.side}>
+                    <div className={styles.hoverActions}>
+                        <Button
+                            variant="ghost"
                             size="sm"
-                            isSelected={server.enabled}
-                            isPending={isPending}
-                            aria-label={`Use ${server.name}`}
-                            onChange={onToggle}
-                        />
-                    </>
-                )}
-            </div>
+                            isDisabled={isPending}
+                            onPress={onEdit}
+                            aria-label={`Edit ${server.name}`}
+                        >
+                            Edit
+                        </Button>
+                        <ConfirmButton
+                            variant="filling"
+                            color="danger"
+                            confirmVariant="filled"
+                            confirmColor="danger"
+                            confirmLabel={<Check aria-hidden="true" />}
+                            size="sm"
+                            iconOnly
+                            tooltip="Remove"
+                            isDisabled={isPending}
+                            onConfirm={onRemove}
+                            aria-label={`Remove ${server.name}`}
+                        >
+                            <Trash aria-hidden="true" />
+                        </ConfirmButton>
+                    </div>
+                    <Switch
+                        size="sm"
+                        isSelected={server.enabled}
+                        isPending={isPending}
+                        aria-label={`Use ${server.name}`}
+                        onChange={onToggle}
+                    />
+                </div>
+            )}
         </SettingsLayout.Block>
     );
 }

@@ -30,10 +30,28 @@
 .source {
     display: flex;
     min-width: 0;
+    max-width: 100%;
 }
 
-.side {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
+.pathButton {
+    max-width: 100%;
+    min-width: 0;
+    text-decoration-line: none;
+}
+
+.pathContent {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.pathText {
+    text-decoration-line: underline;
+    text-decoration-color: currentColor;
+    text-underline-offset: 0.12em;
+    transition: text-decoration-color var(--transition-duration-fast) var(--ease);
+}
+
+.pathButton:is(:hover, :focus-visible, [data-hovered='true']) .pathText {
+    text-decoration-color: var(--color-primary);
 }
