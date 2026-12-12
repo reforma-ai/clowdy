@@ -248,9 +248,9 @@ export function WorktreeGroup({
         [scrollToFolder]
     );
     const setupAction = onSetup && (
-        <Button variant="filling" size="xs" aria-label={`Folder setup for ${group.name}`} onPress={onSetup}>
+        <Button variant="filling" size="xs" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
             <Settings aria-hidden="true" />
-            Folder setup…
+            Worktree settings…
         </Button>
     );
 

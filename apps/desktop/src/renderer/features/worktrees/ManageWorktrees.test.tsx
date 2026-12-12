@@ -586,14 +586,14 @@ describe('Manage worktrees', () => {
         expect(remove?.text).toContain("The repository's own working tree");
     });
 
-    it('shows Folder setup only on the folder checkout and More on both kinds of checkout', async () => {
+    it('shows Worktree settings only on the folder checkout and More on both kinds of checkout', async () => {
         await open();
 
         const buttons = (path: string) =>
             [...row(path).querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
 
         expect(buttons(FOUND_WORKTREE)).toEqual(['More for search-filters']);
-        expect(buttons('/Users/dev/car-rental')).toEqual(['Folder setup for car-rental', 'More for main']);
+        expect(buttons('/Users/dev/car-rental')).toEqual(['Worktree settings for car-rental', 'More for main']);
     });
 
     it('opens the More menu of a worktree with New chat, the copy of its path and Open in…, then Remove under a separator, and without Open in Files, which would act behind the dialog', async () => {

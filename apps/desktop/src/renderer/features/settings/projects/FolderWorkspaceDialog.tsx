@@ -22,7 +22,7 @@ import type { FolderGit, FolderId, ProjectId } from '@clowdy/protocol';
 import type { RootStore } from '../../../stores';
 
 // The permalink also works from builds made before the guide reaches the release branch.
-const WORKTREE_SETUP_GUIDE = `${GITHUB_URL}/blob/406bab46535a6e4f181926081d9a52bad95ceda3/docs/worktree-setup.md`;
+const WORKTREE_SETUP_GUIDE = `${GITHUB_URL}/blob/6bab7bc1442506d1c231813858b314465b632eeb/docs/worktree-setup.md`;
 
 export interface FolderWorkspaceDialogProps {
     root: RootStore;

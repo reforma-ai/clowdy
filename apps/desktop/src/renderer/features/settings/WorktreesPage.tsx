@@ -77,6 +77,7 @@ export const WorktreesPage = observer(function WorktreesPage({
             <SettingsLayout.Section
                 title="Spaces and folders"
                 description="Choose a space to manage its worktrees and set up individual folders"
+                gap="xxl"
                 action={
                     project && (
                         <Select
