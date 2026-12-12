@@ -8,7 +8,7 @@ import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Folder, Merge, MergeCancel, More, Plus, Settings, Version } from '@clowdy/icons/14';
+import { Merge, MergeCancel, More, Plus, Settings, Split, Version } from '@clowdy/icons/14';
 import { useCallback, useId } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -106,6 +106,7 @@ function WorktreeRowSummary({
                         {label}
                     </Text>
                 </Tooltip>
+                {worktree.main && <WorktreeStatus worktree={worktree} />}
             </span>
             {(worktree.changes > 0 || worktree.chats.length > 0) && (
                 <span className={styles.facts}>
@@ -181,14 +182,14 @@ export function WorktreeRow({
                             onChange={checked => selection.onChange(worktree, checked)}
                         />
                     ) : worktree.main ? (
-                        <Folder aria-hidden="true" />
-                    ) : (
                         <Version aria-hidden="true" />
+                    ) : (
+                        <Split aria-hidden="true" />
                     )}
                 </span>
                 <WorktreeRowSummary worktree={worktree} onOpenChat={onOpenChat} />
                 <span className={styles.trailing}>
-                    <WorktreeStatus worktree={worktree} />
+                    {!worktree.main && <WorktreeStatus worktree={worktree} />}
                     {setupAction}
                     <MenuTrigger>
                         <Button variant="filling" size="xs" iconOnly aria-label={`More for ${label}`} tooltip="More">

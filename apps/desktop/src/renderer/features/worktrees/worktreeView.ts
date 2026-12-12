@@ -45,7 +45,7 @@ export function lockTip(locked: string): string {
 
 /** The one badge of a worktree's row: what it says, why (the tooltip), and the colour (the neutral grey when it has none). */
 export interface WorktreeMark {
-    label: 'Folder checkout' | 'Missing on disk' | 'Locked' | 'Used elsewhere' | MergedMark['label'];
+    label: 'Main worktree' | 'Missing on disk' | 'Locked' | 'Used elsewhere' | MergedMark['label'];
     tip: string;
     color?: MergedMark['color'];
 }
@@ -60,7 +60,7 @@ export function worktreeMark(
     worktree: Pick<WorktreeInfo, 'main' | 'missing' | 'locked' | 'merged' | 'base' | 'blocked'>
 ): WorktreeMark | undefined {
     if (worktree.main)
-        return { label: 'Folder checkout', tip: 'The folder itself, where a chat works without a worktree' };
+        return { label: 'Main worktree', tip: 'The checkout used when no separate worktree is selected' };
 
     if (worktree.blocked === 'other-space')
         return { label: 'Used elsewhere', tip: 'Another space or folder has chats in this worktree', color: 'warning' };
