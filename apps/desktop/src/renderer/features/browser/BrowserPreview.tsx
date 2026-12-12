@@ -1,4 +1,6 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
+import { Text } from '@clowdy/components/Text';
 import { Expand } from '@clowdy/icons/12';
 import { Minus } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
@@ -7,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { useRootStore } from '../../stores';
 import { useSidePanel } from '../sidePanel/useSidePanel';
 import styles from './BrowserPreview.module.css';
+import { BrowserWorkingChip } from './BrowserWorkingChip';
 import { watchBrowserBounds } from './browserBounds';
 import { dockedStageAspectRatio, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewFrame } from './browserPreviewRoute';
 
@@ -147,6 +150,10 @@ function PreviewCard({
 
     const phase = control.phase;
     const status = STATUS[phase];
+    const statusTip = `${status.detail}. Show in the browser panel`;
+    const expandLabel = docked ? 'Expand preview' : 'Show in the browser panel';
+    const collapseLabel = docked ? 'Collapse preview' : 'Minimize preview';
+    const actionTipPlacement = docked ? 'top' : 'bottom';
     // Floating keeps the page's shape inside 144x90; docked stretches across the Info panel width without card borders.
     const frame = previewFrame(tab.viewport);
     const stageStyle = docked
@@ -162,6 +169,11 @@ function PreviewCard({
               }
             : { width: '100%', height: '100%' }
         : { width: frame.width, height: frame.height };
+    const stage = (
+        <div className={styles.stage} style={stageStyle}>
+            <div ref={host} className={styles.page} style={pageStyle} />
+        </div>
+    );
     return (
         <section
             className={styles.card}
@@ -169,34 +181,54 @@ function PreviewCard({
             data-browser-preview=""
             data-docked={docked || undefined}
         >
-            <div className={styles.stage} style={stageStyle}>
-                <div ref={host} className={styles.page} style={pageStyle} />
-            </div>
+            {!docked && stage}
             <div className={styles.bar} style={docked ? undefined : { width: PREVIEW_WIDTH }}>
-                <Button
-                    variant="transparent"
-                    color="secondary"
-                    size="xs"
-                    truncate
-                    className={styles.status}
-                    aria-label={`${status.detail}. Show in the browser panel`}
-                    tooltip={`${status.detail}. Show in the browser panel`}
-                    tooltipPlacement="bottom"
-                    onPress={onExpand}
-                >
-                    <span className={styles.dot} data-phase={phase} aria-hidden="true" />
-                    <span role="status" aria-live="polite">
-                        {status.label}
-                    </span>
-                </Button>
+                {docked ? (
+                    <div className={styles.heading}>
+                        <Text variant="xs" weight="medium" className={styles.title}>
+                            Browser
+                        </Text>
+                        {phase === 'active' ? (
+                            <BrowserWorkingChip onPress={onExpand} />
+                        ) : (
+                            <Chip
+                                tone={phase === 'isolated' ? 'neutral' : 'warning'}
+                                tooltip={statusTip}
+                                tooltipPlacement="top"
+                                onPress={onExpand}
+                            >
+                                <span role="status" aria-live="polite">
+                                    {status.label}
+                                </span>
+                            </Chip>
+                        )}
+                    </div>
+                ) : (
+                    <Button
+                        variant="transparent"
+                        color="secondary"
+                        size="xs"
+                        truncate
+                        className={styles.status}
+                        aria-label={statusTip}
+                        tooltip={statusTip}
+                        tooltipPlacement="bottom"
+                        onPress={onExpand}
+                    >
+                        <span className={styles.dot} data-phase={phase} aria-hidden="true" />
+                        <span role="status" aria-live="polite">
+                            {status.label}
+                        </span>
+                    </Button>
+                )}
                 <Button
                     variant="filling"
                     color="secondary"
                     size="xs"
                     iconOnly
-                    aria-label="Show in the browser panel"
-                    tooltip="Show in the browser panel"
-                    tooltipPlacement="bottom"
+                    aria-label={expandLabel}
+                    tooltip={expandLabel}
+                    tooltipPlacement={actionTipPlacement}
                     onPress={onExpand}
                 >
                     <Expand />
@@ -206,14 +238,15 @@ function PreviewCard({
                     color="secondary"
                     size="xs"
                     iconOnly
-                    aria-label="Minimize preview"
-                    tooltip="Minimize preview"
-                    tooltipPlacement="bottom"
+                    aria-label={collapseLabel}
+                    tooltip={collapseLabel}
+                    tooltipPlacement={actionTipPlacement}
                     onPress={onHide}
                 >
                     <Minus />
                 </Button>
             </div>
+            {docked && stage}
         </section>
     );
 }

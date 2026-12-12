@@ -1,10 +1,9 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
 import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
@@ -24,6 +23,7 @@ import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
 import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
+import { BrowserWorkingChip } from './BrowserWorkingChip';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
 import { browserPreviewRoute } from './browserPreviewRoute';
@@ -360,11 +360,7 @@ export default function BrowserTab() {
                         }}
                     >
                         {current?.control?.phase === 'active' && (
-                            <Chip slot="suffix" tone="neutral" icon={<CursorClick />} className={styles.controlBadge}>
-                                <span role="status" aria-live="polite">
-                                    Agent controls this tab
-                                </span>
-                            </Chip>
+                            <BrowserWorkingChip slot="suffix" className={styles.controlBadge} />
                         )}
                         <Button
                             slot="suffix"

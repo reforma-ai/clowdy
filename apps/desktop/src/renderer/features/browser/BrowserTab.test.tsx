@@ -92,7 +92,7 @@ it('shows agent control in the address bar and restores pause controls when paus
         await act(async () => root.render(<BrowserTab />));
         const status = container.querySelector<HTMLElement>('[role="status"]')!;
         const address = container.querySelector('input[aria-label="Address or search"]')!;
-        expect(status.textContent).toBe('Agent controls this tab');
+        expect(status.textContent).toBe('Agent working');
         expect(status.closest('[slot="suffix"]')?.parentElement?.contains(address)).toBe(true);
         expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Stop')).toBe(false);
         expect(status.closest('button')).toBeNull();

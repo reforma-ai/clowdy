@@ -43,7 +43,19 @@
 
 .card[data-docked] .bar {
     width: 100%;
-    padding-inline: var(--spacing-4);
+    padding-inline: var(--spacing-lg);
+}
+
+.heading {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.title {
+    flex: none;
 }
 
 /* The room for the page: 144 by 90 at most, the page centred in it at its own shape. */
@@ -63,6 +75,10 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-2);
+}
+
+.bar > button:not(.status) {
+    flex: none;
 }
 
 .status {

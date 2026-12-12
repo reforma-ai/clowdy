@@ -366,9 +366,9 @@ describe('the compact browser preview', () => {
         await settle();
 
         const dockedCard = dock.querySelector<HTMLElement>('[data-browser-preview]')!;
-        const stage = dockedCard.firstElementChild as HTMLElement;
+        const header = dockedCard.firstElementChild as HTMLElement;
+        const stage = dockedCard.lastElementChild as HTMLElement;
         const pageEl = dockedCard.querySelector<HTMLElement>('[class*="page"]')!;
-        const bar = dockedCard.lastElementChild as HTMLElement;
 
         // Tall panel area: stage clamps to 16:10 (1.6) and the page fills 100% width and height.
         act(() => browserPreviewRoute.setPanelArea({ width: 596, height: 771 }));
@@ -377,7 +377,14 @@ describe('the compact browser preview', () => {
         expect(parseFloat(stage.style.aspectRatio)).toBeCloseTo(1.6, 4);
         expect(pageEl.style.width).toBe('100%');
         expect(pageEl.style.height).toBe('100%');
-        expect(bar.style.width).toBe('');
+        expect(header.firstElementChild?.firstElementChild?.textContent).toBe('Browser');
+        expect(header.querySelector('[role="status"]')?.textContent).toBe('Agent working');
+        expect(header.querySelector('[aria-label="Agent working"] svg')).not.toBeNull();
+        expect([...header.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+            'Agent working',
+            'Expand preview',
+            'Collapse preview',
+        ]);
 
         await report({ x: 600, y: 500, width: 372, height: 220 });
         expect(sent().at(-1)).toEqual({
