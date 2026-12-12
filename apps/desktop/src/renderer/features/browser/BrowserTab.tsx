@@ -85,8 +85,8 @@ export default function BrowserTab() {
     const current = drafting ? undefined : selected;
     // A blank tab the agent controls is not ours to fill or to load a server into.
     const blankTab = current?.url === 'about:blank' && !current.control;
-    const visibleSelection = useRef(false);
-    visibleSelection.current = !!selected || state.tabs.length === 0;
+    const hasSelectedPage = selected !== undefined;
+    const canShowPage = hasSelectedPage || tabCount === 0;
     const viewportFit = current?.viewport ? fitViewport(current.viewport, area) : undefined;
     // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
     const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
@@ -208,14 +208,11 @@ export default function BrowserTab() {
         if (!editing) setValue(current?.url === 'about:blank' ? '' : (current?.url ?? ''));
     }, [current?.url, editing]);
     useEffect(() => {
-        if (!bridge || !host.current) return;
+        if (!bridge || !host.current || !canShowPage) return;
         // Something drawn over the page (a menu, a tooltip, a dialog) cannot stand above the native view: the page is taken as a picture and drawn in its place until it is free again.
         const freezer = createPageFreezer({
-            send: bounds =>
-                void bridge
-                    .command({ type: 'bounds', bounds: visibleSelection.current ? bounds : null })
-                    .catch(console.error),
-            freeze: bridge.freeze,
+            send: bounds => void bridge.command({ type: 'bounds', bounds }).catch(console.error),
+            freeze: hasSelectedPage ? bridge.freeze : undefined,
             show: setFrozen,
         });
         const stop = watchBrowserBounds(host.current, (bounds, covered) => {
@@ -233,14 +230,12 @@ export default function BrowserTab() {
             stop();
             freezer.stop();
         };
-    }, [bridge]);
+    }, [bridge, canShowPage, hasSelectedPage]);
 
     useLayoutEffect(() => {
-        if (!selected) {
-            setFrozen(null);
-            void bridge?.command({ type: 'bounds', bounds: null });
-        }
-    }, [bridge, selected?.id]);
+        if (!hasSelectedPage) setFrozen(null);
+        if (!canShowPage) void bridge?.command({ type: 'bounds', bounds: null });
+    }, [bridge, canShowPage, hasSelectedPage]);
 
     // [+] and Cmd+T: the address bar is put in front of the new tab page, empty and ready for the address.
     const startDraft = () => {
