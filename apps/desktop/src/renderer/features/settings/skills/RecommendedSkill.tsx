@@ -120,6 +120,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
             title: reinstall ? 'Reinstall Briefback' : installed ? 'Update Briefback' : 'Install Briefback',
             message: 'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there',
             confirmLabel: reinstall ? 'Reinstall' : installed ? 'Update' : 'Install',
+            confirmColor: 'contrast',
             initialFocus: 'cancel',
             onConfirm: () => {
                 if (activeInstalls.has(transport)) {

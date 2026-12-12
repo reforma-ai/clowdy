@@ -112,6 +112,7 @@ export function MachineWorkspaceAccess({
                                                     message:
                                                         'They can read and change files, open terminals, run processes and access credentials under the machine’s OS account. There is no OS isolation between you and this person. Use an empty or dedicated VPS without personal credentials or production access.',
                                                     confirmLabel: 'Grant workspace access',
+                                                    confirmColor: 'contrast',
                                                     errorIn: 'dialog',
                                                     onConfirm: () => change(id, true),
                                                 });

@@ -229,8 +229,8 @@ export function EnvironmentCard({
                     )}
                     {needsInstallCheck && (
                         <Button
-                            variant="filling"
-                            color="primary"
+                            variant="filled"
+                            color="contrast"
                             size="sm"
                             isPending={isInstalling || running === 'install' || checkingInstall}
                             isDisabled={running !== undefined && running !== 'install'}

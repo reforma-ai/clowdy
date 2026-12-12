@@ -174,7 +174,7 @@ export function AddProjectForm({ root }: { root: RootStore }) {
             )}
 
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
-            <Button type="submit" color="primary" fullWidth isDisabled={!canSubmit} isPending={isPending}>
+            <Button type="submit" color="contrast" fullWidth isDisabled={!canSubmit} isPending={isPending}>
                 Add space
             </Button>
         </form>

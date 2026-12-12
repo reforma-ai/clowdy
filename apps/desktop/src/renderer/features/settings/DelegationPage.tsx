@@ -665,7 +665,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                         </ConfirmButton>
                                     )}
                                 <Button
-                                    color="primary"
+                                    color="contrast"
                                     isDisabled={!editing.label.trim()}
                                     onPress={() => {
                                         const legacy = isLegacyDelegationRole(editing.id) ? editing.id : undefined;

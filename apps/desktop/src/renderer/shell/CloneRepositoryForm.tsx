@@ -207,7 +207,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
             )}
 
             <div className={styles.actions}>
-                <Button type="submit" color="primary" fullWidth isDisabled={!canClone}>
+                <Button type="submit" color="contrast" fullWidth isDisabled={!canClone}>
                     Clone
                 </Button>
             </div>

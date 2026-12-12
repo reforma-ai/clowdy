@@ -208,7 +208,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                             Cancel sign-in
                         </Button>
                     )}
-                    <Button type="submit" color="primary" fullWidth isPending={isPending}>
+                    <Button type="submit" color="contrast" fullWidth isPending={isPending}>
                         {browser ? 'Sign in with browser' : 'Add backend'}
                     </Button>
                 </>
@@ -409,7 +409,7 @@ function RenameBackendForm({
             title={connection.ssh ? 'Edit SSH backend' : 'Rename backend'}
             onSubmit={() => void submit()}
             actions={
-                <Button type="submit" color="primary" fullWidth isPending={isPending}>
+                <Button type="submit" color="contrast" fullWidth isPending={isPending}>
                     Save
                 </Button>
             }

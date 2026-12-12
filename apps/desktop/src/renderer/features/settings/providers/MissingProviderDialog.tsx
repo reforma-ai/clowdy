@@ -58,7 +58,7 @@ export function MissingProviderDialog({
                         )}
                         {canInstall && (
                             <Button
-                                color="primary"
+                                color="contrast"
                                 onPress={() => {
                                     modal.cancel();
                                     onInstall();
@@ -74,7 +74,7 @@ export function MissingProviderDialog({
                             Check again
                         </Button>
                         {agent.installGuide && (
-                            <Button color="primary" href={agent.installGuide} target="_blank" rel="noreferrer">
+                            <Button color="contrast" href={agent.installGuide} target="_blank" rel="noreferrer">
                                 Open installation guide
                             </Button>
                         )}

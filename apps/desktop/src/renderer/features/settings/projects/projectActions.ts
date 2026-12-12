@@ -122,6 +122,7 @@ function confirmNewMain(
         openConfirmModal(
             {
                 ...dialog,
+                confirmColor: 'contrast',
                 onConfirm: async () => {
                     const { folders } = root.projects.find(candidate => candidate.id === project.id) ?? project;
                     const result = await root.command({

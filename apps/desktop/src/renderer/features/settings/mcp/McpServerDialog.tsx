@@ -166,7 +166,7 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             description={description}
             onSubmit={() => void submit()}
             actions={
-                <Button type="submit" color="primary" isDisabled={!candidate.input} isPending={pending}>
+                <Button type="submit" color="contrast" isDisabled={!candidate.input} isPending={pending}>
                     {server ? 'Save' : 'Add server'}
                 </Button>
             }

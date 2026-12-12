@@ -60,6 +60,7 @@ function signOut(bridge: BackendsBridge, connection: BackendConnection): void {
         message:
             'Clowdy revokes this sign-in on the backend and removes its credential from this computer. Machine enrollment is kept.',
         confirmLabel: 'Sign out',
+        confirmColor: 'contrast',
         errorIn: 'dialog',
         onConfirm: async () => {
             try {
