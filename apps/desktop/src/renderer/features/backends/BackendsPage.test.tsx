@@ -140,11 +140,28 @@ describe('Clowdy Cloud page', () => {
         await settle();
 
         expect(text(row('Clowdy Cloud'))).toContain('Connected');
-        expect(text(row('Clowdy Cloud'))).toContain('Signed in as Max');
+        expect(text(row('Clowdy Cloud'))).toContain('Max');
+        expect(text(row('Clowdy Cloud'))).toContain('max@example.com');
         expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
+        expect(row('Clowdy Cloud').querySelector('svg')).not.toBeNull();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
+    });
+
+    it('falls back to Clowdy Cloud title instead of displaying a raw userId when name matches userId', async () => {
+        await draw(
+            mockBackends([
+                LOCAL,
+                {
+                    ...CLOUD_IN,
+                    user: { id: '3d0139a3-6aee-47f4-a241-b7d07a6d2c5f', name: '3d0139a3-6aee-47f4-a241-b7d07a6d2c5f' },
+                },
+            ])
+        );
+
+        expect(text(row('Clowdy Cloud'))).not.toContain('3d0139a3-6aee-47f4-a241-b7d07a6d2c5f');
+        expect(text(row('Clowdy Cloud'))).toContain('Clowdy Cloud');
     });
 
     it('signs in from the Clowdy Cloud card and shows verification code progress', async () => {

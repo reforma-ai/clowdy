@@ -432,4 +432,16 @@ test('loopback desktop grant requires grant + pollSecret together and never comp
         body: JSON.stringify({ id: flow.id, state }),
     });
     expect(again.status).toBe(409);
+
+    // /v1/identity returns the signed-in user's profile summary alongside the principal.
+    const identity = await fetch(`${origin}/v1/identity`, {
+        headers: { authorization: `Bearer ${result.credential.token}`, 'x-clowdy-backend-protocol': '1' },
+    });
+    expect(identity.status).toBe(200);
+    expect(await identity.json()).toMatchObject({
+        backendId: store.backendId,
+        protocol: 1,
+        principal: { backendId: store.backendId, kind: 'client', userId: local.user.id },
+        user: { id: local.user.id, name: local.user.name, email: null, avatar: { kind: 'gaze' } },
+    });
 });

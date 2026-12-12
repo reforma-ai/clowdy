@@ -993,3 +993,65 @@ test('pairs an SSH daemon into the local backend through its reverse relay URL a
     await instance.revokeLocalMachine('m_ssh_1');
     expect(seen).toContainEqual({ method: 'DELETE', url: '/v1/machines/m_ssh_1', body: undefined });
 });
+
+test('refreshes user profile fields from /v1/identity and repairs a cached userId name', async () => {
+    const cloud = await backend('cloud-backend');
+    const originalHandler = cloud.server.listeners('request').at(-1) as (
+        request: IncomingMessage,
+        response: import('node:http').ServerResponse
+    ) => void;
+    cloud.server.removeAllListeners('request');
+    cloud.server.on('request', (request, response) => {
+        if (request.url === '/v1/identity') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify({
+                    backendId: 'cloud-backend',
+                    protocol: 1,
+                    principal: { backendId: 'cloud-backend', kind: 'client', userId: 'u1' },
+                    user: {
+                        id: 'u1',
+                        name: 'Maksim Kachurin',
+                        email: 'maksim@example.test',
+                        avatar: { kind: 'gaze' },
+                    },
+                })
+            );
+            return;
+        }
+        originalHandler(request, response);
+    });
+
+    const store = new ConnectionStore(dir);
+    await store.load();
+    await store.save({
+        id: 'cloud',
+        name: 'Clowdy Cloud',
+        url: cloud.url,
+        ca: null,
+        backendId: 'cloud-backend',
+        userId: 'u1',
+        // Legacy connection where /v1/users 403 left userId cached as userName.
+        userName: 'u1',
+    });
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    await secrets.save('cloud', CLIENT);
+
+    const { instance } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    await instance.start();
+    const checked = await instance.retry('cloud');
+    expect(checked.user).toEqual({
+        id: 'u1',
+        name: 'Maksim Kachurin',
+        email: 'maksim@example.test',
+        avatar: { kind: 'gaze' },
+    });
+
+    const reloaded = new ConnectionStore(dir);
+    await reloaded.load();
+    expect(reloaded.list()[0]).toMatchObject({
+        userName: 'Maksim Kachurin',
+        userEmail: 'maksim@example.test',
+        userAvatar: { kind: 'gaze' },
+    });
+});

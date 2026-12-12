@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 
+import type { ReactNode } from 'react';
 import type { BackendsBridge } from '../../../shared/backends';
 
 /** Opens a page of the backend's web administration in the browser. Bordered, so it reads as a button among the row's text. */
@@ -12,6 +13,8 @@ export function ManageAdministration({
     connectionId,
     scope,
     label,
+    iconRight,
+    rounded = false,
     disabled = false,
     disabledReason,
 }: {
@@ -19,6 +22,8 @@ export function ManageAdministration({
     connectionId: string;
     scope?: { organizationId: string; spaceId?: string };
     label: string;
+    iconRight?: ReactNode;
+    rounded?: boolean;
     disabled?: boolean;
     /** Why the action is unavailable, shown while it is disabled. */
     disabledReason?: string;
@@ -39,12 +44,14 @@ export function ManageAdministration({
             variant="bordered"
             color="secondary"
             size="sm"
+            rounded={rounded}
             isDisabled={disabled}
             disabledReason={disabled ? disabledReason : undefined}
             isPending={pending}
             onPress={() => void open()}
         >
             {label}
+            {iconRight}
         </Button>
     );
 }

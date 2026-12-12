@@ -19,6 +19,7 @@ import { BackendGitHub } from './github';
 import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
+import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
@@ -422,7 +423,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'GET',
             /^\/v1\/identity$/,
-            ({ actor }) => ({ backendId: store.backendId, protocol: BACKEND_PROTOCOL_VERSION, principal: actor }),
+            ({ actor }) => {
+                const user =
+                    actor.kind === 'client' ? new BackendProfiles(store).identityUser(actor.userId) : undefined;
+                return {
+                    backendId: store.backendId,
+                    protocol: BACKEND_PROTOCOL_VERSION,
+                    principal: actor,
+                    ...(user && { user }),
+                };
+            },
         ],
         ['GET', /^\/v1\/users$/, ({ actor, query }) => store.users(actor, query.get('teamId') ?? undefined)],
         ['POST', /^\/v1\/users$/, ({ actor, body }) => store.createUser(actor, body.name as string)],

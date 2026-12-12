@@ -1,9 +1,10 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Cloud, EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
+import { ArrowUpRight, Cloud, EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import {
@@ -21,6 +22,7 @@ import { CloudSignInHero } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { RowTitle } from './RowTitle';
 import { SignInWaiting } from './SignInWaiting';
+import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
 
@@ -128,6 +130,123 @@ function CloudSignInCard({ bridge, connection }: { bridge: BackendsBridge; conne
                 onSignIn={() => void signIn()}
                 onCancelSignIn={() => void cancelSignIn()}
             />
+        </SettingsLayout.Card>
+    );
+}
+
+/** Connected Clowdy Cloud card: user avatar, name and email, status pill, and a bottom Manage / Sign out bar. */
+function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; connection: BackendConnection }) {
+    const [retrying, setRetrying] = useState(false);
+    const { signingIn, verificationCode, loopback, signIn, cancelSignIn } = useConnectionSignIn(bridge, connection.id);
+    const status = connectionStatus(connection);
+    const name = connectionName(connection);
+    const user = connection.user;
+    const displayName = user?.name && user.name !== user.id ? user.name : name;
+    const email = user?.email?.trim() || undefined;
+    const needsSignIn = connection.status === 'unauthorized';
+    const canManage = connection.status === 'connected';
+    const canRetry =
+        connection.status !== 'connected' && connection.status !== 'starting' && connection.status !== 'unavailable';
+
+    const retry = async () => {
+        setRetrying(true);
+
+        try {
+            await bridge.retry(connection.id);
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setRetrying(false);
+        }
+    };
+
+    return (
+        <SettingsLayout.Card as="section" aria-label={name} divided>
+            <SettingsLayout.Block className={styles.cloudAccountTop}>
+                <div className={styles.cloudAccountHeader}>
+                    <div className={styles.cloudAccountUser}>
+                        {user && (
+                            <UserAvatar userId={user.id} avatar={user.avatar} rounded className={styles.cloudAvatar} />
+                        )}
+                        <div className={styles.cloudAccountIdentity}>
+                            <Text variant="heading-5" truncate>
+                                {displayName}
+                            </Text>
+                            <Text variant="sm" color="secondary" truncate>
+                                {email ?? name}
+                            </Text>
+                            {status.detail && connection.status !== 'connected' && (
+                                <Text
+                                    variant="sm"
+                                    color={connection.status === 'unavailable' ? 'secondary' : 'danger'}
+                                    role="status"
+                                >
+                                    {status.detail}
+                                </Text>
+                            )}
+                        </div>
+                    </div>
+                    <Chip tone={status.tone} size="sm" shape="pill">
+                        {status.label}
+                    </Chip>
+                </div>
+                {signingIn && <SignInWaiting code={verificationCode} loopback={loopback} />}
+            </SettingsLayout.Block>
+            <SettingsLayout.Block className={styles.cloudAccountBar}>
+                <div className={styles.cloudAccountLeft}>
+                    {canManage && (
+                        <ManageAdministration
+                            bridge={bridge}
+                            connectionId={connection.id}
+                            label="Manage account"
+                            iconRight={<ArrowUpRight aria-hidden="true" />}
+                            rounded
+                        />
+                    )}
+                    {needsSignIn && (
+                        <>
+                            {signingIn && (
+                                <Button variant="bordered" color="secondary" size="sm" rounded onPress={cancelSignIn}>
+                                    Cancel sign-in
+                                </Button>
+                            )}
+                            <Button
+                                variant={signingIn ? 'bordered' : 'filled'}
+                                color={signingIn ? 'secondary' : 'contrast'}
+                                size="sm"
+                                rounded
+                                isPending={signingIn}
+                                onPress={() => void signIn()}
+                            >
+                                Sign in
+                            </Button>
+                        </>
+                    )}
+                    {canRetry && (
+                        <Button
+                            variant="bordered"
+                            color="secondary"
+                            size="sm"
+                            rounded
+                            isPending={retrying}
+                            onPress={() => void retry()}
+                        >
+                            Retry
+                        </Button>
+                    )}
+                </div>
+                {!signingIn && (
+                    <Button
+                        variant="filled"
+                        color="secondary"
+                        size="sm"
+                        rounded
+                        onPress={() => signOut(bridge, connection)}
+                    >
+                        Sign out
+                    </Button>
+                )}
+            </SettingsLayout.Block>
         </SettingsLayout.Card>
     );
 }
@@ -334,9 +453,7 @@ export function BackendsPage() {
                 (cloud.status === 'signedOut' ? (
                     <CloudSignInCard bridge={bridge} connection={cloud} />
                 ) : (
-                    <SettingsLayout.Card as="section" aria-label={connectionName(cloud)}>
-                        <BackendRow bridge={bridge} connection={cloud} />
-                    </SettingsLayout.Card>
+                    <CloudAccountCard bridge={bridge} connection={cloud} />
                 ))}
             {selfHosted.length === 0 ? (
                 <div className={styles.selfHostedLink}>

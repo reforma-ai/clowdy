@@ -806,7 +806,7 @@ export class BackendService implements BackendsBridge {
                 throw new BackendInputError('This backend is already connected with that member');
             }
 
-            const userName = await this.#userName(target, userId);
+            const resolvedUser = await this.#resolveUser(target, identity, userId);
             const stored: StoredConnection = {
                 id,
                 name: matchesCloud ? this.#cloud!.name : name,
@@ -814,7 +814,9 @@ export class BackendService implements BackendsBridge {
                 ca,
                 backendId: identity.backendId,
                 userId,
-                userName,
+                userName: resolvedUser.name,
+                ...(resolvedUser.email !== undefined && { userEmail: resolvedUser.email }),
+                ...(resolvedUser.avatar !== undefined && { userAvatar: resolvedUser.avatar }),
                 ...(ssh && { ssh }),
             };
 
@@ -854,7 +856,7 @@ export class BackendService implements BackendsBridge {
             this.#entries.set(id, {
                 status: 'connected',
                 backendId: identity.backendId,
-                user: { id: userId, name: userName },
+                user: resolvedUser,
             });
             this.#emit();
 
@@ -1345,9 +1347,9 @@ export class BackendService implements BackendsBridge {
         }
 
         const base = current ?? twin;
-        const userName = await this.#userName(credentialTarget, userId);
+        const resolvedUser = await this.#resolveUser(credentialTarget, identity, userId);
         const stored: StoredConnection = base
-            ? { ...base, userId, userName }
+            ? withResolvedUser({ ...base, userId }, resolvedUser)
             : {
                   id: target.isCloud
                       ? CLOUD_BACKEND_CONNECTION_ID
@@ -1357,7 +1359,9 @@ export class BackendService implements BackendsBridge {
                   ca: target.ca,
                   backendId: signed.backendId,
                   userId,
-                  userName,
+                  userName: resolvedUser.name,
+                  ...(resolvedUser.email !== undefined && { userEmail: resolvedUser.email }),
+                  ...(resolvedUser.avatar !== undefined && { userAvatar: resolvedUser.avatar }),
               };
         // The credential this one replaces, revoked only once the new one is saved. One that cannot be unlocked cannot be sent.
         const previous = base
@@ -1401,7 +1405,7 @@ export class BackendService implements BackendsBridge {
         this.#entries.set(stored.id, {
             status: 'connected',
             backendId: signed.backendId,
-            user: { id: userId, name: userName },
+            user: resolvedUser,
         });
         this.#emit();
 
@@ -1557,7 +1561,7 @@ export class BackendService implements BackendsBridge {
             url: stored.url,
             ...(stored.ssh && { ssh: stored.ssh }),
             backendId: entry.backendId ?? stored.backendId,
-            user: entry.user ?? { id: stored.userId, name: stored.userName ?? stored.userId },
+            user: entry.user ?? storedUser(stored),
             ca: stored.ca,
             status: entry.status,
             ...(detail && { detail }),
@@ -1917,11 +1921,22 @@ export class BackendService implements BackendsBridge {
             }
 
             const userId = (identity.principal as { userId: string }).userId;
+            const refreshed = identityUserProfile(identity, userId);
+            const nextUser = refreshed ?? storedUser(stored);
+
+            if (
+                refreshed &&
+                (refreshed.name !== stored.userName ||
+                    refreshed.email !== stored.userEmail ||
+                    !sameAvatar(refreshed.avatar, stored.userAvatar))
+            ) {
+                await this.#store.save(withResolvedUser(stored, refreshed));
+            }
 
             this.#entries.set(id, {
                 ...this.#entry(id),
                 backendId: identity.backendId,
-                user: { id: userId, name: stored.userName ?? userId },
+                user: nextUser,
             });
             this.#set(id, { status: 'connected' });
             this.#emit();
@@ -1977,6 +1992,10 @@ export class BackendService implements BackendsBridge {
         return identity as BackendIdentity;
     }
 
+    async #resolveUser(target: BackendTarget, identity: BackendIdentity, userId: string): Promise<BackendUser> {
+        return identityUserProfile(identity, userId) ?? { id: userId, name: await this.#userName(target, userId) };
+    }
+
     async #userName(target: BackendTarget, userId: string): Promise<string> {
         const response = await this.#call(target, { method: 'GET', path: '/v1/users', timeoutMs: 8000 });
 
@@ -1988,6 +2007,40 @@ export class BackendService implements BackendsBridge {
 
         return userId;
     }
+}
+
+function identityUserProfile(identity: BackendIdentity, userId: string): BackendUser | undefined {
+    const user = identity.user;
+    if (!user || user.id !== userId || typeof user.name !== 'string' || !user.name) return undefined;
+    return {
+        id: userId,
+        name: user.name,
+        ...(user.email !== undefined && { email: user.email }),
+        ...(user.avatar !== undefined && { avatar: user.avatar }),
+    };
+}
+
+function storedUser(stored: StoredConnection): BackendUser {
+    return {
+        id: stored.userId,
+        name: stored.userName ?? stored.userId,
+        ...(stored.userEmail !== undefined && { email: stored.userEmail }),
+        ...(stored.userAvatar !== undefined && { avatar: stored.userAvatar }),
+    };
+}
+
+function withResolvedUser(stored: StoredConnection, user: BackendUser): StoredConnection {
+    const { userEmail: _e, userAvatar: _a, ...rest } = stored;
+    return {
+        ...rest,
+        userName: user.name,
+        ...(user.email !== undefined && { userEmail: user.email }),
+        ...(user.avatar !== undefined && { userAvatar: user.avatar }),
+    };
+}
+
+function sameAvatar(a: BackendUser['avatar'], b: BackendUser['avatar']): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
 }
 
 class BackendCheckError extends Error {

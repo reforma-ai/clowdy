@@ -21,6 +21,7 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    email?: string | null;
     avatar?: BackendProfileAvatar;
     /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
     disabled?: boolean;
@@ -117,6 +118,8 @@ export interface BackendIdentity {
     backendId: BackendId;
     protocol: typeof BACKEND_PROTOCOL_VERSION;
     principal: BackendPrincipal;
+    /** Present for client credentials on current backends so the desktop shows name, email and avatar without a second query. */
+    user?: BackendUser;
 }
 
 /** Operating systems a worker runs on: all three are first-class machine types. */
