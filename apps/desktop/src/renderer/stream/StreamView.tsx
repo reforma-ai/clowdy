@@ -116,6 +116,11 @@ export interface StreamViewProps {
     waitingUntil?: number;
     /** The person answered a `question` item, with the files that go with the answer when it has any. */
     onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    /** The person answered a multi-question `question` item, keyed by sub-question id. */
+    onAnswerQuestions?: (
+        questionId: string,
+        answers: Record<string, { answer: string; attachmentIds?: string[] }>
+    ) => void | Promise<void>;
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
@@ -165,6 +170,7 @@ export const StreamView = observer(function StreamView({
     waitingNotice,
     waitingUntil,
     onAnswer,
+    onAnswerQuestions,
     onDecide,
     emptyState,
     links = NO_LINKS,
@@ -344,12 +350,13 @@ export const StreamView = observer(function StreamView({
             messageActions,
             editing,
             onAnswer,
+            onAnswerQuestions,
             onDecide,
             errorAction,
             active,
             childCalls,
         }),
-        [messageActions, editing, onAnswer, onDecide, errorAction, active, childCalls]
+        [messageActions, editing, onAnswer, onAnswerQuestions, onDecide, errorAction, active, childCalls]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;

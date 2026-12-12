@@ -32,7 +32,7 @@ import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
-import { questionAnswerKey, useOwnAnswer } from './useOwnAnswer';
+import { questionAnswerKey, useOwnQuestions } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
@@ -194,11 +194,14 @@ export function ChatView({
         [overflowAt, chat.id]
     );
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
-    // The question the orchestrator waits on is answered in the stream, where its card draws the field of this box; the message box is out of the way meanwhile.
-    const ownAnswer = useOwnAnswer(chat, run, asked?.questionId);
+    // The question the orchestrator waits on is answered in the stream, where its card draws the fields of these boxes; the message box is out of the way meanwhile.
+    const ownQuestions = useOwnQuestions(chat, run, asked);
     const cancelQuestion = async () => {
         if (!run || !asked) return;
-        const answerKey = questionAnswerKey(chat.id, asked.questionId);
+        const answerKey =
+            asked.questions && asked.questions.length > 1
+                ? questionAnswerKey(chat.id, asked.questionId, asked.questions[0]!.id)
+                : questionAnswerKey(chat.id, asked.questionId);
         const result = await perform(root, { type: 'run.cancelQuestion', runId: run.id, questionId: asked.questionId });
         if (result.ok) composer.current?.acceptQuestionDraft(answerKey);
     };
@@ -233,9 +236,11 @@ export function ChatView({
                     ownAnswer={
                         asked && {
                             questionId: asked.questionId,
-                            own: ownAnswer,
+                            own: ownQuestions.own,
+                            forQuestion: ownQuestions.forQuestion,
+                            uploading: ownQuestions.uploading,
                             cancel: cancelQuestion,
-                            cancelBlocked: ownAnswer.uploading,
+                            cancelBlocked: ownQuestions.uploading,
                         }
                     }
                     cancelledAnswer={questionId => (

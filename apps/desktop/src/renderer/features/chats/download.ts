@@ -39,11 +39,24 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
                 `<details>\n<summary>${line(body.name)} — ${line(body.state)}</summary>\n\n${fields.join('\n\n')}\n\n</details>\n`
             );
         } else if (body.kind === 'question' && body.answer !== undefined) {
-            sections.push(
-                `## Question\n\n${block([body.title, body.description].filter(Boolean).join('\n\n'))}\n\nOptions:\n\n${block(value(body.options))}\n\n## Answer\n\n${block(body.answer)}\n`
-            );
-            if (body.attachments?.length)
-                sections.push(`Answer attachments (bytes not included):\n\n${block(value(body.attachments))}\n`);
+            if (body.questions?.length && body.answers) {
+                for (const q of body.questions) {
+                    const entry = body.answers[q.id];
+                    sections.push(
+                        `## Question\n\n${block([q.prompt, q.description].filter(Boolean).join('\n\n'))}\n\nOptions:\n\n${block(value(q.options))}\n\n## Answer\n\n${block(entry?.answer ?? '')}\n`
+                    );
+                    if (entry?.attachments?.length)
+                        sections.push(
+                            `Answer attachments (bytes not included):\n\n${block(value(entry.attachments))}\n`
+                        );
+                }
+            } else {
+                sections.push(
+                    `## Question\n\n${block([body.title, body.description].filter(Boolean).join('\n\n'))}\n\nOptions:\n\n${block(value(body.options))}\n\n## Answer\n\n${block(body.answer)}\n`
+                );
+                if (body.attachments?.length)
+                    sections.push(`Answer attachments (bytes not included):\n\n${block(value(body.attachments))}\n`);
+            }
         } else if (body.kind === 'approval' && body.decision !== undefined) {
             sections.push(`## Decision\n\n${block(value(body))}\n`);
         } else if (body.kind === 'user' || body.kind === 'assistant') {

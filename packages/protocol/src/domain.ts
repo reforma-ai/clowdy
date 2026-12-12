@@ -953,8 +953,12 @@ export type StreamItemBody =
           description?: string;
           options: QuestionOption[];
           recommended?: string;
+          /** Multi-question calls (1–4 questions). Absent on older single-question items, which use `title`/`description`/`options`. */
+          questions?: QuestionEntry[];
           /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */
           answer?: string;
+          /** Per-question answers keyed by `QuestionEntry.id` when `questions` is present. */
+          answers?: Record<string, QuestionEntryAnswer>;
           /** The files the answer carries, shown as the files of a message are. */
           attachments?: Attachment[];
           state?: 'preparing' | 'cancelled' | 'expired' | 'dismissed';
@@ -1002,7 +1006,25 @@ export const STOPPED_TOOL = 'Stopped before it finished';
 export interface QuestionOption {
     id: string;
     label: string;
+    /** Short description under the label (what this choice means or costs). */
+    description?: string;
+    /** Legacy alias for `description` on older stored items. */
     consequence?: string;
+    /** True when the agent recommends this option (supports multiple on multi-select). */
+    recommended?: boolean;
+}
+
+export interface QuestionEntry {
+    id: string;
+    prompt: string;
+    description?: string;
+    options: QuestionOption[];
+    multiSelect?: boolean;
+}
+
+export interface QuestionEntryAnswer {
+    answer: string;
+    attachments?: Attachment[];
 }
 
 /* -------------------------------- Workflows ------------------------------- */

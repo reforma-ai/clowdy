@@ -17,8 +17,8 @@ import type { OwnAnswerControls } from '../../stream/ownAnswer';
 import type { Place } from '../sidePanel/currentPlace';
 import type { useComposerFiles } from './useComposerFiles';
 
-/** The height of two lines of the words (`--leading-md` twice and the gap a label has to its caption), so the block is as tall as an option with a caption. */
-const MIN_HEIGHT = 2 * 18 + 2;
+/** One line of text (`--leading-md`), growing as the person types. */
+const MIN_HEIGHT = 18;
 
 export interface AnswerFieldProps {
     /** The key the words and the files of the answer are kept under, so that leaving the chat and coming back loses neither. */
@@ -89,7 +89,7 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                 className={styles.input}
                 minHeight={MIN_HEIGHT}
                 aria-label="Your own answer"
-                placeholder="Or write your own answer"
+                placeholder={controls.placeholder ?? 'Write it here'}
                 submitOnEnter
                 onSubmit={() => controls.onSubmit()}
                 // Files before text, as the message box does: a file copied in Finder also puts its name on the clipboard as text.

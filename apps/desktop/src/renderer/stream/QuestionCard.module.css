@@ -1,4 +1,4 @@
-/* A question and what the person does with it, as the two parts of one turn of the conversation. */
+/* A question block in the stream, laid out with Reforma's spacing above its cards and between its own sections. */
 .question {
     display: flex;
     flex-direction: column;

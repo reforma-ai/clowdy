@@ -1,3 +1,4 @@
+import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
@@ -9,30 +10,79 @@ import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
-import { useEffect, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Focusable } from 'react-aria-components';
 
+import { isPicture } from '../shared/pictures';
+import { AskOptionMarker } from './AskOptionMarker';
+import { Markdown } from './Markdown';
+import { OwnAnswerContext } from './ownAnswerContext';
+import { personMarkdown } from './personMarkdown';
 import styles from './QuestionPanel.module.css';
 import { dropQuestionDraft, questionDraftOf, saveQuestionDraft } from './questionDrafts';
+import {
+    askAnswerSelection,
+    askFieldPlaceholder,
+    askQuestionCopy,
+    CUSTOM_ID,
+    type NormalizedQuestion,
+    normalizeQuestions,
+    preferredSelection,
+    type QuestionBody,
+    type ResolvedQuestionAnswer,
+    resolveQuestionAnswer,
+} from './questionModel';
+import { StreamLinksContext } from './StreamLinks';
+import { useAttachmentPreviews } from './useAttachmentPreviews';
 
-import type { StreamItemBody } from '@clowdy/protocol';
-import type { MouseEvent, PointerEvent } from 'react';
+import type { Attachment } from '@clowdy/protocol';
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import type { Selection } from 'react-aria-components';
 import type { OwnAnswer } from './ownAnswer';
 
-type QuestionBody = Extract<StreamItemBody, { kind: 'question' }>;
-
-/** The row with the field for the person's own words; an option's id is a slug, so it never meets this one. */
-const CUSTOM_ID = '~custom';
-
 export interface QuestionPanelProps {
     question: QuestionBody;
-    /** Called with the chosen option or the person's own words and files. Without it the panel is read-only. */
+    /** Stream item id for prose selection / anchor tracking. */
+    itemId?: string;
+    /** Called with the chosen option or the person's own words and files (single question). Without it or `onAnswerQuestions` the panel is read-only. */
     onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    /** Called with per-question answers keyed by sub-question id (multi-question). */
+    onAnswerQuestions?: (answers: Record<string, { answer: string; attachmentIds?: string[] }>) => void | Promise<void>;
     /** The field of the person's own words, when the box under the chat provides a message box for it. Without it the panel has a plain text field. */
     own?: OwnAnswer;
     onCancel?: () => Promise<void>;
     cancelBlocked?: boolean;
+}
+
+/** Heading, description and optional note for one question block, in the same prose style as the agent's messages. */
+export function QuestionProse({
+    title,
+    description,
+    note,
+    itemId,
+    answered = false,
+}: {
+    title: string;
+    description?: string;
+    note?: string;
+    itemId?: string;
+    answered?: boolean;
+}) {
+    const heading = `${answered ? '######' : '####'} ${title.replace(/^#+\s*/, '')}`;
+    const body = description ? `${heading}\n\n${description}` : heading;
+
+    return (
+        <div className={styles.prose} data-message="" data-message-id={itemId} data-scroll-anchor={itemId}>
+            <Markdown text={body} />
+            <Show when={note}>
+                {text => (
+                    <Text variant="sm" color="secondary">
+                        {text}
+                    </Text>
+                )}
+            </Show>
+        </div>
+    );
 }
 
 /** The label of the option the agent recommends, with a check mark after it whose tip says so. The mark sticks to the last word, so it never wraps onto a line of its own. */
@@ -58,198 +108,457 @@ function WithRecommendedMark({ label }: { label: string }) {
     );
 }
 
-/**
- * The form under the words of a question the run waits on (default mode): the options as numbered rows with what each one means, the recommended one
- * preselected, a block with the field for another answer (a message box when the chat gives one, a plain field otherwise), Cancel at the start of the line under
- * them and the send button at its end. `QuestionCard` draws it in the stream under the question.
- *
- * The field is not a row of the list: the list's own keys (type-ahead, Space, arrows) and its way of giving the focus back to a row would fight with typing.
- */
-export function QuestionPanel({ question, onAnswer, own: provided, onCancel, cancelBlocked }: QuestionPanelProps) {
-    const { title, options, recommended, questionId } = question;
-    const start = recommended ?? options[0]?.id ?? CUSTOM_ID;
-    // A form the person left half done (moved to another chat and back) comes back as it was left.
-    const draft = questionDraftOf(questionId);
-    const [selected, setSelected] = useState(() =>
-        draft && (draft.selected === CUSTOM_ID || options.some(option => option.id === draft.selected))
-            ? draft.selected
-            : start
+function AnsweredFiles({ attachments }: { attachments: readonly Attachment[] }) {
+    const { attachmentBlob } = use(StreamLinksContext);
+    const previews = useAttachmentPreviews(attachments);
+    const gallery = attachments.flatMap(attachment => {
+        const src = previews.get(attachment.id);
+        return src && isPicture(attachment.mediaType) ? [{ src, alt: attachment.name }] : [];
+    });
+
+    if (attachments.length === 0) return null;
+
+    return (
+        <Attachments size="sm" className={styles.answeredFiles}>
+            {attachments.map(attachment => (
+                <PreviewableAttachment
+                    key={attachment.id}
+                    gallery={gallery}
+                    data={{
+                        id: attachment.id,
+                        filename: attachment.name,
+                        mediaType: attachment.mediaType,
+                        size: attachment.size,
+                        preview: previews.get(attachment.id) ?? undefined,
+                    }}
+                    loading={Boolean(attachmentBlob && isPicture(attachment.mediaType) && !previews.has(attachment.id))}
+                />
+            ))}
+        </Attachments>
     );
-    const [custom, setCustom] = useState(() => draft?.custom ?? '');
-    const [isPending, setIsPending] = useState(false);
-    // Once the answer went through the draft is gone for good, whatever the form does while the question is taken off.
-    const answered = useRef(false);
-    const fieldRef = useRef<HTMLTextAreaElement>(null);
-    const chosen = options.find(option => option.id === selected);
+}
 
-    // The plain field, for a panel whose chat gives no message box: its words are kept in the draft with the pick.
-    const plain: OwnAnswer = {
-        render: controls => (
-            <Textarea
-                variant="inline"
-                size="md"
-                autoResize
-                rows={2}
-                className={styles.plain}
-                textareaClassName={styles.field}
-                aria-label="Your own answer"
-                placeholder="Or write your own answer"
-                ref={fieldRef}
-                value={custom}
-                onChange={setCustom}
-                onFocus={controls.onFocus}
-                // Enter sends, Shift+Enter starts a new line.
-                onKeyDown={event => {
-                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+function QuestionOptionsCard({
+    question,
+    title,
+    selectedIds,
+    onSelectionChange,
+    own,
+    answered = false,
+    answeredText = '',
+    answeredAttachments = [],
+}: {
+    question: NormalizedQuestion;
+    title: string;
+    selectedIds: readonly string[];
+    onSelectionChange: (ids: string[]) => void;
+    own?: OwnAnswer;
+    answered?: boolean;
+    answeredText?: string;
+    answeredAttachments?: readonly Attachment[];
+}) {
+    const { taskOfKey, skillOfName } = use(StreamLinksContext);
+    const multiSelect = question.multiSelect;
+    const customSelected = selectedIds.includes(CUSTOM_ID);
+    const selectedKeys = useMemo(() => new Set(selectedIds.filter(id => id !== CUSTOM_ID)), [selectedIds]);
+    const placeholder = askFieldPlaceholder(question);
 
-                    event.preventDefault();
+    // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
+    // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
+    const keepFromRow = (event: PointerEvent<Element>) => event.stopPropagation();
 
-                    if (!event.repeat) controls.onSubmit();
-                }}
-            />
-        ),
-        empty: custom.trim() === '',
-        focus: () => fieldRef.current?.focus({ preventScroll: true }),
-        take: () => (custom.trim() === '' ? undefined : { answer: custom.trim() }),
-        clear: () => setCustom(''),
+    const pickOption = useCallback(
+        (id: string) => {
+            if (answered) return;
+            if (!multiSelect) {
+                onSelectionChange([id]);
+                return;
+            }
+            const next = new Set(selectedIds);
+            if (!next.delete(id)) next.add(id);
+            onSelectionChange([...next]);
+        },
+        [answered, multiSelect, selectedIds, onSelectionChange]
+    );
+
+    const pickUnlessSelecting = (id: string, doc: Document) => {
+        if (!doc.getSelection()?.toString()) pickOption(id);
     };
-    const own = provided ?? plain;
-    const canSend = selected === CUSTOM_ID ? !own.empty && !own.blocked : chosen !== undefined;
 
-    const deliver = async (given: string, attachmentIds?: string[], after?: () => void) => {
-        if (!onAnswer || isPending) return;
+    const handleGridSelectionChange = (keys: Selection) => {
+        if (answered) return;
+        if (keys === 'all') {
+            const all = question.options.map(o => o.id);
+            onSelectionChange(multiSelect && customSelected ? [...all, CUSTOM_ID] : all);
+            return;
+        }
+        const ids = [...keys].map(String);
+        if (!multiSelect) {
+            if (ids.length === 0 && !customSelected) return;
+            onSelectionChange(ids.slice(-1));
+            return;
+        }
+        onSelectionChange(customSelected ? [...ids, CUSTOM_ID] : ids);
+    };
+
+    const selectCustom = () => {
+        if (answered) return;
+        if (!multiSelect) {
+            if (selectedIds[0] !== CUSTOM_ID) onSelectionChange([CUSTOM_ID]);
+            return;
+        }
+        if (!customSelected) onSelectionChange([...selectedIds, CUSTOM_ID]);
+    };
+
+    const pressOwn = (event: MouseEvent<Element>) => {
+        if (answered) return;
+        const target = event.target as Element;
+        if (target.closest('textarea, [contenteditable], button, a, input, [role="button"]')) return;
+        if (multiSelect && customSelected && target.closest('[data-own-toggle]')) {
+            onSelectionChange(selectedIds.filter(id => id !== CUSTOM_ID));
+            return;
+        }
+        selectCustom();
+        own?.focus();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (answered || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+        if (event.key.length !== 1 || event.key === ' ') return;
+
+        event.stopPropagation();
+        const target = event.target as HTMLElement;
+        if (target.closest('input, textarea, [contenteditable="true"], button, [role="button"]')) return;
+
+        const option = /^[1-9]$/.test(event.key) ? question.options[Number(event.key) - 1] : undefined;
+        if (option) {
+            event.preventDefault();
+            pickOption(option.id);
+        }
+    };
+
+    return (
+        <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
+            <Show when={question.options.length > 0}>
+                <GridList
+                    className={styles.optionList}
+                    aria-label={title}
+                    size="md"
+                    interactive={!answered}
+                    selectionMode={multiSelect ? 'multiple' : 'single'}
+                    disallowEmptySelection={!multiSelect && !customSelected}
+                    selectedKeys={selectedKeys}
+                    escapeKeyBehavior="none"
+                    keyboardNavigationBehavior="tab"
+                    onSelectionChange={handleGridSelectionChange}
+                >
+                    <For each={question.options}>
+                        {(option, index) => (
+                            <GridListItem
+                                key={option.id}
+                                id={option.id}
+                                className={styles.optionItem}
+                                align="start"
+                                scrollActive={false}
+                                textValue={option.label}
+                                data-answered={answered ? '' : undefined}
+                            >
+                                <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
+                                    <AskOptionMarker number={index + 1} multiSelect={multiSelect} />
+                                </Text>
+                                <Box
+                                    slot="label"
+                                    className={styles.optionLabel}
+                                    onPointerDown={answered ? keepFromRow : keepFromRow}
+                                    onClick={
+                                        answered
+                                            ? undefined
+                                            : event => pickUnlessSelecting(option.id, event.currentTarget.ownerDocument)
+                                    }
+                                >
+                                    <span>
+                                        {option.recommended ? (
+                                            <WithRecommendedMark label={option.label} />
+                                        ) : (
+                                            option.label
+                                        )}
+                                    </span>
+                                    <Show when={option.description}>
+                                        {description => (
+                                            <Text variant="sm" color="secondary" className={styles.optionDescription}>
+                                                {description}
+                                            </Text>
+                                        )}
+                                    </Show>
+                                </Box>
+                            </GridListItem>
+                        )}
+                    </For>
+                </GridList>
+            </Show>
+
+            <div
+                className={styles.own}
+                data-own-answer=""
+                data-field=""
+                data-answered={answered ? '' : undefined}
+                data-selected={customSelected ? 'true' : undefined}
+                onClick={pressOwn}
+            >
+                <Text variant="sm" className={styles.optionIcon} data-own-toggle="" aria-hidden>
+                    <Edit />
+                </Text>
+                <div className={styles.ownBody}>
+                    {answered ? (
+                        <div className={styles.ownLabel}>
+                            {customSelected ? (
+                                <>
+                                    {answeredText.trim() !== '' && (
+                                        <Markdown
+                                            text={personMarkdown(answeredText, { taskOfKey, skillOfName })}
+                                            fromPerson
+                                        />
+                                    )}
+                                    <AnsweredFiles attachments={answeredAttachments} />
+                                    {answeredText.trim() === '' && answeredAttachments.length === 0 && (
+                                        <span className={styles.fieldLabel}>Other</span>
+                                    )}
+                                </>
+                            ) : (
+                                <span className={styles.fieldLabel}>Other</span>
+                            )}
+                        </div>
+                    ) : (
+                        <>
+                            <span className={styles.fieldLabel}>Other</span>
+                            {own?.render({
+                                selected: customSelected,
+                                placeholder,
+                                onFocus: selectCustom,
+                                onSubmit: () => {
+                                    // Trigger form submit handled by parent form
+                                    const form = document.activeElement?.closest('form');
+                                    form?.requestSubmit();
+                                },
+                            })}
+                        </>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+/**
+ * The form for one or more questions the run waits on (default mode): each question has its heading, Markdown description and bordered options card
+ * (with numbered single-select rows or checkboxes for multi-select, plus an inline Other row with rich text & attachments), and a sticky footer outside
+ * with Cancel on the left and Send on the right.
+ */
+export function QuestionPanel({
+    question,
+    itemId,
+    onAnswer,
+    onAnswerQuestions,
+    own: provided,
+    onCancel,
+    cancelBlocked,
+}: QuestionPanelProps) {
+    const given = use(OwnAnswerContext);
+    const contextOwn = given?.questionId === question.questionId ? given : undefined;
+    const questions = useMemo(() => normalizeQuestions(question), [question]);
+    const draft = questionDraftOf(question.questionId);
+    const [selectedByQuestion, setSelectedByQuestion] = useState<Record<string, string[] | undefined>>(
+        () => draft?.selectedByQuestion ?? {}
+    );
+    const [customByQuestion, setCustomByQuestion] = useState<Record<string, string>>(
+        () => draft?.customByQuestion ?? {}
+    );
+    const [sendRefused, setSendRefused] = useState(false);
+    const [isPending, setIsPending] = useState(false);
+    const answered = useRef(false);
+    const flowRef = useRef<HTMLDivElement>(null);
+    const fieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
+    const selection = useMemo(() => preferredSelection(questions, selectedByQuestion), [questions, selectedByQuestion]);
+    const baseline = useMemo(() => preferredSelection(questions, {}), [questions]);
+    const canSubmit = questions.length > 1 ? Boolean(onAnswerQuestions) : Boolean(onAnswer);
+
+    const plainFor = (q: NormalizedQuestion): OwnAnswer => {
+        const value = customByQuestion[q.id] ?? '';
+        return {
+            render: controls => (
+                <Textarea
+                    variant="inline"
+                    size="md"
+                    autoResize
+                    rows={1}
+                    className={styles.plain}
+                    textareaClassName={styles.field}
+                    aria-label="Your own answer"
+                    placeholder={controls.placeholder ?? 'Write it here'}
+                    ref={element => {
+                        fieldRefs.current[q.id] = element;
+                    }}
+                    value={value}
+                    onChange={text => setCustomByQuestion(prev => ({ ...prev, [q.id]: text }))}
+                    onFocus={controls.onFocus}
+                    // Enter sends, Shift+Enter starts a new line.
+                    onKeyDown={event => {
+                        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+
+                        event.preventDefault();
+
+                        if (!event.repeat) controls.onSubmit();
+                    }}
+                />
+            ),
+            empty: value.trim() === '',
+            focus: () => fieldRefs.current[q.id]?.focus({ preventScroll: true }),
+            take: () => (value.trim() === '' ? undefined : { answer: value.trim() }),
+            clear: () => setCustomByQuestion(prev => ({ ...prev, [q.id]: '' })),
+        };
+    };
+
+    const ownFor = (q: NormalizedQuestion): OwnAnswer => {
+        if (provided && questions.length === 1) return provided;
+        if (contextOwn) return contextOwn.forQuestion ? contextOwn.forQuestion(q.id) : contextOwn.own;
+        return plainFor(q);
+    };
+
+    // Persist partial selections and plain-field text across chat switches, dropping when back at initial state.
+    useEffect(() => {
+        if (answered.current) return;
+
+        const atBaseline = questions.every(
+            q =>
+                (customByQuestion[q.id] ?? '') === '' &&
+                JSON.stringify(selection[q.id]) === JSON.stringify(baseline[q.id])
+        );
+
+        if (atBaseline) {
+            dropQuestionDraft(question.questionId);
+        } else {
+            const cleanSelected: Record<string, string[]> = {};
+            for (const [id, ids] of Object.entries(selectedByQuestion)) {
+                if (ids !== undefined) cleanSelected[id] = ids;
+            }
+            saveQuestionDraft(question.questionId, {
+                selectedByQuestion: cleanSelected,
+                customByQuestion,
+            });
+        }
+    }, [question.questionId, questions, selection, baseline, selectedByQuestion, customByQuestion]);
+
+    const resolvedByQuestion: Record<string, ResolvedQuestionAnswer | undefined> = {};
+    for (const q of questions) {
+        const own = ownFor(q);
+        resolvedByQuestion[q.id] = resolveQuestionAnswer(
+            q,
+            selection[q.id] ?? [],
+            own.blocked ? undefined : own.take()
+        );
+    }
+
+    const unanswered = questions.filter(q => !resolvedByQuestion[q.id]);
+    const blockedReasons = questions.flatMap(q => {
+        const selected = selection[q.id] ?? [];
+        const own = ownFor(q);
+        return selected.includes(CUSTOM_ID) && own.blocked ? [own.blocked] : [];
+    });
+    const anyUploading = Boolean(contextOwn?.uploading) || blockedReasons.includes('Wait until the files are uploaded');
+    const failedMessage = blockedReasons.find(reason => reason !== 'Wait until the files are uploaded');
+
+    const submit = async () => {
+        if (!canSubmit || isPending || anyUploading) return;
+        if (failedMessage) return;
+
+        const [firstMissing] = unanswered;
+        if (firstMissing) {
+            setSendRefused(true);
+            const block = flowRef.current?.children[questions.indexOf(firstMissing)] as HTMLElement | undefined;
+            block?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            const target =
+                block?.querySelector<HTMLElement>('[role="row"]') ??
+                block?.querySelector<HTMLElement>('[contenteditable="true"], textarea');
+            target?.focus({ preventScroll: true });
+            return;
+        }
 
         setIsPending(true);
-
         try {
-            await (attachmentIds ? onAnswer(given, attachmentIds) : onAnswer(given));
+            if (questions.length === 1 && onAnswer) {
+                const only = resolvedByQuestion[questions[0]!.id]!;
+                await (only.attachmentIds ? onAnswer(only.answer, only.attachmentIds) : onAnswer(only.answer));
+            } else if (onAnswerQuestions) {
+                const payload: Record<string, { answer: string; attachmentIds?: string[] }> = {};
+                for (const q of questions) {
+                    payload[q.id] = resolvedByQuestion[q.id]!;
+                }
+                await onAnswerQuestions(payload);
+            }
             answered.current = true;
-            dropQuestionDraft(questionId);
-            after?.();
+            dropQuestionDraft(question.questionId);
+            for (const q of questions) ownFor(q).clear();
         } finally {
             setIsPending(false);
         }
     };
 
-    const submit = async () => {
-        if (selected === CUSTOM_ID) {
-            const taken = own.blocked ? undefined : own.take();
-
-            if (taken) await deliver(taken.answer, taken.attachmentIds, own.clear);
-        } else if (chosen) {
-            await deliver(chosen.label);
-        }
-    };
-
-    // A form that is back to its start keeps nothing; one the person changed is kept until it is answered.
-    useEffect(() => {
-        if (answered.current) return;
-
-        if (selected === start && custom === '') dropQuestionDraft(questionId);
-        else saveQuestionDraft(questionId, { selected, custom });
-    }, [questionId, selected, custom, start]);
-
-    const select = (id: string) => setSelected(id);
-
-    // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
-    // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
-    const keepFromRow = (event: PointerEvent<Element>) => event.stopPropagation();
-    const pickUnlessSelecting = (id: string, document: Document) => {
-        if (!document.getSelection()?.toString()) select(id);
-    };
-
-    // A press anywhere in the block of the own answer picks it and puts the caret in the field, but the controls and the field itself keep their presses.
-    const pressOwn = (event: MouseEvent<Element>) => {
-        if ((event.target as Element).closest('textarea, [contenteditable], button, a, input, [role="button"]')) return;
-
-        select(CUSTOM_ID);
-        own.focus();
-    };
-
     return (
         <form
-            className={styles.panel}
+            ref={flowRef as unknown as React.RefObject<HTMLFormElement>}
+            className={styles.flow}
             onSubmit={event => {
                 event.preventDefault();
                 void submit();
             }}
         >
-            <div className={styles.choices} role="group" aria-label={title}>
-                <Show when={options.length > 0}>
-                    <GridList
-                        className={styles.options}
-                        aria-label={title}
-                        size="md"
-                        selectionMode="single"
-                        disallowEmptySelection
-                        selectedKeys={selected === CUSTOM_ID ? [] : [selected]}
-                        keyboardNavigationBehavior="tab"
-                        onSelectionChange={(keys: Selection) => {
-                            const [key] = keys === 'all' ? [] : keys;
+            <For each={questions}>
+                {(q, index) => {
+                    const copy = askQuestionCopy(q.prompt, q.multiSelect);
+                    const isOpen = sendRefused && unanswered.includes(q);
+                    const own = ownFor(q);
+                    const wrappedOwn: OwnAnswer = {
+                        ...own,
+                        render: controls =>
+                            own.render({
+                                ...controls,
+                                onSubmit: () => void submit(),
+                            }),
+                    };
 
-                            if (key !== undefined) select(String(key));
-                        }}
-                    >
-                        <For each={options}>
-                            {(option, index) => (
-                                <GridListItem
-                                    key={option.id}
-                                    id={option.id}
-                                    className={styles.option}
-                                    align="start"
-                                    scrollActive={false}
-                                    textValue={option.label}
-                                >
-                                    <Text slot="icon" variant="sm" className={styles.number} aria-hidden>
-                                        {index + 1}
-                                    </Text>
-                                    <Box
-                                        slot="label"
-                                        className={styles.body}
-                                        onPointerDown={keepFromRow}
-                                        onClick={event =>
-                                            pickUnlessSelecting(option.id, event.currentTarget.ownerDocument)
-                                        }
-                                    >
-                                        <span>
-                                            {option.id === recommended ? (
-                                                <WithRecommendedMark label={option.label} />
-                                            ) : (
-                                                option.label
-                                            )}
-                                        </span>
-                                        <Show when={option.consequence}>
-                                            {consequence => (
-                                                <Text variant="md" color="secondary">
-                                                    {consequence}
-                                                </Text>
-                                            )}
-                                        </Show>
-                                    </Box>
-                                </GridListItem>
-                            )}
-                        </For>
-                    </GridList>
-                </Show>
+                    return (
+                        <div key={q.id} className={styles.question} data-invalid={isOpen ? '' : undefined}>
+                            <QuestionProse
+                                title={copy.title}
+                                description={q.description}
+                                note={copy.note}
+                                itemId={index === 0 ? itemId : undefined}
+                            />
+                            <QuestionOptionsCard
+                                question={q}
+                                title={copy.title}
+                                selectedIds={selection[q.id] ?? []}
+                                onSelectionChange={ids => setSelectedByQuestion(prev => ({ ...prev, [q.id]: ids }))}
+                                own={wrappedOwn}
+                            />
+                            <Show when={isOpen}>
+                                <Text variant="sm" color="danger" role="alert">
+                                    Answer this to continue
+                                </Text>
+                            </Show>
+                        </div>
+                    );
+                }}
+            </For>
 
-                <div
-                    className={styles.own}
-                    data-own-answer=""
-                    data-selected={selected === CUSTOM_ID || undefined}
-                    onClick={pressOwn}
-                >
-                    <Text variant="sm" className={styles.number} aria-hidden>
-                        <Edit />
+            <Show when={failedMessage}>
+                {message => (
+                    <Text variant="sm" color="danger" role="alert">
+                        {message}
                     </Text>
-                    <div className={styles.ownBody}>
-                        {own.render({
-                            selected: selected === CUSTOM_ID,
-                            onFocus: () => select(CUSTOM_ID),
-                            onSubmit: () => void submit(),
-                        })}
-                    </div>
-                </div>
-            </div>
+                )}
+            </Show>
 
             <div className={styles.footer}>
                 <Button
@@ -271,48 +580,114 @@ export function QuestionPanel({ question, onAnswer, own: provided, onCancel, can
                     size="sm"
                     iconOnly
                     rounded
-                    isDisabled={!canSend || !onAnswer}
+                    isDisabled={!canSubmit || anyUploading}
                     isPending={isPending}
                     aria-label="Next"
-                    tooltip={own.blocked && selected === CUSTOM_ID ? own.blocked : 'Next'}
+                    tooltip={anyUploading ? 'Wait until the files are uploaded' : (failedMessage ?? 'Send')}
                 >
-                    <SendBold />
+                    <SendBold className={styles.sendIcon} />
                 </Button>
             </div>
         </form>
     );
 }
 
-/** The options of a cancelled question remain visible without selection controls. */
-export function CancelledQuestionOptions({ question }: { question: QuestionBody }) {
+/** Answered question cards kept inline in the stream: chosen rows at full strength and unpicked rows faded. */
+export function AnsweredQuestion({ question, itemId }: { question: QuestionBody; itemId?: string }) {
+    const questions = useMemo(() => normalizeQuestions(question), [question]);
+
     return (
-        <div className={styles.panel}>
-            <Text variant="sm" color="secondary">
-                Question cancelled
-            </Text>
-            <div className={styles.choices}>
-                {question.options.map((option, index) => (
-                    <div className={styles.cancelledOption} key={option.id}>
-                        <Text variant="sm" className={styles.number} aria-hidden>
-                            {index + 1}
-                        </Text>
-                        <div className={styles.body}>
-                            <span>
-                                {option.id === question.recommended ? (
-                                    <WithRecommendedMark label={option.label} />
-                                ) : (
-                                    option.label
-                                )}
-                            </span>
-                            {option.consequence && (
-                                <Text variant="md" color="secondary">
-                                    {option.consequence}
-                                </Text>
-                            )}
+        <div className={styles.flow} data-slot="question-answered">
+            <For each={questions}>
+                {(q, index) => {
+                    const copy = askQuestionCopy(q.prompt, false);
+                    const entry = question.answers?.[q.id] ?? {
+                        answer: question.answer ?? '',
+                        attachments: question.attachments,
+                    };
+                    const attachments = entry.attachments ?? [];
+                    const { ids, customText } = askAnswerSelection(q, entry.answer, attachments);
+
+                    return (
+                        <div key={q.id} className={styles.question}>
+                            <QuestionProse
+                                title={copy.title}
+                                description={q.description}
+                                itemId={index === 0 ? itemId : undefined}
+                                answered
+                            />
+                            <QuestionOptionsCard
+                                question={q}
+                                title={copy.title}
+                                selectedIds={ids}
+                                onSelectionChange={noop}
+                                answered
+                                answeredText={customText}
+                                answeredAttachments={attachments}
+                            />
                         </div>
-                    </div>
-                ))}
-            </div>
+                    );
+                }}
+            </For>
         </div>
     );
 }
+
+/** The options of a cancelled question remain visible without selection controls. */
+export function CancelledQuestionOptions({ question, itemId }: { question: QuestionBody; itemId?: string }) {
+    const questions = useMemo(() => normalizeQuestions(question), [question]);
+
+    return (
+        <div className={styles.flow}>
+            <For each={questions}>
+                {(q, index) => {
+                    const copy = askQuestionCopy(q.prompt, false);
+
+                    return (
+                        <div key={q.id} className={styles.question}>
+                            <QuestionProse
+                                title={copy.title}
+                                description={q.description}
+                                itemId={index === 0 ? itemId : undefined}
+                            />
+                            {index === 0 && (
+                                <Text variant="sm" color="secondary" className={styles.prose}>
+                                    Question cancelled
+                                </Text>
+                            )}
+                            <div className={styles.card}>
+                                {q.options.map((option, optIndex) => (
+                                    <div className={styles.cancelledOption} key={option.id}>
+                                        <Text variant="sm" className={styles.optionIcon} aria-hidden>
+                                            <AskOptionMarker number={optIndex + 1} multiSelect={q.multiSelect} />
+                                        </Text>
+                                        <div className={styles.optionLabel}>
+                                            <span>
+                                                {option.recommended ? (
+                                                    <WithRecommendedMark label={option.label} />
+                                                ) : (
+                                                    option.label
+                                                )}
+                                            </span>
+                                            {option.description && (
+                                                <Text
+                                                    variant="sm"
+                                                    color="secondary"
+                                                    className={styles.optionDescription}
+                                                >
+                                                    {option.description}
+                                                </Text>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    );
+                }}
+            </For>
+        </div>
+    );
+}
+
+function noop() {}

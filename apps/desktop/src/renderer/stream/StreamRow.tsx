@@ -35,6 +35,10 @@ export interface StreamRowContext {
     messageActions?: StreamMessageActions;
     editing?: StreamEditing;
     onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    onAnswerQuestions?: (
+        questionId: string,
+        answers: Record<string, { answer: string; attachmentIds?: string[] }>
+    ) => void | Promise<void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     errorAction?: (item: StreamItem) => ReactNode;
     active: boolean;
@@ -60,7 +64,7 @@ export function StreamRow({
         [item, answer, show, context]
     );
     const { body } = item;
-    const { editing, active, onAnswer, onDecide, errorAction } = context;
+    const { editing, active, onAnswer, onAnswerQuestions, onDecide, errorAction } = context;
 
     switch (body.kind) {
         case 'user':
@@ -149,6 +153,7 @@ export function StreamRow({
                     itemId={item.id}
                     at={item.at}
                     onAnswer={onAnswer && ((answer, attachmentIds) => onAnswer(body.questionId, answer, attachmentIds))}
+                    onAnswerQuestions={onAnswerQuestions && (answers => onAnswerQuestions(body.questionId, answers))}
                 />
             );
         case 'approval':

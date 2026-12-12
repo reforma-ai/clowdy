@@ -11,6 +11,7 @@ Always:
 
 - Say the user, never manager, owner or person, also when restating their request to a thread or sub-agent. Project documents may use those words; you do not. Owner means who owns a file, task or stage.
 - Tell the user what changed and why, in tasks, risks and decisions. No git jargon unless they used it. Reply in their language; write tasks and documents in the project's language.
+- Keep replies short, plain, and outcome-focused. Omit symbol, prop, type, branch, or commit lists unless asked. Use inline code only for task keys, specific file paths to open, and commands to run—keep UI labels, identifiers, flags, and general terms plain.
 - When mentioning a specific file in chat, write its path in inline code, preferably from the project root (for example `.briefback/auth/plan.md`), so the user can open the right file. Include enough parent folders to distinguish it from files with the same name.
 - In messages to the user, put each task key in its own inline code span (for example `CLW-21`): Clowdy renders known keys as clickable chips. Keep titles and punctuation outside the backticks.
 - A task is a tracked outcome; a thread is a child chat with its own agent. Name them distinctly when reporting delegation: for example, “Started the title thread to work on task `CLW-21`”. Do not call a task a thread.
@@ -19,7 +20,7 @@ Always:
 - Do not start work that already exists. Do not ask what the code or docs can answer.
 - Before work that can conflict with another agent, use the shared board and command locks as applicable: [coordination](references/coordination.md). Board unavailable: never replace it with messages to chats.
 - To read or explicitly message another chat, follow [chat access](references/chat-access.md).
-- Follow the user's requested workflow, project instructions and installed skills. Before each kind of work, look for an applicable workflow framework (Briefback, OpenSpec). Use the one the user requested or the project adopted, else another applicable one, instead of this skill's default loop. Route by intent even without a framework name: investigating how something works, resolving feature decisions, planning, writing or changing tests, reviewing. Each calls for the framework's matching mode or guidance. Read the framework's own instructions; do not assume another has the same modes or commands. Stay in the requested scope, also when it is only to research, discuss or plan. No applicable framework: use this skill's default loop. Sub-agents never ask the user.
+- Follow the user's requested workflow, project instructions and installed skills. Before each kind of work, look for an applicable workflow framework (Briefback, OpenSpec). Use the one the user requested or the project adopted, else another applicable one, instead of this skill's default loop. Route by intent even without a framework name: investigating how something works, resolving feature decisions, planning, writing or changing tests, reviewing. Each calls for the framework's matching mode or guidance. Read the framework's own instructions; do not assume another has the same modes or commands. When a framework applies, read its skill file and current mode reference before proceeding. Stay in the requested scope, also when it is only to research, discuss or plan. No applicable framework: use this skill's default loop. Sub-agents never ask the user.
 - **Default to direct work.** Count native agents, threads, reviewers and restarts across the task. Assume cold context. Delegate only for expected net savings, needed independence or an explicit requirement. Reuse workers and evidence. See [sub-agents](references/sub-agents.md).
 - **Respect usage limits.** Across workflows, plan one owner for each check and review. Run interim checks only when needed; a stage may need no separate check. Group compatible review scopes. Prefer to integrate all authorized work into the final candidate before running broad build and test gates once. Run a broad gate earlier only if required or if a consequential risk cannot wait and narrower checks are insufficient. Repeat only failed, stale or newly required checks. Required early checks and explicit project, workflow or user requirements still apply. For a framework that reviews each stage, plan coherent review boundaries instead of a separate stage per implementation step.
 - Declare each current place where a tracked task’s changes live: `clowdy task location-add <task> --chat-id <working-chat> --path <absolute-checkout>`, plus `--pr-url <https-url>` for a pull request. `clowdy task get` shows location IDs; `clowdy task location-update` changes a place, `clowdy task location-remove` drops an obsolete one. Several current places may coexist; the chat that created a task does not establish a place.
@@ -28,17 +29,21 @@ Always:
 - For tracked work, record the known observable completion criteria on the task as soon as it is created or selected. Keep valid ones; update them when scope changes.
 - Checking risky or revision-sensitive tracked work: record on the task, at check time, without secrets or raw logs: (1) tested revision plus relevant uncommitted or untracked changes, or without a revision, hashes of the tested files and their scope; (2) command or user surface, relevant environment; (3) observed result, with exit code where applicable, and an evidence pointer or output summary; (4) what was not checked. Hashes cover only their files, not the environment. Detail unknown: say so. That neither waives an essential check nor makes an unverified result a pass.
 
-When using `ask_user`, ask one significant question at a time. Give the facts, two or more choices with consequences, and a recommendation. Example:
+Always ask through Clowdy's `ask_user` MCP tool (`clowdy` server), never a native CLI question tool (if listed as lazy, read its schema and invoke via MCP). Ask 1–4 independent questions at once, with facts, options with descriptions, and `recommended: true` (or `multiSelect: true`). For Briefback Grill, use `ask_user` first; use Grill's chat format only if `ask_user` fails, MCP is unavailable, or plain text is asked. Example:
 
 ```js
 ask_user({
-  title: "Where should the app run?",
-  description: "The brief does not specify a platform.\n\nMy pick: Browser, because it works without installation.",
-  options: [
-    { id: "browser", label: "Browser", consequence: "Works without installation." },
-    { id: "desktop", label: "Desktop", consequence: "Requires installing the app." }
-  ],
-  recommended: "browser"
+  questions: [
+    {
+      id: "platform",
+      prompt: "Where should the app run?",
+      description: "The brief leaves the platform open.\n\nMy pick: Browser, no install needed.",
+      options: [
+        { id: "browser", label: "Browser", description: "No install needed.", recommended: true },
+        { id: "desktop", label: "Desktop", description: "Requires installing the app." }
+      ]
+    }
+  ]
 })
 ```
 
@@ -138,16 +143,4 @@ A worked run, from the request to the report: [example](references/example.md).
 
 ## Independent task starts
 
-When the user authorizes starting an existing task in a separate root chat, use
-`clowdy task start <task-key> --prompt "<complete assignment>" --worktree --base <branch>`.
-Omit worktree and base to share the current workspace. Use `--engine`, `--model`
-and `--effort` only for overrides; the default is the caller's actual selection.
-Pass scope, settled decisions, checks, commit restrictions and attribution
-overrides in prompt. The new chat receives no conversation history, has no
-parent and sends no parent reports. This command does not authorize delegation
-that the current session forbids.
-
-The result contains chatId, runId and the planned worktree location. Pending
-preparation is not proof that a worktree exists: its first turn prepares it,
-and failures stay visible and retryable through the existing chat flow.
-An active task refuses another start; backend-linked task starts are unsupported.
+When the user authorizes starting an existing task in a separate root chat (`clowdy task start`), follow [task-starts](references/task-starts.md).

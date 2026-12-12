@@ -1,35 +1,56 @@
 @reference '@clowdy/styles/rulesets';
 
-.panel {
-    composes: surface from './ComposerSurface.module.css';
-
+/* Layout the question flow shares: a block per question, a bordered float card of options, and a sticky footer outside. */
+.flow {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
-    min-width: 0;
+    gap: var(--spacing-24);
     width: 100%;
-}
-
-/* The options and the block of the person's own answer under them, one list of choices. The number's square, and the line of the words beside it: the words are set on their own line, with a pad above that centers the first one on the number. */
-.choices {
-    --ask-option-mark: var(--leading-xl);
-    --ask-option-line: var(--leading-md);
-    --clowdy-listbox-gap: var(--spacing-xs);
-
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xs);
-}
-
-/* The rows stand where the text above them does: their plates reach one step out of the column, so the numbers are in line with the words of the question. */
-.options {
-    width: auto;
     min-width: 0;
 }
 
-/* The same step on every side, so the number sits as far from the left edge of its plate as from the top and the bottom. A row is as tall as what is in it: the list's minimum height would leave the extra under a one line row's number. */
-.option {
-    --clowdy-listbox-item-padding: var(--spacing-sm);
+.question {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.prose {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding-inline: var(--spacing-sm);
+    min-width: 0;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--clowdy-listbox-gap, var(--spacing-xxs));
+    padding: var(--spacing-xs);
+    border: 1px solid var(--color-secondary-muted-border);
+    background-color: var(--color-surface-float);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    transition: border-color var(--transition-duration-fast);
+}
+
+/* A question the Send press found unanswered. */
+.question[data-invalid] .card {
+    border-color: var(--color-danger-border);
+}
+
+.optionList {
+    width: 100%;
+    min-width: 0;
+}
+
+.optionItem {
+    /* The icon's height. Text keeps its normal line; padding centers a single line on the icon. */
+    --ask-option-line: var(--leading-xl);
+    --ask-option-inset: calc((var(--ask-option-line) - var(--leading-md)) / 2);
+    --clowdy-listbox-item-padding: var(--spacing-6);
 
     min-height: 0;
 }
@@ -38,16 +59,16 @@
     display: flex;
     align-items: flex-start;
     gap: var(--spacing-md);
-    padding: var(--spacing-sm);
+    padding: var(--spacing-6);
 }
 
-.number {
+.optionIcon {
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: var(--ask-option-mark);
-    height: var(--ask-option-mark);
+    width: var(--ask-option-line, var(--leading-xl));
+    height: var(--ask-option-line, var(--leading-xl));
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
@@ -56,27 +77,60 @@
     font-weight: 400;
 }
 
-[data-selected='true'] .number {
+[data-selected='true'] .optionIcon {
     background-color: var(--color-primary-muted);
     color: var(--color-primary-muted-content);
 }
 
-/* A row's label is one line in a list. Here it wraps, with the consequence under it. */
-.options .option .body {
+/* The label's text can be selected: its click picks the row, so the row's own press stays off it. */
+.optionItem .optionLabel {
+    user-select: text;
+    font-weight: 500;
+}
+
+.optionList[data-size='md'] .optionItem .optionLabel {
     display: flex;
-    flex: 1;
     flex-direction: column;
     gap: var(--spacing-xxs);
+    flex: 1;
     min-width: 0;
     width: 100%;
-    padding-top: calc((var(--ask-option-mark) - var(--ask-option-line)) / 2);
     overflow: visible;
-    white-space: normal;
+    white-space: pre-wrap;
     text-overflow: clip;
-    line-height: var(--ask-option-line);
-    /* A row is not selectable text, but what it says is. */
-    user-select: text;
+    line-height: var(--leading-md);
+    padding-block: var(--ask-option-inset);
     cursor: text;
+}
+
+/* Answered typed row reads as plain text. */
+.own[data-answered] .ownLabel {
+    font-weight: 400;
+}
+
+/* An answered question keeps every row, and only the picked ones stay at full strength: the rest read as closed. */
+.optionItem[data-answered],
+.own[data-answered] {
+    cursor: default;
+}
+
+.optionItem[data-answered] .optionLabel,
+.own[data-answered] .ownLabel {
+    cursor: text;
+}
+
+.optionItem[data-answered]:not([data-selected]),
+.own[data-answered]:not([data-selected]) {
+    opacity: 0.4;
+}
+
+.optionItem:not([data-selected], [data-answered], [data-field]) .optionLabel,
+.fieldLabel {
+    color: var(--color-secondary-muted-text);
+}
+
+.optionDescription {
+    font-weight: 400;
 }
 
 .tail {
@@ -91,30 +145,51 @@
     color: var(--color-success-text);
 }
 
-/* The block of the person's own answer looks as a row of the list does, but is no row: the 1px edge is always there, so turning it visible (picked, or the caret in it) does not move it. It takes its pixel out of the padding, so the number and the words stand where they do in the rows above. */
+/* The block of the person's own answer looks as a row of the list does, with an inset edge when picked or focused so it takes no room from the icon and text. */
 .own {
+    --ask-option-line: var(--leading-xl);
+    --ask-option-inset: calc((var(--ask-option-line) - var(--leading-md)) / 2);
+
     display: flex;
     align-items: flex-start;
     gap: var(--spacing-md);
-    padding: calc(var(--spacing-sm) - 1px);
-    border: 1px solid transparent;
+    padding: var(--spacing-6);
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     cursor: text;
-    transition: border-color var(--transition-duration-fast);
+    transition: box-shadow var(--transition-duration-fast);
 }
 
-.own:is([data-selected], :focus-within) {
-    border-color: var(--color-secondary-muted-border);
+.own:not([data-answered]):is([data-selected], :focus-within) {
+    box-shadow: inset 0 0 0 1px var(--color-secondary-muted-border);
 }
 
 .ownBody {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-width: 0;
-    padding-top: calc((var(--ask-option-mark) - var(--ask-option-line)) / 2);
+    width: 100%;
+    padding-block: var(--ask-option-inset);
+    line-height: var(--leading-md);
 }
 
-/* The plain field: no edge of its own inside the block, the whole width of it, and not a box in a line (which has room under it for the descenders). The block in front of it is for the specificity: the field's own class sets its edge and its display. */
+.fieldLabel {
+    font-weight: 500;
+    user-select: none;
+}
+
+.ownLabel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    width: 100%;
+    font-weight: 500;
+    user-select: text;
+}
+
+/* The plain field: no edge of its own inside the block, the whole width of it. */
 .ownBody .plain {
     --clowdy-textarea-border-width: 0px;
 
@@ -122,19 +197,35 @@
     width: 100%;
 }
 
-/* The same line as the options' labels, so the first line of the field sits level with its number and a longer answer is set like the rows above it. It is two lines tall at the least, as much as a label with its caption under it (`gap` of `.body`), so this block is as tall as the rows and its height does not depend on what is typed. */
 .field {
-    min-height: calc(var(--ask-option-line) * 2 + var(--spacing-xxs));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    line-height: var(--ask-option-line);
+    line-height: var(--leading-md);
+    font-weight: 400;
 }
 
-/* Cancel at the start of the line and send at its end, in line with the numbers and the words above them. */
+.answeredFiles {
+    cursor: default;
+}
+
+/* Sticks to the bottom of the visible thread while the form is taller than the screen. */
 .footer {
+    margin-top: calc(var(--spacing-lg) * -1);
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-inline: var(--spacing-sm);
-    margin-bottom: var(--spacing-sm);
+    padding-block: var(--spacing-sm);
+    background-color: var(--color-surface);
+    box-shadow: 0 calc(var(--spacing-sm) * -1) var(--spacing-sm) var(--color-surface);
+}
+
+.footer > :only-child {
+    margin-inline-start: auto;
+}
+
+.sendIcon {
+    display: block;
 }

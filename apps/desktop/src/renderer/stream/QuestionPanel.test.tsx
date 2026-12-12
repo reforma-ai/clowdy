@@ -120,15 +120,20 @@ describe('QuestionPanel', () => {
         expect(onAnswer).toHaveBeenCalledWith('Only the owner');
     });
 
-    it('offers no send while the field is picked and empty', async () => {
-        await draw(undefined, vi.fn());
+    it('validates when the field is picked and empty instead of submitting', async () => {
+        const onAnswer = vi.fn();
+        await draw(undefined, onAnswer);
         await act(async () => field().focus());
+        await act(async () => send()!.click());
 
-        expect(send()?.disabled).toBe(true);
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-invalid]')).not.toBeNull();
+        expect(container.textContent).toContain('Answer this to continue');
 
         await typeInField('Something');
+        await act(async () => send()!.click());
 
-        expect(send()?.disabled).toBe(false);
+        expect(onAnswer).toHaveBeenCalledWith('Something');
     });
 
     describe('a form left half done', () => {
@@ -244,7 +249,9 @@ describe('QuestionPanel', () => {
         await draw({ options: [], recommended: undefined }, onAnswer);
 
         expect(rows()).toHaveLength(0);
-        expect(send()?.disabled).toBe(true);
+        await act(async () => send()!.click());
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.textContent).toContain('Answer this to continue');
 
         await typeInField('Our own plan');
         await act(async () => send()!.click());
@@ -320,6 +327,92 @@ describe('QuestionPanel', () => {
             expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
 
             vi.restoreAllMocks();
+        });
+    });
+
+    describe('multiple questions and multi-select', () => {
+        it('renders multiple questions at once, validates missing multi-select answers, and submits all answers together', async () => {
+            const onAnswerQuestions = vi.fn();
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-multi',
+                title: 'First?',
+                options: [],
+                questions: [
+                    {
+                        id: 'platform',
+                        prompt: 'Where should it run?',
+                        options: [
+                            { id: 'web', label: 'Browser', description: 'No install', recommended: true },
+                            { id: 'desktop', label: 'Desktop' },
+                        ],
+                    },
+                    {
+                        id: 'features',
+                        prompt: 'Which features?',
+                        multiSelect: true,
+                        options: [
+                            { id: 'auth', label: 'Auth' },
+                            { id: 'billing', label: 'Billing' },
+                        ],
+                    },
+                ],
+            };
+
+            await act(async () =>
+                root.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={onAnswerQuestions} />)
+            );
+
+            expect(container.querySelectorAll('h4').length).toBe(2);
+            expect(container.textContent).toContain('Select all that apply');
+
+            // Clicking Send before answering the multi-select refuses and flags that card.
+            await act(async () => send()!.click());
+            expect(onAnswerQuestions).not.toHaveBeenCalled();
+            expect(container.querySelectorAll('[data-invalid]')).toHaveLength(1);
+            expect(container.textContent).toContain('Answer this to continue');
+
+            await act(async () => row('Auth')!.click());
+            await act(async () => row('Billing')!.click());
+            await act(async () => send()!.click());
+
+            expect(onAnswerQuestions).toHaveBeenCalledWith({
+                platform: { answer: 'Browser' },
+                features: { answer: 'Auth, Billing' },
+            });
+        });
+
+        it('preselects recommended options in multi-select and combines choices with custom words', async () => {
+            const onAnswer = vi.fn();
+            const multiSelect: Question = {
+                kind: 'question',
+                questionId: 'q-ms',
+                title: 'Pick providers',
+                options: [],
+                questions: [
+                    {
+                        id: 'providers',
+                        prompt: 'Pick providers',
+                        multiSelect: true,
+                        options: [
+                            { id: 'google', label: 'Google', recommended: true },
+                            { id: 'github', label: 'GitHub', recommended: true },
+                            { id: 'email', label: 'Email' },
+                        ],
+                    },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={multiSelect} onAnswer={onAnswer} />));
+
+            expect(row('Google')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('GitHub')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Email')?.getAttribute('aria-selected')).toBe('false');
+
+            await typeInField('SAML');
+            await act(async () => send()!.click());
+
+            expect(onAnswer).toHaveBeenCalledWith('Google, GitHub, SAML');
         });
     });
 });

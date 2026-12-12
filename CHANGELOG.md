@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-12
+
+- Updated `ask_user` to ask 1–4 questions at once with single- and multi-select options, per-question rich text and file attachments, Reforma-style bordered cards with a sticky footer, and inline answered cards showing picked rows at full strength (implemented on the development branch, awaiting integration).
+
 ## 2026-12-11
 
 - Unified enrolled machine workspaces onto the native daemon API over a multiplexed backend tunnel, giving enrolled chats and worktrees the standard Desktop chat composer, Files, Docs, Terminal, Changes, Cmd+K search, full-size attachments, and dev server controls (implemented on the development branch, awaiting integration).

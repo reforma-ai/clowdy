@@ -5,7 +5,7 @@ import { askUserTool } from '../src/runs/run-tools';
 import type { Run } from '@clowdy/protocol';
 import type { ToolDeps } from '../src/runs/tool-kit';
 
-const input = { title: 'Choose', options: [{ id: 'blue', label: 'Blue' }] };
+const input = { questions: [{ id: 'pick', prompt: 'Choose', options: [{ id: 'blue', label: 'Blue' }] }] };
 
 test('actual question transport overrides the setting captured before startup', async () => {
     for (const initial of [true, false]) {
