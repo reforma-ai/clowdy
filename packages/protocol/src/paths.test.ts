@@ -93,14 +93,14 @@ describe('backendDataDir', () => {
 });
 
 describe('userConfigDir', () => {
-    test('uses ~/.clowdy for both prod and dev builds', () => {
+    test('uses ~/.clowdy for both prod and dev builds, ignoring CLOWDY_DATA_DIR', () => {
         expect(userConfigDir({ home: '/Users/a', env: {} })).toBe('/Users/a/.clowdy');
         expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_PROFILE: 'dev' } })).toBe('/Users/a/.clowdy');
+        expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_DATA_DIR: '/tmp/isolated' } })).toBe('/Users/a/.clowdy');
         expect(userConfigDir({ home: 'C:\\Users\\a', env: {} })).toBe('C:\\Users\\a\\.clowdy');
     });
 
-    test('falls back to CLOWDY_DATA_DIR for isolated runs and lets CLOWDY_CONFIG_DIR override everything', () => {
-        expect(userConfigDir({ home: '/Users/a', env: { CLOWDY_DATA_DIR: '/tmp/isolated' } })).toBe('/tmp/isolated');
+    test('lets CLOWDY_CONFIG_DIR override everything', () => {
         expect(
             userConfigDir({
                 home: '/Users/a',

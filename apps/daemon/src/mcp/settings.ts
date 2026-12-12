@@ -303,13 +303,13 @@ export function readFolderMcpServers(
 
 /**
  * Persists Global (`mcpServers`) and per-Space (`projects[projectId].mcpServers`) Clowdy-managed MCP server configurations
- * as plaintext JSON in `<configDir>/mcp.json` (`~/.clowdy/mcp.json` by default).
+ * as plaintext JSON in `<configDir>/.mcp.json` (`~/.clowdy/.mcp.json` by default).
  */
 export class McpSettings {
     readonly file: string;
 
     constructor(configDir: string) {
-        this.file = join(configDir, 'mcp.json');
+        this.file = join(configDir, '.mcp.json');
     }
 
     /** Reads Global and per-Space servers. Unreadable files start empty with a warning. */
@@ -391,7 +391,7 @@ export class McpSettings {
                 global: [],
                 projects: {},
                 extra: {},
-                warnings: ['mcp.json cannot be read, so Clowdy MCP servers could not be loaded'],
+                warnings: ['.mcp.json cannot be read, so Clowdy MCP servers could not be loaded'],
                 damaged: true,
             };
         }

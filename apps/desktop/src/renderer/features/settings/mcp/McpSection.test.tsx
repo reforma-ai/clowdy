@@ -347,7 +347,7 @@ describe('McpSection', () => {
         expect(pluginsCard.textContent).toContain('Claude Code');
     });
 
-    it('lets the user open ~/.clowdy/mcp.json and shows repo .clowdy/.mcp.json servers cleanly', async () => {
+    it('lets the user open ~/.clowdy/.mcp.json and shows repo .clowdy/.mcp.json servers cleanly', async () => {
         const openPath = vi.fn(async () => undefined);
         (window as { desktop?: unknown }).desktop = {
             getOpenApps: async () => ({
@@ -393,7 +393,7 @@ describe('McpSection', () => {
                             },
                         ],
                         warnings: [],
-                        configPath: '/Users/dev/.clowdy/mcp.json',
+                        configPath: '/Users/dev/.clowdy/.mcp.json',
                     };
                 }
                 return new FixtureTransport().getMcp(projectId);
@@ -401,18 +401,20 @@ describe('McpSection', () => {
         });
         await flush();
 
-        const openGlobalLink = container.querySelector<HTMLButtonElement>('button[aria-label="Open mcp.json"]')!;
+        expect(container.textContent).not.toContain('Available to all agent sessions');
+        const openGlobalLink = container.querySelector<HTMLButtonElement>('button[aria-label="Open .mcp.json"]')!;
         expect(openGlobalLink).not.toBeNull();
         await act(async () => {
             openGlobalLink.click();
         });
         await flush();
-        expect(openPath).toHaveBeenCalledWith('/Users/dev/.clowdy/mcp.json', { kind: 'editor', id: 'cursor' });
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/.clowdy/.mcp.json', { kind: 'editor', id: 'cursor' });
 
         await select(FIXTURE_PROJECT_ID);
         await flush();
-        // The mcp.json link stays available on Space tabs too.
-        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open mcp.json"]')).not.toBeNull();
+        // The .mcp.json link stays available on Space tabs too without the redundant availability sentence.
+        expect(container.textContent).not.toContain('Available to sessions in');
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open .mcp.json"]')).not.toBeNull();
         expect(container.textContent).toContain('repo-mcp');
         expect(container.textContent).toContain('car-rental/.clowdy/.mcp.json');
         expect(container.textContent).toContain('playwright');

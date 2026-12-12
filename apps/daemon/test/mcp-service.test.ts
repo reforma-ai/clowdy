@@ -60,7 +60,7 @@ describe('McpSettings', () => {
         });
 
         // Saved as readable plaintext `{ mcpServers }` JSON for external tools/scripts.
-        const rawText = readFileSync(join(dir, 'mcp.json'), 'utf8');
+        const rawText = readFileSync(join(dir, '.mcp.json'), 'utf8');
         expect(rawText).toContain('secret-global-token');
         expect(rawText).toContain('secret-header');
         expect(rawText).not.toContain('enc:v1:');
@@ -97,7 +97,7 @@ describe('McpSettings', () => {
 
         // External tools can append directly into `mcpServers` without id/type/enabled boilerplate.
         parsedRaw.mcpServers.external = { command: 'uvx', args: ['mcp-external'] };
-        writeFileSync(join(dir, 'mcp.json'), JSON.stringify(parsedRaw, null, 2));
+        writeFileSync(join(dir, '.mcp.json'), JSON.stringify(parsedRaw, null, 2));
 
         // Reloading from disk reads both UI and external entries cleanly.
         const reloaded = new McpSettings(dir);
@@ -169,9 +169,9 @@ describe('McpSettings', () => {
         expect(settings.upsert('prj_2', { name: 'docs', transport: 'stdio', command: 'echo' }).name).toBe('docs');
     });
 
-    test('warns on unreadable mcp.json and backs it up as .damaged before replacing', () => {
+    test('warns on unreadable .mcp.json and backs it up as .damaged before replacing', () => {
         const dir = tempDir();
-        writeFileSync(join(dir, 'mcp.json'), '{not-json');
+        writeFileSync(join(dir, '.mcp.json'), '{not-json');
         const settings = new McpSettings(dir);
 
         expect(settings.list()).toMatchObject({
@@ -180,7 +180,7 @@ describe('McpSettings', () => {
         });
 
         settings.upsert(undefined, { name: 'docs', transport: 'stdio', command: 'echo' });
-        expect(existsSync(join(dir, 'mcp.json.damaged'))).toBe(true);
+        expect(existsSync(join(dir, '.mcp.json.damaged'))).toBe(true);
         expect(settings.list().servers.map(s => s.name)).toEqual(['docs']);
     });
 });
@@ -309,8 +309,8 @@ describe('McpService and provider config files', () => {
         expect(createdCodexSpace.path).toBe(join(spaceDir, '.codex', 'config.toml'));
         expect(existsSync(createdCodexSpace.path)).toBe(true);
 
-        // Clowdy's own global mcp.json and Space <folder>/.clowdy/.mcp.json can be created safely.
-        const clowdyGlobalPath = join(dataDir, 'mcp.json');
+        // Clowdy's own global .mcp.json and Space <folder>/.clowdy/.mcp.json can be created safely.
+        const clowdyGlobalPath = join(dataDir, '.mcp.json');
         const createdClowdyGlobal = ensureProviderConfigFile(agents, {
             providerId: 'clowdy',
             configPath: clowdyGlobalPath,
@@ -364,11 +364,11 @@ describe('McpService and provider config files', () => {
         service.upsert(prj.id, { name: 'uiOverride', transport: 'stdio', command: 'space-ui' });
 
         // Stored inside configDir (~/.clowdy), not dataDir.
-        expect(existsSync(join(configDir, 'mcp.json'))).toBe(true);
-        expect(existsSync(join(config.dataDir, 'mcp.json'))).toBe(false);
+        expect(existsSync(join(configDir, '.mcp.json'))).toBe(true);
+        expect(existsSync(join(config.dataDir, '.mcp.json'))).toBe(false);
 
         const catalog = await service.catalog(prj);
-        expect(catalog.configPath).toBe(join(configDir, 'mcp.json'));
+        expect(catalog.configPath).toBe(join(configDir, '.mcp.json'));
         expect(catalog.servers.find(s => s.name === 'repoTool')).toMatchObject({
             command: 'node',
             args: ['repo.js'],

@@ -186,9 +186,9 @@ test('a bundled daemon carries the QuickJS sandbox in main.js, and an agent in i
         join(repo, '.clowdy', 'workflows', 'probe.js'),
         "export const meta = { name: 'probe', description: 'Two workers of a bundled daemon' };\nreturn await parallel([() => agent('say bundled-one'), () => agent('say bundled-two')]);\n"
     );
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(join(root, '.clowdy'), { recursive: true });
     writeFileSync(
-        join(dataDir, 'agents.json'),
+        join(root, '.clowdy', 'agents.json'),
         JSON.stringify({
             agents: [{ id: 'fake-acp', name: 'Fake ACP', command: process.execPath, args: [FAKE_AGENT] }],
         })

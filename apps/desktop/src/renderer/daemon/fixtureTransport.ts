@@ -2374,7 +2374,7 @@ export class FixtureTransport implements Transport {
             inheritedCount,
             providerConfigs,
             warnings: [],
-            configPath: '/Users/dev/.clowdy/mcp.json',
+            configPath: '/Users/dev/.clowdy/.mcp.json',
         });
     }
 
@@ -2392,7 +2392,7 @@ export class FixtureTransport implements Transport {
                 if (!folder) throw new TransportError('Folder not found', 404);
                 return { path: `${folder.path}/.clowdy/.mcp.json` };
             }
-            return { path: '/Users/dev/.clowdy/mcp.json' };
+            return { path: '/Users/dev/.clowdy/.mcp.json' };
         }
         const project = input.projectId !== undefined ? this.#project(input.projectId) : undefined;
         const folderIds = new Set(project?.folders.map(folder => folder.id));

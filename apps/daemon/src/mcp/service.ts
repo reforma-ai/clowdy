@@ -27,7 +27,7 @@ function projectSignature(project: Project): string {
         .join('|');
 }
 
-/** Manages Clowdy-configured MCP servers (`~/.clowdy/mcp.json` + `<folder>/.clowdy/.mcp.json`) and provider config discovery. */
+/** Manages Clowdy-configured MCP servers (`~/.clowdy/.mcp.json` + `<folder>/.clowdy/.mcp.json`) and provider config discovery. */
 export class McpService {
     private readonly settings: McpSettings;
     private readonly watchers = new FolderWatchers(150);
@@ -44,7 +44,7 @@ export class McpService {
         this.settings = new McpSettings(config.configDir ?? config.dataDir);
     }
 
-    /** Starts watching `~/.clowdy/mcp.json` and Space `.clowdy/.mcp.json` folders for external edits. */
+    /** Starts watching `~/.clowdy/.mcp.json` and Space `.clowdy/.mcp.json` folders for external edits. */
     watchFolders(projects: readonly Project[]): void {
         this.watchGlobal();
         for (const project of projects) {
