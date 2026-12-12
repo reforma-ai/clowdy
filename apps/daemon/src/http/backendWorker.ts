@@ -109,9 +109,9 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     return routes.map(route => ({
         ...route,
-        handle: (request, url, params, workspace) => {
+        handle: (request, url, params) => {
             requireOwner(request);
-            return route.handle(request, url, params, workspace);
+            return route.handle(request, url, params);
         },
     }));
 }

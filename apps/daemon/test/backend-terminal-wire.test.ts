@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
 
-import { terminalFrame, terminalFrames, terminalInput } from '../src/backend/workspace/terminal';
+import {
+    tunnelFrame as terminalFrame,
+    tunnelFrames as terminalFrames,
+    isValidTerminalInput as terminalInput,
+} from '../src/backend/workspace/socket';
 
 test('terminal framing preserves split text and binary and rejects malformed or oversized input', async () => {
     const binary = new Uint8Array([0, 255, 128, 13]);

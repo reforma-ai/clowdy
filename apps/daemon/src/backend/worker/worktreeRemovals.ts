@@ -4,18 +4,14 @@ import {
     BACKEND_WORKTREE_REMOVAL_OPTIONS_HEADER,
     BACKEND_WORKTREE_REMOVAL_ORIGIN_VERSION,
     BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION,
-    parseBackendWorkspaceBody,
 } from '@clowdy/protocol';
 
-import { previewWorktreeRemoval, worktreeRemovalSnapshot } from '../../domain/worktreeRemovalJournal';
-import { conflict, invalid } from '../../errors';
+import { worktreeRemovalSnapshot } from '../../domain/worktreeRemovalJournal';
 import { resolveChatBindingStatus } from './binding';
-import { chatWorkspaceContext } from './workspaceContext';
 
-import type { BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { NativeWorktreeRemovalJournal, NativeWorktreeRemovalRecord } from '../../domain/worktreeRemovalJournal';
 import type { Store } from '../../store';
-import type { RemovalOperation, RemovalParticipant, WorkerRemovalPreview } from '../worktreeRemovals';
+import type { RemovalOperation, RemovalParticipant } from '../worktreeRemovals';
 import type { WorkerRemovalOrigins } from './removalOrigins';
 import type { WorkerMembership, WorkerStore } from './store';
 
@@ -23,104 +19,6 @@ export type WorktreeRemovalReconcile = (membership: WorkerMembership, signal: Ab
 
 const nativeFingerprint = (snapshot: ReturnType<typeof worktreeRemovalSnapshot>) =>
     createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-
-/** Internal attestation for the backend to authorize and turn into a bounded confirmation token. */
-export async function previewWorkerWorktreeRemoval(
-    store: Store,
-    worker: WorkerStore,
-    membership: WorkerMembership,
-    binding: { folderId: string; mode: 'root' | 'worktree' },
-    managedRoot: string,
-    route: BackendWorkspaceRoute,
-    raw: string,
-    signal: AbortSignal
-): Promise<Response> {
-    const canonical = parseBackendWorkspaceBody(route.operation, raw);
-    if (canonical === null) throw invalid('Invalid worktree removal preview');
-    const context = chatWorkspaceContext(
-        store,
-        worker,
-        membership,
-        route.target,
-        binding,
-        managedRoot,
-        signal,
-        JSON.parse(canonical).expectedPlace
-    );
-    if (context.state !== 'ready' || !context.binding.workspace) throw conflict('Worktree is not ready');
-    const snapshot = worktreeRemovalSnapshot(store, context.binding.projectId, context.binding.workspace.id);
-    const attest = () =>
-        snapshot.localChatIds.map(localChatId => {
-            const link = worker.chatOfLocal(localChatId);
-            const projectLink = link && worker.linkOf(link.projectId);
-            if (
-                !link ||
-                !projectLink ||
-                projectLink.membership.backendId !== membership.backendId ||
-                link.backendId !== membership.backendId ||
-                link.projectId !== snapshot.projectId ||
-                !link.folderId
-            )
-                throw conflict('Every affected chat must have an exact link to this backend');
-            const actual = resolveChatBindingStatus(
-                store,
-                worker,
-                membership,
-                `/v1/spaces/${projectLink.spaceId}/chats/${link.chatId}`,
-                { folderId: link.folderId, mode: 'worktree' },
-                managedRoot
-            );
-            if (
-                actual.state !== 'ready' ||
-                actual.chatId !== localChatId ||
-                actual.projectId !== snapshot.projectId ||
-                actual.workspace?.id !== snapshot.workspaceId ||
-                actual.folder.id !== snapshot.folderId
-            )
-                throw conflict('An affected worktree chat binding changed');
-            return {
-                spaceId: projectLink.spaceId,
-                chatId: link.chatId,
-                localChatId,
-                projectId: snapshot.projectId,
-                folderId: link.folderId,
-                workspaceId: snapshot.workspaceId,
-            };
-        });
-    const participants = attest();
-    const personalOrigin = route.operation === 'chat-worktree-removal-personal-origin-preview';
-    const originPreview = personalOrigin || route.operation === 'chat-worktree-removal-origin-preview';
-    const extended = originPreview || route.operation === 'chat-worktree-removal-options-preview';
-    const preview = await previewWorktreeRemoval(store, snapshot.projectId, snapshot.workspaceId, extended);
-    context.assertCurrent();
-    if (JSON.stringify(attest()) !== JSON.stringify(participants)) throw conflict('The affected chat links changed');
-    if (nativeFingerprint(snapshot) !== nativeFingerprint(preview.snapshot))
-        throw conflict('The affected worktree changed');
-    const result: WorkerRemovalPreview = {
-        scope: {
-            projectId: snapshot.projectId,
-            workspaceId: snapshot.workspaceId,
-            nativeFingerprint: nativeFingerprint(snapshot),
-        },
-        participants,
-        removable: preview.removable,
-        ...(preview.reason && { reason: preview.reason }),
-        ...(extended &&
-            preview.confirmation && {
-                confirmation: {
-                    dirty: preview.confirmation.dirty,
-                    contentPin: preview.confirmation.contentPin,
-                    ...(preview.confirmation.branch && { branch: preview.confirmation.branch }),
-                    ...(originPreview && preview.confirmation.origin && { origin: preview.confirmation.origin }),
-                },
-            }),
-        ...(originPreview && {
-            originIdentity: worker.chatLink(membership.backendId, route.target.split('/')[5]!)?.gitIdentity ?? null,
-        }),
-        ...(personalOrigin && { personalOrigin: true }),
-    };
-    return Response.json(result);
-}
 
 /** Internal worker reconciliation only; neither destinations nor native places come from a client request. */
 export function workerWorktreeRemovals(

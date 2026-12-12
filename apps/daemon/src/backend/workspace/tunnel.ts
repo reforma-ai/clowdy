@@ -1,0 +1,548 @@
+import {
+    BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    type BackendSpaceEnsureResult,
+    type BackendWorkspaceLiveOperation,
+    type BackendWorkspaceOperation,
+    backendWorkspaceBody,
+    backendWorkspaceDeadlineMs,
+    backendWorkspaceMaxBodyBytes,
+    classifyBackendWorkspaceRoute,
+    isBackendWorkspaceLiveOperation,
+    isOwnerOnlyWorkspaceMutation,
+    parseBackendWorkspaceBody,
+} from '@clowdy/protocol';
+
+import { BackendError, type BackendStore } from '../store';
+import {
+    Credit,
+    type CreditedStream,
+    creditedStream,
+    decodeChunk,
+    isRequestId,
+    MAX_ACTOR_REQUESTS,
+    MAX_ACTOR_STREAMS,
+    MAX_CONTROL,
+    MAX_MACHINE_REQUESTS,
+    pickHeaders,
+    pump,
+    REQUEST_HEADERS,
+    RESPONSE_HEADERS,
+    readCapped,
+} from './wire';
+
+import type { ServerWebSocket } from 'bun';
+import type { BackendMachines } from '../machines';
+
+const MAX_TUNNEL_REQUESTS = 512;
+const DEADLINE_MARGIN_MS = 2000;
+const MAX_IDLE_SECONDS = 250;
+const MAX_STREAM_LIFETIME_MS = 12 * 60 * 60 * 1000;
+const ENSURE_TIMEOUT_MS = 130_000;
+const NO_BODY = new Set([204, 205, 304]);
+
+type Peer = ServerWebSocket<{
+    workspaceToken?: string;
+    machineId: string;
+    operations?: BackendWorkspaceLiveOperation[];
+    ready: boolean;
+}>;
+
+interface Pending {
+    token: string;
+    userId: string;
+    ownerUserId: string;
+    machineId: string;
+    epochs: string;
+    peer: Peer;
+    upload: Credit;
+    download: CreditedStream;
+    stream: boolean;
+    expiresAt: number;
+    started: boolean;
+    hasBody?: boolean;
+    output?: ReadableStreamDefaultController<Uint8Array>;
+    removeAbort: () => void;
+    resolve: (response: Response) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+}
+
+interface PendingEnsure {
+    token: string;
+    userId: string;
+    ownerUserId: string;
+    machineId: string;
+    spaceId: string;
+    epochs: string;
+    peer: Peer;
+    resolve: (result: BackendSpaceEnsureResult) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+}
+
+export interface SpaceEnsureInput {
+    spaceId: string;
+    spaceName: string;
+    folders: { id: string; name: string; git: { url: string } | null }[];
+    gitIdentities?: Record<string, 'team' | 'personal'>;
+}
+
+/**
+ * Multiplexed backend-to-worker daemon tunnel serving `/v1/machines/:machineId/daemon/v1/*`.
+ * Enforces workspace authorization, per-actor revocation epochs, allowlisted routes/commands, and per-actor quotas.
+ */
+export class BackendDaemonTunnel {
+    private peers = new Map<string, Peer>();
+    private requests = new Map<string, Pending>();
+    private ensures = new Map<string, PendingEnsure>();
+    private timer = setInterval(() => this.sweep(), 250);
+
+    constructor(
+        private store: BackendStore,
+        private machines: BackendMachines
+    ) {}
+
+    open(peer: Peer): void {
+        const previous = this.peers.get(peer.data.machineId);
+        if (previous) {
+            this.close(previous);
+            previous.close(1001);
+        }
+        this.peers.set(peer.data.machineId, peer);
+        this.send(peer, { type: 'bound', operations: BACKEND_WORKSPACE_LIVE_OPERATIONS });
+    }
+
+    message(peer: Peer, raw: string | Buffer): void {
+        try {
+            if (typeof raw !== 'string') {
+                const chunk = decodeChunk(raw);
+                if (!chunk) throw new Error();
+                const p = this.requests.get(chunk.id);
+                if (!p) return;
+                if (p.peer !== peer || !p.started || !p.download.push(chunk.payload)) throw new Error();
+                return;
+            }
+            if (raw.length > MAX_CONTROL) throw new Error();
+            const m = JSON.parse(raw);
+            if (m?.type === 'ready') {
+                const offered: unknown[] = Array.isArray(m.operations) ? m.operations : [];
+                if (
+                    peer.data.ready ||
+                    m.backendId !== this.store.backendId ||
+                    m.machineId !== peer.data.machineId ||
+                    offered.length === 0 ||
+                    !offered.every(isBackendWorkspaceLiveOperation) ||
+                    new Set(offered).size !== offered.length
+                )
+                    throw new Error();
+                peer.data.operations = BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
+                peer.data.ready = true;
+                return;
+            }
+            if (!isRequestId(m?.id)) throw new Error();
+            if (m.type === 'space-ensure-result') {
+                const pending = this.ensures.get(m.id);
+                if (!pending) return;
+                if (pending.peer !== peer) throw new Error();
+                this.finishEnsure(m.id, m.ok ? { ok: true, result: m.result } : { ok: false, error: m.error });
+                return;
+            }
+            const p = this.requests.get(m.id);
+            if (!p) return;
+            if (p.peer !== peer) throw new Error();
+            if (m.type === 'credit') {
+                if (!p.upload.grant(m.bytes)) throw new Error();
+            } else if (m.type === 'response') {
+                if (p.started || !Number.isInteger(m.status) || m.status < 200 || m.status > 599) throw new Error();
+                this.respond(m.id, p, m.status, pickHeaders(m.headers, RESPONSE_HEADERS));
+            } else if (m.type === 'end') {
+                if (!p.started) throw new Error();
+                p.download.end();
+                if (!p.hasBody) this.finish(m.id);
+            } else if (m.type === 'error') {
+                this.finish(m.id);
+                if (p.started) this.interrupt(p);
+                else p.resolve(Response.json({ error: 'unavailable' }, { status: 502 }));
+            } else throw new Error();
+        } catch {
+            peer.close(4002);
+        }
+    }
+
+    close(peer: Peer): void {
+        if (this.peers.get(peer.data.machineId) === peer) this.peers.delete(peer.data.machineId);
+        for (const [id, p] of this.requests) if (p.peer === peer) this.cancel(id);
+        for (const [id, e] of this.ensures) {
+            if (e.peer === peer) {
+                clearTimeout(e.timer);
+                this.ensures.delete(id);
+                e.reject(new BackendError('conflict', 'The machine went offline'));
+            }
+        }
+    }
+
+    async ensureSpace(token: string, machineId: string, input: SpaceEnsureInput): Promise<BackendSpaceEnsureResult> {
+        const actor = this.store.authenticate(token);
+        const access = this.machines.authorizeWorkspace(actor, machineId);
+        if (!this.store.access.canUseSpace(input.spaceId, access.userId))
+            throw new BackendError('not_found', 'Space not found');
+        const peer = this.peers.get(machineId);
+        if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
+        const epochs = this.epochs(machineId, access.userId, access.ownerUserId);
+
+        const requestId = crypto.randomUUID();
+        return new Promise<BackendSpaceEnsureResult>((resolve, reject) => {
+            const pending: PendingEnsure = {
+                token,
+                userId: access.userId,
+                ownerUserId: access.ownerUserId,
+                machineId,
+                spaceId: input.spaceId,
+                epochs,
+                peer,
+                resolve,
+                reject,
+                timer: setTimeout(() => {
+                    this.ensures.delete(requestId);
+                    reject(new BackendError('conflict', 'The machine did not answer'));
+                }, ENSURE_TIMEOUT_MS),
+            };
+            this.ensures.set(requestId, pending);
+            if (
+                !this.send(peer, {
+                    type: 'space-ensure',
+                    id: requestId,
+                    spaceId: input.spaceId,
+                    spaceName: input.spaceName,
+                    folders: input.folders,
+                    ...(input.gitIdentities && { gitIdentities: input.gitIdentities }),
+                })
+            ) {
+                clearTimeout(pending.timer);
+                this.ensures.delete(requestId);
+                reject(new BackendError('conflict', 'The machine is offline'));
+            }
+        });
+    }
+
+    async request(
+        token: string,
+        machineId: string,
+        request: Request,
+        rest: string,
+        search: string,
+        keepOpen: (idleSeconds: number) => void,
+        websocket = false
+    ): Promise<Response> {
+        const actor = this.store.authenticate(token);
+        const access = this.machines.authorizeWorkspace(actor, machineId);
+        const epochs = this.epochs(machineId, access.userId, access.ownerUserId);
+        const peer = this.peers.get(machineId);
+        if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
+
+        let target = `/v1/${rest}${search}`;
+        const lastEventId = request.headers.get('last-event-id');
+        if (rest === 'events' && lastEventId !== null && !new URLSearchParams(search).has('cursor'))
+            target += `${search ? '&' : '?'}cursor=${encodeURIComponent(lastEventId.trim())}`;
+
+        const route = websocket
+            ? classifyBackendWorkspaceRoute('GET', target, 'websocket')
+            : (classifyBackendWorkspaceRoute(request.method, target, 'http') ??
+              classifyBackendWorkspaceRoute(request.method, target, 'sse'));
+        if (!route || !isBackendWorkspaceLiveOperation(route.operation))
+            throw new BackendError('invalid', 'This daemon request is not supported');
+        if (!peer.data.operations?.includes(route.operation))
+            throw new BackendError('invalid', 'This machine does not support this daemon request');
+        if (route.ownerOnly && access.access !== 'owner')
+            throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
+
+        const kind = backendWorkspaceBody(route.operation);
+        const hasBody = kind !== 'none';
+        for (const name of REQUEST_HEADERS) {
+            const value = request.headers.get(name);
+            if (value !== null && (value.length > 1024 || /[\r\n]/.test(value))) throw new BackendError('invalid');
+        }
+        const limit = route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
+        if (hasBody && Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
+
+        let onMachine = 0;
+        let forActor = 0;
+        let actorStreams = 0;
+        for (const p of this.requests.values()) {
+            if (p.peer === peer) onMachine++;
+            if (p.machineId === machineId && p.userId === access.userId) {
+                forActor++;
+                if (p.stream) actorStreams++;
+            }
+        }
+        const isStream = route.transport !== 'http';
+        if (
+            this.requests.size >= MAX_TUNNEL_REQUESTS ||
+            onMachine >= MAX_MACHINE_REQUESTS ||
+            forActor >= MAX_ACTOR_REQUESTS ||
+            (isStream && actorStreams >= MAX_ACTOR_STREAMS)
+        )
+            throw new BackendError('conflict', 'Too many tunnel requests');
+
+        const requestId = crypto.randomUUID();
+        const bodyAbort = new AbortController();
+        const onAbort = () => this.cancel(requestId);
+        const response = new Promise<Response>((resolve, reject) => {
+            const pending: Pending = {
+                token,
+                userId: access.userId,
+                ownerUserId: access.ownerUserId,
+                machineId,
+                epochs,
+                peer,
+                upload: new Credit(),
+                download: creditedStream(
+                    bytes => this.send(peer, { type: 'credit', id: requestId, bytes }),
+                    () => this.cancel(requestId)
+                ),
+                stream: isStream,
+                expiresAt: isStream ? Date.now() + MAX_STREAM_LIFETIME_MS : Number.POSITIVE_INFINITY,
+                started: false,
+                removeAbort: () => {
+                    bodyAbort.abort();
+                    request.signal.removeEventListener('abort', onAbort);
+                },
+                resolve,
+                reject,
+                timer: setTimeout(
+                    () => this.cancel(requestId, new BackendError('conflict', 'The machine did not answer')),
+                    backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS
+                ),
+            };
+            this.requests.set(requestId, pending);
+        });
+        request.signal.addEventListener('abort', onAbort, { once: true });
+
+        const begin = async () => {
+            try {
+                let body = request.body;
+                if (kind === 'json') {
+                    const read = await readCapped(body, limit, bodyAbort.signal);
+                    if (!this.requests.has(requestId)) return;
+                    if (read === 'too_large') throw new BackendError('too_large');
+                    const canonical = read === 'failed' ? null : parseBackendWorkspaceBody(route.operation, read.text);
+                    if (canonical === null)
+                        throw new BackendError('invalid', 'This daemon request body is not supported');
+                    if (access.access !== 'owner' && isOwnerOnlyWorkspaceMutation(route.operation, canonical))
+                        throw new BackendError('forbidden', 'Only the machine owner can run this command');
+                    body = new Response(canonical).body;
+                }
+                if (!this.requests.has(requestId)) return;
+                this.validateContext(token, machineId, access.ownerUserId, epochs, peer);
+                const spaceIds = this.store.access.spacesOf(access.userId).map(space => space.id);
+                if (
+                    !this.send(peer, {
+                        type: 'request',
+                        id: requestId,
+                        operation: route.operation,
+                        method: route.method,
+                        target: route.target,
+                        transport: route.transport,
+                        headers: pickHeaders(request.headers, REQUEST_HEADERS),
+                        body: hasBody,
+                        actor: {
+                            userId: access.userId,
+                            owner: access.access === 'owner',
+                            spaceIds,
+                        },
+                    })
+                )
+                    this.cancel(requestId, new BackendError('conflict'));
+                else if (hasBody) void this.upload(requestId, body, limit);
+            } catch (error) {
+                this.cancel(requestId, error);
+            }
+        };
+        if (request.signal.aborted) this.cancel(requestId);
+        else void begin();
+
+        const idleSeconds = Math.max(
+            60,
+            Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
+        );
+        keepOpen(isStream || idleSeconds > MAX_IDLE_SECONDS ? 0 : idleSeconds);
+        return response;
+    }
+
+    private finishEnsure(id: string, outcome: { ok: true; result: unknown } | { ok: false; error?: string }): void {
+        const pending = this.ensures.get(id);
+        if (!pending) return;
+        this.ensures.delete(id);
+        clearTimeout(pending.timer);
+        try {
+            this.validateContext(pending.token, pending.machineId, pending.ownerUserId, pending.epochs, pending.peer);
+            if (!this.store.access.canUseSpace(pending.spaceId, pending.userId))
+                throw new BackendError('not_found', 'Space not found');
+        } catch (error) {
+            pending.reject(error);
+            return;
+        }
+        if (outcome.ok) pending.resolve(outcome.result as BackendSpaceEnsureResult);
+        else pending.reject(new BackendError('conflict', outcome.error || 'Could not ensure Space folder'));
+    }
+
+    private async upload(requestId: string, body: ReadableStream<Uint8Array> | null, limit: number): Promise<void> {
+        const p = this.requests.get(requestId);
+        if (!p) return;
+        const sent = body ? await pump(body, p.upload, frame => p.peer.send(frame) !== 0, requestId, limit) : 'done';
+        if (!this.requests.has(requestId)) return;
+        if (sent === 'done') this.send(p.peer, { type: 'end', id: requestId });
+        else
+            this.cancel(requestId, sent === 'too_large' ? new BackendError('too_large') : new BackendError('conflict'));
+    }
+
+    private respond(requestId: string, p: Pending, status: number, headers: Record<string, string>): void {
+        try {
+            this.validateContext(p.token, p.machineId, p.ownerUserId, p.epochs, p.peer);
+        } catch {
+            this.cancel(requestId);
+            return;
+        }
+        p.started = true;
+        clearTimeout(p.timer);
+        if (NO_BODY.has(status)) {
+            p.download.end();
+            p.resolve(new Response(null, { status, headers }));
+        } else {
+            p.hasBody = true;
+            const reader = p.download.stream.getReader();
+            const stream = new ReadableStream<Uint8Array>(
+                {
+                    start: controller => {
+                        p.output = controller;
+                    },
+                    pull: async controller => {
+                        try {
+                            const result = await reader.read();
+                            if (!this.requests.has(requestId)) return;
+                            if (result.done) {
+                                controller.close();
+                                this.finish(requestId);
+                            } else controller.enqueue(result.value);
+                        } catch {
+                            controller.close();
+                            this.finish(requestId);
+                        }
+                    },
+                    cancel: () => {
+                        void reader.cancel();
+                        this.cancel(requestId);
+                    },
+                },
+                new ByteLengthQueuingStrategy({ highWaterMark: 256 * 1024 })
+            );
+            p.resolve(new Response(stream, { status, headers }));
+        }
+        if (!p.hasBody) this.finish(requestId);
+    }
+
+    private epochs(machineId: string, userId: string, ownerUserId: string): string {
+        const db = this.store.db;
+        const grant = db
+            .query('SELECT epoch FROM workspace_grant_epochs WHERE machineId=? AND userId=?')
+            .get(machineId, userId);
+        const member = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(userId);
+        const owner = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(ownerUserId);
+        return JSON.stringify([grant, member, owner]);
+    }
+
+    private validateContext(token: string, machineId: string, ownerUserId: string, epochs: string, peer: Peer): void {
+        const actor = this.store.authenticate(token);
+        const access = this.machines.authorizeWorkspace(actor, machineId);
+        if (access.ownerUserId !== ownerUserId || this.epochs(machineId, access.userId, ownerUserId) !== epochs)
+            throw new BackendError('forbidden');
+        const worker = this.store.authenticate(peer.data.workspaceToken!);
+        if (
+            worker.kind !== 'worker' ||
+            worker.machineId !== machineId ||
+            this.peers.get(machineId) !== peer ||
+            !peer.data.ready
+        )
+            throw new BackendError('conflict');
+    }
+
+    private finish(requestId: string): Pending | undefined {
+        const p = this.requests.get(requestId);
+        if (!p) return;
+        this.requests.delete(requestId);
+        clearTimeout(p.timer);
+        p.removeAbort();
+        p.upload.close();
+        return p;
+    }
+
+    private cancel(requestId: string, error?: unknown): void {
+        const p = this.finish(requestId);
+        if (!p) return;
+        if (p.started) {
+            if (p.hasBody) this.interrupt(p);
+            else p.download.fail(new Error('Cancelled'));
+        } else p.reject(error instanceof BackendError ? error : new BackendError('conflict'));
+        this.send(p.peer, { type: 'cancel', id: requestId });
+    }
+
+    private interrupt(p: Pending): void {
+        if (!p.hasBody) return;
+        try {
+            p.output?.close();
+        } catch {
+            // Consumer may already have closed the stream.
+        }
+    }
+
+    private send(peer: Peer, message: Record<string, unknown>): boolean {
+        return (
+            peer.send(
+                JSON.stringify({ ...message, backendId: this.store.backendId, machineId: peer.data.machineId })
+            ) !== 0
+        );
+    }
+
+    sweep(): void {
+        const now = Date.now();
+        for (const [machineId, peer] of this.peers) {
+            try {
+                const actor = this.store.authenticate(peer.data.workspaceToken!);
+                if (actor.kind !== 'worker' || actor.machineId !== machineId) throw new Error();
+            } catch {
+                peer.close(4001);
+                this.close(peer);
+            }
+        }
+        for (const [id, p] of this.requests) {
+            try {
+                if (now >= p.expiresAt) throw new Error('Stream expired');
+                this.validateContext(p.token, p.machineId, p.ownerUserId, p.epochs, p.peer);
+            } catch {
+                this.cancel(id);
+            }
+        }
+        for (const [id, e] of this.ensures) {
+            try {
+                this.validateContext(e.token, e.machineId, e.ownerUserId, e.epochs, e.peer);
+                if (!this.store.access.canUseSpace(e.spaceId, e.userId)) throw new Error();
+            } catch (error) {
+                clearTimeout(e.timer);
+                this.ensures.delete(id);
+                e.reject(error instanceof BackendError ? error : new BackendError('forbidden'));
+            }
+        }
+    }
+
+    stop(): void {
+        clearInterval(this.timer);
+        for (const id of [...this.requests.keys()]) this.cancel(id);
+        for (const [id, e] of this.ensures) {
+            clearTimeout(e.timer);
+            this.ensures.delete(id);
+            e.reject(new BackendError('conflict', 'Backend stopping'));
+        }
+        for (const peer of this.peers.values()) peer.close(1001);
+        this.peers.clear();
+    }
+}

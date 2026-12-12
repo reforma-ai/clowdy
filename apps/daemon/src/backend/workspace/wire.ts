@@ -9,8 +9,10 @@
 export const WINDOW = 256 * 1024;
 export const CHUNK = 64 * 1024;
 export const ID_LENGTH = 36;
-/** Open requests one machine serves at once; the backend admits no more, and the worker treats more as a violation. */
-export const MAX_MACHINE_REQUESTS = 16;
+/** Open requests one machine serves at once; per-actor quotas prevent one member from starving another. */
+export const MAX_MACHINE_REQUESTS = 128;
+export const MAX_ACTOR_REQUESTS = 16;
+export const MAX_ACTOR_STREAMS = 12;
 /** The largest JSON control frame either side accepts. */
 export const MAX_CONTROL = 16 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -18,10 +20,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const isRequestId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
 /** Client request headers a worker forwards to the native daemon; anything else is dropped. */
-export const REQUEST_HEADERS = ['if-match', 'if-none-match'] as const;
+export const REQUEST_HEADERS = ['if-match', 'if-none-match', 'content-type'] as const;
 /** Native response headers a backend returns to the client; anything else (cookies, auth, length) is dropped. */
 export const RESPONSE_HEADERS = [
     'content-type',
+    'content-disposition',
     'cache-control',
     'x-clowdy-version',
     'x-content-type-options',

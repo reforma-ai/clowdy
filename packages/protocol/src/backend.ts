@@ -803,6 +803,16 @@ export interface BackendRoutes {
     };
     /** Worker credential; upgrades to the WebSocket that carries `BackendWorkerMessage` and `BackendServerMessage`. */
     'GET /v1/worker/connect': { response: never };
+    /** Client with workspace access + Space access; provisions managed Space folders/project on the machine and returns its local project ID. */
+    'POST /v1/machines/:id/spaces/:space/ensure': {
+        body: { gitIdentities?: Record<string, 'team' | 'personal'> };
+        response: BackendSpaceEnsureResult;
+    };
+}
+
+export interface BackendSpaceEnsureResult {
+    projectId: string;
+    folders: { id: string; backendFolderId: BackendFolderId; name: string }[];
 }
 
 /** Browser cookies are accepted only at /auth, together with the `x-clowdy-proof` header from login; /v1 retains native bearer authentication. */

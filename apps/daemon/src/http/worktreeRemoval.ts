@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import { assertProjectAccess, getChatOwner, isOwnerVisible, requestActor } from '../actor';
 import { workerStoreFor } from '../backend/client';
-import { localWorkspaceProject } from '../backend/workspace/commands';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import {
@@ -27,10 +26,7 @@ export function worktreeRemovalRoutes(context: RouteContext): Route[] {
     const { store, config } = services;
     const nativeProject = (request: Request, id: string) => {
         assertProjectAccess(requestActor(context, request), id);
-        const worker = workerStoreFor(config.dataDir);
-        if (!localWorkspaceProject(worker, id))
-            throw invalid('Use the backend worktree removal route for a linked project');
-        return { project: requireProject(store, id), worker };
+        return { project: requireProject(store, id), worker: workerStoreFor(config.dataDir) };
     };
     return [
         {

@@ -1,0 +1,427 @@
+import {
+    type BackendWorkspaceRoute,
+    classifyBackendWorkspaceRoute,
+    isOwnerOnlyWorkspaceMutation,
+    isTerminalSize,
+    type TerminalClientMessage,
+} from '@clowdy/protocol';
+
+import { type ActorContext, assertProjectAccess, LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
+import { resolvePlace } from '../../domain/places';
+import { requireProject } from '../../domain/projects';
+import { CommandError } from '../../errors';
+import { InteractiveSession } from '../../http/interactive-session';
+import { daemonInteractiveHost } from '../../http/interactive-socket';
+import { failure } from '../../http/responses';
+import { tunnelFrame, tunnelFrames } from '../workspace/socket';
+
+import type { Services } from '../../commands';
+import type { ScreenMessage, TerminalListener } from '../../terminals/session';
+import type { WorkerMembership, WorkerStore } from './store';
+import type { TunnelActor } from './workspace';
+
+export type InProcessDispatch = (request: Request, actor: ActorContext) => Promise<Response>;
+
+const STREAM_HIGH_WATER = 1024 * 1024;
+const WATCH_HIGH_WATER = 1024 * 1024;
+
+function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, actor: TunnelActor): ActorContext {
+    const current = workerStore.membership(membership.backendId);
+    if (!current || current.machineId !== membership.machineId) {
+        throw new Error('Worker membership changed');
+    }
+    if (actor.owner) return LOCAL_OWNER_ACTOR;
+
+    const allowedSpaces = new Set(actor.spaceIds);
+    const ids = () =>
+        workerStore
+            .links()
+            .filter(link => link.backendId === membership.backendId && allowedSpaces.has(link.spaceId))
+            .map(link => link.projectId);
+    const visibleProjectIds: ReadonlySet<string> = {
+        has: projectId => {
+            const link = workerStore.linkOf(projectId);
+            return !!link && link.membership.backendId === membership.backendId && allowedSpaces.has(link.spaceId);
+        },
+        get size() {
+            return ids().length;
+        },
+        [Symbol.iterator]: () => ids()[Symbol.iterator](),
+        forEach(cb, thisArg) {
+            for (const id of ids()) cb.call(thisArg, id, id, this);
+        },
+        entries: () =>
+            ids()
+                .map(id => [id, id] as [string, string])
+                [Symbol.iterator](),
+        keys: () => ids()[Symbol.iterator](),
+        values: () => ids()[Symbol.iterator](),
+    };
+    return memberActor(membership.backendId, actor.userId, visibleProjectIds);
+}
+
+function openInteractiveTunnel(
+    services: Services,
+    dispatch: InProcessDispatch,
+    actor: ActorContext,
+    input: ReadableStream<Uint8Array>,
+    signal: AbortSignal
+): Response {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let closed = false;
+    let buffered = 0;
+
+    const closeAll = () => {
+        if (closed) return;
+        closed = true;
+        try {
+            controller.close();
+        } catch {
+            // Stream may already be closed.
+        }
+    };
+
+    const output = new ReadableStream<Uint8Array>(
+        {
+            start: c => {
+                controller = c;
+            },
+            cancel: closeAll,
+        },
+        { highWaterMark: STREAM_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
+    );
+
+    const session = new InteractiveSession(
+        {
+            send: text => {
+                if (closed) return 0;
+                const frame = tunnelFrame(text);
+                if ((controller.desiredSize ?? 0) < frame.length) return -1;
+                buffered = Math.max(0, STREAM_HIGH_WATER - (controller.desiredSize ?? STREAM_HIGH_WATER));
+                controller.enqueue(frame);
+                return frame.length;
+            },
+            bufferedAmount: () => buffered,
+            close: () => {
+                closeAll();
+            },
+        },
+        daemonInteractiveHost(
+            services.store,
+            async request => {
+                const url = new URL(request.url);
+                const route = classifyBackendWorkspaceRoute(request.method, `${url.pathname}${url.search}`, 'http');
+                if (!route) {
+                    return failure('unauthorized', 'This daemon request is not supported', undefined, undefined, 403);
+                }
+                if (route.ownerOnly && !actor.owner) {
+                    return failure(
+                        'unauthorized',
+                        'Only the machine owner can access this endpoint',
+                        undefined,
+                        undefined,
+                        403
+                    );
+                }
+                if (
+                    !actor.owner &&
+                    (route.operation === 'workspace-command' || route.operation === 'git-branch-delete')
+                ) {
+                    const text = await request.text();
+                    if (isOwnerOnlyWorkspaceMutation(route.operation, text)) {
+                        return failure(
+                            'unauthorized',
+                            'Only the machine owner can run this command',
+                            undefined,
+                            undefined,
+                            403
+                        );
+                    }
+                    const nextHeaders = new Headers(request.headers);
+                    return dispatch(
+                        new Request(request.url, { method: request.method, headers: nextHeaders, body: text }),
+                        actor
+                    );
+                }
+                return dispatch(request, actor);
+            },
+            actor
+        )
+    );
+
+    const onAbort = () => {
+        session.closedBySocket();
+        closeAll();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    session.open();
+
+    void (async () => {
+        try {
+            for await (const data of tunnelFrames(input)) {
+                if (closed || signal.aborted) break;
+                session.message(data);
+            }
+        } catch {
+            // Stream closed or invalid client frame.
+        } finally {
+            signal.removeEventListener('abort', onAbort);
+            session.closedBySocket();
+            closeAll();
+        }
+    })();
+
+    return new Response(output);
+}
+
+function openTerminalTunnel(
+    services: Services,
+    actor: ActorContext,
+    target: string,
+    input: ReadableStream<Uint8Array>,
+    signal: AbortSignal
+): Response {
+    const match = /^\/v1\/terminals\/([^/]+)\/stream$/.exec(target);
+    let terminalId = match?.[1] ?? '';
+    try {
+        terminalId = decodeURIComponent(terminalId);
+    } catch {
+        // Leave literal id to fail not_found cleanly.
+    }
+
+    const session = services.terminals.find(terminalId, actor);
+    if (!session) return failure('not_found', `Terminal ${terminalId} does not exist`);
+
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let closed = false;
+    let behind = false;
+
+    const closeAll = () => {
+        if (closed) return;
+        closed = true;
+        session.detach(listener);
+        try {
+            controller.close();
+        } catch {
+            // Already closed.
+        }
+    };
+
+    const listener: TerminalListener = {
+        screen: (message: ScreenMessage) => {
+            if (closed) return;
+            behind = false;
+            const frame = tunnelFrame(JSON.stringify(message));
+            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
+        },
+        output: (data: Uint8Array) => {
+            if (closed || behind) return;
+            const frame = tunnelFrame(data);
+            if ((controller.desiredSize ?? 0) < frame.length) {
+                behind = true;
+                return;
+            }
+            controller.enqueue(frame);
+        },
+        exit: (exitCode: number) => {
+            if (closed) return;
+            const frame = tunnelFrame(JSON.stringify({ type: 'exit', exitCode }));
+            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
+        },
+        gone: () => closeAll(),
+    };
+
+    const output = new ReadableStream<Uint8Array>(
+        {
+            start: c => {
+                controller = c;
+            },
+            pull: () => {
+                if (behind && !closed && (controller.desiredSize ?? 0) > STREAM_HIGH_WATER / 2) {
+                    behind = false;
+                    void session.attach(listener);
+                }
+            },
+            cancel: closeAll,
+        },
+        { highWaterMark: STREAM_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
+    );
+
+    const onAbort = () => closeAll();
+    signal.addEventListener('abort', onAbort, { once: true });
+    void session.attach(listener);
+
+    void (async () => {
+        try {
+            for await (const data of tunnelFrames(input)) {
+                if (closed || signal.aborted) break;
+                if (typeof data !== 'string') {
+                    session.write(data);
+                    continue;
+                }
+                const parsed = JSON.parse(data) as TerminalClientMessage;
+                if (parsed?.type === 'resize' && isTerminalSize(parsed.cols, parsed.rows)) {
+                    session.resize(parsed.cols, parsed.rows);
+                } else {
+                    break;
+                }
+            }
+        } catch {
+            // Stream closed or invalid input frame.
+        } finally {
+            signal.removeEventListener('abort', onAbort);
+            closeAll();
+        }
+    })();
+
+    return new Response(output);
+}
+
+async function openFsWatchSocketTunnel(
+    services: Services,
+    actor: ActorContext,
+    target: string,
+    signal: AbortSignal,
+    heartbeatMs?: number
+): Promise<Response> {
+    const url = new URL(`http://127.0.0.1${target}`);
+    const match = /^\/v1\/projects\/([^/]+)\/fs\/watch-socket$/.exec(url.pathname);
+    if (!match) return failure('not_found', `No route ${url.pathname}`);
+    let projectId = match[1]!;
+    try {
+        projectId = decodeURIComponent(projectId);
+    } catch {
+        return failure('invalid', 'The path contains a malformed escape sequence');
+    }
+
+    try {
+        assertProjectAccess(actor, projectId);
+        const project = requireProject(services.store, projectId);
+        const place = resolvePlace(
+            services.store,
+            project,
+            url.searchParams.get('folderId') ?? '',
+            url.searchParams.get('workspaceId') ?? undefined
+        );
+        const rawStream = await services.fs.watch(project, place, heartbeatMs);
+        const reader = rawStream.getReader();
+        const decoder = new TextDecoder();
+
+        let closed = false;
+        const output = new ReadableStream<Uint8Array>(
+            {
+                async pull(controller) {
+                    try {
+                        const chunk = await reader.read();
+                        if (chunk.done || closed) {
+                            await reader.cancel().catch(() => undefined);
+                            controller.close();
+                            return;
+                        }
+                        const frame = tunnelFrame(decoder.decode(chunk.value, { stream: true }));
+                        controller.enqueue(frame);
+                    } catch {
+                        await reader.cancel().catch(() => undefined);
+                        try {
+                            controller.close();
+                        } catch {
+                            // Ignore.
+                        }
+                    }
+                },
+                cancel: async () => {
+                    closed = true;
+                    await reader.cancel().catch(() => undefined);
+                },
+            },
+            { highWaterMark: WATCH_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
+        );
+
+        signal.addEventListener(
+            'abort',
+            () => {
+                closed = true;
+                void reader.cancel().catch(() => undefined);
+            },
+            { once: true }
+        );
+
+        return new Response(output);
+    } catch (error) {
+        if (error instanceof CommandError) return failure(error.code, error.message, error.details);
+        return failure('internal', 'The daemon failed to open the file watch');
+    }
+}
+
+/** In-process worker tunnel handler invoking daemon routes, interactive sockets, terminals, and file watches directly. */
+export function createWorkerTunnelHandler(
+    services: Services,
+    workerStore: WorkerStore,
+    httpDispatch: InProcessDispatch,
+    heartbeatMs?: number
+) {
+    return async (
+        route: BackendWorkspaceRoute,
+        init: {
+            headers: Record<string, string>;
+            body?: ReadableStream<Uint8Array> | string;
+            signal: AbortSignal;
+            membership?: WorkerMembership;
+            actor?: TunnelActor;
+        }
+    ): Promise<Response> => {
+        if (!init.membership || !init.actor) {
+            return failure('unauthorized', 'Tunnel actor identity is required', undefined, undefined, 403);
+        }
+
+        const actorContext = actorContextOf(workerStore, init.membership, init.actor);
+
+        if (route.ownerOnly && !actorContext.owner) {
+            return failure(
+                'unauthorized',
+                'Only the machine owner can access this endpoint',
+                undefined,
+                undefined,
+                403
+            );
+        }
+
+        if (
+            !actorContext.owner &&
+            typeof init.body === 'string' &&
+            isOwnerOnlyWorkspaceMutation(route.operation, init.body)
+        ) {
+            return failure('unauthorized', 'Only the machine owner can run this command', undefined, undefined, 403);
+        }
+
+        if (route.operation === 'interactive') {
+            if (!(init.body instanceof ReadableStream)) {
+                return failure('invalid', 'Interactive stream input required');
+            }
+            return openInteractiveTunnel(services, httpDispatch, actorContext, init.body, init.signal);
+        }
+
+        if (route.operation === 'terminal-stream') {
+            if (!(init.body instanceof ReadableStream)) {
+                return failure('invalid', 'Terminal stream input required');
+            }
+            return openTerminalTunnel(services, actorContext, route.target, init.body, init.signal);
+        }
+
+        if (route.operation === 'fs-watch-socket') {
+            return openFsWatchSocketTunnel(services, actorContext, route.target, init.signal, heartbeatMs);
+        }
+
+        const request = new Request(`http://127.0.0.1${route.target}`, {
+            method: route.method,
+            headers: init.headers,
+            ...(init.body !== undefined && {
+                body: init.body,
+                ...(typeof init.body !== 'string' && { duplex: 'half' }),
+            }),
+            signal: init.signal,
+        } as RequestInit);
+
+        return httpDispatch(request, actorContext);
+    };
+}

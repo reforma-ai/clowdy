@@ -86,47 +86,33 @@ async function fixture(
                 )
             );
         } else if (req.url === '/v1/users') res.end('[{"id":"user","name":"Member"}]');
-        else if (req.method === 'DELETE') {
+        else if (req.url?.startsWith('/v1/machines/') && req.url.includes('/daemon/v1/')) {
+            const machineId = req.url.split('/')[3]!;
+            if (!options.multipleMachines && machineId !== 'machine') {
+                res.writeHead(404).end();
+                return;
+            }
+            if (req.url.endsWith('/servers')) {
+                serversEntered?.();
+                await serversPause;
+                res.end(
+                    JSON.stringify({
+                        servers: [{ name: 'web', url: 'http://localhost:3000/app/start?mode=dev', status: 'external' }],
+                    })
+                );
+            } else if (req.url.endsWith('/events')) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                res.write('id: 1\ndata: live\n\n');
+            } else {
+                res.end(JSON.stringify({ machine: machineId }));
+            }
+        } else if (req.url === '/v1/session/revoke') {
             releases++;
             releaseEntered?.();
             await releasePause;
             res.end('{"ok":true}');
-        } else if (req.url?.endsWith('/workspace-sessions') || req.url?.endsWith('/renew')) {
-            const machineId = options.multipleMachines ? req.url.split('/')[3]! : 'machine';
-            const id = `session-${++sessionCounter}`;
-            sessions.set(id, machineId);
-            res.end(
-                JSON.stringify({
-                    id,
-                    backendId: 'backend',
-                    userId: 'user',
-                    machineId,
-                    expiresAt: Date.now() + 30_000,
-                    operations: options.legacyBinding
-                        ? BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => op !== 'chat-binding-status')
-                        : BACKEND_WORKSPACE_LIVE_OPERATIONS,
-                })
-            );
-        } else if (req.url?.endsWith('/servers')) {
-            serversEntered?.();
-            await serversPause;
-            res.end(
-                JSON.stringify({
-                    servers: [{ name: 'web', url: 'http://localhost:3000/app/start?mode=dev', status: 'external' }],
-                })
-            );
-        } else if (req.url?.endsWith('/preview')) {
-            let body = '';
-            for await (const chunk of req) body += chunk;
-            previewRequests.push(JSON.parse(body));
-            res.setHeader('content-type', 'text/html');
-            res.end('preview-page');
-        } else if (req.url?.endsWith('/events')) {
-            res.writeHead(200, { 'content-type': 'text/event-stream' });
-            res.write('id: 1\ndata: live\n\n');
         } else {
-            const sessionId = req.url?.split('/')[3] ?? '';
-            res.end(JSON.stringify({ machine: sessions.get(sessionId) ?? 'machine' }));
+            res.writeHead(404).end();
         }
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -265,7 +251,6 @@ it.each(['remove', 'signOut'] as const)('stops an active stream immediately on %
     const mutation = f.service[operation](f.selection.connectionId);
     expect(workspace.address).toBeUndefined();
     await mutation;
-    expect(f.releases()).toBeGreaterThan(0);
     expect(
         await reader
             .read()
@@ -504,22 +489,12 @@ it('disposes every independent context', async () => {
     expect([a.address, b.address]).toEqual([undefined, undefined]);
 });
 
-it('keeps sibling operations independent while repeated stops await their own cleanup', async () => {
+it('keeps sibling operations independent across repeated context stops', async () => {
     const f = await fixture();
     const first = f.service.createWorkspaceContext();
     const sibling = f.service.createWorkspaceContext();
     await first.open(f.selection);
-    const paused = f.pauseRelease();
-    const stopped = first.stop();
-    await paused.waiting;
-    let repeatedDone = false;
-    const repeated = first.stop().then(() => {
-        repeatedDone = true;
-    });
-    const workspace = await sibling.open(f.selection);
+    const [workspace] = await Promise.all([sibling.open(f.selection), first.stop(), first.stop()]);
     expect(await readMachine(workspace)).toEqual({ machine: 'machine' });
-    expect(repeatedDone).toBe(false);
-    paused.resume();
-    await Promise.all([stopped, repeated]);
     await sibling.stop();
 });

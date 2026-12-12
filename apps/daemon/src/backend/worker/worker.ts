@@ -3,7 +3,7 @@ import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { EphemeralGitReceiver } from '../githubChannel';
 import { defaultWorkerOps, refusal } from './ops';
-import { connectWorkspace, type WorkspaceLocalFetch } from './workspace';
+import { connectWorkspace, type WorkspaceLocalFetch, type WorkspaceSpaceEnsure } from './workspace';
 
 import type {
     BackendChatActivityEntry,
@@ -62,6 +62,7 @@ export interface BackendWorkerOptions {
     ops?: WorkerOps;
     onConnected?: (backendId: string) => void;
     workspaceFetch?: WorkspaceLocalFetch;
+    spaceEnsure?: WorkspaceSpaceEnsure;
     removalReconcile?: WorktreeRemovalReconcile;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
     version?: string;
@@ -94,7 +95,8 @@ class BackendConnection {
     ) {
         this.delay = worker.options.backoffMs;
         this.open();
-        if (worker.workspaceFetch) this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch);
+        if (worker.workspaceFetch)
+            this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch, worker.spaceEnsure);
     }
 
     private open(): void {
@@ -291,11 +293,15 @@ class BackendConnection {
  */
 export class BackendWorker {
     readonly workspaceFetch?: WorkspaceLocalFetch;
+    readonly spaceEnsure?: WorkspaceSpaceEnsure;
     readonly removalReconcile?: WorktreeRemovalReconcile;
     readonly ops: WorkerOps;
     readonly onConnected?: BackendWorkerOptions['onConnected'];
     readonly options: Required<
-        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'removalReconcile' | 'onConnected'>
+        Omit<
+            BackendWorkerOptions,
+            'ops' | 'githubResolve' | 'workspaceFetch' | 'spaceEnsure' | 'removalReconcile' | 'onConnected'
+        >
     >;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
@@ -313,6 +319,7 @@ export class BackendWorker {
         this.githubResolve = options.githubResolve;
         this.onConnected = options.onConnected;
         this.workspaceFetch = options.workspaceFetch;
+        this.spaceEnsure = options.spaceEnsure;
         this.removalReconcile = options.removalReconcile;
         this.ops = options.ops ?? defaultWorkerOps;
         this.options = {

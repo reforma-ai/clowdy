@@ -1,11 +1,11 @@
 import {
+    type BackendSpaceEnsureResult,
     type BackendWorkspaceLiveOperation,
     type BackendWorkspaceRoute,
     backendWorkspaceBody,
     backendWorkspaceDeadlineMs,
+    backendWorkspaceMaxBodyBytes,
     classifyBackendWorkspaceRoute,
-    MAX_BACKEND_WORKSPACE_JSON_BYTES,
-    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
 } from '@clowdy/protocol';
@@ -25,12 +25,15 @@ import {
     readCapped,
 } from '../workspace/wire';
 
+import type { SpaceEnsurePayload } from './spaceEnsure';
 import type { WorkerMembership } from './store';
 
-/**
- * Only the owning daemon supplies this: it calls its own fixed loopback listener with its private token, after
- * checking the route again. No remote message contains a URL, port, host, credential or arbitrary header.
- */
+export interface TunnelActor {
+    userId: string;
+    owner: boolean;
+    spaceIds: string[];
+}
+
 export type WorkspaceLocalFetch = (
     route: BackendWorkspaceRoute,
     init: {
@@ -38,21 +41,38 @@ export type WorkspaceLocalFetch = (
         body?: ReadableStream<Uint8Array> | string;
         signal: AbortSignal;
         membership?: WorkerMembership;
-        binding?: { folderId: string; mode: 'root' | 'worktree' };
-        /** One-shot backend authorization at the mutation-start boundary, after asynchronous validation. */
-        admit?: () => Promise<void>;
+        actor?: TunnelActor;
     }
 ) => Promise<Response>;
+
+export type WorkspaceSpaceEnsure = (
+    membership: WorkerMembership,
+    payload: SpaceEnsurePayload
+) => Promise<BackendSpaceEnsureResult>;
 
 interface Active {
     abort: AbortController;
     credit: Credit;
     upload?: CreditedStream;
-    admissionRequested?: boolean;
-    admit?: () => void;
 }
 
-export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch): () => void {
+function parseActor(raw: unknown): TunnelActor | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const candidate = raw as { userId?: unknown; owner?: unknown; spaceIds?: unknown };
+    if (typeof candidate.userId !== 'string' || !candidate.userId || typeof candidate.owner !== 'boolean') {
+        return null;
+    }
+    if (!Array.isArray(candidate.spaceIds) || !candidate.spaceIds.every(id => typeof id === 'string')) {
+        return null;
+    }
+    return { userId: candidate.userId, owner: candidate.owner, spaceIds: candidate.spaceIds };
+}
+
+export function connectWorkspace(
+    m: WorkerMembership,
+    local: WorkspaceLocalFetch,
+    spaceEnsure?: WorkspaceSpaceEnsure
+): () => void {
     let stopped = false;
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -73,7 +93,6 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
         socket.binaryType = 'arraybuffer';
         const current = socket;
         let bound = false;
-        /** What this backend and this worker both serve, settled by `bound`; nothing is admitted before it. */
         let operations: readonly BackendWorkspaceLiveOperation[] = [];
         const send = (frame: string | Uint8Array<ArrayBuffer>) => {
             if (current.readyState !== WebSocket.OPEN) return false;
@@ -82,70 +101,46 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
         };
         const finish = (id: string, type: 'end' | 'error') => {
             if (!active.delete(id)) return;
-            send(JSON.stringify({ type, id }));
+            send(JSON.stringify({ type, id, backendId: m.backendId, machineId: m.machineId }));
         };
         const serve = async (
             id: string,
             route: BackendWorkspaceRoute,
             headers: Record<string, string>,
-            binding?: { folderId: string; mode: 'root' | 'worktree' }
+            actor: TunnelActor
         ) => {
             const entry = active.get(id)!;
-            // A native answer must start within this; a stream then runs until it ends, the backend cancels or the socket drops.
             const deadline = setTimeout(() => entry.abort.abort(), backendWorkspaceDeadlineMs(route.operation));
             try {
+                if (route.ownerOnly && !actor.owner) {
+                    send(
+                        JSON.stringify({
+                            type: 'response',
+                            id,
+                            backendId: m.backendId,
+                            machineId: m.machineId,
+                            status: 403,
+                            headers: { 'content-type': 'application/json' },
+                        })
+                    );
+                    finish(id, 'end');
+                    return;
+                }
                 let body: ReadableStream<Uint8Array> | string | undefined = entry.upload?.stream;
                 if (body && backendWorkspaceBody(route.operation) === 'json') {
-                    // The backend checked this body; it is checked again here, and only its canonical form goes on.
-                    const read = await readCapped(entry.upload!.stream, MAX_BACKEND_WORKSPACE_JSON_BYTES);
+                    const maxJson = backendWorkspaceMaxBodyBytes(route.operation);
+                    const read = await readCapped(entry.upload!.stream, maxJson);
                     body =
                         typeof read === 'object' ? (parseBackendWorkspaceBody(route.operation, read.text) ?? '') : '';
-                    if (!body || entry.abort.signal.aborted) throw new Error('Workspace body refused');
+                    if (!body || entry.abort.signal.aborted) throw new Error('Tunnel body refused');
                     headers = { 'content-type': 'application/json' };
                 }
-                const mutation =
-                    route.operation === 'chat-git-viewed-set' ||
-                    route.operation === 'chat-git-viewed-clear' ||
-                    route.operation === 'chat-git-commit' ||
-                    route.operation === 'chat-git-discard' ||
-                    route.operation === 'chat-git-switch-dirty' ||
-                    route.operation === 'chat-worktree-comparison-base' ||
-                    route.operation === 'chat-git-switch-local' ||
-                    route.operation === 'chat-git-stash-recover' ||
-                    route.operation === 'chat-git-stash-restore' ||
-                    route.operation === 'chat-git-stash-delete' ||
-                    route.operation === 'chat-git-branch-create' ||
-                    route.operation === 'chat-git-branch-delete' ||
-                    route.operation === 'chat-server-start' ||
-                    route.operation === 'chat-server-stop';
-                const admit = (): Promise<void> => {
-                    if (!mutation || entry.admissionRequested || active.get(id) !== entry)
-                        return Promise.reject(new Error('Mutation admission refused'));
-                    entry.admissionRequested = true;
-                    return new Promise<void>((resolve, reject) => {
-                        const onAbort = () => {
-                            entry.admit = undefined;
-                            reject(new Error('Mutation admission cancelled'));
-                        };
-                        entry.admit = () => {
-                            entry.admit = undefined;
-                            entry.abort.signal.removeEventListener('abort', onAbort);
-                            resolve();
-                        };
-                        entry.abort.signal.addEventListener('abort', onAbort, { once: true });
-                        if (entry.abort.signal.aborted || !send(JSON.stringify({ type: 'admit', id }))) {
-                            entry.abort.signal.removeEventListener('abort', onAbort);
-                            onAbort();
-                        }
-                    });
-                };
                 const response = await local(route, {
                     headers,
                     ...(body !== undefined && { body }),
                     signal: entry.abort.signal,
                     membership: m,
-                    binding,
-                    ...(mutation && { admit }),
+                    actor,
                 });
                 clearTimeout(deadline);
                 if (entry.abort.signal.aborted) return;
@@ -153,6 +148,8 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                     JSON.stringify({
                         type: 'response',
                         id,
+                        backendId: m.backendId,
+                        machineId: m.machineId,
                         status: response.status,
                         headers: pickHeaders(response.headers, RESPONSE_HEADERS),
                     })
@@ -167,15 +164,66 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 entry.credit.close();
             }
         };
+        const handleEnsure = async (msg: Record<string, unknown>) => {
+            const id = msg.id as string;
+            if (!spaceEnsure) {
+                send(
+                    JSON.stringify({
+                        type: 'space-ensure-result',
+                        id,
+                        backendId: m.backendId,
+                        machineId: m.machineId,
+                        ok: false,
+                        error: 'Space provisioning is unavailable',
+                    })
+                );
+                return;
+            }
+            try {
+                const payload: SpaceEnsurePayload = {
+                    spaceId: String(msg.spaceId ?? ''),
+                    spaceName: String(msg.spaceName ?? ''),
+                    folders: Array.isArray(msg.folders) ? msg.folders : [],
+                    ...(msg.gitIdentities && typeof msg.gitIdentities === 'object'
+                        ? { gitIdentities: msg.gitIdentities as Record<string, 'team' | 'personal'> }
+                        : {}),
+                };
+                const result = await spaceEnsure(m, payload);
+                send(
+                    JSON.stringify({
+                        type: 'space-ensure-result',
+                        id,
+                        backendId: m.backendId,
+                        machineId: m.machineId,
+                        ok: true,
+                        result,
+                    })
+                );
+            } catch (error) {
+                send(
+                    JSON.stringify({
+                        type: 'space-ensure-result',
+                        id,
+                        backendId: m.backendId,
+                        machineId: m.machineId,
+                        ok: false,
+                        error: error instanceof Error ? error.message : 'Space provisioning failed',
+                    })
+                );
+            }
+        };
         const control = (msg: Record<string, unknown>) => {
             if (msg.type === 'bound' && !bound) {
                 bound = true;
-                // A backend from before negotiation names no operations and gets exactly the base set it expects.
                 operations = negotiateBackendWorkspaceOperations(msg.operations);
                 send(JSON.stringify({ type: 'ready', backendId: m.backendId, machineId: m.machineId, operations }));
                 return;
             }
             if (!bound || !isRequestId(msg.id)) throw new Error();
+            if (msg.type === 'space-ensure') {
+                void handleEnsure(msg);
+                return;
+            }
             const entry = active.get(msg.id);
             if (msg.type === 'cancel') {
                 if (!entry) return;
@@ -183,13 +231,6 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 entry.abort.abort();
                 entry.credit.close();
                 entry.upload?.fail(new Error('Cancelled'));
-                return;
-            }
-            if (msg.type === 'admitted') {
-                // A reply for a cancelled request is late, not authority for another request.
-                if (!entry) return;
-                if (!entry.admit || !entry.admissionRequested || entry.abort.signal.aborted) throw new Error();
-                entry.admit();
                 return;
             }
             if (msg.type === 'credit') {
@@ -203,8 +244,10 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             }
             if (msg.type !== 'request' || entry || active.size >= MAX_MACHINE_REQUESTS) throw new Error();
             const route = classifyBackendWorkspaceRoute(msg.method, msg.target, msg.transport);
+            const actor = parseActor(msg.actor);
             if (
                 !route ||
+                !actor ||
                 route.operation !== msg.operation ||
                 !(operations as readonly string[]).includes(route.operation) ||
                 (msg.body === true) !== (backendWorkspaceBody(route.operation) !== 'none')
@@ -214,14 +257,19 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
             const next: Active = { abort: new AbortController(), credit: new Credit() };
             if (msg.body === true) {
                 const limit =
-                    route.operation === 'terminal-stream'
-                        ? Infinity
-                        : backendWorkspaceBody(route.operation) === 'json'
-                          ? MAX_BACKEND_WORKSPACE_JSON_BYTES
-                          : MAX_BACKEND_WORKSPACE_WRITE_BYTES;
+                    route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
                 let received = 0;
                 next.upload = creditedStream(
-                    bytes => send(JSON.stringify({ type: 'credit', id, bytes })),
+                    bytes =>
+                        send(
+                            JSON.stringify({
+                                type: 'credit',
+                                id,
+                                bytes,
+                                backendId: m.backendId,
+                                machineId: m.machineId,
+                            })
+                        ),
                     () => next.abort.abort()
                 );
                 const push = next.upload.push.bind(next.upload);
@@ -231,23 +279,7 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 };
             }
             active.set(id, next);
-            if (
-                route.operation === 'chat-binding' ||
-                route.operation === 'chat-binding-status' ||
-                route.operation === 'chat-worktree-comparison-base' ||
-                route.operation.startsWith('chat-git-') ||
-                route.operation.startsWith('chat-server-')
-            ) {
-                const b = msg.binding as { folderId?: unknown; mode?: unknown } | undefined;
-                if (!b || typeof b.folderId !== 'string' || !['root', 'worktree'].includes(String(b.mode)))
-                    throw new Error();
-            }
-            void serve(
-                id,
-                route,
-                pickHeaders(msg.headers, REQUEST_HEADERS),
-                msg.binding as { folderId: string; mode: 'root' | 'worktree' } | undefined
-            );
+            void serve(id, route, pickHeaders(msg.headers, REQUEST_HEADERS), actor);
         };
         socket.onmessage = event => {
             try {
@@ -261,7 +293,6 @@ export function connectWorkspace(m: WorkerMembership, local: WorkspaceLocalFetch
                 const chunk = bound && decodeChunk(new Uint8Array(event.data as ArrayBuffer));
                 if (!chunk) throw new Error();
                 const upload = active.get(chunk.id)?.upload;
-                // A chunk for a request this side already ended is late, not hostile.
                 if (upload && !upload.push(chunk.payload)) throw new Error();
             } catch {
                 current.close(4002);

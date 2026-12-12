@@ -8,6 +8,7 @@ import {
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
 
+import { type ActorContext, LOCAL_OWNER_ACTOR } from '../actor';
 import { CommandError, invalid, TooLargeError } from '../errors';
 import { forgetTreeReads } from '../git/state';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
@@ -19,7 +20,6 @@ import { daemonInteractiveHost, openInteractiveSocket } from './interactive-sock
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
-import { type NativeWorkspaceDispatch, nativeWorkspaceDispatcher } from './workspaceDispatch';
 
 import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
@@ -32,8 +32,6 @@ type SocketData = TerminalSocketData | FsWatchSocketData | InteractiveSocketData
 
 export interface ServerOptions {
     services: Services;
-    /** Internal dispatch registration; no route or header can supply a canonical workspace context. */
-    workspaceDispatcher?(dispatch: NativeWorkspaceDispatch): void;
     version: string;
     startedAt: number;
     heartbeatMs?: number;
@@ -52,16 +50,16 @@ function decode(segment: string): string {
 /** Binds 127.0.0.1 only; `port` 0 picks a free port. */
 export function startServer({
     services,
-    workspaceDispatcher,
     version,
     startedAt,
     heartbeatMs,
     shutdown,
-}: ServerOptions): Server<SocketData> {
+}: ServerOptions): Server<SocketData> & { dispatch(request: Request, actor?: ActorContext): Promise<Response> } {
     const { config } = services;
     const token = config.token;
     /** Requests an interactive socket made: no connection of their own, so no idle timeout to lift. */
     const socketRequests = new WeakSet<Request>();
+    const requestActors = new WeakMap<Request, ActorContext>();
     const context = {
         services,
         version,
@@ -71,9 +69,9 @@ export function startServer({
         keepOpen: (request: Request) => {
             if (!socketRequests.has(request)) server.timeout(request, 0);
         },
+        actorOf: (request: Request) => requestActors.get(request) ?? LOCAL_OWNER_ACTOR,
     };
     const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
-    workspaceDispatcher?.(nativeWorkspaceDispatcher(routes));
 
     /** `authenticated` when the caller already holds the bearer: an interactive socket, which checked it when it opened. */
     async function route(request: Request, authenticated = false): Promise<Response> {
@@ -331,5 +329,11 @@ export function startServer({
         },
     });
 
-    return server;
+    return Object.assign(server, {
+        dispatch(request: Request, actor: ActorContext = LOCAL_OWNER_ACTOR): Promise<Response> {
+            socketRequests.add(request);
+            requestActors.set(request, actor);
+            return route(request, true);
+        },
+    });
 }

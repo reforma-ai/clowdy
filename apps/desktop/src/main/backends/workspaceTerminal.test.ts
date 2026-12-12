@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { BACKEND_WORKSPACE_LIVE_OPERATIONS, TERMINAL_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
+import { TERMINAL_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -9,37 +9,28 @@ const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
-async function fixture(operations: readonly string[] = BACKEND_WORKSPACE_LIVE_OPERATIONS, leaseMs = 30_000) {
+async function fixture() {
     let upgrades = 0;
+    let authorized = true;
     const input: { bytes: Buffer; binary: boolean }[] = [];
     const server = createServer((req, res) => {
         if (req.headers.authorization !== 'Bearer private-backend') {
             res.writeHead(401).end();
             return;
         }
-        if (req.url?.endsWith('/renew')) return; // Lease expiry must close pending renewals and sockets
+        if (!authorized) {
+            res.writeHead(403).end();
+            return;
+        }
         res.setHeader('content-type', 'application/json');
-        res.end(
-            JSON.stringify(
-                req.method === 'DELETE'
-                    ? { ok: true }
-                    : {
-                          id: 'session',
-                          backendId: 'backend',
-                          machineId: 'machine',
-                          userId: 'user',
-                          expiresAt: Date.now() + leaseMs,
-                          operations,
-                      }
-            )
-        );
+        res.end('{"ok":true}');
     });
     const ws = new WebSocketServer({ noServer: true });
     server.on('upgrade', (req, socket, head) => {
         upgrades++;
         expect(req.headers.authorization).toBe('Bearer private-backend');
-        expect(req.headers['sec-websocket-protocol']).toBeUndefined();
-        expect(req.url).toBe('/v1/workspace-sessions/session/terminals/terminal/stream');
+        expect(req.headers['sec-websocket-protocol']).toBe(TERMINAL_SUBPROTOCOL);
+        expect(req.url).toBe('/v1/machines/machine/daemon/v1/terminals/terminal/stream');
         ws.handleUpgrade(req, socket, head, client => {
             client.send(
                 JSON.stringify({ type: 'screen', screen: 'native-screen', cols: 80, rows: 24, state: 'running' })
@@ -80,7 +71,15 @@ async function fixture(operations: readonly string[] = BACKEND_WORKSPACE_LIVE_OP
         });
         return client;
     };
-    return { open, connection, input, upgrades: () => upgrades };
+    return {
+        open,
+        connection,
+        input,
+        upgrades: () => upgrades,
+        revoke: () => {
+            authorized = false;
+        },
+    };
 }
 async function ready(client: WebSocket) {
     const frames: { bytes: Buffer; binary: boolean }[] = [];
@@ -116,7 +115,7 @@ it('uses private upstream credentials, preserves native frames, reconnects witho
     await f.connection.stop();
     await until(() => second.readyState === WebSocket.CLOSED);
 });
-it('rejects wrong local credentials, origin, nonterminal routes and unavailable capability before upstream', async () => {
+it('rejects wrong local credentials, origin and nonterminal routes before upstream', async () => {
     const f = await fixture();
     for (const options of [
         { token: 'wrong' },
@@ -128,12 +127,8 @@ it('rejects wrong local credentials, origin, nonterminal routes and unavailable 
         await until(() => socket.readyState === WebSocket.CLOSED);
     }
     expect(f.upgrades()).toBe(0);
-    const old = await fixture(['health']);
-    const denied = old.open();
-    await until(() => denied.readyState === WebSocket.CLOSED);
-    expect(old.upgrades()).toBe(0);
 });
-it('rejects invalid resize and oversized user input without forwarding and closes on lease expiry', async () => {
+it('rejects invalid resize and oversized user input without forwarding', async () => {
     const f = await fixture();
     const client = f.open();
     await ready(client);
@@ -145,8 +140,4 @@ it('rejects invalid resize and oversized user input without forwarding and close
     large.send(Buffer.alloc(65537));
     await until(() => large.readyState === WebSocket.CLOSED);
     expect(f.input.length).toBe(0);
-    const short = await fixture(BACKEND_WORKSPACE_LIVE_OPERATIONS, 200);
-    const expiring = short.open();
-    await ready(expiring);
-    await until(() => expiring.readyState === WebSocket.CLOSED);
 });

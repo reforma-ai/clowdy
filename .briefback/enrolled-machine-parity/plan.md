@@ -97,14 +97,14 @@
 
 **This stage:** Expose `/v1/machines/:machineId/daemon/v1/*` (HTTP, SSE, `/v1/interactive`, `/v1/terminals/:id/stream`, `/v1/projects/:id/fs/watch-socket`) through the Backend, guarded by `BackendAccess`, `authorizeWorkspace`, revocation epochs checked on every request/socket, per-actor quotas, Host/Origin guards (preserving web path compatibility without widening CORS), and a strict deny-by-default method/route/command allowlist on both backend and worker (refusing owner-only routes like `/v1/shutdown`, `/v1/power`, `/v1/database*`, `/v1/backend-worker/*`, `/v1/github/*`, `/v1/gitlab/*`, `/v1/agents/:id/sign-in-terminal`, settings/skills, remote push/publish/clone/PR-create, paths with `~`/drive letters, and restricting `allow_always` / `personal` Git / host-path `workspace.open` to `actor.owner`). Implement `space.ensure` as a worker operation (`/v1/worker/connect` or tunnel hook using `space_folders` + Team clone lease, serialized per Space, idempotent on `project_links`). Dispatch tunneled requests cleanly **in-process** inside the worker daemon (`Worker` -> `routes.ts`/`interactiveHost`/`terminals`) passing verified actor context via `WeakMap`/parameter rather than loopback HTTP or headers. **Delete `WorkspaceSessions`, `chat-*` alias routes, `http/workspaceDispatch.ts`, `backend/workspace/commands.ts`, and their alias tests in this step.**
 
-- [ ] Complete
-  - [ ] Expose `/v1/machines/:machineId/daemon/v1/*` (HTTP + SSE + WS `/v1/interactive`, `/v1/terminals/:id/stream`, `/v1/projects/:id/fs/watch-socket`) using multiplexed worker WS channel with allowlist, signed/verified actor context, per-request epoch check, stream lifetime/concurrency caps, and `space.ensure` provisioning operation
-  - [ ] Wire in-process worker dispatch directly to daemon `routes`, `fsRoutes`, `terminalRoutes`, `serverRoutes`, `worktreeRemovalRoutes`, and `daemonInteractiveHost` with actor parameter/`WeakMap` (no loopback `fetch`, no `x-clowdy-machine-workspace`, no `x-clowdy-local-workspace-command`)
-  - [ ] Delete `WorkspaceSessions` (`/v1/workspace-sessions*`), `chat-*` alias operations/routes, `http/workspaceDispatch.ts`, `backend/workspace/commands.ts`, and `machineRefusal` / `localWorkspaceProject` blockers
+- [x] Complete
+  - [x] Expose `/v1/machines/:machineId/daemon/v1/*` (HTTP + SSE + WS `/v1/interactive`, `/v1/terminals/:id/stream`, `/v1/projects/:id/fs/watch-socket`) using multiplexed worker WS channel with allowlist, signed/verified actor context, per-request epoch check, stream lifetime/concurrency caps, and `space.ensure` provisioning operation
+  - [x] Wire in-process worker dispatch directly to daemon `routes`, `fsRoutes`, `terminalRoutes`, `serverRoutes`, `worktreeRemovalRoutes`, and `daemonInteractiveHost` with actor parameter/`WeakMap` (no loopback `fetch`, no `x-clowdy-machine-workspace`, no `x-clowdy-local-workspace-command`)
+  - [x] Delete `WorkspaceSessions` (`/v1/workspace-sessions*`), `chat-*` alias operations/routes, `http/workspaceDispatch.ts`, `backend/workspace/commands.ts`, and `machineRefusal` / `localWorkspaceProject` blockers
 
 **Done when:** Authenticated requests through `/v1/machines/:machineId/daemon/v1/*` execute all allowed native API operations (`Command`, `/v1/events`, `/v1/interactive`, `/v1/projects/:id/*`, `/v1/terminals*`, `/v1/servers*`, `worktreeRemoval`) with full multi-user isolation, instant epoch revocation, `space.ensure` auto-provisioning, and zero `chat-*` alias routes.
-**Verify:** `cd apps/daemon && bun test` across rewritten tunnel + multi-user shared-machine + revocation + `space.ensure` tests + `bunx turbo run typecheck test --filter=@clowdy/protocol`.
-**Commits:** None yet.
+**Verify:** Verified `@clowdy/protocol` (`tsc --noEmit`, 14 test files / 415 tests), `@clowdy/desktop` (`typecheck`, 3 main backend connection test files / 50 tests), `apps/daemon` (23 tests across `backend-daemon-tunnel`, `backend-real-adapter`, `backend-terminal-wire`, `backend-machine-workspace`, `actor-isolation`), and repo-wide `bun run lint`.
+**Commits:** Pending Stage B2+B3 commit.
 
 ---
 

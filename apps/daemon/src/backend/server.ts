@@ -7,7 +7,10 @@ import {
     BACKEND_WORKTREE_REMOVAL_PERSONAL_ORIGIN_VERSION,
     INTERACTIVE_SUBPROTOCOL,
     MAX_ATTACHMENT_BYTES,
+    MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    TERMINAL_SUBPROTOCOL,
 } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
@@ -26,14 +29,9 @@ import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
-import { WorkspaceSessions } from './workspace/sessions';
-import { WorkspaceTerminal } from './workspace/terminal';
-import {
-    personalOriginAdmission,
-    removalOriginEvidence,
-    worktreeRemovalSessionRequest,
-    worktreeRemovalWorkerRequest,
-} from './worktreeRemovalHttp';
+import { TunnelSocketBridge, type TunnelSocketMode } from './workspace/socket';
+import { BackendDaemonTunnel } from './workspace/tunnel';
+import { personalOriginAdmission, removalOriginEvidence, worktreeRemovalWorkerRequest } from './worktreeRemovalHttp';
 import { BackendWorktreeRemovals } from './worktreeRemovals';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
@@ -79,6 +77,14 @@ type Route = (context: {
     execution: BackendExecution;
 }) => unknown;
 
+function decode(segment: string): string {
+    try {
+        return decodeURIComponent(segment);
+    } catch {
+        throw new BackendError('invalid');
+    }
+}
+
 /** An execution ID header: short printable text, since it is stored with claims, locations and authorship. */
 function header(request: Request, name: string): string | undefined {
     const value = request.headers.get(name);
@@ -114,7 +120,7 @@ export interface BackendNetworkListener {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
-    terminal?: { channel: WorkspaceTerminal; response: Response };
+    tunnelSocket?: { bridge: TunnelSocketBridge; response: Response };
     workspaceToken?: string;
     interactive?: InteractiveSession;
     machineId: string;
@@ -265,12 +271,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const chats = new BackendChats(store, machines, tasks);
     const uploads = new BackendChatUploads(store, machines, chats);
     chats.uploadFiles = uploads;
-    const workspace = new WorkspaceSessions(store, machines, chats);
+    const tunnel = new BackendDaemonTunnel(store, machines);
     const removals = new BackendWorktreeRemovals(
         store,
         machines,
         chats,
-        (pin, machineId, userId) => workspace.assertRemovalPin(pin, machineId, userId),
+        () => {
+            throw new BackendError('not_found');
+        },
         { github, available: !!githubIssuer }
     );
     const hub = new WorkerHub(machines, chats, tasks);
@@ -949,16 +957,17 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             hostname,
             port,
             ...(tls && { tls }),
-            // Workspace file writes stream up to their own limit; every JSON body keeps `MAX_JSON_BODY`.
-            maxRequestBodySize: Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_ATTACHMENT_BYTES) + 64 * 1024,
+            maxRequestBodySize:
+                Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_BACKEND_TUNNEL_UPLOAD_BYTES, MAX_ATTACHMENT_BYTES) +
+                64 * 1024,
             websocket: {
-                maxPayloadLength: 1024 * 1024,
+                maxPayloadLength: 4 * 1024 * 1024 + 32 * 1024,
                 idleTimeout: 60,
                 sendPings: true,
                 open: socket => {
-                    if (socket.data.terminal)
-                        return void socket.data.terminal.channel.open(socket, socket.data.terminal.response);
-                    if (socket.data.workspaceToken) return workspace.open(socket);
+                    if (socket.data.tunnelSocket)
+                        return void socket.data.tunnelSocket.bridge.open(socket, socket.data.tunnelSocket.response);
+                    if (socket.data.workspaceToken) return tunnel.open(socket);
                     if (socket.data.interactive) {
                         pendingInteractive.get(socket.data.interactive)?.(socket);
                         pendingInteractive.delete(socket.data.interactive);
@@ -968,8 +977,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     } else hub.open(socket);
                 },
                 close: socket => {
-                    if (socket.data.terminal) return socket.data.terminal.channel.close();
-                    if (socket.data.workspaceToken) return workspace.close(socket);
+                    if (socket.data.tunnelSocket) return socket.data.tunnelSocket.bridge.close();
+                    if (socket.data.workspaceToken) return tunnel.close(socket);
                     if (socket.data.interactive) {
                         interactiveSockets.delete(socket);
                         interactiveCount--;
@@ -978,8 +987,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 },
                 drain: socket => socket.data.interactive?.drain(),
                 message: (socket, raw) => {
-                    if (socket.data.terminal) return socket.data.terminal.channel.message(raw);
-                    if (socket.data.workspaceToken) return workspace.message(socket, raw);
+                    if (socket.data.tunnelSocket) return socket.data.tunnelSocket.bridge.message(raw);
+                    if (socket.data.workspaceToken) return tunnel.message(socket, raw);
                     if (socket.data.interactive) return socket.data.interactive.message(raw);
                     try {
                         hub.message(socket, store.backendId, raw);
@@ -991,19 +1000,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             async fetch(request, server) {
                 try {
                     const ratePath = new URL(request.url).pathname;
-                    // Preserve the old listener limit on routes that do not consume a JSON body as well. Workspace file
-                    // bodies are bounded by the session itself (`MAX_BACKEND_WORKSPACE_WRITE_BYTES`, `..._JSON_BYTES`).
-                    const workspaceWrite =
-                        (request.method === 'PUT' &&
-                            /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/file$/.test(ratePath)) ||
-                        (request.method === 'POST' &&
-                            /^\/v1\/workspace-sessions\/[^/]+\/projects\/[^/]+\/fs\/(?:folder|move|copy|delete|search)$/.test(
-                                ratePath
-                            ));
+                    const tunnelStreamBody =
+                        /^\/v1\/machines\/[^/]+\/daemon\/v1\/(?:projects\/[^/]+\/(?:fs\/file|fs\/(?:folder|move|copy|delete|search)|attachments|annotation-images)|tasks\/[^/]+\/attachments|commands)$/.test(
+                            ratePath
+                        );
                     const uploadWrite =
                         request.method === 'POST' && /^\/v1\/spaces\/[^/]+\/chats\/[^/]+\/uploads$/.test(ratePath);
                     if (
-                        !workspaceWrite &&
+                        !tunnelStreamBody &&
                         !uploadWrite &&
                         Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY
                     )
@@ -1212,49 +1216,137 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             return;
                         throw new BackendError('invalid');
                     }
-                    const workspaceOpen = /^\/v1\/machines\/([^/]+)\/workspace-sessions$/.exec(url.pathname);
-                    if (workspaceOpen && request.method === 'POST')
-                        return Response.json(workspace.create(token, workspaceOpen[1]!));
-                    const workspaceSession = /^\/v1\/workspace-sessions\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
-                    if (workspaceSession) {
-                        const [, id, rest] = workspaceSession as unknown as [string, string, string | undefined];
-                        if (
-                            rest &&
-                            (/^spaces\/[A-Za-z0-9_-]{1,200}\/chats\/[A-Za-z0-9_-]{1,200}\/worktree\/(?:removal-preview|removal-options-preview|removal-origin-preview|removal-personal-origin-preview|removals)$/.test(
-                                rest
-                            ) ||
-                                /^worktree-removals\/[A-Za-z0-9_-]{1,200}$/.test(rest))
-                        ) {
-                            const body = request.method === 'POST' ? await readBody(request) : undefined;
-                            return await worktreeRemovalSessionRequest(
-                                removals,
-                                workspace,
-                                store,
-                                token,
-                                id,
-                                rest,
-                                request,
-                                body,
-                                seconds => server.timeout(request, seconds)
-                            );
+                    const spaceEnsureMatch = /^\/v1\/machines\/([^/]+)\/spaces\/([^/]+)\/ensure$/.exec(url.pathname);
+                    if (spaceEnsureMatch && request.method === 'POST') {
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        const machineId = decode(spaceEnsureMatch[1]!);
+                        const spaceId = decode(spaceEnsureMatch[2]!);
+                        const access = machines.authorizeWorkspace(actor, machineId);
+                        if (!store.access.canUseSpace(spaceId, access.userId)) throw new BackendError('not_found');
+                        const spaceRow = store.db
+                            .query('SELECT id, name, archivedAt FROM spaces WHERE id=?')
+                            .get(spaceId) as { id: string; name: string; archivedAt: number | null } | null;
+                        if (!spaceRow) throw new BackendError('not_found');
+                        if (spaceRow.archivedAt !== null) throw new BackendError('conflict', 'Space is archived');
+                        const rawBody = await readText(request, MAX_BACKEND_WORKSPACE_JSON_BYTES);
+                        const parsedBody = rawBody.trim() ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
+                        const gitIdentities = parsedBody.gitIdentities as
+                            | Record<string, 'team' | 'personal'>
+                            | undefined;
+                        if (gitIdentities !== undefined) {
+                            if (
+                                typeof gitIdentities !== 'object' ||
+                                gitIdentities === null ||
+                                Array.isArray(gitIdentities) ||
+                                Object.values(gitIdentities).some(v => v !== 'team' && v !== 'personal')
+                            )
+                                throw new BackendError('invalid');
                         }
-                        if (
-                            rest &&
-                            /^terminals\/[A-Za-z0-9_-]{1,200}\/stream$/.test(rest) &&
-                            request.method === 'GET' &&
-                            request.headers.get('upgrade')?.toLowerCase() === 'websocket'
-                        ) {
-                            const channel = new WorkspaceTerminal();
-                            const disconnected = () => channel.close();
+                        const folders = (
+                            store.db
+                                .query(
+                                    'SELECT id, name, gitUrl FROM space_folders WHERE spaceId=? ORDER BY createdAt, id'
+                                )
+                                .all(spaceId) as { id: string; name: string; gitUrl: string | null }[]
+                        ).map(row => ({
+                            id: row.id,
+                            name: row.name,
+                            git: row.gitUrl ? { url: row.gitUrl } : null,
+                        }));
+                        const teamFolders = folders.filter(
+                            f => f.git && gitIdentities?.[f.id] === 'team' && isGitHubComRemote(f.git.url)
+                        );
+                        if (teamFolders.length > 0) {
+                            const socket = hub.sockets.get(machineId);
+                            if (!githubIssuer || !socket?.data.ready || !socket.data.git)
+                                throw new BackendError('conflict', 'Team Git provisioning is unavailable');
+                            const channel = socket.data.git;
+                            const ensureOpId = crypto.randomUUID();
+                            for (const folder of teamFolders) {
+                                const repository = parseRemote(folder.git!.url);
+                                if (!repository) throw new BackendError('invalid');
+                                const lease = github.authorize(actor, spaceId, {
+                                    identity: 'team',
+                                    machineId,
+                                    repository,
+                                    operation: 'clone',
+                                });
+                                const workerActor = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                                await github.execute(
+                                    workerActor,
+                                    lease.authorization,
+                                    githubIssuer,
+                                    (tokenValue, ctx) => {
+                                        if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                                        const currentFolder = store.db
+                                            .query('SELECT gitUrl FROM space_folders WHERE id=? AND spaceId=?')
+                                            .get(folder.id, spaceId) as { gitUrl: string | null } | null;
+                                        if (currentFolder?.gitUrl !== folder.git?.url)
+                                            throw new BackendError('conflict');
+                                        return channel.execute(
+                                            {
+                                                backendId: store.backendId,
+                                                machineId,
+                                                spaceId,
+                                                actorUserId: access.userId,
+                                                chatId: ensureOpId,
+                                                folderId: folder.id,
+                                                repository: ctx.repository,
+                                                operation: 'clone',
+                                            },
+                                            tokenValue
+                                        );
+                                    }
+                                );
+                            }
+                        }
+                        const ensured = await tunnel.ensureSpace(token, machineId, {
+                            spaceId,
+                            spaceName: spaceRow.name,
+                            folders,
+                            ...(gitIdentities && { gitIdentities }),
+                        });
+                        tunnel.sweep();
+                        return Response.json(ensured);
+                    }
+
+                    const daemonTunnelMatch = /^\/v1\/machines\/([^/]+)\/daemon\/v1\/(.+)$/.exec(url.pathname);
+                    if (daemonTunnelMatch) {
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        const machineId = decode(daemonTunnelMatch[1]!);
+                        const rest = daemonTunnelMatch[2]!;
+                        const isWs =
+                            request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket';
+                        if (isWs) {
+                            const offered = request.headers.get('sec-websocket-protocol') ?? '';
+                            const parts = offered.split(',').map(p => p.trim());
+                            let mode: TunnelSocketMode | undefined;
+                            let subprotocol: string | undefined;
+                            if (rest === 'interactive') {
+                                if (!parts.includes(INTERACTIVE_SUBPROTOCOL)) throw new BackendError('invalid');
+                                mode = 'interactive';
+                                subprotocol = INTERACTIVE_SUBPROTOCOL;
+                            } else if (/^terminals\/[^/]+\/stream$/.test(rest)) {
+                                mode = 'terminal';
+                                if (parts.includes(TERMINAL_SUBPROTOCOL)) subprotocol = TERMINAL_SUBPROTOCOL;
+                            } else if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest)) {
+                                if (!parts.includes('clowdy.fs-watch.v1')) throw new BackendError('invalid');
+                                mode = 'fs-watch';
+                                subprotocol = 'clowdy.fs-watch.v1';
+                            } else {
+                                throw new BackendError('invalid');
+                            }
+                            const bridge = new TunnelSocketBridge(mode);
+                            const disconnected = () => bridge.close();
                             request.signal.addEventListener('abort', disconnected, { once: true });
                             try {
-                                const response = await workspace.request(
+                                const response = await tunnel.request(
                                     token,
-                                    id,
+                                    machineId,
                                     new Request(request.url, {
                                         method: 'POST',
-                                        body: channel.input,
-                                        signal: channel.abort.signal,
+                                        body: bridge.input,
+                                        signal: bridge.abort.signal,
                                         duplex: 'half',
                                     } as RequestInit),
                                     rest,
@@ -1264,44 +1356,39 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 );
                                 request.signal.removeEventListener('abort', disconnected);
                                 if (request.signal.aborted) {
-                                    channel.close();
+                                    bridge.close();
                                     throw new BackendError('invalid');
                                 }
                                 if (response.status !== 200) {
-                                    channel.close();
+                                    bridge.close();
                                     return response;
                                 }
                                 if (
                                     server.upgrade(request, {
-                                        data: { machineId: '', ready: false, terminal: { channel, response } },
+                                        data: { machineId: '', ready: false, tunnelSocket: { bridge, response } },
+                                        ...(subprotocol && { headers: { 'sec-websocket-protocol': subprotocol } }),
                                     })
                                 )
                                     return;
-                                channel.close();
+                                bridge.close();
                                 throw new BackendError('invalid');
                             } catch (error) {
                                 request.signal.removeEventListener('abort', disconnected);
-                                channel.close();
+                                bridge.close();
                                 throw error;
                             }
                         }
-                        if (!rest && request.method === 'DELETE') {
-                            workspace.remove(token, id);
-                            return Response.json({ ok: true });
-                        }
-                        if (rest === 'renew' && request.method === 'POST')
-                            return Response.json(workspace.renew(token, id));
                         if (
-                            rest &&
-                            rest !== 'renew' &&
-                            (request.method === 'GET' ||
-                                request.method === 'PUT' ||
-                                request.method === 'POST' ||
-                                request.method === 'DELETE')
-                        )
-                            return await workspace.request(token, id, request, rest, url.search, idle =>
+                            request.method === 'GET' ||
+                            request.method === 'PUT' ||
+                            request.method === 'POST' ||
+                            request.method === 'DELETE'
+                        ) {
+                            return await tunnel.request(token, machineId, request, rest, url.search, idle =>
                                 server.timeout(request, idle)
                             );
+                        }
+                        throw new BackendError('invalid');
                     }
 
                     if (url.pathname === '/v1/interactive') {
@@ -1404,8 +1491,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
                     const answer = await dispatch(request, actor);
-                    // A grant, credential, account or enrollment change closes affected workspace streams now, not at the next sweep.
-                    if (request.method !== 'GET') workspace.sweep();
+                    // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
+                    if (request.method !== 'GET') tunnel.sweep();
                     return answer;
                 } catch (error) {
                     if (error instanceof BackendError)
@@ -1434,7 +1521,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             workers: hub,
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
-                workspace.stop();
+                tunnel.stop();
                 await uploads.stop();
                 for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
                 await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
