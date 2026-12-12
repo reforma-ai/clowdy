@@ -209,6 +209,21 @@
     cursor: default;
 }
 
+.answeredStack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.unpickedToggle {
+    @ruleset typography-label-sm;
+
+    align-self: flex-start;
+    gap: var(--spacing-xxs);
+    margin-inline-start: var(--spacing-sm);
+}
+
 /* Action row below the last question card, with equal breathing room above and below it. */
 .footer {
     margin-top: calc(var(--spacing-xs) * -1);

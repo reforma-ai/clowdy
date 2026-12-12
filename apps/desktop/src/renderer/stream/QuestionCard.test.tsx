@@ -85,15 +85,40 @@ describe('QuestionCard', () => {
         expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next"]')?.disabled).toBe(true);
     });
 
-    it('keeps the question card inline with the picked option highlighted and unpicked faded once answered', async () => {
+    it('keeps the question card inline with the picked option visible and toggles not accepted options', async () => {
         await draw({ answer: 'Admins only' });
 
         expect(container.querySelector('form')).toBeNull();
         expect(container.querySelector('h6')?.textContent).toBe('Who can export orders?');
-        const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
-        expect(rows.find(r => r.textContent?.includes('Admins only'))?.getAttribute('aria-selected')).toBe('true');
-        expect(rows.find(r => r.textContent?.includes('Everyone'))?.getAttribute('aria-selected')).toBe('false');
-        expect(rows.every(r => r.hasAttribute('data-answered'))).toBe(true);
+
+        const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        expect(rows().map(r => r.textContent)).toHaveLength(1);
+        expect(rows()[0]?.textContent).toContain('Admins only');
+        expect(rows()[0]?.getAttribute('aria-selected')).toBe('true');
+        expect(rows()[0]?.hasAttribute('data-answered')).toBe(true);
+        expect(container.querySelector('[data-own-answer]')).toBeNull();
+
+        const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(toggle()?.textContent).toContain('Show not accepted options');
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+
+        await act(async () => toggle()?.click());
+
+        expect(toggle()?.textContent).toContain('Hide not accepted options');
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+        expect(rows()).toHaveLength(2);
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('Everyone'))
+                ?.getAttribute('aria-selected')
+        ).toBe('false');
+        expect(rows().every(r => r.hasAttribute('data-answered'))).toBe(true);
+        expect(container.querySelector('[data-own-answer]')).toBeNull();
+
+        await act(async () => toggle()?.click());
+
+        expect(toggle()?.textContent).toContain('Show not accepted options');
+        expect(rows()).toHaveLength(1);
     });
 
     it('renders multiple answered questions inline with multi-select selections and attachments', async () => {
@@ -123,12 +148,30 @@ describe('QuestionCard', () => {
         });
 
         expect(container.querySelectorAll('h6')).toHaveLength(2);
-        const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
-        expect(rows.find(r => r.textContent?.includes('OAuth'))?.getAttribute('aria-selected')).toBe('true');
-        expect(rows.find(r => r.textContent?.includes('SMTP'))?.getAttribute('aria-selected')).toBe('true');
-        expect(rows.find(r => r.textContent?.includes('No'))?.getAttribute('aria-selected')).toBe('false');
+        const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('OAuth'))
+                ?.getAttribute('aria-selected')
+        ).toBe('true');
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('SMTP'))
+                ?.getAttribute('aria-selected')
+        ).toBe('true');
+        expect(rows().find(r => r.textContent?.includes('No'))).toBeUndefined();
         expect(container.textContent).toContain('See attached');
         expect(container.querySelector('[data-slot="attachment"][aria-label="plan.pdf"]')).not.toBeNull();
+
+        const toggles = [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')];
+        expect(toggles).toHaveLength(1);
+        await act(async () => toggles[0]?.click());
+
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('No'))
+                ?.getAttribute('aria-selected')
+        ).toBe('false');
     });
 
     it('shows an answer the person wrote as a message does: Markdown, in the person’s way, with its lines kept', async () => {

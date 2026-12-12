@@ -7,6 +7,7 @@ import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
+import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
@@ -162,6 +163,17 @@ function QuestionOptionsCard({
     const customSelected = selectedIds.includes(CUSTOM_ID);
     const selectedKeys = useMemo(() => new Set(selectedIds.filter(id => id !== CUSTOM_ID)), [selectedIds]);
     const placeholder = askFieldPlaceholder(question);
+    const [showUnpicked, setShowUnpicked] = useState(false);
+
+    const visibleOptions = useMemo(
+        () =>
+            question.options.flatMap((option, index) =>
+                !answered || showUnpicked || selectedKeys.has(option.id) ? [{ option, number: index + 1 }] : []
+            ),
+        [question.options, answered, showUnpicked, selectedKeys]
+    );
+    const hasUnpickedOptions = answered && question.options.some(option => !selectedKeys.has(option.id));
+    const showOwn = !answered || customSelected;
 
     // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
     // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
@@ -237,114 +249,143 @@ function QuestionOptionsCard({
         }
     };
 
-    return (
-        <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
-            <Show when={question.options.length > 0}>
-                <GridList
-                    className={styles.optionList}
-                    aria-label={title}
-                    size="md"
-                    interactive={!answered}
-                    selectionMode={multiSelect ? 'multiple' : 'single'}
-                    disallowEmptySelection={!multiSelect && !customSelected}
-                    selectedKeys={selectedKeys}
-                    escapeKeyBehavior="none"
-                    keyboardNavigationBehavior="tab"
-                    onSelectionChange={handleGridSelectionChange}
-                >
-                    <For each={question.options}>
-                        {(option, index) => (
-                            <GridListItem
-                                key={option.id}
-                                id={option.id}
-                                className={styles.optionItem}
-                                align="start"
-                                scrollActive={false}
-                                textValue={option.label}
-                                data-answered={answered ? '' : undefined}
-                            >
-                                <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
-                                    <AskOptionMarker number={index + 1} multiSelect={multiSelect} />
-                                </Text>
-                                <Box
-                                    slot="label"
-                                    className={styles.optionLabel}
-                                    onPointerDown={answered ? keepFromRow : keepFromRow}
-                                    onClick={
-                                        answered
-                                            ? undefined
-                                            : event => pickUnlessSelecting(option.id, event.currentTarget.ownerDocument)
-                                    }
+    const card = (
+        <Show when={visibleOptions.length > 0 || showOwn}>
+            <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
+                <Show when={visibleOptions.length > 0}>
+                    <GridList
+                        className={styles.optionList}
+                        aria-label={title}
+                        size="md"
+                        interactive={!answered}
+                        selectionMode={multiSelect ? 'multiple' : 'single'}
+                        disallowEmptySelection={!multiSelect && !customSelected}
+                        selectedKeys={selectedKeys}
+                        escapeKeyBehavior="none"
+                        keyboardNavigationBehavior="tab"
+                        onSelectionChange={handleGridSelectionChange}
+                    >
+                        <For each={visibleOptions}>
+                            {({ option, number }) => (
+                                <GridListItem
+                                    key={option.id}
+                                    id={option.id}
+                                    className={styles.optionItem}
+                                    align="start"
+                                    scrollActive={false}
+                                    textValue={option.label}
+                                    data-answered={answered ? '' : undefined}
                                 >
-                                    <span>
-                                        {option.recommended ? (
-                                            <WithRecommendedMark label={option.label} />
-                                        ) : (
-                                            option.label
-                                        )}
-                                    </span>
-                                    <Show when={option.description}>
-                                        {description => (
-                                            <Text variant="sm" color="secondary" className={styles.optionDescription}>
-                                                {description}
-                                            </Text>
-                                        )}
-                                    </Show>
-                                </Box>
-                            </GridListItem>
-                        )}
-                    </For>
-                </GridList>
-            </Show>
+                                    <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
+                                        <AskOptionMarker number={number} multiSelect={multiSelect} />
+                                    </Text>
+                                    <Box
+                                        slot="label"
+                                        className={styles.optionLabel}
+                                        onPointerDown={keepFromRow}
+                                        onClick={
+                                            answered
+                                                ? undefined
+                                                : event =>
+                                                      pickUnlessSelecting(option.id, event.currentTarget.ownerDocument)
+                                        }
+                                    >
+                                        <span>
+                                            {option.recommended ? (
+                                                <WithRecommendedMark label={option.label} />
+                                            ) : (
+                                                option.label
+                                            )}
+                                        </span>
+                                        <Show when={option.description}>
+                                            {description => (
+                                                <Text
+                                                    variant="sm"
+                                                    color="secondary"
+                                                    className={styles.optionDescription}
+                                                >
+                                                    {description}
+                                                </Text>
+                                            )}
+                                        </Show>
+                                    </Box>
+                                </GridListItem>
+                            )}
+                        </For>
+                    </GridList>
+                </Show>
 
-            <div
-                className={styles.own}
-                data-own-answer=""
-                data-field=""
-                data-answered={answered ? '' : undefined}
-                data-selected={customSelected ? 'true' : undefined}
-                onClick={pressOwn}
-            >
-                <Text variant="sm" className={styles.optionIcon} data-own-toggle="" aria-hidden>
-                    <Edit />
-                </Text>
-                <div className={styles.ownBody}>
-                    {answered ? (
-                        <div className={styles.ownLabel}>
-                            {customSelected ? (
-                                <>
-                                    {answeredText.trim() !== '' && (
-                                        <Markdown
-                                            text={personMarkdown(answeredText, { taskOfKey, skillOfName })}
-                                            fromPerson
-                                        />
-                                    )}
-                                    <AnsweredFiles attachments={answeredAttachments} />
-                                    {answeredText.trim() === '' && answeredAttachments.length === 0 && (
+                <Show when={showOwn}>
+                    <div
+                        className={styles.own}
+                        data-own-answer=""
+                        data-field=""
+                        data-answered={answered ? '' : undefined}
+                        data-selected={customSelected ? 'true' : undefined}
+                        onClick={pressOwn}
+                    >
+                        <Text variant="sm" className={styles.optionIcon} data-own-toggle="" aria-hidden>
+                            <Edit />
+                        </Text>
+                        <div className={styles.ownBody}>
+                            {answered ? (
+                                <div className={styles.ownLabel}>
+                                    {customSelected ? (
+                                        <>
+                                            {answeredText.trim() !== '' && (
+                                                <Markdown
+                                                    text={personMarkdown(answeredText, { taskOfKey, skillOfName })}
+                                                    fromPerson
+                                                />
+                                            )}
+                                            <AnsweredFiles attachments={answeredAttachments} />
+                                            {answeredText.trim() === '' && answeredAttachments.length === 0 && (
+                                                <span className={styles.fieldLabel}>Other</span>
+                                            )}
+                                        </>
+                                    ) : (
                                         <span className={styles.fieldLabel}>Other</span>
                                     )}
-                                </>
+                                </div>
                             ) : (
-                                <span className={styles.fieldLabel}>Other</span>
+                                <>
+                                    <span className={styles.fieldLabel}>Other</span>
+                                    {own?.render({
+                                        selected: customSelected,
+                                        placeholder,
+                                        onFocus: selectCustom,
+                                        onSubmit: () => {
+                                            // Trigger form submit handled by parent form
+                                            const form = document.activeElement?.closest('form');
+                                            form?.requestSubmit();
+                                        },
+                                    })}
+                                </>
                             )}
                         </div>
-                    ) : (
-                        <>
-                            <span className={styles.fieldLabel}>Other</span>
-                            {own?.render({
-                                selected: customSelected,
-                                placeholder,
-                                onFocus: selectCustom,
-                                onSubmit: () => {
-                                    // Trigger form submit handled by parent form
-                                    const form = document.activeElement?.closest('form');
-                                    form?.requestSubmit();
-                                },
-                            })}
-                        </>
-                    )}
-                </div>
+                    </div>
+                </Show>
             </div>
+        </Show>
+    );
+
+    if (!hasUnpickedOptions) return card;
+
+    return (
+        <div className={styles.answeredStack}>
+            {card}
+            <Button
+                type="button"
+                variant="inline"
+                color="secondary"
+                size="sm"
+                className={styles.unpickedToggle}
+                aria-expanded={showUnpicked}
+                onPress={() => setShowUnpicked(value => !value)}
+            >
+                {showUnpicked ? 'Hide not accepted options' : 'Show not accepted options'}
+                <ChevronDown className="chevron" aria-expanded={showUnpicked} aria-hidden />
+            </Button>
         </div>
     );
 }
@@ -592,7 +633,7 @@ export function QuestionPanel({
     );
 }
 
-/** Answered question cards kept inline in the stream: chosen rows at full strength and unpicked rows faded. */
+/** Answered question cards kept inline in the stream: chosen rows stay visible while unpicked rows collapse behind a toggle. */
 export function AnsweredQuestion({ question, itemId }: { question: QuestionBody; itemId?: string }) {
     const questions = useMemo(() => normalizeQuestions(question), [question]);
 
