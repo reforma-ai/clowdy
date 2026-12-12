@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { GridList } from '@clowdy/components/List';
+import { Modal } from '@clowdy/components/Modal';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -13,7 +14,9 @@ import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
+import { named } from '../settings/accessibleName';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
+import { SettingsWindow } from '../settings/SettingsWindow';
 import { DraftChat } from './DraftChat';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
@@ -213,6 +216,45 @@ describe('Enrolled machines in one Space', () => {
         await expect(revokedBinding?.transport.getRootSnapshot()).rejects.toThrow();
 
         root.dispose();
+    });
+
+    it('opens Worktrees settings on the active enrolled checkout and asks that machine for folder setup', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.projectState('prj_remote')?.status).toBe('ready'));
+            root.ui.forProject(FIXTURE_PROJECT_ID).openChat('cht_remote_1');
+            root.ui.openSettings('worktrees');
+
+            const read = vi.spyOn(remoteWrapped, 'getFolderGit');
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <SettingsWindow />
+                    </RootStoreProvider>
+                )
+            );
+
+            expect(named(container, 'button', 'Space')?.textContent).toContain('Remote Site (Build box)');
+            expect(named(container, 'button', 'Folder')?.textContent).toContain('site');
+            const edit = [...container.querySelectorAll('button')].find(
+                button => button.textContent === 'Edit setup…'
+            )!;
+            await act(async () => edit.click());
+            expect(read).toHaveBeenCalledWith('prj_remote', 'fld_remote');
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            root.dispose();
+        }
     });
 
     it('renders the small machine marker badge only on non-local worktree groups and shows machine picker in DraftChat', async () => {

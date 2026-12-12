@@ -79,7 +79,6 @@ function reset() {
     swipeToReply.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
-    newChatDefaults.setWorktree('current');
     chatListPreferences.setShowFinishedThreads(true);
     chatListPreferences.setExpandRunningAgents(true);
     chatListPreferences.setShowUnusedWorktrees(false);
@@ -136,8 +135,9 @@ describe('ChatPage', () => {
         expect(await store.transport.getArchiveRetention()).toEqual({ value: 'never' });
     });
 
-    it('leaves the worktree prefix to Source Control', () => {
+    it('keeps worktree settings off the Chat page', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
+        expect(named(container, 'button', 'New chat worktree')).toBeNull();
     });
 
     it('offers a visibility selector for each block', () => {
@@ -179,17 +179,6 @@ describe('ChatPage', () => {
         await press(choice);
         expect(composerBannerPreferences.above.agents).toBe('when-info-closed');
         expect(blockSelect('agents').textContent).toBe('When Info is closed');
-    });
-
-    it('saves the worktree choice through settings', async () => {
-        const select = named<HTMLElement>(container, 'button', 'Worktree')!;
-        await press(select);
-        const choice = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            item => item.textContent === 'New worktree'
-        )!;
-        await press(choice);
-        expect(newChatDefaults.worktree).toBe('new');
-        expect(select.textContent).toBe('New worktree');
     });
 
     it('offers how a message sent while the agent works goes, steering by default', () => {

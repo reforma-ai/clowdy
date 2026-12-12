@@ -14,7 +14,6 @@ import { useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
 import { currentPlace } from '../sidePanel/currentPlace';
-import { openManageWorktrees } from '../worktrees';
 import { draftTarget, visibleChats } from './agentTree';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './DraftChat.module.css';
@@ -319,14 +318,7 @@ export function DraftChat({
                                         disabled={locked}
                                         disabledReason={PLACE_HELD}
                                         onChoose={choice => ui.setDraftWorkspace(choice)}
-                                        onManage={() =>
-                                            openManageWorktrees({
-                                                root,
-                                                projectId: project.id,
-                                                folderId: target.folder.id,
-                                                initialTab: 'settings',
-                                            })
-                                        }
+                                        onManage={() => root.ui.openWorktreeSettings(project.id, target.folder.id)}
                                     />
                                     {locked && !sending && <Text color="secondary">Message ready to retry</Text>}
                                     {machineStatusError && (

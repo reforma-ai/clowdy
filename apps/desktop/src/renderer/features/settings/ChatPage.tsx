@@ -134,20 +134,6 @@ export function ChatPage() {
                 onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
                 onModeChange={next => newChatDefaults.setMode(modeOf(next))}
             >
-                <SettingsLayout.Row title="Worktree" description="Where the New chat button and shortcut start a chat">
-                    <Select
-                        aria-label="New chat worktree"
-                        size="sm"
-                        items={WORKTREE_CHOICES}
-                        selectedKey={newChatDefaults.worktree}
-                        onSelectionChange={(key: unknown) => {
-                            const choice = WORKTREE_CHOICES.find(option => option.id === key);
-                            if (choice) newChatDefaults.setWorktree(choice.id);
-                        }}
-                    >
-                        {option => <ListBoxItem id={option.id} text={option.label} />}
-                    </Select>
-                </SettingsLayout.Row>
                 {agents.length > 0 ? (
                     <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
                 ) : status === 'failed' ? (
@@ -211,9 +197,3 @@ export function ChatPage() {
         </SettingsLayout.Page>
     );
 }
-
-const WORKTREE_CHOICES = [
-    { id: 'current', label: 'Current chat' },
-    { id: 'main', label: 'Folder checkout' },
-    { id: 'new', label: 'New worktree' },
-] as const;

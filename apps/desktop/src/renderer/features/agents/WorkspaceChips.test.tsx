@@ -14,19 +14,12 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, UiStore } from '../../stores';
 import { currentPlace } from '../sidePanel/currentPlace';
-import { openManageWorktrees } from '../worktrees';
 import { DraftChat } from './DraftChat';
 import { worktreeKey } from './worktreeCards';
 
 import type { Chat, CommandResult, CreatedWorktree, FolderGit, FolderWorktrees } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
 import type { KeyValueStorage } from '../../stores/storage';
-
-// The dialog itself is `features/worktrees`' own subject; here only that the control opens it, and for which folder.
-vi.mock('../worktrees', async importOriginal => ({
-    ...(await importOriginal<typeof import('../worktrees')>()),
-    openManageWorktrees: vi.fn(),
-}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -230,16 +223,16 @@ describe('the control', () => {
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(path);
     });
 
-    it('lists main, new and existing worktrees, followed by Folder settings…', async () => {
+    it('lists main, new and existing worktrees, followed by Worktree settings…', async () => {
         await press(chip()!);
 
         expect(textsOf(menuItems())).toEqual([
             'Main worktreeUse the space foldermain',
             'New worktreeUse a new folder and branchFrom origin/main',
             'clowdy/ab12cd34Worktree',
-            'Folder settings…',
+            'Worktree settings…',
         ]);
-        // Manage opens a dialog and does not select a place.
+        // The settings action leaves the selected place as it was.
         expect(menuItems().map(row => row.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', null]);
         expect(menuItems().map(row => row.getAttribute('role'))).toEqual([
             'menuitemradio',
@@ -248,7 +241,7 @@ describe('the control', () => {
             'menuitem',
         ]);
         expect(menuItems().every(row => row.getAttribute('aria-disabled') !== 'true')).toBe(true);
-        // One separator stands between the three places to work in and Folder settings….
+        // One separator stands between the three places to work in and Worktree settings….
         expect(document.body.querySelectorAll('[role="menu"] [role="separator"]')).toHaveLength(1);
 
         const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menu"] > *')];
@@ -435,7 +428,7 @@ describe('the control', () => {
         expect(textsOf(menuItems())).toEqual([
             'Main worktreeUse the space foldermain',
             'New worktreeUse a new folder and branchFrom origin/main',
-            'Folder settings…',
+            'Worktree settings…',
         ]);
         expect(
             [...document.body.querySelectorAll<HTMLElement>('[role="menu"] > *')].map(row => row.getAttribute('role'))
@@ -507,7 +500,7 @@ describe('the branch a new worktree starts from', () => {
         expect(baseButton()?.getAttribute('tabindex')).toBe('-1');
     });
 
-    it('opens the list of the base for the right arrow on the row of a new worktree, and on no row of Folder settings', async () => {
+    it('opens the list of the base for the right arrow on the row of a new worktree, and on no row of Worktree settings', async () => {
         const key = async (target: HTMLElement) =>
             act(async () => {
                 target.focus();
@@ -523,7 +516,7 @@ describe('the branch a new worktree starts from', () => {
             });
 
         await press(chip()!);
-        await key(menuItem('Folder settings'));
+        await key(menuItem('Worktree settings'));
         await settle();
 
         expect(options()).toEqual([]);
@@ -899,8 +892,7 @@ describe('Existing worktrees', () => {
     });
 });
 
-describe('Folder settings…', () => {
-    const opener = vi.mocked(openManageWorktrees);
+describe('Worktree settings…', () => {
     const twoFolders = () => {
         const data = createFixtureData();
 
@@ -932,14 +924,12 @@ describe('Folder settings…', () => {
             render();
         });
 
-    beforeEach(() => opener.mockClear());
-
     it('is the last row, behind a separator, and says what it is as a plain menu item', async () => {
         await press(chip()!);
 
-        const manage = menuItem('Folder settings');
+        const manage = menuItem('Worktree settings');
 
-        expect(manage.textContent).toBe('Folder settings…');
+        expect(manage.textContent).toBe('Worktree settings…');
         expect(menuItems().at(-1)).toBe(manage);
         expect(manage.getAttribute('role')).toBe('menuitem');
         expect(manage.getAttribute('aria-disabled')).not.toBe('true');
@@ -947,27 +937,24 @@ describe('Folder settings…', () => {
         expect(manage.parentElement?.previousElementSibling?.getAttribute('role')).toBe('separator');
     });
 
-    it('opens the dialog of the project for the folder of the page, and shuts the menu', async () => {
+    it('opens Worktrees settings for the folder of the page, and shuts the menu', async () => {
         await press(chip()!);
-        await press(menuItem('Folder settings'));
+        await press(menuItem('Worktree settings'));
         await settle();
 
-        expect(opener).toHaveBeenCalledExactlyOnceWith({
-            root: store,
-            projectId: FIXTURE_PROJECT_ID,
-            folderId: 'fld_car_rental',
-            initialTab: 'settings',
-        });
+        expect(store.ui.settingsPage).toBe('worktrees');
+        expect(store.ui.settingsOpen).toBe(true);
+        expect(store.ui.settingsWorktreeTarget).toEqual({ projectId: FIXTURE_PROJECT_ID, folderId: 'fld_car_rental' });
         expect(menuItems()).toEqual([]);
     });
 
     it('chooses no place: the choice that was made and what the pill says stay', async () => {
         await pickBase('dev');
         await press(chip()!);
-        await press(menuItem('Folder settings'));
+        await press(menuItem('Worktree settings'));
         await settle();
 
-        expect(opener).toHaveBeenCalledOnce();
+        expect(store.ui.settingsOpen).toBe(true);
         expect(ui().draftWorkspace).toEqual({ mode: 'new', base: 'dev' });
         expect(chip()?.textContent).toBe('Worktreefrom dev');
         // The base list is not what the press opens.
@@ -984,30 +971,26 @@ describe('Folder settings…', () => {
         await press(menuItem('car-rental-api'));
         await settle();
         await press(chip()!);
-        await press(menuItem('Folder settings'));
+        await press(menuItem('Worktree settings'));
         await settle();
 
-        expect(opener).toHaveBeenCalledExactlyOnceWith({
-            root: store,
-            projectId: FIXTURE_PROJECT_ID,
-            folderId: API.id,
-            initialTab: 'settings',
-        });
+        expect(store.ui.settingsWorktreeTarget).toEqual({ projectId: FIXTURE_PROJECT_ID, folderId: API.id });
     });
 
     it('opens for Enter and for Space, and shuts the menu for both', async () => {
         await press(chip()!);
-        await key(menuItem('Folder settings'), 'Enter', 'Enter');
+        await key(menuItem('Worktree settings'), 'Enter', 'Enter');
         await settle();
 
-        expect(opener).toHaveBeenCalledTimes(1);
+        expect(store.ui.settingsOpen).toBe(true);
         expect(menuItems()).toEqual([]);
 
+        act(() => store.ui.closeSettings());
         await press(chip()!);
-        await key(menuItem('Folder settings'), ' ', 'Space');
+        await key(menuItem('Worktree settings'), ' ', 'Space');
         await settle();
 
-        expect(opener).toHaveBeenCalledTimes(2);
+        expect(store.ui.settingsOpen).toBe(true);
         expect(menuItems()).toEqual([]);
     });
 
@@ -1015,36 +998,15 @@ describe('Folder settings…', () => {
         await press(chip()!);
         await key(worktreeRow('clowdy/ab12cd34'), 'ArrowDown', 'ArrowDown');
 
-        expect(document.activeElement).toBe(menuItem('Folder settings'));
+        expect(document.activeElement).toBe(menuItem('Worktree settings'));
 
-        await key(menuItem('Folder settings'), 'ArrowDown', 'ArrowDown');
+        await key(menuItem('Worktree settings'), 'ArrowDown', 'ArrowDown');
 
         expect(document.activeElement).toBe(menuItem('Main worktree'));
 
         await key(menuItem('Main worktree'), 'ArrowUp', 'ArrowUp');
 
-        expect(document.activeElement).toBe(menuItem('Folder settings'));
-    });
-
-    it('gives focus back to the pill when the dialog is dismissed with Escape, though the row that opened it went with the menu', async () => {
-        // The one test that draws the dialog itself: where focus returns is what the dialog noted when it opened, and that row is gone.
-        const { openManageWorktrees: openDialog } =
-            await vi.importActual<typeof import('../worktrees')>('../worktrees');
-
-        opener.mockImplementationOnce(openDialog);
-        await press(chip()!);
-        await key(menuItem('Folder settings'), 'Enter', 'Enter');
-        // The dialog notes the element to go back to once it has opened.
-        await act(async () => {
-            await new Promise(resolve => setTimeout(resolve, 400));
-        });
-
-        expect(document.body.textContent).toContain('Name and worktree setup of this folder');
-        expect(document.activeElement).not.toBe(chip());
-
-        await key(document.activeElement as HTMLElement, 'Escape', 'Escape');
-        await vi.waitFor(() => expect(document.activeElement).toBe(chip()));
-        expect(document.body.textContent).not.toContain('Name and worktree setup of this folder');
+        expect(document.activeElement).toBe(menuItem('Worktree settings'));
     });
 
     it('is in the menu of a repository with no commit too, where a new worktree is off', async () => {
@@ -1059,11 +1021,11 @@ describe('Folder settings…', () => {
         await start({ transport });
         await press(chip()!);
 
-        expect(menuItem('Folder settings').getAttribute('aria-disabled')).not.toBe('true');
+        expect(menuItem('Worktree settings').getAttribute('aria-disabled')).not.toBe('true');
 
-        await press(menuItem('Folder settings'));
+        await press(menuItem('Worktree settings'));
 
-        expect(opener).toHaveBeenCalledOnce();
+        expect(store.ui.settingsOpen).toBe(true);
     });
 
     it('is nowhere when the folder is no repository: there is no control to open it from', async () => {
@@ -1073,8 +1035,8 @@ describe('Folder settings…', () => {
         await start({ transport });
 
         expect(chip()).toBeNull();
-        expect(document.body.textContent).not.toContain('Folder settings');
-        expect(opener).not.toHaveBeenCalled();
+        expect(document.body.textContent).not.toContain('Worktree settings');
+        expect(store.ui.settingsOpen).toBe(false);
     });
 });
 

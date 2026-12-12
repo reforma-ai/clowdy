@@ -229,7 +229,7 @@ describe('Manage worktrees', () => {
         // No Cancel: the window's close button, Escape and a click outside already close it.
         expect(textButton(form, 'Cancel')).toBeUndefined();
         expect(form.textContent).not.toContain('Repository:');
-        expect(form.textContent).toContain('Settings → Chat → Branch prefix');
+        expect(form.textContent).toContain('Settings → Worktrees → Branch prefix');
         expect(submit.disabled).toBe(true);
         await typeName('../next');
         expect(submit.disabled).toBe(true);

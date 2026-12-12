@@ -8,6 +8,7 @@ import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider, SETTINGS_PAGES } from '../../stores';
 import { SourceControlPreferences, sourceControlPreferences } from '../changes/sourceControlPreferences';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
 
@@ -76,6 +77,7 @@ describe('Settings', () => {
             'Source Control',
             'Shortcuts',
             'Spaces',
+            'Worktrees',
             'Clowdy Cloud',
             'Machines',
             'Providers',
@@ -116,6 +118,30 @@ describe('Settings', () => {
 
         expect(store.ui.settingsPage).toBe('chat');
         expect(titleOf()).toBe('Chat');
+    });
+
+    it('consolidates new-chat and new-worktree defaults in Worktrees settings', async () => {
+        await draw();
+        await press(option('Worktrees'));
+
+        expect(titleOf()).toBe('Worktrees');
+        expect(named(container, 'input', 'Branch prefix')).not.toBeNull();
+        expect(named(container, 'button', 'Start from')).not.toBeNull();
+        const checkout = named<HTMLElement>(container, 'button', 'New chat worktree')!;
+        try {
+            await press(checkout);
+            await press(
+                [...document.body.querySelectorAll('[role="option"]')].find(item => item.textContent === 'New worktree')
+            );
+            expect(newChatDefaults.worktree).toBe('new');
+            expect(checkout.textContent).toBe('New worktree');
+        } finally {
+            act(() => newChatDefaults.setWorktree('current'));
+        }
+
+        await press(option('Source Control'));
+        expect(named(container, 'input', 'Branch prefix')).toBeNull();
+        expect(named(container, 'button', 'Start from')).toBeNull();
     });
 
     it('remembers the default diff layout chosen in Source Control', async () => {
