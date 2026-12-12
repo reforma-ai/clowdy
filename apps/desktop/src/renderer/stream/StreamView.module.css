@@ -69,7 +69,7 @@
 }
 
 .root[data-question-open] .content {
-    padding-block-end: var(--spacing-md);
+    padding-block-end: var(--spacing-xxl);
 }
 
 /* Scroll to the latest message: there while the stream is not at its end. */
