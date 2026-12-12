@@ -6,6 +6,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 
 import { formatCommandLine } from '../providers/commandLine';
+import { bearerAuthorization } from './bearerAuthorization';
 import styles from './McpServerRow.module.css';
 
 import type { McpServerEntry } from '@clowdy/protocol';
@@ -25,21 +26,11 @@ function serverSummary(server: McpServerEntry): string {
     return server.url ?? '';
 }
 
-function secretCountLabel(server: McpServerEntry): string | undefined {
-    const envCount = Object.keys(server.env ?? {}).length;
-    const headerCount = Object.keys(server.headers ?? {}).length;
-    if (server.transport === 'stdio' && envCount > 0) {
-        return `${envCount} ${envCount === 1 ? 'env variable' : 'env variables'}`;
-    }
-    if (server.transport !== 'stdio' && headerCount > 0) {
-        return `${headerCount} ${headerCount === 1 ? 'header' : 'headers'}`;
-    }
-    return undefined;
-}
-
 /** One Clowdy-managed MCP server row with edit, remove, and enable switch. */
 export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: McpServerRowProps) {
-    const meta = secretCountLabel(server);
+    const isLocal = server.transport === 'stdio';
+    const envCount = isLocal ? Object.keys(server.env ?? {}).length : 0;
+    const hasBearerToken = !isLocal && Boolean(bearerAuthorization(server.headers));
 
     return (
         <SettingsLayout.Block as="li" className={styles.row} data-off={!server.enabled || undefined}>
@@ -49,11 +40,11 @@ export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: 
                         {server.name}
                     </Text>
                     <Chip size="xs" tone="neutral">
-                        {server.transport}
+                        {hasBearerToken ? `${server.transport} + auth` : server.transport}
                     </Chip>
-                    {meta && (
+                    {envCount > 0 && (
                         <Text variant="xs" color="secondary" whitespace="nowrap">
-                            {meta}
+                            {envCount} {envCount === 1 ? 'env variable' : 'env variables'}
                         </Text>
                     )}
                 </div>

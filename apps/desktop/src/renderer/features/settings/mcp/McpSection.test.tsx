@@ -228,6 +228,8 @@ describe('McpSection', () => {
         const base = new FixtureTransport({ data });
         await open({}, base);
         await flush();
+        expect(container.textContent).toContain('http + auth');
+        expect(container.textContent).not.toContain('2 headers');
 
         const edit = async () => {
             await act(async () =>
@@ -244,7 +246,17 @@ describe('McpSection', () => {
             await flush();
         };
         const tokenInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Bearer token"]')!;
+        const disclosure = () =>
+            [...document.body.querySelectorAll('button')].find(
+                button => button.textContent === 'Edit headers or authorization'
+            )!;
+        const toggleAuthorization = async () => act(async () => disclosure().click());
+
         await edit();
+        expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+        expect(tokenInput()).toBeNull();
+        await toggleAuthorization();
+        expect(disclosure().getAttribute('aria-expanded')).toBe('true');
         const headers = document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Headers"]')!;
         const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
         expect(tokenInput().type).toBe('password');
@@ -260,6 +272,8 @@ describe('McpSection', () => {
             setInput(tokenInput(), 'new-token');
         });
         expect(submit.disabled).toBe(false);
+        await toggleAuthorization();
+        expect(tokenInput()).toBeNull();
         await save();
         expect((await base.getMcp()).servers[0]?.headers).toEqual({
             Authorization: 'Bearer new-token',
@@ -267,9 +281,13 @@ describe('McpSection', () => {
         });
 
         await edit();
+        await toggleAuthorization();
         await act(async () => setInput(tokenInput(), ''));
         await save();
         expect((await base.getMcp()).servers[0]?.headers).toEqual({ 'X-Client-Name': 'clowdy' });
+        expect(container.textContent).toContain('http');
+        expect(container.textContent).not.toContain('http + auth');
+        expect(container.textContent).not.toContain('1 header');
     });
 
     it('groups provider config files into separate cards by folder for multi-folder spaces', async () => {

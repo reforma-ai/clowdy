@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { FormField } from '@clowdy/components/FormField';
 import { Input, PasswordInput } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
@@ -7,10 +8,13 @@ import { DialogLayout } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import { ChevronDown } from '@clowdy/icons/8';
 import { type McpServerEntry, type McpServerInput, type McpTransport, mcpServerInputSchema } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { formatCommandLine, parseCommandLine } from '../providers/commandLine';
+import { bearerAuthorization, isAuthorizationHeader } from './bearerAuthorization';
+import styles from './McpServerDialog.module.css';
 
 const TRANSPORTS: readonly { id: McpTransport; label: string }[] = [
     { id: 'stdio', label: 'Stdio (local process)' },
@@ -30,23 +34,11 @@ function formatMap(record: Record<string, string> | undefined, separator: '=' | 
         .join('\n');
 }
 
-function isAuthorizationHeader(name: string): boolean {
-    return name.toLowerCase() === 'authorization';
-}
-
 function readHttpFields(headers: Record<string, string> | undefined) {
     const remaining = { ...headers };
-    const authorization = Object.keys(remaining).filter(isAuthorizationHeader);
-    let bearerToken = '';
-    if (authorization.length === 1) {
-        const name = authorization[0]!;
-        const token = remaining[name]?.trim().match(/^Bearer[ \t]+(\S+)$/i)?.[1];
-        if (token) {
-            bearerToken = token;
-            delete remaining[name];
-        }
-    }
-    return { bearerToken, headersText: formatMap(remaining, ': ') };
+    const authorization = bearerAuthorization(headers);
+    if (authorization) delete remaining[authorization.name];
+    return { bearerToken: authorization?.token ?? '', headersText: formatMap(remaining, ': ') };
 }
 
 function parseKeyValueLines(raw: string, mode: 'env' | 'headers'): { values?: Record<string, string>; error?: string } {
@@ -102,6 +94,8 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
         (token && Object.keys(headers).some(isAuthorizationHeader)
             ? 'Use either the Bearer token field or an Authorization header'
             : undefined);
+    const authorizationError = tokenError ?? headersError;
+    const hasSavedHeaders = Object.keys(server?.headers ?? {}).length > 0;
 
     const buildCandidate = (): { input?: McpServerInput; error?: string } => {
         if (transport === 'stdio') {
@@ -125,7 +119,7 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             return { input: validated.data };
         }
 
-        if (tokenError || headersError) return { error: tokenError ?? headersError };
+        if (authorizationError) return { error: authorizationError };
         const input: McpServerInput = {
             ...(server && { id: server.id }),
             name,
@@ -255,28 +249,71 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                             maxLength={4000}
                         />
                     </FormField>
-                    <FormField layout="vertical" isInvalid={Boolean(tokenError)}>
-                        <FormField.Label>Bearer token</FormField.Label>
-                        <PasswordInput
-                            aria-label="Bearer token"
-                            autoComplete="off"
-                            value={httpFields.bearerToken}
-                            onChange={bearerToken => setHttpFields(fields => ({ ...fields, bearerToken }))}
-                        />
-                        <FormField.Error>{tokenError}</FormField.Error>
-                    </FormField>
-                    <FormField layout="vertical" isInvalid={Boolean(headersError)}>
-                        <FormField.Label>Headers</FormField.Label>
-                        <Textarea
-                            aria-label="Headers"
-                            value={httpFields.headersText}
-                            onChange={headersText => setHttpFields(fields => ({ ...fields, headersText }))}
-                            rows={3}
-                            placeholder="X-Client-Name: my-app"
-                            spellCheck={false}
-                        />
-                        <FormField.Error>{headersError}</FormField.Error>
-                    </FormField>
+                    <Collapsible>
+                        {({ state }) => (
+                            <>
+                                <CollapsibleTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        variant="inline"
+                                        color="secondary"
+                                        size="sm"
+                                        className={styles.authorizationTrigger}
+                                    >
+                                        <ChevronDown
+                                            className="chevron next"
+                                            aria-expanded={state.isExpanded}
+                                            aria-hidden
+                                        />
+                                        {hasSavedHeaders
+                                            ? 'Edit headers or authorization'
+                                            : 'Add headers or authorization'}
+                                    </Button>
+                                </CollapsibleTrigger>
+                                {state.isExpanded ? (
+                                    <CollapsibleContent className={styles.authorizationFields}>
+                                        <FormField layout="vertical" isInvalid={Boolean(tokenError)}>
+                                            <FormField.Label>Bearer token</FormField.Label>
+                                            <PasswordInput
+                                                aria-label="Bearer token"
+                                                autoComplete="off"
+                                                value={httpFields.bearerToken}
+                                                onChange={bearerToken =>
+                                                    setHttpFields(fields => ({ ...fields, bearerToken }))
+                                                }
+                                            />
+                                            <FormField.Error>{tokenError}</FormField.Error>
+                                        </FormField>
+                                        <FormField layout="vertical" isInvalid={Boolean(headersError)}>
+                                            <FormField.Label>Headers</FormField.Label>
+                                            <Textarea
+                                                aria-label="Headers"
+                                                value={httpFields.headersText}
+                                                onChange={headersText =>
+                                                    setHttpFields(fields => ({ ...fields, headersText }))
+                                                }
+                                                rows={3}
+                                                placeholder="X-Client-Name: my-app"
+                                                spellCheck={false}
+                                            />
+                                            <FormField.Error>{headersError}</FormField.Error>
+                                        </FormField>
+                                    </CollapsibleContent>
+                                ) : (
+                                    authorizationError && (
+                                        <Text
+                                            as="div"
+                                            variant="sm"
+                                            color="danger"
+                                            className={styles.authorizationError}
+                                        >
+                                            {authorizationError}
+                                        </Text>
+                                    )
+                                )}
+                            </>
+                        )}
+                    </Collapsible>
                 </>
             )}
 
