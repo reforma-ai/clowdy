@@ -19,6 +19,7 @@ export * from './git';
 export * from './github';
 export * from './gitlab';
 export * from './interactive';
+export * from './mcp';
 export * from './paths';
 export * from './power';
 export * from './servers';
