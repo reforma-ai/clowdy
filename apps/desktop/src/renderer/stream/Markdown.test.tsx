@@ -273,6 +273,26 @@ describe('Markdown', () => {
             expect(person).not.toContain('[blocked]');
             expect(person).toContain('data-streamdown="inline-code-chip"');
         });
+
+        it.each([{ fromPerson: true }, {}, { streaming: true }])(
+            'renders Markdown links to absolute files as chips (%j)',
+            props => {
+                const out = html(
+                    'See [Screenshot](/tmp/clowdy-worktrees-space-picker.png), ' +
+                        '[notes](</Users/dev/My Notes/note%231.md:12>), [Windows](C:/Users/dev/notes.md#L5-L9), ' +
+                        '[web relative](//example.com/readme.md), and [web](https://example.com/readme.md).',
+                    {},
+                    props
+                );
+
+                expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(3);
+                expect(out).toContain('aria-label="Open /tmp/clowdy-worktrees-space-picker.png"');
+                expect(out).toContain('/Users/dev/My Notes/note#1.md (12)');
+                expect(out).toContain('C:/Users/dev/notes.md (5-9)');
+                expect(out.replace(/<[^>]*>/g, '')).toContain('web relative');
+                expect(out).toContain('href="https://example.com/readme.md"');
+            }
+        );
     });
 
     describe("a person's text", () => {
