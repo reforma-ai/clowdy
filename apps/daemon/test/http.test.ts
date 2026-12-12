@@ -471,6 +471,10 @@ describe('items endpoints', () => {
         for (let index = 0; index < 450; index++) {
             appendItem(h.store, runId, { kind: 'note', text: String(index) + 'x'.repeat(4096) });
         }
+        appendItem(h.store, runId, { kind: 'user', text: 'Latest request' });
+        for (let index = 0; index < 10; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: `tail-${index}` });
+        }
         const all = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
         const latest = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
         expect(latest.items).toEqual([question, ...all.slice(-200)]);
@@ -487,6 +491,31 @@ describe('items endpoints', () => {
             ...latest.items.filter((i: { id: string }) => i.id !== question.id),
         ]).toEqual(all);
         expect(oldest.before).toBeUndefined();
+    });
+
+    test('latest history expands past 200 items to include the latest user message while paging earlier turns', async () => {
+        const { id } = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'First turn' });
+        await Bun.sleep(150);
+        for (let index = 0; index < 5; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: `older-${index}` });
+        }
+        const latestUser = appendItem(h.store, runId, { kind: 'user', text: 'Latest turn' });
+        appendItem(h.store, runId, { kind: 'user', text: '', from: { kind: 'threadNotice', threads: [] } });
+        for (let index = 0; index < 260; index++) {
+            appendItem(h.store, runId, { kind: 'note', text: `step-${index}` });
+        }
+
+        const all = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
+        const latest = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
+        expect(latest.items[0]).toEqual(latestUser);
+        expect(latest.items).toEqual(all.slice(all.findIndex((i: { id: string }) => i.id === latestUser.id)));
+        expect(latest.before).toBe(latestUser.seq);
+
+        const older = await (await h.fetch(`/v1/runs/${runId}/items?history=page&before=${latest.before}`)).json();
+        expect([...older.items, ...latest.items]).toEqual(all);
+        expect(older.before).toBeUndefined();
     });
 
     test('run and chat items come in seq order and honour ?after', async () => {

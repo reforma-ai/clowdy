@@ -77,23 +77,52 @@ export function listItems(db: Database, runId: string, after: number, flagged = 
     ).map(row => toItem(row, flagged));
 }
 
-/** Indexed descending window; decision cards are included on the latest page even when older. */
+/** Hard cap when extending an initial page back to the latest user message so runaway turns stay bounded. */
+const MAX_LATEST_TURN_PAGE = 2000;
+
+/** Indexed descending window; initial load keeps back to the latest user message (capped) plus older open decisions. */
 export function listItemPage(db: Database, runId: string, before: number, flagged: boolean) {
+    const base = flagged ? FLAGGED : 'SELECT * FROM stream_items s';
     const rows = db
-        .query(
-            `${flagged ? FLAGGED : 'SELECT * FROM stream_items s'} WHERE s.run_id = ? AND s.seq < ? ORDER BY s.seq DESC LIMIT 201`
-        )
+        .query(`${base} WHERE s.run_id = ? AND s.seq < ? ORDER BY s.seq DESC LIMIT 201`)
         .all(runId, before) as ItemRow[];
-    const more = rows.length > 200;
-    const page = rows
+    let more = rows.length > 200;
+    let page = rows
         .slice(0, 200)
         .reverse()
         .map(row => toItem(row, flagged));
-    const boundary = page[0]?.seq;
+    let boundary = page[0]?.seq;
+    if (before === Number.MAX_SAFE_INTEGER && more && boundary !== undefined) {
+        const latestUser = db
+            .query(
+                `SELECT COALESCE(
+                    (SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.from') IS NULL ORDER BY seq DESC LIMIT 1),
+                    (SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' ORDER BY seq DESC LIMIT 1)
+                ) AS seq`
+            )
+            .get(runId, runId) as { seq: number | null } | null;
+        if (latestUser?.seq != null && latestUser.seq < boundary) {
+            const extended = db
+                .query(`${base} WHERE s.run_id = ? AND s.seq >= ? ORDER BY s.seq DESC LIMIT ?`)
+                .all(runId, latestUser.seq, MAX_LATEST_TURN_PAGE + 1) as ItemRow[];
+            if (extended.length > 0) {
+                const capped = extended.length > MAX_LATEST_TURN_PAGE;
+                page = (capped ? extended.slice(0, MAX_LATEST_TURN_PAGE) : extended)
+                    .reverse()
+                    .map(row => toItem(row, flagged));
+                boundary = page[0]!.seq;
+                more =
+                    capped ||
+                    Boolean(
+                        db.query('SELECT 1 FROM stream_items WHERE run_id = ? AND seq < ? LIMIT 1').get(runId, boundary)
+                    );
+            }
+        }
+    }
     if (before === Number.MAX_SAFE_INTEGER && boundary !== undefined) {
         const decisions = db
             .query(
-                `${flagged ? FLAGGED : 'SELECT * FROM stream_items s'} WHERE s.run_id = ? AND s.seq < ? AND (
+                `${base} WHERE s.run_id = ? AND s.seq < ? AND (
                 (json_extract(s.body, '$.kind') = 'approval' AND json_extract(s.body, '$.state') = 'open') OR
                 (json_extract(s.body, '$.kind') = 'question' AND json_extract(s.body, '$.answer') IS NULL
                     AND COALESCE(json_extract(s.body, '$.state'), '') NOT IN ('cancelled', 'expired', 'dismissed'))

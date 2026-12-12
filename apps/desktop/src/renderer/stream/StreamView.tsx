@@ -179,13 +179,19 @@ export const StreamView = observer(function StreamView({
     const cutoff = useMemo(() => {
         if (!trimCompactedHistory) return 0;
         let seen = 0;
+        let compactionCutoff = 0;
         for (let index = allItems.length - 1; index >= 0; index--) {
             const body = allItems[index].body;
             if (body.kind === 'tool' && body.name === COMPACT_TOOL && body.state === 'done' && ++seen === 2) {
-                return index;
+                compactionCutoff = index;
+                break;
             }
         }
-        return 0;
+        if (compactionCutoff === 0) return 0;
+        const latestHumanUser = allItems.findLastIndex(item => item.body.kind === 'user' && !item.body.from);
+        const latestUser =
+            latestHumanUser >= 0 ? latestHumanUser : allItems.findLastIndex(item => item.body.kind === 'user');
+        return latestUser >= 0 ? Math.min(compactionCutoff, latestUser) : compactionCutoff;
     }, [allItems, trimCompactedHistory]);
     const boundary = cutoff > 0 ? allItems[cutoff].id : undefined;
     const [expandedBoundary, setExpandedBoundary] = useState<string>();

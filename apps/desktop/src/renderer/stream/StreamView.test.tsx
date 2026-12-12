@@ -996,6 +996,24 @@ describe('StreamView', () => {
         expect(container.textContent).toContain('Fix the form');
     });
 
+    it('never trims past the latest user message even when multiple compactions happened after it', async () => {
+        const compact = (n: number) =>
+            item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state: 'done' });
+        const history = [
+            item(1, { kind: 'user', text: 'Earlier request' }),
+            item(2, { kind: 'assistant', text: 'Earlier answer', done: true }),
+            item(3, { kind: 'user', text: 'Latest user request' }),
+            compact(4),
+            compact(5),
+            item(6, { kind: 'assistant', text: 'Latest answer', done: true }),
+        ];
+
+        await act(async () => root.render(<StreamView items={history} trimCompactedHistory />));
+        expect(container.textContent).not.toContain('Earlier request');
+        expect(container.textContent).toContain('Latest user request');
+        expect(container.textContent).toContain('Latest answer');
+    });
+
     it('ends on the compaction alone while it runs, without the working line under it', async () => {
         const compacting = item(4, {
             kind: 'tool',
