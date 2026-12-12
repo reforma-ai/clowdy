@@ -31,7 +31,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
 - Your parent reads that line first and decides from it, so it states the outcome, not that you finished. Do not label it (no "Verdict", no "Status").
 - Then tell the rest as you would a colleague, in a few sentences with no labels: what you ran and what it showed, which files you changed (by path), and what is left (what is not done, a risk, a fork you could not decide, what you need and from whom). Leave "what is left" out when nothing is.
 - Keep your report concise. Put substantial material in a file (a check report or research note) and give its path.
-- If the report is substantial, use the optional `:::recap` block described in clowdy:orchestrate under Message recaps. Omit it when the report is already short and clear.
+<!-- skill:orchestrate -->- If the report is substantial, use the optional `:::recap` block described in clowdy:orchestrate under Message recaps. Omit it when the report is already short and clear.<!-- /skill -->
 - Failed and blocked are reports too: say exactly what failed, or what you need and from whom. Never report done what you did not check.
 
 ## Other chats
