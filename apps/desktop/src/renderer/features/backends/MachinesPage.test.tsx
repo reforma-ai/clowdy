@@ -143,6 +143,7 @@ beforeEach(() => {
 
 afterEach(async () => {
     for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    delete (window as unknown as { desktop?: unknown }).desktop;
     vi.restoreAllMocks();
     act(() => root.unmount());
     stop?.();
@@ -165,9 +166,32 @@ describe('Machines page', () => {
         await settle();
 
         expect(text(container)).toContain('This Mac');
-        expect(text(container)).toContain('Your current device, running macOS');
+        expect(text(container)).toContain('Your current device');
+        expect(text(container)).toContain('macOS');
         expect(container.querySelectorAll('section[aria-label]')).toHaveLength(1);
         expect(container.querySelectorAll('button')).toHaveLength(0);
+    });
+
+    it('shows hardware and OS specs from the desktop bridge', async () => {
+        Object.assign(window, {
+            desktop: {
+                platform: 'darwin',
+                computerInfo: vi.fn(async () => ({
+                    model: 'MacBook Pro (16-inch, 2023)',
+                    chip: 'Apple M2 Max',
+                    memory: '32 GB',
+                    osVersion: 'macOS 27.3',
+                })),
+            },
+        });
+        await draw([LOCAL, CLOUD_IN]);
+
+        expect(text(container)).toContain('MacBook Pro');
+        expect(text(container)).toContain('16-inch, 2023');
+        expect(text(container)).toContain('Studio Mac');
+        expect(text(container)).toContain('Apple M2 Max');
+        expect(text(container)).toContain('32 GB');
+        expect(text(container)).toContain('27.3');
     });
 
     it('guides through Clowdy Cloud sign-in, confirmation, and pairing code generation when signed out', async () => {

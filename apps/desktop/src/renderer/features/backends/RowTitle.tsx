@@ -11,15 +11,17 @@ export function RowTitle({
     name,
     chips = [],
 }: {
-    icon: ReactNode;
+    icon?: ReactNode;
     name: string;
     chips?: { label: string; tone?: ChipTone }[];
 }) {
     return (
         <span className={styles.title}>
-            <span className={styles.icon} aria-hidden>
-                {icon}
-            </span>
+            {icon && (
+                <span className={styles.icon} aria-hidden>
+                    {icon}
+                </span>
+            )}
             <span className={styles.name}>{name}</span>
             {chips.map(chip => (
                 <Chip key={chip.label} tone={chip.tone} size="xs" shape="pill">

@@ -21,6 +21,7 @@ import { isValidDaemonId } from '../shared/daemons';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { registerBackendsIpc } from './backends/ipc';
 import { computerIssue } from './computer/diagnostics';
+import { readComputerInfo as defaultReadComputerInfo } from './computerInfo';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
@@ -133,6 +134,8 @@ export interface IpcActions {
     backends?: BackendsBridge;
     /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
+    /** Optional override for local hardware/OS specs (used in tests). */
+    readComputerInfo?: () => Promise<import('../shared/bridge').ComputerInfo>;
 }
 
 export function registerIpc(
@@ -153,6 +156,7 @@ export function registerIpc(
         remote,
         backends,
         speech,
+        readComputerInfo = defaultReadComputerInfo,
     }: IpcActions
 ): void {
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
@@ -455,6 +459,12 @@ export function registerIpc(
         assertTrustedSender(event, trustedOrigin);
 
         return pasteClipboardFiles(folder, items);
+    });
+
+    ipcMain.handle(IPC_CHANNELS.computerInfo, event => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return readComputerInfo();
     });
 
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);

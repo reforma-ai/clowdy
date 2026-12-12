@@ -361,6 +361,7 @@ const desktop: DesktopBridge = {
     readClipboardFiles: () => ipcRenderer.invoke(IPC_CHANNELS.clipboardFiles),
     writeClipboardFiles: paths => ipcRenderer.invoke(IPC_CHANNELS.copyFiles, paths),
     pasteClipboardFiles: (folder, items) => ipcRenderer.invoke(IPC_CHANNELS.pasteFiles, folder, items),
+    computerInfo: () => ipcRenderer.invoke(IPC_CHANNELS.computerInfo),
     ...(daemon && { daemon }),
 };
 

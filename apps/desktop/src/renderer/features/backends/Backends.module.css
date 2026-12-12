@@ -106,3 +106,56 @@
     align-items: center;
     gap: var(--spacing-md);
 }
+
+.computerCard {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.computerHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.computerBadge {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-40);
+    height: var(--spacing-40);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.computerIdentity {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.computerSpecs {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--spacing-xs) var(--spacing-24);
+    margin: 0;
+}
+
+.computerSpecLabel {
+    margin: 0;
+    color: var(--color-text-secondary);
+}
+
+.computerSpecValue {
+    margin: 0;
+    color: var(--color-text);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

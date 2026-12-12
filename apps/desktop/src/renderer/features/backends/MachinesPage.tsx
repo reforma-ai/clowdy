@@ -2,17 +2,19 @@ import { Button } from '@clowdy/components/Button';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Refresh } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { formatAgo } from '../tasks/taskView';
+import styles from './Backends.module.css';
 import { createControllerPairing, disableRemoteControl, revokeControllerDevice } from './backendActions';
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, platformLabel } from './backendsView';
@@ -21,6 +23,7 @@ import { RowTitle } from './RowTitle';
 
 import type { BackendMachineController, BackendMachinePlatform, BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
+import type { ComputerInfo } from '../../../shared/bridge';
 
 const DESCRIPTION = 'Control this computer remotely and manage your machines';
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
@@ -56,6 +59,33 @@ function controllerDetails(controller: BackendMachineController, now: number): s
     return parts.join(', ');
 }
 
+function splitModel(model: string | undefined): { title?: string; subtitle?: string } {
+    if (!model) return {};
+    const trimmed = model.trim();
+    const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
+    if (!match) return { title: trimmed };
+    return { title: match[1]?.trim(), subtitle: match[2]?.trim() };
+}
+
+function machineSpecs(
+    name: string,
+    platform: BackendMachinePlatform,
+    osSummary: string,
+    computerInfo: ComputerInfo | undefined,
+    modelTitle: string | undefined
+): { label: string; value: string }[] {
+    const specs: { label: string; value: string }[] = [];
+    if (modelTitle && name !== modelTitle) specs.push({ label: 'Name', value: name });
+    if (computerInfo?.chip) specs.push({ label: 'Chip', value: computerInfo.chip });
+    if (computerInfo?.memory) specs.push({ label: 'Memory', value: computerInfo.memory });
+    if (platform === 'darwin' && computerInfo?.osVersion?.startsWith('macOS ')) {
+        specs.push({ label: 'macOS', value: computerInfo.osVersion.slice('macOS '.length) });
+    } else {
+        specs.push({ label: 'System', value: computerInfo?.osVersion ?? osSummary });
+    }
+    return specs;
+}
+
 /**
  * Settings > Machines: shows this computer, lets you attach other devices to control it through Clowdy Cloud,
  * and lists every approved device that can control it.
@@ -63,6 +93,20 @@ function controllerDetails(controller: BackendMachineController, now: number): s
 export const MachinesPage = observer(function MachinesPage() {
     const [openingPairing, setOpeningPairing] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
+    const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
+
+    useEffect(() => {
+        let active = true;
+        void window.desktop
+            ?.computerInfo?.()
+            .then(info => {
+                if (active) setComputerInfo(info);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, []);
 
     useEffect(() => {
         if (!backends.bridge) return;
@@ -90,6 +134,10 @@ export const MachinesPage = observer(function MachinesPage() {
     const platform = machine?.platform ?? localPlatform();
     const PlatformIcon = PLATFORM_ICONS[platform];
     const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
+    const { title: modelTitle, subtitle: modelSubtitle } = splitModel(computerInfo?.model);
+    const headline = modelTitle ?? name;
+    const subtitle = modelSubtitle ?? 'Your current device';
+    const specs = machineSpecs(name, platform, osSummary, computerInfo, modelTitle);
     const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
     const controllers = cloudMachine?.controllers ?? [];
 
@@ -179,20 +227,38 @@ export const MachinesPage = observer(function MachinesPage() {
                 description={`Let another computer or phone connect to ${computerPhrase} remotely`}
             >
                 <SettingsLayout.Card as="section" divided aria-label={name}>
-                    <SettingsLayout.Row
-                        title={
-                            <RowTitle
-                                icon={<PlatformIcon size={14} aria-hidden />}
-                                name={name}
-                                chips={
-                                    remoteControlOn
-                                        ? [{ label: 'Remote access on', tone: 'success' }]
-                                        : [{ label: 'Local only', tone: 'neutral' }]
-                                }
-                            />
-                        }
-                        description={`Your current device, running ${osSummary}`}
-                    />
+                    <SettingsLayout.Block className={styles.computerCard}>
+                        <div className={styles.computerHeader}>
+                            <div className={styles.computerBadge} aria-hidden>
+                                <PlatformIcon size={20} />
+                            </div>
+                            <div className={styles.computerIdentity}>
+                                <RowTitle
+                                    name={headline}
+                                    chips={
+                                        remoteControlOn
+                                            ? [{ label: 'Remote access on', tone: 'success' }]
+                                            : [{ label: 'Local only', tone: 'neutral' }]
+                                    }
+                                />
+                                <Text variant="xs" color="secondary">
+                                    {subtitle}
+                                </Text>
+                            </div>
+                        </div>
+                        <dl className={styles.computerSpecs}>
+                            {specs.map(spec => (
+                                <Fragment key={spec.label}>
+                                    <Text as="dt" variant="xs" className={styles.computerSpecLabel}>
+                                        {spec.label}
+                                    </Text>
+                                    <Text as="dd" variant="xs" weight="medium" className={styles.computerSpecValue}>
+                                        {spec.value}
+                                    </Text>
+                                </Fragment>
+                            ))}
+                        </dl>
+                    </SettingsLayout.Block>
                     {backends.bridge && cloud && (
                         <SettingsLayout.Row
                             title={`Allow remote connections to ${computerPhrase}`}
