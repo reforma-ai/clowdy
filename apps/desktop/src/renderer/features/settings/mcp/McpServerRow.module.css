@@ -39,3 +39,18 @@
     justify-content: flex-end;
     gap: var(--spacing-sm);
 }
+
+.hoverActions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-out;
+}
+
+.row:is(:hover, :focus-within) .hoverActions,
+.hoverActions:has([data-confirming]) {
+    opacity: 1;
+    pointer-events: auto;
+}

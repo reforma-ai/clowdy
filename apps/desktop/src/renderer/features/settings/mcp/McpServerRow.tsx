@@ -4,6 +4,7 @@ import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { Check, Trash } from '@clowdy/icons/14';
 
 import { formatCommandLine } from '../providers/commandLine';
 import { bearerAuthorization } from './bearerAuthorization';
@@ -77,7 +78,7 @@ export function McpServerRow({
                 {server.sourceFile ? (
                     <Button
                         variant="bordered"
-                        size="xs"
+                        size="sm"
                         onPress={onOpenSource}
                         aria-label={`${canOpen ? 'Open' : 'Copy'} ${sourceLabel}`}
                     >
@@ -85,25 +86,32 @@ export function McpServerRow({
                     </Button>
                 ) : (
                     <>
-                        <Button
-                            variant="ghost"
-                            size="xs"
-                            isDisabled={isPending}
-                            onPress={onEdit}
-                            aria-label={`Edit ${server.name}`}
-                        >
-                            Edit
-                        </Button>
-                        <ConfirmButton
-                            variant="ghost"
-                            color="danger"
-                            size="xs"
-                            isDisabled={isPending}
-                            onConfirm={onRemove}
-                            aria-label={`Remove ${server.name}`}
-                        >
-                            Remove
-                        </ConfirmButton>
+                        <div className={styles.hoverActions}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                isDisabled={isPending}
+                                onPress={onEdit}
+                                aria-label={`Edit ${server.name}`}
+                            >
+                                Edit
+                            </Button>
+                            <ConfirmButton
+                                variant="filling"
+                                color="danger"
+                                confirmVariant="filled"
+                                confirmColor="danger"
+                                confirmLabel={<Check aria-hidden="true" />}
+                                size="sm"
+                                iconOnly
+                                tooltip="Remove"
+                                isDisabled={isPending}
+                                onConfirm={onRemove}
+                                aria-label={`Remove ${server.name}`}
+                            >
+                                <Trash aria-hidden="true" />
+                            </ConfirmButton>
+                        </div>
                         <Switch
                             size="sm"
                             isSelected={server.enabled}
