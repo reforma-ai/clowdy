@@ -98,14 +98,58 @@ describe('Backends page', () => {
         expect(buttonNamed(container, 'Add backend')).toBeUndefined();
     });
 
-    it('lists each connection with its address, status in words and the member it acts as', async () => {
+    it('lists each connection with status in words and hides addresses for built-in backends', async () => {
         await draw(mockBackends([LOCAL, TEAM_BACKEND, DOWN]));
 
         expect(text(row('This computer'))).toContain('Connected');
-        expect(text(row('This computer'))).toContain('http://127.0.0.1:4777 as Max');
+        expect(text(row('This computer'))).toContain('Max');
+        expect(text(row('This computer'))).not.toContain('http://127.0.0.1:4777');
         expect(text(row('Design team'))).toContain('https://backend.example:8443 as Max');
         expect(text(row('Old server'))).toContain("Can't reach it");
         expect(text(row('Old server'))).toContain('The connection timed out');
+    });
+
+    it('keeps Clowdy Cloud non-removable without showing its address, while preserving Sign in and Sign out', async () => {
+        const CLOUD_OUT = {
+            id: 'cloud',
+            kind: 'remote' as const,
+            builtin: true,
+            name: 'Clowdy Cloud',
+            url: 'https://clowdy.max.reforma.dev',
+            backendId: null,
+            user: null,
+            ca: null,
+            status: 'signedOut' as const,
+        };
+        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+
+        await draw(bridge);
+
+        expect(text(row('Clowdy Cloud'))).toContain('Signed out');
+        expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
+        expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
+        expect(buttonNamed(row('Clowdy Cloud'), 'Rename Clowdy Cloud')).toBeUndefined();
+        expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
+
+        act(() =>
+            bridge.send([
+                LOCAL,
+                {
+                    ...CLOUD_OUT,
+                    backendId: 'backend_cloud',
+                    user: { id: 'user_max', name: 'Max' },
+                    status: 'connected',
+                },
+            ])
+        );
+        await settle();
+
+        expect(text(row('Clowdy Cloud'))).toContain('Connected');
+        expect(text(row('Clowdy Cloud'))).toContain('Signed in as Max');
+        expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
+        expect(buttonNamed(row('Clowdy Cloud'), 'Manage backend')).toBeDefined();
+        expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeDefined();
+        expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
     });
 
     it('cannot remove or rename This computer, and offers Retry only when a connection is not up', async () => {

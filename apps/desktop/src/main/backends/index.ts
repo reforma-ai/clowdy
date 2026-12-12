@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import path from 'node:path';
 
+import { CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
 import { KnownHosts } from '../remote/trust';
 import { callBackend } from './client';
@@ -20,6 +21,20 @@ import { ConnectionStore } from './store';
 import type { SecureStorage } from '../remote/directSecrets';
 
 export { BackendService } from './service';
+
+declare const __CLOWDY_CLOUD_URL__: string | undefined;
+
+export const DEFAULT_CLOUD_BACKEND_URL = 'https://clowdy.max.reforma.dev';
+
+/** The default Clowdy Cloud URL, overridable via `CLOWDY_CLOUD_URL` or build-time `__CLOWDY_CLOUD_URL__`. */
+export function cloudBackendUrl(env: NodeJS.ProcessEnv = process.env): string {
+    const configured = env.CLOWDY_CLOUD_URL?.trim();
+    if (configured) return configured;
+
+    return typeof __CLOWDY_CLOUD_URL__ === 'string' && __CLOWDY_CLOUD_URL__
+        ? __CLOWDY_CLOUD_URL__
+        : DEFAULT_CLOUD_BACKEND_URL;
+}
 
 export interface BackendsOptions {
     /** `<userData>/backends`: `connections.json` and the encrypted credentials. */
@@ -125,6 +140,7 @@ export async function createBackendService({
         daemon: daemonCall,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         startLocal,
+        cloud: { name: CLOUD_BACKEND_NAME, url: cloudBackendUrl() },
         ...(openBrowser && { openBrowser }),
         log,
     });

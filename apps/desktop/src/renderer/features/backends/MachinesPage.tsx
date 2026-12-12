@@ -2,6 +2,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { useEffect } from 'react';
 
+import { type BackendConnection, isBuiltinConnection } from '../../../shared/backends';
 import { EnvironmentsPage } from '../remote/EnvironmentsPage';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
@@ -10,7 +11,6 @@ import { MachineRow } from './MachineRow';
 import { PairMachine } from './PairMachine';
 import { Waiting } from './Waiting';
 
-import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
 const DESCRIPTION = 'Manage the computers that run Clowdy and its agents';
@@ -50,7 +50,13 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
             <SettingsLayout.Card>
                 <SettingsLayout.Row
                     title={connection.name}
-                    description={`${connection.kind === 'local' ? 'Local backend' : 'Hosted backend'}: ${connection.url}${connection.ssh ? ` via SSH ${connection.ssh.host}` : ''}`}
+                    description={
+                        isBuiltinConnection(connection)
+                            ? connection.kind === 'local'
+                                ? 'Local backend'
+                                : 'Hosted backend'
+                            : `${connection.kind === 'local' ? 'Local backend' : 'Hosted backend'}: ${connection.url}${connection.ssh ? ` via SSH ${connection.ssh.host}` : ''}`
+                    }
                 />
                 <SettingsLayout.Row
                     title={connection.user?.name ?? 'Account unavailable'}

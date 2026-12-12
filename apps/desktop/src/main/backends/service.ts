@@ -1,6 +1,6 @@
 import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
 
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
+import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME, LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
@@ -130,12 +130,20 @@ interface Entry {
     user: BackendUser | null;
 }
 
+export interface CloudBackendConfig {
+    name?: string;
+    url: string;
+    ca?: string | null;
+}
+
 export interface BackendServiceDeps {
     tunnels?: BackendTunnels;
     store: ConnectionStore;
     secrets: BackendSecrets;
     /** Starts or finds the local backend; resolves with what is there. */
     startLocal: () => Promise<LocalBackendResult>;
+    /** Optional built-in cloud backend preset (always shown, non-removable). */
+    cloud?: CloudBackendConfig;
     /** This computer's daemon API (its worker memberships), or undefined while no daemon runs. Used to leave a backend. */
     daemon?: () => Promise<DaemonCall | undefined>;
     /** Every request to a backend; by default the service's own `BackendPool`. */
@@ -190,6 +198,7 @@ export class BackendService implements BackendsBridge {
     readonly #ensuringWorkspaces = new Map<string, Promise<BackendWorkspaceBinding>>();
     readonly #store: ConnectionStore;
     readonly #secrets: BackendSecrets;
+    readonly #cloud?: { name: string; url: string; ca: string | null };
     readonly #startLocal: () => Promise<LocalBackendResult>;
     readonly #call: NonNullable<BackendServiceDeps['call']>;
     readonly #pool: BackendPool;
@@ -225,6 +234,7 @@ export class BackendService implements BackendsBridge {
         tunnels,
         secrets,
         startLocal,
+        cloud,
         daemon = async () => undefined,
         pool = new InteractiveBackendPool(),
         call = (target, request) => pool.call(target, request),
@@ -235,6 +245,13 @@ export class BackendService implements BackendsBridge {
         this.#tunnels = tunnels;
         this.#store = store;
         this.#secrets = secrets;
+        this.#cloud = cloud
+            ? {
+                  name: checkName(cloud.name ?? CLOUD_BACKEND_NAME),
+                  url: checkBackendUrl(cloud.url),
+                  ca: checkCa(cloud.ca),
+              }
+            : undefined;
         this.#startLocal = startLocal;
         this.#pool = pool;
         this.#call = (target, request) => {
@@ -265,7 +282,10 @@ export class BackendService implements BackendsBridge {
     }
 
     #start(): Promise<void> {
-        const remotes = this.#store.list().map(c => this.#check(c.id));
+        const remotes = this.#store
+            .list()
+            .filter(c => c.id !== CLOUD_BACKEND_CONNECTION_ID || this.#cloudStored()?.id === c.id)
+            .map(c => this.#check(c.id));
 
         return Promise.all([this.#runLocal(), ...remotes]).then(() => undefined);
     }
@@ -688,8 +708,15 @@ export class BackendService implements BackendsBridge {
         const name = checkName(input.name);
         const url = checkBackendUrl(input.url);
         const ca = checkCa(input.ca);
-        const existing = input.id === undefined ? undefined : this.#remote(input.id);
         const ssh = input.ssh === undefined ? undefined : checkBackendSsh(input.ssh);
+        const matchesCloud =
+            input.id === undefined &&
+            this.#cloud !== undefined &&
+            url === this.#cloud.url &&
+            ca === this.#cloud.ca &&
+            ssh === undefined;
+        const existing =
+            input.id !== undefined ? this.#remote(input.id) : matchesCloud ? this.#cloudStored() : undefined;
         let token = typeof input.token === 'string' ? input.token.trim() : '';
 
         // An edit that leaves the credential empty keeps the saved one, but only for the same address, certificate authority and
@@ -704,7 +731,11 @@ export class BackendService implements BackendsBridge {
 
         if (!BACKEND_TOKEN.test(token)) throw new BackendInputError('Enter the member credential');
 
-        const id = existing?.id ?? newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined);
+        const id =
+            existing?.id ??
+            (matchesCloud
+                ? CLOUD_BACKEND_CONNECTION_ID
+                : newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined));
         if (ssh && !this.#tunnels) throw new BackendInputError('SSH transport is unavailable');
         if (existing) this.#disconnect(id);
         const endpoint = ssh ? await this.#tunnels!.open(id, ssh, url, input.fingerprint) : url;
@@ -730,7 +761,7 @@ export class BackendService implements BackendsBridge {
             const userName = await this.#userName(target, userId);
             const stored: StoredConnection = {
                 id,
-                name,
+                name: matchesCloud ? this.#cloud!.name : name,
                 url,
                 ca,
                 backendId: identity.backendId,
@@ -779,7 +810,7 @@ export class BackendService implements BackendsBridge {
             });
             this.#emit();
 
-            return this.#connection(stored);
+            return matchesCloud ? this.#cloudConnection() : this.#connection(stored);
         } catch (error) {
             this.#disconnect(id);
             throw error;
@@ -819,6 +850,10 @@ export class BackendService implements BackendsBridge {
     }
 
     async #rename(id: string, name: string): Promise<BackendConnection> {
+        if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
+            throw new BackendInputError(`${this.#cloud.name} cannot be renamed`);
+        }
+
         const stored = this.#remote(id);
         const next = { ...stored, name: checkName(name) };
 
@@ -841,6 +876,8 @@ export class BackendService implements BackendsBridge {
     async #remove(id: string): Promise<void> {
         if (id === LOCAL_BACKEND_CONNECTION_ID)
             throw new BackendInputError('The backend of this computer cannot be removed');
+        if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud)
+            throw new BackendInputError(`${this.#cloud.name} cannot be removed`);
 
         this.#remote(id);
 
@@ -898,6 +935,10 @@ export class BackendService implements BackendsBridge {
             await this.#runLocal();
 
             return this.#localConnection();
+        }
+
+        if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud && !this.#cloudStored()) {
+            return this.#cloudConnection();
         }
 
         const stored = this.#remote(id);
@@ -968,20 +1009,48 @@ export class BackendService implements BackendsBridge {
         if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
         if ('ssh' in input) throw new BackendInputError('Browser sign-in is unavailable over SSH');
 
-        let target: { url: string; ca: string | null; name: string; existing?: StoredConnection };
+        let target: {
+            url: string;
+            ca: string | null;
+            name: string;
+            existing?: StoredConnection;
+            isCloud?: boolean;
+        };
 
         if ('connectionId' in input) {
             if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
                 throw new BackendInputError('The backend of this computer needs no sign-in');
             }
 
-            const existing = this.#remote(input.connectionId);
-            if (existing.ssh)
-                throw new BackendInputError('Browser sign-in is unavailable over SSH; use a member credential');
+            if (input.connectionId === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
+                target = {
+                    url: this.#cloud.url,
+                    ca: this.#cloud.ca,
+                    name: this.#cloud.name,
+                    existing: this.#cloudStored(),
+                    isCloud: true,
+                };
+            } else {
+                const existing = this.#remote(input.connectionId);
+                if (existing.ssh)
+                    throw new BackendInputError('Browser sign-in is unavailable over SSH; use a member credential');
 
-            target = { url: existing.url, ca: existing.ca, name: existing.name, existing };
+                target = { url: existing.url, ca: existing.ca, name: existing.name, existing };
+            }
         } else {
-            target = { name: checkName(input.name), url: checkBackendUrl(input.url), ca: checkCa(input.ca) };
+            const checkedUrl = checkBackendUrl(input.url);
+            const checkedCa = checkCa(input.ca);
+            if (this.#cloud && checkedUrl === this.#cloud.url && checkedCa === this.#cloud.ca) {
+                target = {
+                    url: this.#cloud.url,
+                    ca: this.#cloud.ca,
+                    name: this.#cloud.name,
+                    existing: this.#cloudStored(),
+                    isCloud: true,
+                };
+            } else {
+                target = { name: checkName(input.name), url: checkedUrl, ca: checkedCa };
+            }
         }
 
         // One sign-in at a time: a new one (a reload of the page, say) replaces the one waiting.
@@ -999,7 +1068,12 @@ export class BackendService implements BackendsBridge {
             onPending: ({ verificationCode, expiresAt }) => {
                 if (this.#signIn?.flow !== flow) return;
 
-                this.#setPending({ connectionId: existing?.id ?? null, url: target.url, verificationCode, expiresAt });
+                this.#setPending({
+                    connectionId: existing?.id ?? (target.isCloud ? CLOUD_BACKEND_CONNECTION_ID : null),
+                    url: target.url,
+                    verificationCode,
+                    expiresAt,
+                });
             },
             ...(this.#wait && { wait: this.#wait }),
             checkBackend: backendId => {
@@ -1121,6 +1195,13 @@ export class BackendService implements BackendsBridge {
                 await this.#secrets.remove(id);
                 this.#tokens.delete(id);
                 this.#disconnect(id);
+                if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
+                    await this.#store.remove(id);
+                    this.#entries.delete(id);
+                    this.#emit();
+
+                    return this.#cloudConnection();
+                }
                 this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
                 this.#emit();
 
@@ -1180,7 +1261,7 @@ export class BackendService implements BackendsBridge {
      */
     async #saveSignedIn(
         signed: SignedIn,
-        target: { url: string; ca: string | null; name: string; existing?: StoredConnection }
+        target: { url: string; ca: string | null; name: string; existing?: StoredConnection; isCloud?: boolean }
     ): Promise<BackendConnection> {
         const credentialTarget: BackendTarget = { url: target.url, token: signed.token, ca: target.ca };
         // Until the new credential is saved, any failure revokes it on the backend rather than leaving it valid and unknown.
@@ -1219,7 +1300,9 @@ export class BackendService implements BackendsBridge {
         const stored: StoredConnection = base
             ? { ...base, userId, userName }
             : {
-                  id: newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined),
+                  id: target.isCloud
+                      ? CLOUD_BACKEND_CONNECTION_ID
+                      : newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined),
                   name: target.name,
                   url: target.url,
                   ca: target.ca,
@@ -1277,7 +1360,7 @@ export class BackendService implements BackendsBridge {
             await this.#revokeQuietly({ url: stored.url, ca: stored.ca, token: previous }, 'the replaced credential');
         }
 
-        return this.#connection(stored);
+        return target.isCloud ? this.#cloudConnection() : this.#connection(stored);
     }
 
     /** Best effort: the credential revokes itself. Logs when the backend could not confirm; the credential then expires. */
@@ -1353,7 +1436,47 @@ export class BackendService implements BackendsBridge {
     // ---- state
 
     #connections(): BackendConnection[] {
-        return [this.#localConnection(), ...this.#store.list().map(stored => this.#connection(stored))];
+        const remotes = this.#store
+            .list()
+            .filter(stored => stored.id !== CLOUD_BACKEND_CONNECTION_ID)
+            .map(stored => this.#connection(stored));
+
+        return [this.#localConnection(), ...(this.#cloud ? [this.#cloudConnection()] : []), ...remotes];
+    }
+
+    #cloudStored(): StoredConnection | undefined {
+        if (!this.#cloud) return undefined;
+        const stored = this.#store.get(CLOUD_BACKEND_CONNECTION_ID);
+        if (!stored || stored.url !== this.#cloud.url || stored.ca !== this.#cloud.ca || stored.ssh) return undefined;
+        return stored;
+    }
+
+    #cloudConnection(): BackendConnection {
+        const cloud = this.#cloud!;
+        const stored = this.#cloudStored();
+
+        if (!stored) {
+            return {
+                id: CLOUD_BACKEND_CONNECTION_ID,
+                kind: 'remote',
+                builtin: true,
+                name: cloud.name,
+                url: cloud.url,
+                backendId: null,
+                user: null,
+                ca: cloud.ca,
+                status: 'signedOut',
+            };
+        }
+
+        const connection = this.#connection(stored);
+        return {
+            ...connection,
+            builtin: true,
+            name: cloud.name,
+            url: cloud.url,
+            ca: cloud.ca,
+        };
     }
 
     #localConnection(): BackendConnection {
@@ -1362,6 +1485,7 @@ export class BackendService implements BackendsBridge {
         return {
             id: LOCAL_BACKEND_CONNECTION_ID,
             kind: 'local',
+            builtin: true,
             name: LOCAL_NAME,
             url,
             backendId,
@@ -1397,6 +1521,14 @@ export class BackendService implements BackendsBridge {
     }
 
     #remote(id: unknown): StoredConnection {
+        if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
+            const stored = this.#cloudStored();
+
+            if (!stored) throw new BackendInputError(`Sign in to ${this.#cloud.name} first`);
+
+            return stored;
+        }
+
         const stored = typeof id === 'string' ? this.#store.get(id) : undefined;
 
         if (!stored) throw new BackendInputError('That connection does not exist');
@@ -1457,6 +1589,12 @@ export class BackendService implements BackendsBridge {
             }
 
             return { target: { url, token, scope: id } };
+        }
+
+        if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud && !this.#cloudStored()) {
+            return {
+                failure: { ok: false, status: 401, error: 'unauthorized', message: SIGNED_OUT_DETAIL },
+            };
         }
 
         const stored = this.#remote(id);
@@ -1706,7 +1844,7 @@ export class BackendService implements BackendsBridge {
 
         try {
             const identity = await this.#identity(resolved.target, 'background');
-            const stored = this.#store.get(id);
+            const stored = id === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(id);
 
             if (!stored) return;
 

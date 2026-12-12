@@ -110,4 +110,19 @@ describe('BackendSecrets', () => {
         expect(isBackendConnectionId('bk_0123456789abcdef')).toBe(true);
         expect(isBackendConnectionId('bk_xyz')).toBe(false);
     });
+
+    test('persists the built-in cloud connection id in store and secrets', async () => {
+        const store = new ConnectionStore(dir);
+        const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage());
+        const cloud = { ...connection, id: 'cloud', name: 'Clowdy Cloud' };
+
+        await store.save(cloud);
+        await secrets.save('cloud', TOKEN);
+
+        const reloaded = new ConnectionStore(dir);
+        await reloaded.load();
+
+        expect(reloaded.list()).toEqual([cloud]);
+        expect(await secrets.get('cloud')).toBe(TOKEN);
+    });
 });

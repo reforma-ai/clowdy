@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { isBackendConnectionId } from './ids';
 
 import type { SecureStorage } from '../remote/directSecrets';
@@ -27,7 +28,7 @@ export class BackendSecrets {
     }
 
     #file(id: string): string {
-        if (!isBackendConnectionId(id)) throw new Error('Invalid connection');
+        if (!isBackendConnectionId(id) && id !== CLOUD_BACKEND_CONNECTION_ID) throw new Error('Invalid connection');
 
         return path.join(this.dir, `${id}.secret`);
     }

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { isBackendConnectionId } from './ids';
 import { checkBackendSsh } from './ssh';
 
@@ -45,7 +46,7 @@ function valid(value: unknown): value is StoredConnection {
     }
 
     return (
-        isBackendConnectionId(c.id) &&
+        (isBackendConnectionId(c.id) || c.id === CLOUD_BACKEND_CONNECTION_ID) &&
         isText(c.name, 80) &&
         c.name.length > 0 &&
         isText(c.url, 2048) &&

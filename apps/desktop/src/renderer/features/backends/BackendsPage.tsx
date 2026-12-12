@@ -6,6 +6,7 @@ import { toast } from '@clowdy/components/Toast';
 import { EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
+import { type BackendConnection, type BackendsBridge, isBuiltinConnection } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
 import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
@@ -16,8 +17,6 @@ import { RowTitle } from './RowTitle';
 import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
-
-import type { BackendConnection, BackendsBridge } from '../../../shared/backends';
 
 const DESCRIPTION = 'Connect to backends and manage sign-in on this computer';
 
@@ -78,7 +77,15 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
     const pending = useSignInPending(bridge);
     const status = connectionStatus(connection);
     const local = connection.kind === 'local';
+    const builtin = isBuiltinConnection(connection);
     const name = connectionName(connection);
+    const summary = builtin
+        ? connection.user
+            ? local
+                ? connection.user.name
+                : `Signed in as ${connection.user.name}`
+            : ''
+        : `${connection.url}${connection.ssh ? ` via SSH ${connection.ssh.host}` : ''}${connection.user ? ` as ${connection.user.name}` : ''}`;
     const retry = async () => {
         setRetrying(true);
 
@@ -124,21 +131,21 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     />
                 }
                 description={
-                    <span className={styles.address}>
-                        {connection.url}
-                        {connection.ssh && ` via SSH ${connection.ssh.host}`}
-                        {connection.user && ` as ${connection.user.name}`}
-                        {status.detail && (
-                            <Text
-                                variant="sm"
-                                color={connection.status === 'unavailable' || signedOut ? 'secondary' : 'danger'}
-                                role="status"
-                            >
-                                {': '}
-                                {status.detail}
-                            </Text>
-                        )}
-                    </span>
+                    (summary || status.detail) && (
+                        <span className={styles.address}>
+                            {summary}
+                            {status.detail && (
+                                <Text
+                                    variant="sm"
+                                    color={connection.status === 'unavailable' || signedOut ? 'secondary' : 'danger'}
+                                    role="status"
+                                >
+                                    {summary ? ': ' : ''}
+                                    {status.detail}
+                                </Text>
+                            )}
+                        </span>
+                    )
                 }
             >
                 <SettingsLayout.RowActions className={styles.actions}>
@@ -212,7 +219,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             Retry
                         </Button>
                     )}
-                    {!local && (
+                    {!builtin && (
                         <>
                             <Button
                                 variant="filling"
@@ -245,8 +252,8 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
 }
 
 /**
- * Settings > Backends: every collaboration backend this app is connected to. The one on this computer is always there and cannot be
- * removed; the others are self-hosted ones the person signed in to with the browser or added with a member credential.
+ * Settings > Backends: every collaboration backend this app is connected to. Built-in backends (`This computer` and `Clowdy Cloud`)
+ * are always listed and cannot be removed; the others are self-hosted ones the person signed in to with the browser or added with a member credential.
  */
 export function BackendsPage() {
     const { bridge, loaded, readFailed, connections } = backends;

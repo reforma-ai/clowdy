@@ -329,6 +329,22 @@ describe('Machines page', () => {
 
         expect(text(container)).toContain("Couldn't ask the daemon which backends this computer is a machine of");
     });
+
+    it('hides addresses for built-in backends while showing them for self-hosted backends', async () => {
+        const CLOUD = {
+            ...TEAM_BACKEND,
+            id: 'cloud',
+            builtin: true,
+            name: 'Clowdy Cloud',
+            url: 'https://clowdy.max.reforma.dev',
+        };
+
+        await draw([LOCAL, CLOUD, TEAM_BACKEND], [MINE]);
+
+        expect(text(container)).not.toContain('http://127.0.0.1:4777');
+        expect(text(container)).not.toContain('clowdy.max.reforma.dev');
+        expect(text(container)).toContain('Hosted backend: https://backend.example:8443');
+    });
 });
 
 describe('polling', () => {
