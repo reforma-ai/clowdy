@@ -89,7 +89,7 @@
     font-weight: 400;
 }
 
-[data-selected='true'] .optionIcon {
+[data-selected='true']:not([data-answered]) .optionIcon {
     background-color: var(--color-primary-muted);
     color: var(--color-primary-muted-content);
 }

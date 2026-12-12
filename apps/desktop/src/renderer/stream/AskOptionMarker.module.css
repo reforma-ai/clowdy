@@ -14,10 +14,16 @@
     transition-duration: var(--transition-duration-fast);
 }
 
-:global([data-selected='true']) .box {
+:global([data-selected='true']:not([data-answered])) .box {
     border-color: var(--color-primary);
     background-color: var(--color-primary);
     color: var(--color-primary-content);
+}
+
+:global([data-selected='true'][data-answered]) .box {
+    border-color: var(--color-secondary-muted-border);
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-secondary-muted-content);
 }
 
 .check {
