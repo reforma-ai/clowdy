@@ -5,10 +5,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Split as ForkIcon, NewChat } from '@clowdy/icons/14';
 
 export interface ForkMenuProps {
-    /**
-     * Fork the chat at this answer, in a new chat. For an agent that can cut its session there it is a copy of the session; for one that cannot (Cursor has no `session/fork`, an
-     * answer from before the rewind points or one of a stopped turn has none) the caller hands the conversation to the chat's own agent as a file, which the person sees as the same Fork.
-     */
+    /** Fork the chat at this answer in a new chat by copying the agent session at this rewind point. */
     onFork: () => void;
     /** A fork is being made: `pending` on the menu that started it, `blocked` on the others, so there is one at a time. */
     state?: 'pending' | 'blocked';

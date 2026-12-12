@@ -55,8 +55,8 @@ export interface StreamMessageActions
     /** Fork the chat at an answer (the id of its item): drawn under an answer that the daemon marked `canFork`. */
     onFork?: (itemId: string) => void;
     /**
-     * The agent the chat runs on (its id). Under a final answer the daemon did not mark `canFork` (the agent has no `session/fork`, or the answer holds no rewind point) Fork is a
-     * hand-off of the conversation to this agent (`onHandoff`), which the person sees as the same Fork. Without it such answers have no Fork.
+     * The agent the chat runs on (its id). Under a final answer the daemon did not mark `canFork` (the agent has no `session/fork`, or the answer holds no rewind point), clicking the
+     * action directly opens a hand-off draft to this agent (`onHandoff`) without showing a choice menu. Without it such answers have no branch action.
      */
     ownAgent?: string;
     /** The answer a fork is being made at: its button spins and the others of the stream wait. */

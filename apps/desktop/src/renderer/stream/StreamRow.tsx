@@ -260,9 +260,7 @@ function rowActions(
 
         if (forkingId !== undefined) actions.forkState = forkingId === id ? 'pending' : 'blocked';
     } else if (onHandoff && ownAgent && answer) {
-        // The agent cannot cut its session at this answer, so Fork does what a hand-off does: a new-chat page on the same agent with a reference to the conversation. It asks nothing
-        // of the daemon, so it waits for no fork that is being made.
-        actions.onFork = () => onHandoff(id);
+        // Without a rewind point the session cannot fork, so offer the only remaining action directly without a choice menu.
         actions.onHandoff = () => onHandoff(id);
     }
 

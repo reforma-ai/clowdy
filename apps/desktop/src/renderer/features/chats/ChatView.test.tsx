@@ -966,6 +966,9 @@ describe('Fork in a chat', () => {
     // The fork chat of the fixtures (c-7) is a fork of First version (c-2) at its final answer, which is the one answer that can be forked.
     const withFork = (fixtures: FixtureData) => void withFixtureFork(fixtures);
     const forkButtons = () => [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Fork"]')];
+    const handoffButtons = () => [
+        ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Hand off to a new chat"]'),
+    ];
     const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const menuItem = (name: string) => menuItems().find(row => row.textContent?.startsWith(name))!;
     /** A press with a mouse: what React Aria opens a menu on and picks an item with. */
@@ -1287,19 +1290,18 @@ describe('Fork in a chat', () => {
             fixtures.items['r-orch-2'][5] = answer;
         };
 
-        it("opens a bounded reference on the chat's own agent from Fork", async () => {
+        it("opens a bounded reference on the chat's own agent directly on click without showing a choice menu", async () => {
             await start(undefined, unflagged);
             await draw('c-2');
 
-            expect(forkButtons()).toHaveLength(1);
+            expect(forkButtons()).toHaveLength(0);
+            expect(handoffButtons()).toHaveLength(1);
 
             const command = vi.spyOn(store, 'command');
 
-            await press(forkButtons()[0]);
+            await press(handoffButtons()[0]);
 
-            expect(menuItems().map(row => row.textContent)).toEqual(['Fork', 'Hand off to a new chat']);
-
-            await press(menuItem('Fork'));
+            expect(menuItems()).toHaveLength(0);
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
@@ -1318,6 +1320,7 @@ describe('Fork in a chat', () => {
             await draw('c-2');
 
             expect(forkButtons()).toHaveLength(0);
+            expect(handoffButtons()).toHaveLength(0);
         });
     });
 

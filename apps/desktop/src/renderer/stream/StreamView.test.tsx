@@ -1522,6 +1522,9 @@ describe('StreamView', () => {
 
         describe('Fork', () => {
             const forkButtons = () => [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Fork"]')];
+            const handoffButtons = () => [
+                ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Hand off to a new chat"]'),
+            ];
             // The first turn's answer and the second's can be forked; so can a message that is no answer, which is not drawn all the same.
             const forkable = [
                 { ...twoTurns[0], canFork: true },
@@ -1603,10 +1606,12 @@ describe('StreamView', () => {
                 await drawWith(twoTurns, { active: false, messageActions: { onFork: vi.fn(), onHandoff: vi.fn() } });
 
                 expect(forkButtons()).toHaveLength(0);
+                expect(handoffButtons()).toHaveLength(0);
 
                 await drawWith(forkable, { active: false, messageActions: { onHandoff: vi.fn() } });
 
                 expect(forkButtons()).toHaveLength(0);
+                expect(handoffButtons()).toHaveLength(0);
             });
 
             describe('where the agent cannot cut its session', () => {
@@ -1620,7 +1625,7 @@ describe('StreamView', () => {
                     { ...twoTurns[5], canFork: true },
                 ];
 
-                it("draws the same Fork under an answer the daemon did not mark, which hands the conversation to the chat's own agent, and keeps the session fork under one it did", async () => {
+                it('hands off directly on click under an unmarked answer without opening a menu, and keeps the Fork menu under one that is marked', async () => {
                     const onFork = vi.fn();
                     const onHandoff = vi.fn();
 
@@ -1629,27 +1634,23 @@ describe('StreamView', () => {
                         messageActions: { onFork, onHandoff, ownAgent: 'cursor' },
                     });
 
-                    expect(forkButtons()).toHaveLength(2);
+                    expect(handoffButtons()).toHaveLength(1);
+                    expect(forkButtons()).toHaveLength(1);
 
-                    await press(forkButtons()[0]);
+                    await press(handoffButtons()[0]);
 
-                    expect(
-                        [...document.body.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)
-                    ).toEqual(['Fork', 'Hand off to a new chat']);
-
-                    await press(itemNamed('Fork'));
-
+                    expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
                     expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-3');
                     expect(onFork).not.toHaveBeenCalled();
 
-                    await press(forkButtons()[1]);
+                    await press(forkButtons()[0]);
                     await press(itemNamed('Fork'));
 
                     expect(onFork).toHaveBeenCalledExactlyOnceWith('i-5');
                     expect(onHandoff).toHaveBeenCalledOnce();
                 });
 
-                it('offers handoff where the agent cannot cut its session', async () => {
+                it('hands off directly on click when only handoff is available', async () => {
                     const onHandoff = vi.fn();
 
                     await drawWith(twoTurns, {
@@ -1657,12 +1658,12 @@ describe('StreamView', () => {
                         messageActions: { onHandoff, ownAgent: 'cursor' },
                     });
 
-                    // No answer is marked and both have the menu.
-                    expect(forkButtons()).toHaveLength(2);
+                    expect(forkButtons()).toHaveLength(0);
+                    expect(handoffButtons()).toHaveLength(2);
 
-                    await press(forkButtons()[1]);
-                    await press(itemNamed('Hand off to'));
+                    await press(handoffButtons()[1]);
 
+                    expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
                     expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-5');
                 });
 
@@ -1670,6 +1671,7 @@ describe('StreamView', () => {
                     await drawWith(twoTurns, { active: false, messageActions: { ownAgent: 'cursor' } });
 
                     expect(forkButtons()).toHaveLength(0);
+                    expect(handoffButtons()).toHaveLength(0);
 
                     await drawWith(twoTurns, {
                         active: false,
@@ -1677,6 +1679,7 @@ describe('StreamView', () => {
                     });
 
                     expect(forkButtons()).toHaveLength(0);
+                    expect(handoffButtons()).toHaveLength(0);
                 });
 
                 it('does not wait for a fork that is being made, since a hand-off asks nothing of the daemon', async () => {
@@ -1685,12 +1688,15 @@ describe('StreamView', () => {
                         messageActions: { onFork: vi.fn(), onHandoff: vi.fn(), ownAgent: 'cursor', forkingId: 'i-5' },
                     });
 
-                    expect(forkButtons().map(button => [button.hasAttribute('data-pending'), button.disabled])).toEqual(
-                        [
-                            [false, false],
-                            [true, false],
-                        ]
-                    );
+                    expect(
+                        [...handoffButtons(), ...forkButtons()].map(button => [
+                            button.hasAttribute('data-pending'),
+                            button.disabled,
+                        ])
+                    ).toEqual([
+                        [false, false],
+                        [true, false],
+                    ]);
                 });
             });
 
