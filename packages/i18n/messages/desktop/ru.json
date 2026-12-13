@@ -3800,6 +3800,7 @@
     "desktop_pairing_guide_direct_pair_command": "Команда прямого подключения",
     "desktop_pairing_guide_direct_pair_expiry": "{expiry}. Для прямого подключения выполните эту команду в Linux вместо шага 2.",
     "desktop_ssh_uninstall_from": "Деинсталлировать сервер Clowdy на {name}?",
+    "desktop_ssh_uninstall_from_server": "Удалить Clowdy с сервера",
     "desktop_ssh_uninstall_explanation": "Служба Clowdy на {host} остановится и будет удалена вместе с исполняемыми файлами сервера",
     "desktop_ssh_uninstall_delete_data": "Также удалить чаты, задачи и учётные данные сервера",
     "desktop_ssh_uninstall_purge_description": "Удаляет ~/.local/share/clowdy/daemon и настройки сервера. Папки проектов сохраняются.",

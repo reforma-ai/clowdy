@@ -3681,6 +3681,7 @@
     "desktop_pairing_guide_direct_pair_command": "Direct pair command",
     "desktop_pairing_guide_direct_pair_expiry": "{expiry}. Run this on Linux instead of step 2 to connect directly.",
     "desktop_ssh_uninstall_from": "Uninstall Clowdy server from {name}?",
+    "desktop_ssh_uninstall_from_server": "Uninstall Clowdy from server",
     "desktop_ssh_uninstall_explanation": "Stops and removes the Clowdy server service and binaries on {host}",
     "desktop_ssh_uninstall_delete_data": "Also delete server chats, tasks, and credentials",
     "desktop_ssh_uninstall_purge_description": "Deletes ~/.local/share/clowdy/daemon and server config. Project folders are preserved.",
