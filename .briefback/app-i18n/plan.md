@@ -78,10 +78,10 @@
 
 **This stage:** Migrates `@clowdy/lib`, `@clowdy/components`, and `@clowdy/file-manager` to `@clowdy/i18n` so every shared widget, empty state, modal, markdown toolbar, diff counter, file-tree control, and date/relative-time formatter obeys the active locale without violating `packages/file-manager`'s DOM-free core rules or `apps/daemon`'s `@clowdy/lib` subpath rule.
 
-- [ ] Complete
-  - [ ] Replace hardcoded English strings and `'en-US'`/`count === 1` pluralizers in `@clowdy/lib` (`date.ts`, `string.ts`, `errors.ts`) with locale-aware formatters from `@clowdy/i18n` (keeping `packages/lib` React/DOM-free on non-React subpaths).
-  - [ ] Extract all hardcoded UI copy in `@clowdy/components` (`ConfirmModal.tsx`, `Select.tsx`, `Toast.tsx`, `ModalTitle.tsx`, `Tag.tsx`, `TabStrip.tsx`, `Loader.tsx`, `Spinner.tsx`, `MermaidDiagram.tsx`, `MarkdownToolbar.tsx`, `MarkdownEditor.tsx`, `Attachment.tsx`, `DiffStat.tsx`, etc.) into `packages/i18n/messages/common/{en,es,ru}.json`.
-  - [ ] Extract all copy in `@clowdy/file-manager` core (`FileOperations.ts`, `FileManager.ts`, `Explorer.ts`, etc. using DOM-free `@clowdy/i18n` imports) and `src/react/` (`FileManagerView.tsx`, `EditorArea.tsx`, `ExplorerMenu.tsx`, `extensions.ts`) into `packages/i18n/messages/common/{en,es,ru}.json`.
+- [x] Complete
+  - [x] Replace hardcoded English strings and `'en-US'`/`count === 1` pluralizers in `@clowdy/lib` (`date.ts`, `string.ts`, `errors.ts`) with locale-aware formatters from `@clowdy/i18n` (keeping `packages/lib` React/DOM-free on non-React subpaths).
+  - [x] Extract all hardcoded UI copy in `@clowdy/components` (`ConfirmModal.tsx`, `Select.tsx`, `Toast.tsx`, `ModalTitle.tsx`, `Tag.tsx`, `TabStrip.tsx`, `Loader.tsx`, `Spinner.tsx`, `MermaidDiagram.tsx`, `MarkdownToolbar.tsx`, `MarkdownEditor.tsx`, `Attachment.tsx`, `DiffStat.tsx`, etc.) into `packages/i18n/messages/common/{en,es,ru}.json`.
+  - [x] Extract all copy in `@clowdy/file-manager` core (`FileOperations.ts`, `FileManager.ts`, `Explorer.ts`, etc. using DOM-free `@clowdy/i18n` imports) and `src/react/` (`FileManagerView.tsx`, `EditorArea.tsx`, `ExplorerMenu.tsx`, `extensions.ts`) into `packages/i18n/messages/common/{en,es,ru}.json`.
 
 **Read**
 
@@ -102,7 +102,7 @@
 
 **Verify:** `bunx turbo run lint typecheck test --filter=@clowdy/lib --filter=@clowdy/components --filter=@clowdy/file-manager`
 
-**Commits:** None yet.
+**Commits:** `ede599b34` localizes shared controls, date and error copy, file operations, and editor panels. On macOS arm64 the independent review's scoped Turbo lint, typecheck, and test gate exited 0 across 11 tasks with 525 passing tests. The CodeMirror test changes language with a search panel open and checks that the query and selection survive. The former two-form plural helper remains available until its active Desktop callers migrate in Stage 5. Visual verification remains part of Stage 6.
 
 ## Stage 3 — Protocol and daemon message keys, error codes, and email localization
 
@@ -110,11 +110,11 @@
 
 **This stage:** Implements the settled daemon-keys/client-translates boundary and localized backend transactional emails. Adds optional structured message keys/parameters to protocol models and `CommandError`/`BackendError`, migrates daemon-emitted UI copy (`detail`, `AgentSetting`, `PERMISSION_PRESET_NAMES`, `DEFAULT_DELEGATION_ROLES`, `DOC_SOURCES`, `STOPPED_TOOL`, `runs/limits.ts`, `runs/service.ts` run-interrupted notices) while keeping `DEFAULT_STATUSES`, `BLOCKED_LABEL`, `DEFAULT_CHAT_TITLE`, and `SKILL.md` in English, and updates backend account/auth flows plus `mailLetter.ts` to send `en`/`es`/`ru` emails based on client locale and saved account preference.
 
-- [ ] Complete
-  - [ ] Add structured message descriptors (`{ key, params }` / error subcodes) alongside English fallback text in `packages/protocol` (`agents.ts`, `commands.ts`, `docSources.ts`, `domain.ts`, `api.ts`) and `apps/daemon/src/errors.ts`.
-  - [ ] Update daemon emitters (`apps/daemon/src/providers/*.ts`, `engine/acp/catalog.ts`, `runs/limits.ts`, `runs/service.ts`, `runs/notices.ts`, `runs/native.ts`, `http/routes.ts`) to attach message keys/params while preserving readable English fallback strings for logs/unknown keys and leaving `DEFAULT_STATUSES`, `BLOCKED_LABEL`, `DEFAULT_CHAT_TITLE`, and `SKILL.md` unchanged.
-  - [ ] Add `preferred_locale` storage on backend accounts (`apps/daemon/src/backend/store.ts` schema migration + helper), accept `Accept-Language` / explicit locale on auth, registration, password-reset, and email-change endpoints (`publicAccounts.ts`, `server.ts`), and localize `mailLetter.ts` + `publicAccounts.ts` email copy via `@clowdy/i18n` (`messages/emails/{en,es,ru}.json`).
-  - [ ] Populate `packages/i18n/messages/daemon/{en,es,ru}.json` and `packages/i18n/messages/emails/{en,es,ru}.json`.
+- [x] Complete
+  - [x] Add structured message descriptors (`{ key, values? }` / error subcodes) alongside English fallback text in `packages/protocol` (`agents.ts`, `commands.ts`, `docSources.ts`, `domain.ts`, `api.ts`) and `apps/daemon/src/errors.ts`.
+  - [x] Update daemon emitters (`apps/daemon/src/providers/*.ts`, `engine/acp/catalog.ts`, `runs/limits.ts`, `runs/service.ts`, `runs/notices.ts`, `runs/native.ts`, `http/routes.ts`) to attach message keys/params while preserving readable English fallback strings for logs/unknown keys and leaving `DEFAULT_STATUSES`, `BLOCKED_LABEL`, `DEFAULT_CHAT_TITLE`, and `SKILL.md` unchanged.
+  - [x] Add `preferred_locale` storage on backend accounts (`apps/daemon/src/backend/store.ts` schema migration + helper), accept `Accept-Language` / explicit locale on auth, registration, password-reset, and email-change endpoints (`publicAccounts.ts`, `server.ts`), and localize `mailLetter.ts` + `publicAccounts.ts` email copy via `@clowdy/i18n` (`messages/emails/{en,es,ru}.json`).
+  - [x] Populate `packages/i18n/messages/daemon/{en,es,ru}.json` and `packages/i18n/messages/emails/{en,es,ru}.json`.
 
 **Read**
 
@@ -126,16 +126,18 @@
 **Files**
 
 - `apps/daemon/package.json`, `packages/protocol/package.json` — add `@clowdy/i18n` where daemon renders emails / shared protocol descriptors if needed (keeping `apps/daemon` free of root `@clowdy/lib` imports)
-- `packages/protocol/src/agents.ts`, `commands.ts`, `docSources.ts`, `domain.ts`, `api.ts` — add optional `detailKey`/`detailParams`, `labelKey`/`descriptionKey`, error subcode/params fields
+- `packages/protocol/src/agents.ts`, `commands.ts`, `docSources.ts`, `domain.ts`, `api.ts` — add optional `detailMessage`, `labelMessage`, `descriptionMessage`, and structured error metadata alongside English fallbacks
 - `apps/daemon/src/errors.ts`, `runs/limits.ts`, `runs/service.ts`, `runs/notices.ts`, `runs/native.ts`, `providers/*.ts`, `engine/acp/catalog.ts`, `http/routes.ts` — emit structured message keys + params with English fallback
 - `apps/daemon/src/backend/store.ts`, `publicAccounts.ts`, `mailLetter.ts`, `server.ts` — persist account `preferred_locale`, read request locale (`Accept-Language` / payload), and render localized `BackendLetter` HTML/text with dynamic `<html lang>`
 - `packages/i18n/messages/{daemon,emails}/{en,es,ru}.json` — populate `daemon` and `emails` keys for `en`, `es`, and `ru`
 
-**Done when:** Protocol schemas validate optional message keys/params, daemon unit tests verify key emission without breaking existing English fallback assertions, and backend mail tests verify `en`, `es`, and `ru` email subject/body rendering and persisted account locale preference.
+**Done when:** Protocol schemas validate optional message keys/params, daemon unit tests verify key emission without breaking existing English fallback assertions, and backend mail tests verify `en`, `es`, and `ru` email subject/body rendering and persisted account locale preference. Stage 5 supplies Spanish and Russian daemon copy for the catalog keys established here. Dynamic provider output retains its fallback text.
 
 **Verify:** `bunx turbo run lint typecheck --filter=@clowdy/protocol --filter=@clowdy/daemon && cd apps/daemon && bun test test/backend-mail.test.ts test/backend-public-auth.test.ts test/limits.test.ts --timeout 20000`
 
-**Commits:** None yet.
+**Commits:** `6cad89954` adds structured daemon messages and localized transactional email. The v28 database migration applies both locale columns in one audited transaction and makes a private backup. See `apps/daemon/I18N-CONTRACT.md` for request handling and descriptor semantics. `91369afb0` fixes existing TypeScript mismatches in the browser fixtures and Desktop HTTP wrappers so the affected packages can be checked together.
+
+**Verification:** Final daemon and protocol lint and typecheck passed on macOS arm64. An earlier focused auth, mail, limits and provider run passed 140 tests, with affected provider reruns of 41 and 15 passing. Independent review passed 49 backend migration/auth/transport tests, 28 usage-limit tests, and 65 protocol tests after its fixes. The separate type-fix check passed 66 Desktop transport tests and 84 daemon browser tests. One isolated Electron case failed its host pointer-stability assertion. Live external mail delivery and a real account upgrade remain untested.
 
 ## Stage 4 — Desktop locale store, IPC bridge, Settings UI, and Electron main shell
 
@@ -143,11 +145,11 @@
 
 **This stage:** Wires the OS-auto-detected, locally persisted, live-switching locale flow in `apps/desktop` and localizes all shell-bound Electron main surfaces (`menu.ts`, `nativeActivity.ts` tray, `contextMenu.ts`, `updater.ts`, `appUpdates.ts`, `bootWindow.ts`, `daemonDialog.ts`, `index.ts`, `backends/signIn.ts`, `browser/*.ts`). Mirrors the `clowdy:theme` -> `setThemeSource` pattern: renderer writes `localStorage` (`clowdy:locale`) and syncs over IPC to Electron `<userData>/preferences.json`, while main initializes early dialogs from `<userData>/preferences.json` or `app.getLocale()` and rebuilds application menus and the tray live whenever the renderer changes language.
 
-- [ ] Complete
-  - [ ] Create renderer locale module (`apps/desktop/src/renderer/locale.ts`: auto-detect OS/browser locale via `navigator.language`, persist `'clowdy:locale'` in `localStorage`, update `<html lang>`, sync via IPC, expose MobX observable state for live switching) and mount `<LocaleProvider>` in `apps/desktop/src/renderer/App.tsx` and `annotation-overlay.tsx` (with `initLocale()` in `main.tsx`).
-  - [ ] Add Language selector (System/auto + English, Español, Русский) to `apps/desktop/src/renderer/features/settings/AppearancePage.tsx`.
-  - [ ] Add `getLocale` / `setLocale` IPC channels in `apps/desktop/src/shared/bridge.ts`, `preload/index.ts`, and `main/ipc.ts` backed by `<userData>/preferences.json` (plus `app.getLocale()` fallback for pre-renderer startup).
-  - [ ] Localize Electron main (`menu.ts`, `contextMenu.ts`, `nativeActivity.ts`, `updater.ts`, `appUpdates.ts`, `bootWindow.ts`, `daemonDialog.ts`, `index.ts`, `backends/signIn.ts`, `browser/browser.ts`, `browserPermissions.ts`, `browserDevices.ts`, `browserCapture.ts`, `remote/sweep.ts`) using `@clowdy/i18n` (`messages/main/{en,es,ru}.json`), and wire live rebuilds of `createAppMenu` and `NativeActivity` tray on IPC locale changes.
+- [x] Complete
+  - [x] Create renderer locale module (`apps/desktop/src/renderer/locale.ts`: auto-detect OS/browser locale via `navigator.language`, persist `'clowdy:locale'` in `localStorage`, update `<html lang>`, sync via IPC, expose MobX observable state for live switching) and mount `<LocaleProvider>` in `apps/desktop/src/renderer/App.tsx` and `annotation-overlay.tsx` (with `initLocale()` in `main.tsx`).
+  - [x] Add Language selector (System/auto + English, Español, Русский) to `apps/desktop/src/renderer/features/settings/AppearancePage.tsx`.
+  - [x] Add `getLocale` / `setLocale` IPC channels in `apps/desktop/src/shared/bridge.ts`, `preload/index.ts`, and `main/ipc.ts` backed by `<userData>/preferences.json` (plus `app.getLocale()` fallback for pre-renderer startup).
+  - [x] Localize Electron main (`menu.ts`, `contextMenu.ts`, `nativeActivity.ts`, `updater.ts`, `appUpdates.ts`, `bootWindow.ts`, `daemonDialog.ts`, `index.ts`, `backends/signIn.ts`, `browser/browser.ts`, `browserPermissions.ts`, `browserDevices.ts`, `browserCapture.ts`, `remote/sweep.ts`) using `@clowdy/i18n` (`messages/main/{en,es,ru}.json`), and wire live rebuilds of `createAppMenu` and `NativeActivity` tray on IPC locale changes.
 
 **Read**
 
@@ -171,7 +173,9 @@
 
 **Verify:** `bunx turbo run lint typecheck --filter=@clowdy/desktop && cd apps/desktop && bun run build:app && bun run test`
 
-**Commits:** None yet.
+**Commits:** `448a33c7a` switches the renderer, annotation views, and shell without reload, mirrors preferences through IPC, and builds catalogs on a clean shell build. It also preserves language selection when moving from an older shell that stored it only in the renderer.
+
+**Verification:** On macOS arm64 at `ede599b34` with the Stage 4 diff and concurrent daemon work, the scoped diff passed Biome, Desktop typecheck passed, five focused files passed 85 tests, and `bun run --cwd apps/desktop build:app` built the thin shell. Vite built the Desktop renderer with three React Aria locales. An isolated Electron fixture with the actual packaged preload, locale IPC, and native application menu switched to Spanish from Appearance, switched to Russian over IPC, and restored Russian in the native menu before a renderer started after relaunch. The fixture stubbed unrelated app services. Windows, interactive tray behavior, and broader layout acceptance remain to be checked. Package-wide lint reported baseline findings in `BranchMergeDialog.tsx` and the browser observation fixture.
 
 ## Stage 5 — Desktop renderer copy migration and Spanish/Russian rollout
 
@@ -201,7 +205,7 @@
 
 **Verify:** `bunx turbo run lint typecheck test --filter=@clowdy/desktop && cd apps/desktop && bun run build:app`
 
-**Commits:** None yet.
+**Commits:** `d08bc1c77` translates the 135 daemon messages into Spanish and Russian. Removed two duplicate Hermes quota keys and fixed three messages whose source contained extracted code. Catalog key/placeholder parity, Biome, the catalog build, generated-message checks, and 72 scoped HTTP, sign-in and Hermes tests passed on macOS arm64. The pilot and remaining renderer migration are still in progress.
 
 ## Stage 6 — `apps/web` localization, account locale forwarding, and full visual/integration verification
 

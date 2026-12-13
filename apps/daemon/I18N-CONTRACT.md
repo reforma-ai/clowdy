@@ -28,7 +28,7 @@ Use `translateMessage(fallback, descriptor, lookup)` from protocol. The adapter'
 
 Use `delegationRoleMessages(profile)` for delegation labels and descriptions. It translates fields that still match the built-in copy and keeps translation metadata out of saved role settings.
 
-Run usage-limit descriptors carry `until` as epoch milliseconds; format it for the active locale in the client adapter before calling the catalog function. The English daemon fallback remains readable. Daemon catalogs currently retain English values for Spanish/Russian; completing those translations belongs to the Stage 5 rollout. Transactional email catalogs contain Spanish and Russian translations now, and each message call receives an explicit locale.
+Run usage-limit descriptors carry `until` as epoch milliseconds; format it for the active locale in the client adapter before calling the catalog function. The English daemon fallback remains readable. Daemon and transactional email catalogs provide English, Spanish, and Russian copy. Each email message call receives an explicit locale.
 
 ## Build boundary
 
