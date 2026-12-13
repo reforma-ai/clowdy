@@ -3673,6 +3673,8 @@
     "desktop_pairing_guide_enable_remote_access": "Turn on {access} under {device}",
     "desktop_pairing_guide_show_pairing_code": "Click {action} to show the 8-character code",
     "desktop_pairing_guide_install_and_start": "1. Install and start the autostarting server",
+    "desktop_pairing_guide_pair_command_step": "2. Connect to your account",
+    "desktop_pairing_guide_preparing_command": "Preparing command…",
     "desktop_pairing_guide_sign_in_and_print": "2. Sign in and print a pairing code",
     "desktop_pairing_guide_remote_setup_command": "Remote setup command",
     "desktop_pairing_guide_sign_in_link_explanation": "Prints a browser sign-in link with a verification code, pairs this machine, and outputs an 8-character code to enter above",

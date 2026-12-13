@@ -3681,6 +3681,8 @@
     "desktop_pairing_guide_enable_remote_access": "Activa {access} en {device}",
     "desktop_pairing_guide_show_pairing_code": "Pulsa {action} para mostrar el código de 8 caracteres",
     "desktop_pairing_guide_install_and_start": "1. Instala e inicia el servidor con arranque automático",
+    "desktop_pairing_guide_pair_command_step": "2. Conéctate a tu cuenta",
+    "desktop_pairing_guide_preparing_command": "Preparando el comando…",
     "desktop_pairing_guide_sign_in_and_print": "2. Inicia sesión y muestra un código de vinculación",
     "desktop_pairing_guide_remote_setup_command": "Comando de configuración remota",
     "desktop_pairing_guide_sign_in_link_explanation": "Muestra un enlace para iniciar sesión en el navegador con un código de verificación, vincula este equipo y muestra el código de 8 caracteres que debes introducir arriba",

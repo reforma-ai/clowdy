@@ -396,7 +396,7 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Paired');
     });
 
-    it('shows macOS / Windows and Linux pairing instructions plus direct Linux pairing command inside Connect dialog', async () => {
+    it('shows Desktop and Linux pairing instructions with ready-to-run Linux commands inside Connect dialog', async () => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
@@ -418,11 +418,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Linux'));
         await settle();
-        expect(text(document.body)).toContain('releases/download/ota/manifest.json');
-        expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
-
-        await press(buttonNamed(document.body, 'Or connect directly without a code'));
-        await settle();
+        expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
         expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
     });
 

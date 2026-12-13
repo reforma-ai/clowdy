@@ -4,10 +4,10 @@ import { CopyButton } from '@clowdy/components/CopyButton';
 import { FormField } from '@clowdy/components/FormField';
 import { useModalContext, useModalTitleId } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
-import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
 import { Laptop, Mobile, Refresh, Terminal } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -28,8 +28,7 @@ import type { BackendControllerPairing, BackendMachineView, BackendPairing } fro
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
-const LINUX_INSTALL_COMMAND = `v=$(curl -fsSL ${GITHUB_URL}/releases/download/ota/manifest.json | sed -n 's/.*\\\\"version\\\\":\\([0-9]*\\),\\\\"minShell\\\\".*/\\1/p') && arch=$(case $(uname -m) in aarch64|arm64) echo arm64;; *) echo x64;; esac) && d=$(mktemp -d) && curl -fsSL "${GITHUB_URL}/releases/download/server-$v/clowdy-server-$v-linux-$arch.tar.gz" | tar -xz -C "$d" && "$d"/clowdy-server-*/install.sh && rm -rf "$d"`;
-const LINUX_REMOTE_COMMAND = '~/.local/bin/clowdy-server remote';
+const LINUX_INSTALL_COMMAND = 'curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash';
 
 type Step = 'signin' | 'code';
 
@@ -292,6 +291,7 @@ function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendCon
     const [directPairing, setDirectPairing] = useState<BackendPairing>();
     const [creatingDirect, setCreatingDirect] = useState(false);
     const [directFailure, setDirectFailure] = useState('');
+    const autoRequestedRef = useRef(false);
     const now = useNow(15_000);
 
     const generateDirect = async () => {
@@ -306,6 +306,12 @@ function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendCon
             setCreatingDirect(false);
         }
     };
+
+    useEffect(() => {
+        if (osTab !== 'linux' || directPairing || creatingDirect || autoRequestedRef.current) return;
+        autoRequestedRef.current = true;
+        void generateDirect();
+    }, [osTab, directPairing, creatingDirect]);
 
     return (
         <div className={styles.guideCard}>
@@ -365,32 +371,9 @@ function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendCon
 
                     <div className={styles.guideBlock}>
                         <Text variant="sm" weight="medium">
-                            {m.desktop_pairing_guide_sign_in_and_print()}
+                            {m.desktop_pairing_guide_pair_command_step()}
                         </Text>
-                        <CopyField
-                            label={m.desktop_pairing_guide_remote_setup_command()}
-                            value={LINUX_REMOTE_COMMAND}
-                        />
-                        <Text variant="sm" color="secondary">
-                            {m.desktop_pairing_guide_sign_in_link_explanation()}
-                        </Text>
-                    </div>
-
-                    <div className={styles.guideDivider} />
-
-                    <div className={styles.guideBlock}>
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            size="sm"
-                            isPending={creatingDirect}
-                            onPress={() => void generateDirect()}
-                        >
-                            {directPairing
-                                ? m.desktop_pairing_guide_new_direct_command()
-                                : m.desktop_pairing_guide_connect_directly()}
-                        </Button>
-                        {directPairing && (
+                        {directPairing ? (
                             <>
                                 <CopyField
                                     label={m.desktop_pairing_guide_direct_pair_command()}
@@ -398,17 +381,45 @@ function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendCon
                                         pinnedCa: cloud.ca !== null,
                                     })}`}
                                 />
-                                <Text variant="sm" color="secondary" role="status">
-                                    {m.desktop_pairing_guide_direct_pair_expiry({
-                                        expiry: expiryLabel(directPairing.expiresAt, now),
-                                    })}
-                                </Text>
+                                <div className={styles.guideFooter}>
+                                    <Text variant="xs" color="secondary" role="status">
+                                        {expiryLabel(directPairing.expiresAt, now)}
+                                    </Text>
+                                    <Button
+                                        variant="ghost"
+                                        color="secondary"
+                                        size="xs"
+                                        icon={<Refresh />}
+                                        isPending={creatingDirect}
+                                        onPress={() => void generateDirect()}
+                                    >
+                                        {m.desktop_connections_new_code()}
+                                    </Button>
+                                </div>
                             </>
-                        )}
-                        {directFailure && (
-                            <Text variant="sm" color="danger" role="alert">
-                                {directFailure}
-                            </Text>
+                        ) : creatingDirect ? (
+                            <div className={styles.guideLoading}>
+                                <Spinner size="xs" aria-hidden="true" />
+                                <Text variant="sm" color="secondary">
+                                    {m.desktop_pairing_guide_preparing_command()}
+                                </Text>
+                            </div>
+                        ) : (
+                            directFailure && (
+                                <div className={styles.guideFooter}>
+                                    <Text variant="sm" color="danger" role="alert">
+                                        {directFailure}
+                                    </Text>
+                                    <Button
+                                        variant="bordered"
+                                        color="secondary"
+                                        size="xs"
+                                        onPress={() => void generateDirect()}
+                                    >
+                                        {m.desktop_connections_new_code()}
+                                    </Button>
+                                </div>
+                            )
                         )}
                     </div>
                 </>

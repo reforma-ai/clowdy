@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Installs Clowdy on macOS from the latest GitHub release:
+# Installs Clowdy on macOS or the headless server (clowdy-server) on Linux from GitHub Releases:
 #
 #   curl -fsSL https://<site>/install.sh | bash
 #
-# It downloads the signed app, checks its SHA-512 against the release's latest-mac.yml, and puts Clowdy.app in
-# /Applications (~/Applications when that is not writable). It needs no sudo. The app updates itself from then on.
+# On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
+# Clowdy.app to /Applications (or ~/Applications). On Linux, it reads ota/manifest.json, downloads the
+# matching linux-x64 or linux-arm64 server package, verifies its SHA-256 checksum, and runs its install.sh.
+# Needs no sudo.
 #
 # Settings, all optional, as environment variables:
-#   CLOWDY_VERSION      install this version (0.1.2) instead of the latest
-#   CLOWDY_INSTALL_DIR  the folder to install into
-#   CLOWDY_NO_OPEN      set to anything to not start Clowdy afterwards
-#   CLOWDY_REPO         the GitHub repository whose releases hold the app, reforma-ai/clowdy unless set
-#   CLOWDY_RELEASE_URL  the folder that holds latest-mac.yml and the zips, in place of the release (for tests)
+#   CLOWDY_VERSION       install this version instead of the latest
+#   CLOWDY_INSTALL_DIR   macOS only: the folder to install Clowdy.app into
+#   CLOWDY_NO_OPEN       macOS only: set to anything to not start Clowdy afterwards
+#   CLOWDY_SERVER_ROLES  Linux only: roles passed via --roles to the server installer
+#   CLOWDY_REPO          the GitHub repository whose releases hold the builds, reforma-ai/clowdy unless set
+#   CLOWDY_RELEASE_URL   the folder that holds the release manifest and archives (for tests)
 #
 # Everything is in functions that run on the last line: a download cut short never runs half of the script.
 
@@ -32,11 +35,9 @@ cleanup() {
     if [ -n "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi
 }
 
-main() {
-    local repo="${CLOWDY_REPO:-reforma-ai/clowdy}"
+install_macos() {
+    local repo="$1"
     local arch=x64 base feed version entry zip expected actual app dir dest
-
-    [ "$(uname -s)" = "Darwin" ] || fail "This installer is for macOS. On Windows, run install.ps1 in PowerShell."
 
     # A terminal that runs under Rosetta reports x86_64 on Apple silicon too.
     if [ "$(uname -m)" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then
@@ -116,6 +117,75 @@ main() {
     say "Clowdy ${version:-} is installed in $dir"
 
     if [ -z "${CLOWDY_NO_OPEN:-}" ]; then open "$dest"; fi
+}
+
+install_linux() {
+    local repo="$1"
+    local arch base manifest version tarball checksum
+    local -a exec_args
+
+    command -v curl >/dev/null 2>&1 || fail "curl is required."
+    command -v tar >/dev/null 2>&1 || fail "tar is required."
+    command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required."
+
+    case "$(uname -m)" in
+        aarch64|arm64) arch=arm64 ;;
+        x86_64|amd64) arch=x64 ;;
+        *) fail "Unsupported Linux architecture: $(uname -m)." ;;
+    esac
+
+    if [ -n "${CLOWDY_RELEASE_URL:-}" ]; then
+        base="${CLOWDY_RELEASE_URL%/}"
+        version="${CLOWDY_VERSION:-}"
+    elif [ -n "${CLOWDY_VERSION:-}" ]; then
+        version="${CLOWDY_VERSION#v}"
+        base="https://github.com/$repo/releases/download/server-$version"
+    else
+        base="https://github.com/$repo/releases/download/ota"
+        manifest="$(curl -fsSL "$base/manifest.json")" ||
+            fail "Could not read $base/manifest.json. Check the connection, and that a server release exists."
+        version="$(printf '%s' "$manifest" | tr -d ' \n\r\t' | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
+        [ -n "$version" ] || fail "Could not find a server version in $base/manifest.json."
+        base="https://github.com/$repo/releases/download/server-$version"
+    fi
+
+    [ -n "$version" ] || fail "Set CLOWDY_VERSION when using CLOWDY_RELEASE_URL on Linux."
+
+    TMP_DIR="$(mktemp -d)"
+    trap cleanup EXIT
+
+    tarball="clowdy-server-$version-linux-$arch.tar.gz"
+    checksum="$tarball.sha256"
+
+    say "Downloading Clowdy server $version ($arch)"
+    curl -fL --progress-bar "$base/$tarball" -o "$TMP_DIR/$tarball" || fail "Could not download $base/$tarball."
+    curl -fsSL "$base/$checksum" -o "$TMP_DIR/$checksum" || fail "Could not download $base/$checksum."
+
+    (cd "$TMP_DIR" && sha256sum -c "$checksum" >/dev/null) ||
+        fail "$tarball does not match its SHA-256 checksum, so it was not installed."
+
+    mkdir -p "$TMP_DIR/unpacked"
+    tar -xzf "$TMP_DIR/$tarball" -C "$TMP_DIR/unpacked" || fail "Could not unpack $tarball."
+
+    set -- "$TMP_DIR/unpacked"/*
+    [ "$#" -eq 1 ] && [ -f "$1/install.sh" ] || fail "$tarball holds no install.sh."
+
+    exec_args=()
+    if [ -n "${CLOWDY_SERVER_ROLES:-}" ]; then
+        exec_args+=(--roles "$CLOWDY_SERVER_ROLES")
+    fi
+
+    "$1/install.sh" "${exec_args[@]}"
+}
+
+main() {
+    local repo="${CLOWDY_REPO:-reforma-ai/clowdy}"
+
+    case "$(uname -s)" in
+        Darwin) install_macos "$repo" ;;
+        Linux) install_linux "$repo" ;;
+        *) fail "Unsupported operating system: $(uname -s). On Windows, run install.ps1 in PowerShell." ;;
+    esac
 }
 
 main "$@"

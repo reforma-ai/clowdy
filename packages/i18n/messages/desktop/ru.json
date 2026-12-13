@@ -3792,6 +3792,8 @@
     "desktop_pairing_guide_enable_remote_access": "Включите «{access}» в разделе «{device}»",
     "desktop_pairing_guide_show_pairing_code": "Нажмите «{action}», чтобы увидеть код из 8 символов",
     "desktop_pairing_guide_install_and_start": "1. Установите и запустите сервер с автозапуском",
+    "desktop_pairing_guide_pair_command_step": "2. Подключите к аккаунту",
+    "desktop_pairing_guide_preparing_command": "Готовим команду…",
     "desktop_pairing_guide_sign_in_and_print": "2. Войдите и получите код сопряжения",
     "desktop_pairing_guide_remote_setup_command": "Команда удалённой настройки",
     "desktop_pairing_guide_sign_in_link_explanation": "Команда покажет ссылку для входа и код подтверждения. После входа она подключит компьютер и выведет 8-символьный код для поля выше.",
