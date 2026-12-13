@@ -181,4 +181,4 @@
 
 **Done when:** Picking any connected machine (SSH with direct tunnel or Cloud-paired) and a git folder in `DraftChat` clones only that folder and opens a worktree on that machine, non-git folders show a clear explanation when remote is targeted, and a local-backend Space can be moved to Cloud in one click.
 **Verify:** `bun run --cwd packages/i18n build`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd apps/desktop test`, and `bun test apps/daemon --timeout 20000`
-**Commits:** None yet.
+**Commits:** `3522e1c1a` `feat(spaces): sync git folders, lazy folder ensure, and Move-to-Cloud migration` — checked: desktop focused Vitest suites (9 files, 198/198, plus `spaceSync.test.ts` 4/4), daemon focused suites (`test/backend-tasks.test.ts`, `test/backend-folders.test.ts`, `test/backend-worker-routes.test.ts` 40/40), `bunx biome check` (19 files, 0 errors), desktop `typecheck` (0 errors in Stage 5 files; 4 pre-existing errors in `MachinesPage.test.tsx`, `RemoteControlDialogs.tsx`, `SummaryBlocks.test.tsx`, `SummaryChanges.tsx`).
