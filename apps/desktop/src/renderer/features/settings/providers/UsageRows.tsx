@@ -1,10 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { Refresh } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { formatRemaining } from '../../../shared';
+import { i18nDaemon } from '../../../shared/i18nDaemon';
 import { InlineCode } from './InlineCode';
 import { usageTone, windowPercent } from './providerView';
 import styles from './UsageRows.module.css';
@@ -15,9 +18,8 @@ import type { AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
 function resetText(window: AgentUsageWindow, now: number): string | undefined {
     if (window.resetsAt === undefined) return undefined;
 
-    const remaining = formatRemaining(window.resetsAt - now);
-
-    return remaining === 'now' ? 'Resets now' : `Resets in ${remaining}`;
+    const remaining = window.resetsAt - now;
+    return remaining < 60000 ? m.desktop_reset_now() : m.desktop_reset_in({ remaining: formatRemaining(remaining) });
 }
 
 /**
@@ -26,22 +28,28 @@ function resetText(window: AgentUsageWindow, now: number): string | undefined {
  */
 function UsageRow({ window, now }: { window: AgentUsageWindow; now: number }) {
     const percent = windowPercent(window);
+    const formattedPercent = new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(
+        percent / 100
+    );
+    const label = i18nDaemon(window.label, window.labelMessage);
     const tone = usageTone(percent);
     const reset = resetText(window, now);
 
     return (
         <li className={styles.row}>
             <div className={styles.details}>
-                <Text variant="sm" weight="medium" truncate className={styles.label} title={window.label}>
-                    {window.label}
+                <Text variant="sm" weight="medium" truncate className={styles.label} title={label}>
+                    {label}
                 </Text>
-                <Text variant="sm" color="secondary" className={styles.figure}>{`${percent}% used`}</Text>
+                <Text variant="sm" color="secondary" className={styles.figure}>
+                    {m.desktop_percent_used({ percent: formattedPercent })}
+                </Text>
                 {reset && (
                     <Text
                         variant="sm"
                         color="secondary"
                         className={cn(styles.figure, styles.reset)}
-                        title="Time until the window resets"
+                        title={m.desktop_window_reset()}
                     >
                         {reset}
                     </Text>
@@ -49,9 +57,9 @@ function UsageRow({ window, now }: { window: AgentUsageWindow; now: number }) {
             </div>
             {/* A progressbar, as before: the header's popover and its tests read these bars by that role. */}
             <ProgressBar
-                aria-label={`${window.label} used`}
+                aria-label={m.desktop_usage_label({ name: label })}
                 value={percent}
-                valueLabel={`${percent}%`}
+                valueLabel={formattedPercent}
                 tone={tone === 'normal' ? 'primary' : tone}
             />
         </li>

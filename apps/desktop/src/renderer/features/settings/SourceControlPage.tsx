@@ -9,6 +9,7 @@ import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import {
     currentPullRequestAttribution,
@@ -91,7 +92,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
         const result = await root.command({ type: 'agents.setCommitMessageProvider', provider });
 
         if (result.ok) await refresh();
-        else toast.error({ message: result.error.message });
+        else toast.error({ message: displayError(result.error) });
 
         setSaving(false);
     }

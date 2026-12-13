@@ -15,12 +15,14 @@ import { Plus, Sliders } from '@clowdy/icons/14';
 import {
     DELEGATION_TOOL_CATEGORIES,
     delegationProfiles,
+    delegationRoleMessages,
     isLegacyDelegationRole,
     removeDelegationRole,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import { ModelPicker, type PickerProvider } from '../chats/ModelPicker';
 import { legalEffort, levelLabel, modelRow } from '../chats/modelSelection';
@@ -360,7 +362,7 @@ export const DelegationPage = observer(function DelegationPage() {
                 }
             })
             .catch(error => {
-                toast.error({ message: String(error) });
+                toast.error({ message: displayError(error) });
             });
         return () => {
             live = false;
@@ -390,7 +392,7 @@ export const DelegationPage = observer(function DelegationPage() {
                     confirmed.current = next;
                     return;
                 }
-                toast.error({ message: result.error.message });
+                toast.error({ message: displayError(result.error) });
                 if (current.current === next) {
                     const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
                     if (current.current === next) {
@@ -401,7 +403,7 @@ export const DelegationPage = observer(function DelegationPage() {
                 }
             })
             .catch(error => {
-                toast.error({ message: String(error) });
+                toast.error({ message: displayError(error) });
             });
     }
 
@@ -413,7 +415,7 @@ export const DelegationPage = observer(function DelegationPage() {
         if (result.ok) {
             setLimits(previous => previous && { ...previous, [key]: value });
         } else {
-            toast.error({ message: result.error.message });
+            toast.error({ message: displayError(result.error) });
             const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
             if (snapshot?.threadLimits) {
                 const confirmed = snapshot.threadLimits[key];
@@ -432,7 +434,7 @@ export const DelegationPage = observer(function DelegationPage() {
             const result = await root.command({ type: 'settings.setWorkflowConcurrency', value });
             if (result.ok) setWorkflowLimit(value);
             else {
-                toast.error({ message: result.error.message });
+                toast.error({ message: displayError(result.error) });
                 const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
                 if (snapshot?.workflowMaxConcurrentAgents !== undefined)
                     setWorkflowLimit(snapshot.workflowMaxConcurrentAgents);
@@ -449,9 +451,14 @@ export const DelegationPage = observer(function DelegationPage() {
                 <SettingsLayout.Card divided>
                     {delegationProfiles(settings ?? {}).map(profile => {
                         const role = profile.id;
+                        const messages = delegationRoleMessages(profile);
 
                         return (
-                            <SettingsLayout.Row key={role} title={profile.label} description={profile.description}>
+                            <SettingsLayout.Row
+                                key={role}
+                                title={i18nDaemon(profile.label, messages.labelMessage)}
+                                description={i18nDaemon(profile.description, messages.descriptionMessage)}
+                            >
                                 <Text variant="xs" color="secondary" className={styles.roleSummary} wrap="anywhere">
                                     {roleModelSummary(profile, models.providers)}
                                 </Text>

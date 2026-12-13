@@ -1,14 +1,14 @@
 import { Chip } from '@clowdy/components/Chip';
-import { shownRunReason, shownRunStatus } from '@clowdy/protocol';
+import { shownRunStatus } from '@clowdy/protocol';
 
-import { RUN_STATUS_VIEW } from './runStatus';
+import { localizedRunReason, RUN_STATUS_VIEW } from './runStatus';
 import { StatusDot } from './StatusDot';
 
 import type { Run } from '@clowdy/protocol';
 
 export interface RunStatusPillProps {
     /** The run, read as a person reads it (`shownRunStatus`: a card open to them says Waiting whatever the status); why it waits or stopped shows on hover. */
-    run: Pick<Run, 'status' | 'statusReason' | 'awaitingUser'>;
+    run: Pick<Run, 'status' | 'statusReason' | 'statusReasonMessage' | 'awaitingUser'>;
     className?: string;
 }
 
@@ -26,7 +26,7 @@ export function RunStatusPill({ run, className }: RunStatusPillProps) {
             tone={tone}
             shape="pill"
             icon={<StatusDot status={status} />}
-            title={shownRunReason(run)}
+            title={localizedRunReason(run)}
         >
             {label}
         </Chip>

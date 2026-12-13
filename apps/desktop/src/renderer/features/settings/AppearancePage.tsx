@@ -21,9 +21,24 @@ import { ThemePreview } from './ThemePreview';
 import type { Theme } from '@clowdy/constants';
 
 const THEME_CARDS: ReadonlyArray<{ id: Theme; label: string }> = [
-    { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' },
-    { id: 'system', label: 'System' },
+    {
+        id: 'light',
+        get label() {
+            return m.desktop_light();
+        },
+    },
+    {
+        id: 'dark',
+        get label() {
+            return m.desktop_dark();
+        },
+    },
+    {
+        id: 'system',
+        get label() {
+            return m.desktop_system();
+        },
+    },
 ];
 
 /** Changes the theme under a cross-fade when the browser can, and at once when it cannot or the person prefers less motion. */
@@ -49,7 +64,7 @@ export function AppearancePage() {
     const mascot = useMascotAppearance();
 
     return (
-        <SettingsLayout.Page description="How Clowdy looks on this computer">
+        <SettingsLayout.Page description={m.desktop_appearance_description()}>
             <SettingsLayout.Section title={m.desktop_language()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row title={m.desktop_language()} description={m.desktop_language_description()}>
@@ -75,10 +90,10 @@ export function AppearancePage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Theme">
+            <SettingsLayout.Section title={m.desktop_theme()}>
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title="Color theme" description="Choose your preferred color theme">
-                        <Box direction="row" gap="lg" role="group" aria-label="Theme">
+                    <SettingsLayout.Row title={m.desktop_color_theme()} description={m.desktop_preferred_theme()}>
+                        <Box direction="row" gap="lg" role="group" aria-label={m.desktop_theme()}>
                             {THEME_CARDS.map(({ id, label }) => (
                                 <ThemeCard
                                     key={id}
@@ -93,13 +108,28 @@ export function AppearancePage() {
                             ))}
                         </Box>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Space switcher" description="Choose how to switch spaces">
+                    <SettingsLayout.Row title="Space switcher" description={m.desktop_switch_spaces()}>
                         <Box direction="row" gap="lg" role="group" aria-label="Space switcher">
                             {(
                                 [
-                                    { mode: 'tabs', label: 'Top tabs' },
-                                    { mode: 'rail', label: 'Side rail' },
-                                    { mode: 'selector', label: 'Paginator' },
+                                    {
+                                        mode: 'tabs',
+                                        get label() {
+                                            return m.desktop_top_tabs();
+                                        },
+                                    },
+                                    {
+                                        mode: 'rail',
+                                        get label() {
+                                            return m.desktop_side_rail();
+                                        },
+                                    },
+                                    {
+                                        mode: 'selector',
+                                        get label() {
+                                            return m.desktop_paginator();
+                                        },
+                                    },
                                 ] as const
                             ).map(({ mode, label }) => (
                                 <PreviewCard
@@ -152,10 +182,10 @@ export function AppearancePage() {
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Side rails"
+                        title={m.desktop_side_rails()}
                         description="Choose how icons and labels appear in the side rails"
                     >
-                        <Box direction="row" gap="lg" role="group" aria-label="Side rails">
+                        <Box direction="row" gap="lg" role="group" aria-label={m.desktop_side_rails()}>
                             {[
                                 { label: 'Normal', shown: true },
                                 { label: 'Compact', shown: false },

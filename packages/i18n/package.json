@@ -6,11 +6,12 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
+        "./daemon-messages": "./src/generated/daemon-messages.ts",
         "./messages": "./src/generated/messages.js",
         "./react": "./src/react.tsx"
     },
     "scripts": {
-        "build": "paraglide-js compile --project ./project.inlang --outdir ./src/generated",
+        "build": "paraglide-js compile --project ./project.inlang --outdir ./src/generated && bun scripts/generate-daemon-messages.ts",
         "lint": "biome check",
         "test": "vitest run",
         "typecheck": "tsc --noEmit"

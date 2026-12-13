@@ -5,6 +5,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { useRef, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import styles from './CustomAgent.module.css';
 import { formatCommandLine, parseCommandLine } from './commandLine';
@@ -40,7 +41,7 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
                     setDraft(current => (current === line ? undefined : current));
                 }
                 toast.success({ message: 'Command saved' });
-            } else toast.error({ message: result.error.message });
+            } else toast.error({ message: displayError(result.error) });
         } finally {
             savingRef.current = false;
             setSaving(false);

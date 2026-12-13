@@ -6,6 +6,7 @@ import { toast } from '@clowdy/components/Toast';
 import { chatTitleAgent } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { isUsableProvider } from './providerView';
 
@@ -49,7 +50,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
         const result = await root.command({ type: 'agents.setChatTitleProvider', provider });
 
         if (result.ok) await root.refreshAgents();
-        else toast.error({ message: result.error.message });
+        else toast.error({ message: displayError(result.error) });
 
         setSaving(false);
     }

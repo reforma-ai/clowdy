@@ -4,6 +4,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 
 import type { WorktreeStart } from '@clowdy/protocol';
@@ -24,7 +25,7 @@ export function WorktreeStartRow() {
         try {
             const result = await root.transport.command({ type: 'settings.setWorktreeStart', value });
             if (result.ok) root.setWorktreeStart(value, revision);
-            else toast.error({ message: result.error.message });
+            else toast.error({ message: displayError(result.error) });
         } catch {
             toast.error({ message: 'Could not save worktree start setting' });
         } finally {

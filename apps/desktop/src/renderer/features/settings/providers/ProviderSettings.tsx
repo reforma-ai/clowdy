@@ -6,10 +6,12 @@ import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
+import { i18nDaemon } from '../../../shared/i18nDaemon';
 import { useDraftField } from '../useDraftField';
 import styles from './ProviderSettings.module.css';
 import { formatEnv, parseEnv } from './providerView';
@@ -167,9 +169,18 @@ export function ProviderSettings({
     commands,
 }: Pick<SettingsProps, 'commands'> & { name: string; settings: AgentSetting[] }) {
     return (
-        <ul className={styles.list} aria-label={`${name} settings`}>
+        <ul className={styles.list} aria-label={m.desktop_provider_settings({ name })}>
             {settings.map(setting => (
-                <SettingsLayout.Row key={setting.id} as="li" title={setting.label} description={setting.description}>
+                <SettingsLayout.Row
+                    key={setting.id}
+                    as="li"
+                    title={i18nDaemon(setting.label, setting.labelMessage)}
+                    description={
+                        setting.description === undefined
+                            ? undefined
+                            : i18nDaemon(setting.description, setting.descriptionMessage)
+                    }
+                >
                     <Switch
                         size="sm"
                         isSelected={setting.value}

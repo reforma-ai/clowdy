@@ -5,6 +5,7 @@ import { toast } from '@clowdy/components/Toast';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 
 export const SharedAgentSwitch = observer(function SharedAgentSwitch({
@@ -27,7 +28,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
         setSaving(true);
         const result = await root.command({ type: 'agents.setSharedSetting', id, enabled });
         if (result.ok) await refresh();
-        else toast.error({ message: result.error.message });
+        else toast.error({ message: displayError(result.error) });
         setSaving(false);
     }
     return (

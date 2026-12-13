@@ -202,17 +202,21 @@ const serverRequest = (
 
 /** A refused request as an error: the daemon's own reason when it gave one, else its status. */
 async function refusal(response: Response, route: string): Promise<TransportError> {
-    const body = (await response.json().catch(() => undefined)) as
-        | { error?: { message?: unknown; details?: GitErrorDetails } }
-        | undefined;
-    const reason = typeof body?.error?.message === 'string' ? body.error.message : undefined;
-    const hint = typeof body?.error?.details?.hint === 'string' ? body.error.details.hint : undefined;
+    const body: unknown = await response.json().catch(() => undefined);
+    const envelope = body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined;
+    const error =
+        envelope?.error && typeof envelope.error === 'object' ? (envelope.error as Record<string, unknown>) : envelope;
+    const reason = typeof error?.message === 'string' ? error.message : undefined;
+    const details = error?.details as GitErrorDetails | undefined;
+    const hint = typeof details?.hint === 'string' ? details.hint : undefined;
 
     return new TransportError(
         reason ?? `The daemon answered ${response.status} for ${route}`,
         response.status,
         hint,
-        body?.error?.details
+        details,
+        undefined,
+        error?.messageDescriptor
     );
 }
 
@@ -598,11 +602,11 @@ export class HttpTransport implements Transport {
 
     getFolderGit(projectId: ProjectId, folderId: FolderId): Promise<FolderGit> {
         // The daemon says why it cannot read a folder (git is not there, the folder is gone) and the new-chat page tells the person.
-        return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
+        return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`);
     }
 
     getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
-        return this.#shared(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`, true);
+        return this.#shared(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`);
     }
 
     getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
@@ -1532,7 +1536,7 @@ export class HttpTransport implements Transport {
 
     /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */
     async #read<T>(route: string, signal?: AbortSignal): Promise<T> {
-        if (!signal) return this.#shared<T>(route, true);
+        if (!signal) return this.#shared<T>(route);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
 
         if (!response.ok) throw await refusal(this.#body(response), route);
@@ -1541,20 +1545,17 @@ export class HttpTransport implements Transport {
     }
 
     /**
-     * `#get` (`#read` with `refuse`) for a read several views ask for at the same focus or event: one asked while the same route is under way gets that request's answer, each its
+     * For a read several views ask for at the same focus or event: one asked while the same route is under way gets that request's answer, each its
      * own parsed copy, so a burst of asks is one request and holds one of the window's few connections. Any write forgets the reads under way (`#fetch`).
      */
-    #shared<T>(route: string, refuse = false): Promise<T> {
+    #shared<T>(route: string): Promise<T> {
         let body = this.#underWay.get(route);
 
         if (!body) {
             const read = (async () => {
                 const response = await this.#fetch(this.#base + route, { headers: this.#headers });
 
-                if (!response.ok) {
-                    if (refuse) throw await refusal(this.#body(response), route);
-                    throw new TransportError(`The daemon answered ${response.status} for ${route}`, response.status);
-                }
+                if (!response.ok) throw await refusal(this.#body(response), route);
 
                 return this.#body(response).text();
             })();
@@ -1591,8 +1592,7 @@ export class HttpTransport implements Transport {
     async #get<T>(route: string, headers: Record<string, string> = this.#headers, signal?: AbortSignal): Promise<T> {
         const response = await this.#fetch(this.#base + route, { headers, signal });
 
-        if (!response.ok)
-            throw new TransportError(`The daemon answered ${response.status} for ${route}`, response.status);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
         return (await this.#body(response).json()) as T;
     }

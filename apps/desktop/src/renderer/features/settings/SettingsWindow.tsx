@@ -1,4 +1,5 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 import {
     Book,
     Cloud,
@@ -49,62 +50,142 @@ interface PageView extends SettingsNavItem {
 const PAGES: readonly PageView[] = [
     {
         id: 'appearance',
-        label: 'Appearance',
-        group: 'General',
+        get label() {
+            return m.desktop_appearance();
+        },
+        get group() {
+            return m.desktop_general();
+        },
         icon: <PaintBucket />,
         render: () => <AppearancePage />,
     },
-    { id: 'chat', label: 'Chat', group: 'General', icon: <Message />, render: () => <ChatPage /> },
+    {
+        id: 'chat',
+        label: 'Chat',
+        get group() {
+            return m.desktop_general();
+        },
+        icon: <Message />,
+        render: () => <ChatPage />,
+    },
     {
         id: 'dictation',
-        label: 'Dictation',
-        group: 'General',
+        get label() {
+            return m.desktop_dictation();
+        },
+        get group() {
+            return m.desktop_general();
+        },
         icon: <Microphone size={14} />,
         render: () => <DictationPage />,
     },
     {
         id: 'notifications',
-        label: 'Notifications',
-        group: 'General',
+        get label() {
+            return m.desktop_notifications();
+        },
+        get group() {
+            return m.desktop_general();
+        },
         icon: <Notifications size={14} />,
         render: () => <NotificationsSettings />,
     },
-    { id: 'files', label: 'Files', group: 'General', icon: <Page />, render: () => <FilesPage /> },
-    { id: 'browser', label: 'Browser', group: 'General', icon: <Globe />, render: () => <BrowserSettings /> },
+    {
+        id: 'files',
+        get label() {
+            return m.desktop_files();
+        },
+        get group() {
+            return m.desktop_general();
+        },
+        icon: <Page />,
+        render: () => <FilesPage />,
+    },
+    {
+        id: 'browser',
+        get label() {
+            return m.desktop_browser();
+        },
+        get group() {
+            return m.desktop_general();
+        },
+        icon: <Globe />,
+        render: () => <BrowserSettings />,
+    },
     {
         id: 'source-control',
-        label: 'Source Control',
-        group: 'General',
+        get label() {
+            return m.desktop_source_control();
+        },
+        get group() {
+            return m.desktop_general();
+        },
         icon: <Version />,
         render: () => <SourceControlPage />,
     },
     {
         id: 'shortcuts',
-        label: 'Shortcuts',
-        group: 'General',
+        get label() {
+            return m.desktop_shortcuts();
+        },
+        get group() {
+            return m.desktop_general();
+        },
         icon: <Keyboard size={14} />,
         render: () => <ShortcutsPage />,
     },
-    { id: 'projects', label: 'Spaces', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
+    {
+        id: 'projects',
+        label: 'Spaces',
+        get group() {
+            return m.desktop_workspace();
+        },
+        icon: <Folder />,
+        render: () => <ProjectsPage />,
+    },
     {
         id: 'worktrees',
         label: 'Worktrees',
-        group: 'Workspace',
+        get group() {
+            return m.desktop_workspace();
+        },
         icon: <WorktreeFolder />,
         render: slots => <WorktreesPage {...slots} />,
     },
-    { id: 'backends', label: 'Clowdy Cloud', group: 'Workspace', icon: <Cloud />, render: () => <BackendsPage /> },
-    { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
+    {
+        id: 'backends',
+        label: 'Clowdy Cloud',
+        get group() {
+            return m.desktop_workspace();
+        },
+        icon: <Cloud />,
+        render: () => <BackendsPage />,
+    },
+    {
+        id: 'machines',
+        get label() {
+            return m.desktop_machines();
+        },
+        get group() {
+            return m.desktop_workspace();
+        },
+        icon: <Devices />,
+        render: () => <MachinesPage />,
+    },
     {
         id: 'providers',
-        label: 'Providers',
+        get label() {
+            return m.desktop_providers();
+        },
         group: 'Agents',
         icon: <AiProviders size={14} />,
         render: () => <ProvidersPage />,
     },
     {
         id: 'delegation',
-        label: 'Delegation',
+        get label() {
+            return m.desktop_delegation();
+        },
         group: 'Agents',
         icon: <RobotMessage />,
         render: () => <DelegationPage />,
@@ -113,12 +194,22 @@ const PAGES: readonly PageView[] = [
     { id: 'mcp', label: 'MCPs', group: 'Agents', icon: <Mcp />, render: () => <McpSection /> },
     {
         id: 'system-access',
-        label: 'System Access',
+        get label() {
+            return m.desktop_system_access();
+        },
         group: 'Clowdy',
         icon: <Lock />,
         render: () => <SystemAccessPage />,
     },
-    { id: 'about', label: 'About', group: 'Clowdy', icon: <Info />, render: () => <AboutPage /> },
+    {
+        id: 'about',
+        get label() {
+            return m.desktop_about();
+        },
+        group: 'Clowdy',
+        icon: <Info />,
+        render: () => <AboutPage />,
+    },
 ];
 
 function NotificationsSettings() {
@@ -158,7 +249,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
             onStackChange={stack => ui.setSettingsProject(stack[0]?.id ?? null)}
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
-            <SettingsLayout.Sidebar aria-label="Settings pages" />
+            <SettingsLayout.Sidebar aria-label={m.desktop_settings_pages()} />
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={

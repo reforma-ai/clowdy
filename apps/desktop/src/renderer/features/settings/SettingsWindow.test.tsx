@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setLocale } from '@clowdy/i18n';
 import { commitMessageAgent } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,7 +39,10 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-    act(() => root.unmount());
+    act(() => {
+        root.unmount();
+        setLocale('en');
+    });
     container.remove();
     store.dispose();
 });
@@ -401,4 +405,15 @@ describe('Settings', () => {
         expect(store.ui.settingsPage).toBe('projects');
         expect(titleOf()).toBe('Spaces');
     });
+});
+
+it('switches the open settings navigation live without remounting', async () => {
+    await draw();
+    expect(container.textContent).toContain('Appearance');
+    await act(async () => setLocale('es'));
+    expect(container.querySelector('[aria-label="Páginas de ajustes"]')).not.toBeNull();
+    expect(container.textContent).toContain('Apariencia');
+    await act(async () => setLocale('ru'));
+    expect(container.querySelector('[aria-label="Страницы настроек"]')).not.toBeNull();
+    expect(container.textContent).toContain('Внешний вид');
 });

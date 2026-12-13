@@ -7,6 +7,7 @@ import { EditSquare, Shield, ShieldCheck, Unlock } from '@clowdy/icons/14';
 import { GLOBAL_PERMISSION_PRESETS, PERMISSION_PRESET_NAMES } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import styles from './ProviderSettings.module.css';
 
@@ -83,7 +84,7 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
         const result = await root.command({ type: 'agents.setPermission', preset });
 
         if (result.ok) await root.refreshAgents();
-        else toast.error({ message: result.error.message });
+        else toast.error({ message: displayError(result.error) });
 
         setSaving(false);
     }
