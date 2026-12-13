@@ -6,7 +6,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, ArrowUpRight, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
+import { Archive, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -42,7 +42,7 @@ import { taskNav } from './taskNav';
 import { withoutReference, withReference } from './taskReferences';
 import { checklistOf, parentCandidates, type TaskTree } from './taskTree';
 import { sendWithUndo } from './taskUndo';
-import { activeExecutors, dependencyCandidates, externalLink, startBlockedReason, taskActivity } from './taskView';
+import { activeExecutors, dependencyCandidates, startBlockedReason, taskActivity } from './taskView';
 import { useTaskReadings } from './useTaskReadings';
 
 import type { Run, Task, TaskReference } from '@clowdy/protocol';
@@ -117,7 +117,6 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
               : undefined
         : undefined;
     const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);
-    const link = externalLink(task.external);
     const checklist = checklistOf(task);
 
     // The panel's edits (title, description, status, dependencies, parent, references, labels) are the ones the person can take back.
@@ -404,16 +403,6 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                         text={m.desktop_task_open_board()}
                                         icon={<Layers />}
                                         onAction={onOpenSubtasks}
-                                    />
-                                )}
-                                {link && (
-                                    <MenuItem
-                                        id="external"
-                                        text={m.desktop_open_in_named({ name: link.label })}
-                                        icon={<ArrowUpRight />}
-                                        href={link.url}
-                                        target="_blank"
-                                        rel="noreferrer"
                                     />
                                 )}
                                 {canArchive && (

@@ -579,7 +579,6 @@ describe('interactiveLane', () => {
         ['POST', '/v1/database/compact'],
         ['GET', '/v1/backend-worker'],
         ['POST', '/v1/backend-worker/pair'],
-        ['DELETE', '/v1/backend-worker/links/p'],
         ['PATCH', '/v1/snapshot'],
     ])('keeps %s %s on HTTP', (method, path) => {
         expect(interactiveLane(method, path)).toBeUndefined();

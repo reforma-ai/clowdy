@@ -1392,12 +1392,6 @@ export class HttpTransport implements Transport {
         return (await this.#body(response).json()) as WorkerBackendLink;
     }
 
-    async unlinkProjectFromBackend(projectId: string): Promise<void> {
-        const route = ROUTES.backendWorkerLink(projectId);
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-    }
-
     getDatabaseInfo(): Promise<DatabaseInfo> {
         return this.#get(ROUTES.database);
     }

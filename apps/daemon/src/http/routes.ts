@@ -50,7 +50,7 @@ import { findProjectIcon } from '../domain/projectIcon';
 import { projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
 import { archivedTasksPage } from '../domain/taskArchive';
-import { refuseSpaceAttachments, uploadTaskAttachment } from '../domain/taskAttachments';
+import { uploadTaskAttachment } from '../domain/taskAttachments';
 import { taskCommentsPage } from '../domain/taskComments';
 import { taskDetailWithLocations } from '../domain/taskLocationState';
 import { DEFAULT_LIMIT } from '../domain/taskQuery';
@@ -1819,7 +1819,6 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, url, [taskId]) => {
                 const task = requireTask(store, taskId);
                 assertProjectAccess(actorOf(request), task.projectId);
-                refuseSpaceAttachments(services.config.dataDir, task.projectId);
 
                 return json(
                     await uploadTaskAttachment(
@@ -1843,8 +1842,6 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: (request, _url, [taskId, attachmentId]) => {
                 const task = requireTask(store, taskId);
                 assertProjectAccess(actorOf(request), task.projectId);
-
-                refuseSpaceAttachments(services.config.dataDir, task.projectId);
 
                 const { record, path } = attachments.readOfTask(task.id, attachmentId);
 

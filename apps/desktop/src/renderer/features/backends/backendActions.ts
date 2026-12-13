@@ -271,14 +271,6 @@ export async function prepareLocalSpace(
     return prepareSpaceForMachine(store, connection.id, membership.machineId, name);
 }
 
-/** Takes a project back to local tasks. The backend keeps its Space and the tasks in it. */
-export async function useThisComputerOnly(store: Backends, projectId: string): Promise<void> {
-    if (!store.transport) throw new Error('This app is not connected to a daemon');
-
-    await store.transport.unlinkProjectFromBackend(projectId);
-    await store.refreshWorker();
-}
-
 /** The Spaces the member may use on a backend, and the teams a new one could belong to. */
 export async function readSpaceChoices(
     store: Backends,

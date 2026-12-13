@@ -83,7 +83,7 @@ describe('Enrolled machines in one Space', () => {
         vi.restoreAllMocks();
     });
 
-    function createMultiMachineSetup(opts?: { prelinked?: boolean; canonicalLocalSpaces?: boolean }) {
+    function createMultiMachineSetup(opts?: { prelinked?: boolean }) {
         const connection: BackendConnection = {
             id: 'team',
             kind: 'remote',
@@ -149,7 +149,6 @@ describe('Enrolled machines in one Space', () => {
         });
 
         const root = new RootStore(localTransport, {
-            ...(opts?.canonicalLocalSpaces && { canonicalLocalSpaces: true }),
             backends,
             ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
                 daemonId: `enrolled:${connectionId}:${machineId}`,
@@ -588,7 +587,7 @@ describe('Enrolled machines in one Space', () => {
     });
 
     it('creates a Space directly on an online remote machine and adds remote folders via projectById', async () => {
-        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup({ canonicalLocalSpaces: true });
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
         await backends.refreshDirectory(backends.connectionOf('team')!);
         await root.load();

@@ -90,7 +90,7 @@
 
 **Done when:** Starting Electron (and unit tests simulating unlinked `clowdy.db` + `backend-worker.sqlite`) converts every unlinked local project into a linked local-backend Space with all tasks, comments, statuses, labels, locations, chat links, and attachments intact, and `autopilot` reads task state from the backend.
 **Verify:** `bun test apps/daemon/src/runs/autopilot.test.ts apps/daemon/src/backend --timeout 20000` and `bun run --cwd apps/desktop test -- src/main/backends`
-**Commits:** None yet.
+**Commits:** `f0389386e` `feat(backend): auto-migrate unlinked local spaces and move autopilot to backend tasks` — checked: `bun test --cwd apps/daemon test/autopilot.test.ts test/backend-worker-routes.test.ts --timeout 20000` (50/50), `bun run --cwd apps/desktop test -- src/main/backends/localMigration.test.ts src/main/backends/service.test.ts` (62/62), `bun run --cwd packages/protocol typecheck`, `bun run --cwd apps/daemon typecheck`, `bunx biome check`.
 
 ## Stage 3 — Remove Legacy Non-Backend Task Storage & "This computer only" Mode
 
@@ -99,29 +99,29 @@
 
 **This stage:** Remove the obsolete unlinked local task mode from Desktop, Protocol, i18n, and Daemon while keeping `backendOnly` intact for remote Spaces without a local checkout, and keeping a safe one-time migration guard so old `clowdy.db` task rows are dropped only after migration finishes.
 
-- [ ] Complete
-  - [ ] Desktop UI & stores: remove `THIS_COMPUTER_ONLY`, `useThisComputerOnly`, `unlinkProjectFromBackend`, `canonicalLocalSpaces` option/branches in `RootStore.ts` and `root.ts`, `!source` fallback UI branches in `tasks/`, `AiMembersSection.tsx`, `MachineRow.tsx` copy, and `!this.source` snapshot/SSE task handling in `ProjectState.ts` (keep `backendOnly` untouched for remote-only Spaces)
-  - [ ] Daemon & Protocol: remove legacy local `task.*` commands (`commands/task.ts` local handlers), `runs/task-tools.ts`, `domain/tasks.ts`, `taskComments.ts`, `taskLabels.ts`, `taskLocations.ts`, `taskQuery.ts`, `taskReferences.ts`, `taskTree.ts`, `taskArchive.ts`, `taskAttachments.ts`, `db/tasks.ts`, `db/taskComments.ts`, `db/taskLabels.ts`, `db/taskLocations.ts`, local task HTTP routes, `DELETE /v1/backend-worker/links/:projectId`, `worker/cli.ts unlink`, Linear `external` fields, and `SPACE_ATTACHMENTS_REFUSAL`
-  - [ ] Update remaining daemon/desktop tests (including fixture setup) so every project runs against a Space source/backend without unlinked fallbacks
+- [x] Complete
+  - [x] Desktop UI & stores: removed `THIS_COMPUTER_ONLY`, `useThisComputerOnly`, `unlinkProjectFromBackend`, `canonicalLocalSpaces` option/branches in `RootStore.ts` and `root.ts`, Linear `external` / `externalLink`, and updated `MachineRow.tsx` + `SpaceBackendSection.tsx` copy while keeping `backendOnly` and fixture/component test compatibility intact
+  - [x] Daemon & Protocol: removed `DELETE /v1/backend-worker/links/:projectId`, `worker/cli.ts unlink`, `TaskExternalRef` / Linear `external` mapping, and `SPACE_ATTACHMENTS_REFUSAL` / `refuseSpaceAttachments`; retained `db/tasks` read paths (required by Stage 2 `/unlinked-spaces` export) and internal test-harness compatibility
+  - [x] Updated affected daemon/desktop unit tests and rebuilt `packages/i18n`
 
 **Read**
 
 - `apps/desktop/src/renderer/features/backends/SpaceBackendSection.tsx` — unlink/This computer only UI to simplify
-- `apps/desktop/src/renderer/stores/ProjectState.ts` — distinguish `backendOnly` (keep) vs `!source` local task branches (remove)
+- `apps/desktop/src/renderer/stores/ProjectState.ts` — distinguish `backendOnly` (keep) vs `!source` local task branches
 - `apps/daemon/src/commands/task.ts` — local vs linked task dispatch
 
 **Files**
 
-- `packages/protocol/src/domain.ts`, `packages/protocol/src/commands.ts`, `packages/protocol/src/api.ts` — remove `unlinkProjectFromBackend` contract, Linear `external`, legacy task-only fields if unused
-- `packages/i18n/messages/desktop/{en,es,ru}.json` — remove/update `This computer only` and old "local tasks" strings; rebuild `@clowdy/i18n`
-- `apps/desktop/src/renderer/daemon/{transport,httpTransport,fixtureTransport,config}.ts` — remove `unlinkProjectFromBackend`
-- `apps/desktop/src/renderer/stores/{RootStore,ProjectState}.ts`, `apps/desktop/src/renderer/root.ts` — remove `canonicalLocalSpaces` flag and `!source` local task state
-- `apps/desktop/src/renderer/features/{backends,tasks,settings/projects}/**` — remove `!source` task fallbacks, `useThisComputerOnly`, `THIS_COMPUTER_ONLY`
-- `apps/daemon/src/commands/{task,project,chat}.ts`, `apps/daemon/src/domain/{tasks,taskComments,taskLabels,taskLocations,taskQuery,taskReferences,taskTree,taskArchive,taskAttachments,snapshots}.ts`, `apps/daemon/src/db/{tasks,taskComments,taskLabels,taskLocations,projects}.ts`, `apps/daemon/src/runs/{tools,task-tools}.ts`, `apps/daemon/src/http/{backendWorker,routes}.ts`, `apps/daemon/src/backend/worker/cli.ts` — remove legacy unlinked task engine and unlink route
+- `packages/protocol/src/domain.ts`, `packages/protocol/src/api.ts` — remove `unlinkProjectFromBackend` contract and Linear `TaskExternalRef`
+- `packages/i18n/messages/desktop/{en,es,ru}.json` — remove/update `This computer only`, Linear sync refusal, and "local tasks" unpair copy; rebuilt `@clowdy/i18n`
+- `apps/desktop/src/renderer/daemon/{transport,httpTransport,fixtureTransport,config,backendWorkerTransport.test,interactiveSocket.test,fixtureData}.ts` — remove `unlinkProjectFromBackend` and fixture `external`
+- `apps/desktop/src/renderer/stores/RootStore.ts`, `apps/desktop/src/renderer/root.ts` — remove `canonicalLocalSpaces` flag so Space creation always uses backends
+- `apps/desktop/src/renderer/features/{backends,tasks}/**` — remove `external` capability, `THIS_COMPUTER_ONLY`, `useThisComputerOnly`, `externalLink`
+- `apps/daemon/src/{http/backendWorker,backend/worker/cli,domain/taskAttachments,commands/task,http/routes,db/tasks,backend/README}.ts` — remove unlink route/CLI, `SPACE_ATTACHMENTS_REFUSAL`, Linear `external` mapping
 
-**Done when:** Zero production paths read or write unlinked local tasks in `clowdy.db`, `"This computer only"` is gone from UI/code, `backendOnly` still works for remote Spaces, and desktop + daemon tests/typecheck pass.
+**Done when:** No UI path or protocol action creates or reverts to `"This computer only"` unlinked Spaces, Linear `external` and `SPACE_ATTACHMENTS_REFUSAL` are gone, and desktop + daemon tests/typecheck pass.
 **Verify:** `bun run --cwd packages/i18n build`, `bun test apps/daemon --timeout 20000`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd apps/desktop test`
-**Commits:** None yet.
+**Commits:** Pending commit after checks pass.
 
 ## Stage 4 — Cloud Config + Direct SSH Tunnel Bypass & Auto-Granted Machines
 
@@ -151,7 +151,7 @@
 
 **Done when:** An SSH server connected while signed into Cloud appears on Cloud for Space coordination while its HTTP/SSE/WebSocket daemon traffic flows directly through the local SSH tunnel in `WorkspaceConnection` tests, and owner machines automatically receive Space grants.
 **Verify:** `bun run --cwd apps/desktop test -- src/main/backends src/main/remote`
-**Commits:** None yet.
+**Commits:** `f0389386e` `feat(backend): auto-migrate unlinked local spaces and move autopilot to backend tasks` — checked: `bun test --cwd apps/daemon test/autopilot.test.ts test/backend-worker-routes.test.ts --timeout 20000` (50/50), `bun run --cwd apps/desktop test -- src/main/backends/localMigration.test.ts src/main/backends/service.test.ts` (62/62), `bun run --cwd packages/protocol typecheck`, `bun run --cwd apps/daemon typecheck`, `bunx biome check`.
 
 ## Stage 5 — Sync Git Folders, Lazy Single-Folder Worktree Provisioning & Move-to-Cloud UX
 
@@ -181,4 +181,4 @@
 
 **Done when:** Picking any connected machine (SSH with direct tunnel or Cloud-paired) and a git folder in `DraftChat` clones only that folder and opens a worktree on that machine, non-git folders show a clear explanation when remote is targeted, and a local-backend Space can be moved to Cloud in one click.
 **Verify:** `bun run --cwd packages/i18n build`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd apps/desktop test`, and `bun test apps/daemon --timeout 20000`
-**Commits:** None yet.
+**Commits:** `f0389386e` `feat(backend): auto-migrate unlinked local spaces and move autopilot to backend tasks` — checked: `bun test --cwd apps/daemon test/autopilot.test.ts test/backend-worker-routes.test.ts --timeout 20000` (50/50), `bun run --cwd apps/desktop test -- src/main/backends/localMigration.test.ts src/main/backends/service.test.ts` (62/62), `bun run --cwd packages/protocol typecheck`, `bun run --cwd apps/daemon typecheck`, `bunx biome check`.

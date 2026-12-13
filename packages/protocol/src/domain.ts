@@ -577,13 +577,6 @@ export function isBlockedLabel(label: Pick<TaskLabel, 'name'>): boolean {
     return labelKey(label.name) === labelKey(BLOCKED_LABEL);
 }
 
-/** Where a task came from or is mirrored to. The internal list is the source of truth; providers are optional. */
-export interface TaskExternalRef {
-    provider: string;
-    externalId: string;
-    url?: string;
-}
-
 /** A declared current place, retained even when its chat or checkout disappears. */
 export interface TaskLocation {
     id: string;
@@ -623,7 +616,6 @@ export interface Task {
     /** Space member id (human or AI). The historical field name is retained on the wire. */
     assigneeUserId?: string;
     createdBy: Actor;
-    external?: TaskExternalRef;
     createdAt: number;
     updatedAt: number;
     /** When the task entered a closed status (`isClosedCategory`); absent while it is open. Unlike `updatedAt` it does not move with every edit. */

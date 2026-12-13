@@ -12,7 +12,6 @@ import {
     createdTaskId,
     dependencyCandidates,
     dependencyState,
-    externalLink,
     facetCount,
     facetCounts,
     filterTasks,
@@ -338,17 +337,6 @@ describe('adjacentStatus', () => {
         expect(adjacentStatus(statuses, 'removed', 1)).toBeUndefined();
         expect(adjacentStatus(statuses, 'removed', -1)).toBeUndefined();
         expect(adjacentStatus([], 'todo', 1)).toBeUndefined();
-    });
-});
-
-describe('sources', () => {
-    const linear = { provider: 'linear', externalId: 'ENG-1', url: 'https://linear.app/x/issue/ENG-1' };
-
-    it('links to the provider only for a web address', () => {
-        expect(externalLink(linear)).toEqual({ label: 'Linear', url: linear.url });
-        expect(externalLink({ ...linear, url: 'javascript:alert(1)' })).toBeNull();
-        expect(externalLink({ ...linear, url: undefined })).toBeNull();
-        expect(externalLink(undefined)).toBeNull();
     });
 });
 

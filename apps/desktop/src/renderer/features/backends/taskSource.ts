@@ -53,7 +53,6 @@ export type TaskCapability =
     | 'labelAdmin'
     | 'location'
     | 'chatTasks'
-    | 'external'
     | 'start'
     | 'referenceEdit';
 
@@ -102,9 +101,6 @@ export const UNSUPPORTED_REASON: Record<TaskCapability, string> = {
     },
     get chatTasks() {
         return m.desktop_connections_the_tasks_of_a_chat_of_a_shared_space_cannot_be_read_here();
-    },
-    get external() {
-        return m.desktop_connections_linear_sync_is_not_available_for_tasks_of_a_shared_space();
     },
     get start() {
         return m.desktop_connections_starting_chats_from_tasks_of_a_shared_space_comes_later();

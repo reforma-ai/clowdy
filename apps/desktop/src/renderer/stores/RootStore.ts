@@ -189,7 +189,6 @@ export interface RootStoreOptions {
     initialUi?: InitialProjectUi;
     /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
     backends?: Backends;
-    canonicalLocalSpaces?: boolean;
     primaryDaemonId?: string;
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
     wrapEnrolledTransport?: (transport: Transport) => Transport;
@@ -397,7 +396,6 @@ export class RootStore {
     disposed = false;
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
-    readonly #canonicalLocalSpaces: boolean;
     readonly #hasEnrolledFactory: boolean;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
@@ -409,7 +407,6 @@ export class RootStore {
             initialUi,
             activityEvent,
             backends,
-            canonicalLocalSpaces = false,
             primaryDaemonId,
             ensureWorkspace,
             wrapEnrolledTransport,
@@ -417,7 +414,6 @@ export class RootStore {
         }: RootStoreOptions = {}
     ) {
         this.#backends = backends;
-        this.#canonicalLocalSpaces = canonicalLocalSpaces;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#notify = notify;
@@ -1705,7 +1701,7 @@ export class RootStore {
                 return { ok: true, requestId: 'existing', data: { project: knownRemote, existing: true } };
             }
             let remoteBackend: { backendId: string; spaceId: string } | undefined;
-            if (this.#canonicalLocalSpaces && this.#backends?.available) {
+            if (this.#backends?.available) {
                 try {
                     const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                     if (!name) throw new Error('Enter a Space name');
@@ -1757,11 +1753,11 @@ export class RootStore {
                     project.folders.length === input.folders.length &&
                     project.folders.every(folder => input.folders.includes(folder.path))
             );
-        if (this.#canonicalLocalSpaces && this.#backends?.available && known) {
+        if (this.#backends?.available && known) {
             if (select) this.selectProject(known.id);
             return { ok: true, requestId: 'existing', data: { project: known, existing: true } };
         }
-        if (this.#canonicalLocalSpaces && this.#backends?.available) {
+        if (this.#backends?.available) {
             try {
                 const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                 if (!name) throw new Error('Enter a Space name');

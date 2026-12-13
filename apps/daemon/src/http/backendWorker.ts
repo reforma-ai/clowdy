@@ -291,15 +291,6 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 return json(link);
             },
         },
-        {
-            method: 'DELETE',
-            pattern: /^\/v1\/backend-worker\/links\/([^/]+)$/,
-            handle: (_request, _url, [projectId]) => {
-                workerStore().unlink(projectId);
-
-                return json({ ok: true });
-            },
-        },
     ];
 
     return routes.map(route => ({

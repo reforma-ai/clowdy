@@ -631,8 +631,6 @@ export interface Transport {
     leaveBackendWorker: (backendId: string) => Promise<void>;
     /** Makes a local project work on a backend Space: its tasks live there. */
     linkProjectToBackend: (projectId: string, request: WorkerBackendLinkRequest) => Promise<WorkerBackendLink>;
-    /** Takes the project back to local tasks. Nothing is moved or deleted on the backend. */
-    unlinkProjectFromBackend: (projectId: string) => Promise<void>;
     /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
     getDatabaseInfo: () => Promise<DatabaseInfo>;
     /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */

@@ -9,8 +9,6 @@ import { openSpaceBackendDialog } from './SpaceBackendDialog';
 
 import type { BackendSpace } from '@clowdy/protocol';
 
-export const THIS_COMPUTER_ONLY = 'This computer only';
-
 /** The name of the backend Space a link points at, once the backend answers; the id until then. */
 function useSpaceName(connectionId: string | undefined, spaceId: string | undefined): string | undefined {
     const [name, setName] = useState<string>();
@@ -46,11 +44,10 @@ export function SpaceBackendSection({ projectId, projectName }: { projectId: str
 
     if (!backends.available) return null;
 
-    const description = !link
-        ? m.desktop_connections_this_computer_only()
-        : connection
-          ? `${connectionName(connection)}, ${spaceName ?? m.desktop_connections_shared_space()}`
-          : m.desktop_connections_backend_unavailable();
+    const description =
+        link && connection
+            ? `${connectionName(connection)}, ${spaceName ?? m.desktop_connections_shared_space()}`
+            : m.desktop_connections_backend_unavailable();
 
     return (
         <SettingsLayout.Section title={m.desktop_connections_backend()}>

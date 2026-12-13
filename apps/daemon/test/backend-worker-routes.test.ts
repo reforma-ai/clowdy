@@ -53,7 +53,7 @@ async function setup() {
     return { store, url, harness, code, call };
 }
 
-test('pair, state, link, unlink and leave', async () => {
+test('pair, state, link, and leave', async () => {
     const { store, url, harness, code, call } = await setup();
     const project = harness.personal;
 
@@ -79,8 +79,7 @@ test('pair, state, link, unlink and leave', async () => {
         { projectId: project.id, backendId: store.backendId, spaceId: 'space-2' },
     ]);
 
-    expect((await call('DELETE', `/links/${project.id}`)).status).toBe(200);
-    expect(((await (await call('GET', '')).json()) as WorkerBackendState).links).toEqual([]);
+    expect((await call('DELETE', `/links/${project.id}`)).status).toBe(405);
 
     await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'space-1' });
     expect((await call('DELETE', `/memberships/${encodeURIComponent(store.backendId)}`)).status).toBe(200);

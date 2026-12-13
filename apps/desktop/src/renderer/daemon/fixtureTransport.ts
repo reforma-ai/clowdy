@@ -2603,10 +2603,6 @@ export class FixtureTransport implements Transport {
         return link;
     }
 
-    async unlinkProjectFromBackend(projectId: string): Promise<void> {
-        this.#backendWorker.links = this.#backendWorker.links.filter(link => link.projectId !== projectId);
-    }
-
     #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;
 
     async getArchiveRetention(): Promise<ArchiveRetentionSettings> {

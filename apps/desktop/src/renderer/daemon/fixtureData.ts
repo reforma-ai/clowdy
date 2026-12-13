@@ -2394,7 +2394,6 @@ export function createFixtureData(now = Date.now()): FixtureData {
         }),
         task(30, 'Admin: fleet table', 'backlog', {
             createdBy: { kind: 'provider', provider: 'linear' },
-            external: { provider: 'linear', externalId: 'ENG-412', url: 'https://linear.app/example/issue/ENG-412' },
         }),
         // A tree of tasks, as `task create --parent` makes it: Payments holds four tasks and one of them holds two, over most of the workflow, and the canceled
         // one is left out of the roll-up. Refund flow carries a checklist in its description, Card checkout the comments.

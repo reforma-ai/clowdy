@@ -6,7 +6,6 @@ import {
     prepareLocalSpace,
     selectAuthorizedSpace,
     unpairMachine,
-    useThisComputerOnly,
 } from './backendActions';
 import { Backends } from './backendsStore';
 import {
@@ -186,17 +185,7 @@ describe('linking a Space to a backend Space', () => {
     });
 });
 
-describe('leaving a link and a machine', () => {
-    it('removes the link and nothing on the backend', async () => {
-        await start({}, { memberships: [], links: [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }] });
-
-        await useThisComputerOnly(store, 'p1');
-
-        expect(daemon.unlinkProjectFromBackend).toHaveBeenCalledWith('p1');
-        expect(store.linkOf('p1')).toBeUndefined();
-        expect(bridge.request).not.toHaveBeenCalled();
-    });
-
+describe('leaving a machine', () => {
     it("forgets the membership when the unpaired machine is this computer's own", async () => {
         await start(
             { 'DELETE /v1/machines/machine_me': ok({ ok: true }) },

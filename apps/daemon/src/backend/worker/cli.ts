@@ -18,11 +18,10 @@ import type { EventEmitter } from 'node:events';
  *   memberships [--json]
  *   leave <backendId>
  *   link <projectId> <backendId> <spaceId>
- *   unlink <projectId>
  *   map-folder <backendId> <spaceId> <folderId> <absolute path>   (an existing checkout stands for a Space folder)
  */
 const USAGE =
-    'Expected remote [--url <url>] [--name <name>] [--ca <pem>] [--json], pair <url> <code> [name] [--ca <pem>] [--json], memberships [--json], leave <backend>, link <project> <backend> <space>, unlink <project>, map-folder <backend> <space> <folder> <path>';
+    'Expected remote [--url <url>] [--name <name>] [--ca <pem>] [--json], pair <url> <code> [name] [--ca <pem>] [--json], memberships [--json], leave <backend>, link <project> <backend> <space>, map-folder <backend> <space> <folder> <path>';
 
 function takeFlag(args: string[], flag: string): boolean {
     const index = args.indexOf(flag);
@@ -110,9 +109,6 @@ try {
             break;
         case 'link':
             store.link(rest[0], rest[1], rest[2]);
-            break;
-        case 'unlink':
-            store.unlink(rest[0]);
             break;
         case 'map-folder':
             if (!rest[3] || !isAbsolute(rest[3]))

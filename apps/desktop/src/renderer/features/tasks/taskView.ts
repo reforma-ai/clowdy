@@ -12,7 +12,6 @@ import type {
     RunId,
     RunTaskLink,
     Task,
-    TaskExternalRef,
     TaskId,
     TaskStatus,
     TaskStatusCategory,
@@ -272,13 +271,6 @@ const PROVIDER_NAMES: Record<string, string> = { linear: 'Linear' };
 
 export function providerName(provider: string): string {
     return PROVIDER_NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
-}
-
-/** The task in its provider, for "Open in Linear". Only web addresses: a provider's link is data, not a command. */
-export function externalLink(external: TaskExternalRef | undefined): { label: string; url: string } | null {
-    if (!external?.url || !/^https?:\/\//i.test(external.url)) return null;
-
-    return { label: providerName(external.provider), url: external.url };
 }
 
 /* --------------------------------- Activity -------------------------------- */

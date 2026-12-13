@@ -83,10 +83,10 @@ describe('Space backend section', () => {
         expect(text()).toBe('');
     });
 
-    it('says tasks stay on this computer while the Space has no link', async () => {
+    it('shows backend unavailable while the Space has no link', async () => {
         await draw();
 
-        expect(text()).toContain('This computer only');
+        expect(text()).toContain('Backend unavailable');
         expect(buttonNamed(container, 'Use this computer only')).toBeUndefined();
     });
 
@@ -99,7 +99,7 @@ describe('Space backend section', () => {
     it('ignores the link of another Space', async () => {
         await draw([{ projectId: 'p2', backendId: 'backend_team', spaceId: 's1' }]);
 
-        expect(text()).toContain('This computer only');
+        expect(text()).toContain('Backend unavailable');
     });
 
     it('opens the change flow with the connected backends to pick from', async () => {

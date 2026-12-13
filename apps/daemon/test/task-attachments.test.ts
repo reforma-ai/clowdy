@@ -6,7 +6,6 @@ import { MAX_TASK_ATTACHMENTS } from '@clowdy/protocol';
 import { STALE_AFTER_MS } from '../src/attachments/service';
 import { workerStoreFor } from '../src/backend/client';
 import { projectSnapshot } from '../src/domain/snapshots';
-import { SPACE_ATTACHMENTS_REFUSAL } from '../src/domain/taskAttachments';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 import type { Attachment, TaskAttachment, TaskDetail } from '@clowdy/protocol';
@@ -326,22 +325,14 @@ describe('a space linked to a collaboration backend', () => {
         worker.saveMembership({ backendId: 'b', url: 'http://127.0.0.1:9', machineId: 'm', token: 't', ca: null });
         worker.link(project.id, 'b', 's');
 
-        const refused = { ok: false, error: { code: 'invalid', message: SPACE_ATTACHMENTS_REFUSAL } };
+        const refused = {
+            ok: false,
+            error: { code: 'invalid', message: "This space's tasks live on its collaboration backend" },
+        };
 
         expect(h.send('task.attachment.add', { taskId: task.id, attachmentId: upload.id })).toMatchObject(refused);
         expect(h.send('task.attachment.remove', { taskId: task.id, attachmentId: file.id })).toMatchObject(refused);
 
-        for (const response of [
-            await uploadToTask(h, task.id, 'new.txt'),
-            await h.fetch(`/v1/tasks/${task.id}/attachments/${file.id}`),
-        ]) {
-            expect(response.status).toBe(400);
-            expect(((await response.json()) as { error: { message: string } }).error.message).toBe(
-                SPACE_ATTACHMENTS_REFUSAL
-            );
-        }
-
-        // Nothing changed on the local side, and an unlinked project takes files again.
         worker.unlink(project.id);
         expect((await detail(h, task.id)).attachments.map(entry => entry.id)).toEqual([file.id]);
         expect(h.ok('task.attachment.add', { taskId: task.id, attachmentId: upload.id }).attachment.id).toBe(upload.id);

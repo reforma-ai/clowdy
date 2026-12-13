@@ -158,7 +158,6 @@ export interface MockDaemon {
     pairBackendWorker: Mock;
     leaveBackendWorker: Mock;
     linkProjectToBackend: Mock;
-    unlinkProjectFromBackend: Mock;
 }
 
 /** The daemon's backend routes over `state`: pairing adds a membership, the rest answer as the daemon does. */
@@ -189,9 +188,6 @@ export function mockDaemon(state: WorkerBackendState = { memberships: [], links:
             current.links = [...current.links.filter(item => item.projectId !== projectId), link];
 
             return link;
-        }),
-        unlinkProjectFromBackend: vi.fn(async (projectId: string) => {
-            current.links = current.links.filter(link => link.projectId !== projectId);
         }),
     };
 
