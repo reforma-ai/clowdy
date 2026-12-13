@@ -162,11 +162,17 @@ describe('the batches', () => {
     });
 
     it('says when each batch was archived', async () => {
-        await mount({ before: [archive('t-20')] });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(new Date(2026, 11, 9, 12));
+            await mount({ before: [archive('t-20')] });
 
-        expect(
-            [...container.querySelectorAll('section header')].map(header => header.firstElementChild?.textContent)
-        ).toEqual(['Archived Dec 9, 2026', 'Archived Dec 7, 2026']);
+            expect(
+                [...container.querySelectorAll('section header')].map(header => header.firstElementChild?.textContent)
+            ).toEqual(['Archived Dec 9, 2026', 'Archived Dec 7, 2026']);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('puts the children of a task under it, sorted by workflow status within it, with the status of each', async () => {

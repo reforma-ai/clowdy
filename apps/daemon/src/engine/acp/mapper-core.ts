@@ -688,8 +688,10 @@ export interface Tokens {
 export function cacheOf(tokens: Tokens | null | undefined): CacheUsage | undefined {
     if (tokens?.cache !== undefined) return tokens.cache ?? undefined;
     if (tokens?.cachedReadTokens == null || tokens.inputTokens == null) return undefined;
+    const inputTokens = tokens.inputTokens + tokens.cachedReadTokens + (tokens.cachedWriteTokens ?? 0);
+    if (inputTokens === 0) return undefined;
     return {
-        inputTokens: tokens.inputTokens + tokens.cachedReadTokens + (tokens.cachedWriteTokens ?? 0),
+        inputTokens,
         readTokens: tokens.cachedReadTokens,
         writeTokens: tokens.cachedWriteTokens ?? 0,
     };
