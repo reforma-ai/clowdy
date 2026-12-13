@@ -419,7 +419,7 @@
     "desktop_conversation_comments_are_unavailable_in_this_draft": "Комментарии недоступны в этом черновике",
     "desktop_conversation_could_not_save_the_pending_message": "Не удалось сохранить неотправленное сообщение",
     "desktop_conversation_could_not_recover_the_queued_message": "Не удалось восстановить сообщение в очереди",
-    "desktop_conversation_remove_the_current_reply_before_editing_this_queued_message": "Чтобы изменить сообщение в очереди, сначала уберите текущую цитату",
+    "desktop_conversation_remove_the_current_reply_before_editing_this_queued_message": "Уберите цитату из черновика, чтобы изменить сообщение в очереди",
     "desktop_conversation_more_command_lines": [
         {
             "declarations": ["input count", "local category = count: plural"],

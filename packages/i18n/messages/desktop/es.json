@@ -417,7 +417,7 @@
     "desktop_conversation_comments_are_unavailable_in_this_draft": "Los comentarios no están disponibles en este borrador",
     "desktop_conversation_could_not_save_the_pending_message": "No se pudo guardar el mensaje pendiente",
     "desktop_conversation_could_not_recover_the_queued_message": "No se pudo recuperar el mensaje en cola",
-    "desktop_conversation_remove_the_current_reply_before_editing_this_queued_message": "Quita la respuesta actual antes de editar este mensaje en cola",
+    "desktop_conversation_remove_the_current_reply_before_editing_this_queued_message": "Quita la cita del borrador antes de editar este mensaje en cola",
     "desktop_conversation_more_command_lines": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -2589,7 +2589,7 @@
     "desktop_git_remote_delete_desc": "La rama de origin se elimina para todas las personas que usan el repositorio",
     "desktop_git_remote_delete": "Eliminar en origin",
     "desktop_git_change_base": "Rama base",
-    "desktop_git_merge_main_worktree": "Fusionar en el principal…",
+    "desktop_git_merge_main_worktree": "Fusionar en el worktree principal…",
     "desktop_git_branches_empty": "No hay ramas para mostrar",
     "desktop_git_show_unavailable_branches": "Mostrar ramas no disponibles",
     "desktop_git_new_branch": "Nueva rama…",

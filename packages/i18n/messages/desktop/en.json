@@ -417,7 +417,7 @@
     "desktop_conversation_comments_are_unavailable_in_this_draft": "Comments are unavailable in this draft",
     "desktop_conversation_could_not_save_the_pending_message": "Could not save the pending message",
     "desktop_conversation_could_not_recover_the_queued_message": "Could not recover the queued message",
-    "desktop_conversation_remove_the_current_reply_before_editing_this_queued_message": "Remove the current reply before editing this queued message",
+    "desktop_conversation_remove_the_current_reply_before_editing_this_queued_message": "Clear the quote from your draft before editing this queued message",
     "desktop_conversation_more_command_lines": [
         {
             "declarations": ["input count", "local category = count: plural"],
