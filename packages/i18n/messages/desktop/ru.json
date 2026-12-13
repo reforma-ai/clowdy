@@ -1186,7 +1186,7 @@
     "desktop_connections_copy_pairing_code": "Скопировать код сопряжения",
     "desktop_connections_generate_new_pairing_code": "Создать новый код сопряжения",
     "desktop_connections_new_code": "Новый код",
-    "desktop_connections_connect_to_another_machine": "Подключиться к другому устройству",
+    "desktop_connections_connect_to_another_machine": "Управлять другим устройством",
     "desktop_connections_enter_the_server_address": "Введите адрес сервера",
     "desktop_connections_enter_an_address_such_as_https_server_example": "Введите адрес, например https://server.example",
     "desktop_connections_enter_the_member_credential": "Введите учётные данные участника",

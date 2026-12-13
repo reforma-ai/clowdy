@@ -374,7 +374,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another device');
+        expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         expect(document.body.querySelectorAll('[data-separator]')).toHaveLength(1);
 
@@ -466,7 +466,7 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Pairing code required');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another device');
+        expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         await press(buttonNamed(document.body, 'Cancel'));
         await settle();
