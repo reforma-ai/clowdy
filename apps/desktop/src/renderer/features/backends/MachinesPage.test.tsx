@@ -374,7 +374,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another device');
+        expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         expect(document.body.querySelectorAll('[data-separator]')).toHaveLength(1);
 
@@ -466,15 +466,23 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Pairing code required');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another device');
+        expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         await press(buttonNamed(document.body, 'Cancel'));
         await settle();
 
         await press(buttonNamed(section, 'Connect device'));
         await settle();
-        expect(text(document.body)).toContain('Pairing code');
-        expect(text(document.body)).toContain('SSH connection');
+        expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+        expect(buttonNamed(document.body, 'Desktop')).not.toBeNull();
+        expect(buttonNamed(document.body, 'Linux server')).not.toBeNull();
+        expect(buttonNamed(document.body, 'SSH')).not.toBeNull();
+
+        await press(buttonNamed(document.body, 'SSH'));
+        await settle();
+        expect(text(document.body)).toContain('Connect directly over SSH');
+        expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
+        expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {

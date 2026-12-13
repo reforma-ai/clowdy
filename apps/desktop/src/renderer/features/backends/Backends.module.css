@@ -343,11 +343,6 @@
     min-width: 0;
 }
 
-.remoteSectionAction {
-    display: flex;
-    justify-content: flex-end;
-}
-
 .machinesList {
     display: flex;
     flex-direction: column;
