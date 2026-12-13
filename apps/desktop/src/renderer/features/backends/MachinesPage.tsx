@@ -358,7 +358,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 {`Use a pairing code to access ${computerPhrase} from another device`}
                                             </Text>
                                             <Button
-                                                variant="filling"
+                                                variant="ghost"
                                                 color="secondary"
                                                 size="sm"
                                                 isPending={openingPairing}
