@@ -237,7 +237,7 @@ export function RemoteMenu({
         !facts.changingBase &&
         (creating || (!mergePrimary && view.action === undefined) || facts.switching || mainGated !== undefined);
     const offHint = creating
-        ? `A ${forgeWords(facts.provider).request} is being created`
+        ? m.desktop_git_request_creating({ request: forgeWords(facts.provider).request })
         : facts.switching
           ? m.desktop_workspace_the_branch_is_being_changed_text()
           : (mainGated ?? view.title);

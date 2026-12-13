@@ -20,8 +20,8 @@ export interface ForgeWords {
 const GITHUB: ForgeWords = {
     site: 'GitHub',
     cli: 'GitHub CLI',
-    request: 'pull request',
-    Request: 'Pull request',
+    request: 'PR',
+    Request: 'PR',
     short: 'PR',
     reference: number => `#${number}`,
 };

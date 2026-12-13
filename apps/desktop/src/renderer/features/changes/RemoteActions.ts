@@ -4,6 +4,7 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
+import { forgeWords } from './forgeWords';
 import { type PlaceFacts, placeRef } from './gitFacts';
 import { issuingChat, withIssuingChat } from './gitHubIdentityGate';
 import { enqueueRepoAction } from './repoQueue';
@@ -243,7 +244,7 @@ export class RemoteActions {
             failure: {
                 action,
                 message: this.facts.creatingPullRequest
-                    ? 'A pull request is being created'
+                    ? m.desktop_git_request_creating({ request: forgeWords(this.facts.provider).request })
                     : m.desktop_workspace_the_branch_is_being_changed_text(),
             },
         };

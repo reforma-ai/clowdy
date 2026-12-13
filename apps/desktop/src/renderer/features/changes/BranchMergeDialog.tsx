@@ -160,7 +160,7 @@ function mergeBlock(
         return {
             message: m.desktop_git_checkout_to_merge_reopen({ target }),
             ...(request && {
-                hint: `If ${target} is on your remote, you can create a ${request} targeting it instead`,
+                hint: m.desktop_git_checkout_to_merge_request_hint({ target, request }),
             }),
         };
 

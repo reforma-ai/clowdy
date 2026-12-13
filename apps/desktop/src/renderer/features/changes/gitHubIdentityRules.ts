@@ -40,7 +40,7 @@ export const IDENTITY_LABELS: Record<GitHubIdentityChoice, string> = {
 export const NOT_OWNER = 'Only the machine owner can use their own account';
 export const OWNER_UNCONFIRMED = "Couldn't confirm the machine owner";
 export const TEAM_UPSTREAM = "Upstream isn't tracked after a team push";
-export const TEAM_PR_STATUS = "Pull request status isn't available with the team app";
+export const TEAM_PR_STATUS = "PR status isn't available with the team app";
 export const CHOOSE_IDENTITY = 'Choose a GitHub identity';
 export const FOLDER_UNKNOWN = "Couldn't find the chat's Space folder";
 export const CHECKING_IDENTITY = 'Checking the GitHub identity';
@@ -95,7 +95,7 @@ export function teamOperationReason(
     if (!grant) return teamUnavailable(repository, grant);
     if (grant.operations.includes(operation)) return undefined;
     return operation === 'create_pull_request'
-        ? `Your team can't create pull requests in ${repository}`
+        ? `Your team can't create PRs in ${repository}`
         : `Your team has no ${operation} access to ${repository}`;
 }
 
@@ -109,7 +109,7 @@ export function teamRefusalWords(
     // The backend's own words for a refusal that is not the grant (a Git operation that failed) are shown as they are; the generic refusal means the grant.
     if (status === 403 && (!message || message === NO_ACCESS)) {
         return operation === 'create_pull_request'
-            ? `Your team can't create pull requests in ${repository}`
+            ? `Your team can't create PRs in ${repository}`
             : `Your team has no ${operation} access to ${repository}`;
     }
     if (status === 0) return m.desktop_connections_can_t_reach_the_backend();

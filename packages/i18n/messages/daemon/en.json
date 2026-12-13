@@ -169,6 +169,6 @@
     "daemon_codex_no_plan_limits": "There are no plan limits: Codex is not signed in with ChatGPT",
     "daemon_codex_no_reported_limits": "Codex reported no limits for this plan",
     "daemon_cursor_login_unavailable": "Clowdy could not read the Cursor login, so the limits are not shown",
-    "daemon_copilot_text_cost": "Each commit message, pull request description and chat title counts as one premium request",
-    "daemon_copilot_commit_message_desc": "Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, pull request description and chat title counts as one premium request."
+    "daemon_copilot_text_cost": "Each commit message, PR description and chat title counts as one premium request",
+    "daemon_copilot_commit_message_desc": "Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, PR description and chat title counts as one premium request."
 }

@@ -1607,7 +1607,7 @@ describe('merging branches from the sync menu', () => {
 
         alert = dialog().querySelector('[role="alert"]');
         expect(alert?.textContent).toContain('Check out dev in the main worktree or another worktree');
-        expect(alert?.textContent).toContain('If dev is on your remote, you can create a pull request targeting it');
+        expect(alert?.textContent).toContain('If dev is on your remote, you can create a PR targeting it');
         expect(button('Create merge commit').disabled).toBe(true);
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'preview']);
     });
@@ -1865,8 +1865,8 @@ describe('Create PR in the sidebar', () => {
             return info.isRepository ? { ...info, gitHubCreate: true } : info;
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
-        expect(buttonOf('More pull request actions')).toBeDefined();
-        await press(buttonOf('More pull request actions')!);
+        expect(buttonOf('More PR actions')).toBeDefined();
+        await press(buttonOf('More PR actions')!);
         await settle();
         await press(item('Create PR on GitHub'));
         await settle();
@@ -1925,9 +1925,9 @@ describe('Create PR in the sidebar', () => {
         expect(progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
         expect(close).not.toHaveBeenCalled();
         expect(success).not.toHaveBeenCalled();
-        expect(buttonOf('Stop generating pull request')?.disabled).toBe(false);
+        expect(buttonOf('Stop generating PR')?.disabled).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
-        expect(buttonOf('More pull request actions')?.disabled).toBe(true);
+        expect(buttonOf('More PR actions')?.disabled).toBe(true);
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
@@ -1945,7 +1945,7 @@ describe('Create PR in the sidebar', () => {
         expect(confirmation?.press?.label).toBe('Open PR #128');
         confirmation?.press?.onPress();
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
     });
 
     it('stops during generation, waits for late completion and refreshes before a retry', async () => {
@@ -1965,7 +1965,7 @@ describe('Create PR in the sidebar', () => {
                 throw new Error('Cancelled');
             });
         await press(createPRButton()!);
-        const stop = buttonOf('Stop generating pull request')!;
+        const stop = buttonOf('Stop generating PR')!;
         expect(stop.disabled).toBe(false);
         await press(stop);
         expect(stop.disabled).toBe(true);
@@ -1980,7 +1980,7 @@ describe('Create PR in the sidebar', () => {
         await press(createPRButton()!);
         await settle();
         expect(create).toHaveBeenCalledTimes(2);
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
     });
 
     it('refreshes a pull request created after cancellation', async () => {
@@ -1995,11 +1995,11 @@ describe('Create PR in the sidebar', () => {
             return original(project, place, target);
         });
         await press(createPRButton()!);
-        await press(buttonOf('Stop generating pull request')!);
+        await press(buttonOf('Stop generating PR')!);
         await act(async () => release());
         await settle();
         expect(alert()).toBeNull();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
     });
 
     it('keeps the stop action after navigating through other workspaces', async () => {
@@ -2018,7 +2018,7 @@ describe('Create PR in the sidebar', () => {
         }
         model = placeChangesOf(transport, facts.of(WORKTREE));
         await draw();
-        await press(buttonOf('Stop generating pull request')!);
+        await press(buttonOf('Stop generating PR')!);
         expect(signal.aborted).toBe(true);
         await act(async () => gate.reject(signal.reason));
         await settle();
@@ -2042,7 +2042,7 @@ describe('Create PR in the sidebar', () => {
         const push = vi.spyOn(transport, 'pushGit');
         const create = vi.spyOn(transport, 'createGitPullRequest');
         await press(createPRButton()!);
-        await press(buttonOf('Stop generating pull request')!);
+        await press(buttonOf('Stop generating PR')!);
         await act(async () => release());
         await settle();
         expect(push).not.toHaveBeenCalled();
@@ -2070,7 +2070,7 @@ describe('Create PR in the sidebar', () => {
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
         await press(createPRButton()!);
-        await press(buttonOf('Stop generating pull request')!);
+        await press(buttonOf('Stop generating PR')!);
         await act(async () => release());
         await settle();
         expect(create).not.toHaveBeenCalled();
@@ -2093,11 +2093,11 @@ describe('Create PR in the sidebar', () => {
             await gate.promise;
             return result;
         });
-        await press(buttonOf('More pull request actions')!);
+        await press(buttonOf('More PR actions')!);
         await settle();
         await press(item('Create PR on GitHub'));
         expect(createPRButton()?.hasAttribute('data-pending')).toBe(true);
-        expect(buttonOf('Stop generating pull request')).toBeUndefined();
+        expect(buttonOf('Stop generating PR')).toBeUndefined();
         await act(async () => gate.resolve());
         await settle();
         expect(opened).toHaveLength(1);
@@ -2117,7 +2117,7 @@ describe('Create PR in the sidebar', () => {
         const main = createPRButton()!;
         main.focus();
         expect(document.activeElement).toBe(main);
-        expect(buttonOf('More pull request actions')).toBeUndefined();
+        expect(buttonOf('More PR actions')).toBeUndefined();
 
         act(() =>
             runInAction(() => {
@@ -2126,7 +2126,7 @@ describe('Create PR in the sidebar', () => {
                 model.facts.pullRequest.value = { ...current, gitHubCreate: true };
             })
         );
-        expect(buttonOf('More pull request actions')).toBeDefined();
+        expect(buttonOf('More PR actions')).toBeDefined();
         expect(document.activeElement).toBe(main);
 
         act(() =>
@@ -2138,7 +2138,7 @@ describe('Create PR in the sidebar', () => {
                 model.facts.pullRequest.value = withoutBrowser;
             })
         );
-        expect(buttonOf('More pull request actions')).toBeUndefined();
+        expect(buttonOf('More PR actions')).toBeUndefined();
         expect(document.activeElement).toBe(main);
     });
 
@@ -2151,7 +2151,7 @@ describe('Create PR in the sidebar', () => {
                 model.facts.pullRequest.value = { ...current, gitHubCreate: true };
             })
         );
-        await press(buttonOf('More pull request actions')!);
+        await press(buttonOf('More PR actions')!);
         await settle();
         const menuItem = item('Create PR on GitHub');
         act(() => menuItem.focus());
@@ -2182,12 +2182,12 @@ describe('Create PR in the sidebar', () => {
                 })
             );
         setBrowser(true);
-        act(() => buttonOf('More pull request actions')!.focus());
+        act(() => buttonOf('More PR actions')!.focus());
         setBrowser(false);
         await vi.waitFor(() => expect(document.activeElement).toBe(createPRButton()));
 
         setBrowser(true);
-        act(() => buttonOf('More pull request actions')!.focus());
+        act(() => buttonOf('More PR actions')!.focus());
         const outside = syncButton();
         act(() => outside.focus());
         setBrowser(false);
@@ -2259,8 +2259,7 @@ describe('Create PR in the sidebar', () => {
                 };
             },
         });
-        const row = (number: number) =>
-            container.querySelector(`[role="row"][aria-label^="Open pull request ${number} "]`);
+        const row = (number: number) => container.querySelector(`[role="row"][aria-label^="Open PR ${number} "]`);
         const archive = vi.spyOn(transport, 'setGitPullRequestArchived');
 
         expect(row(128)?.querySelector('[data-check="passed"]')?.textContent).toBe('3');
@@ -2309,16 +2308,15 @@ describe('Create PR in the sidebar', () => {
                 };
             },
         });
-        const row = (number: number) =>
-            container.querySelector(`[role="row"][aria-label^="Open pull request ${number} "]`);
-        expect(row(125)?.closest('[aria-label="Pull requests"]')).not.toBeNull();
+        const row = (number: number) => container.querySelector(`[role="row"][aria-label^="Open PR ${number} "]`);
+        expect(row(125)?.closest('[aria-label="PRs"]')).not.toBeNull();
         expect(row(120)).toBeNull();
         expect(row(128)).toBeNull();
         await press(buttonOf('Archived PR')!);
         await settle();
-        expect(row(125)?.closest('[aria-label="Pull requests"]')).not.toBeNull();
-        expect(row(120)?.closest('[aria-label="Archived pull requests"]')).not.toBeNull();
-        expect(row(128)?.closest('[aria-label="Archived pull requests"]')).not.toBeNull();
+        expect(row(125)?.closest('[aria-label="PRs"]')).not.toBeNull();
+        expect(row(120)?.closest('[aria-label="Archived PRs"]')).not.toBeNull();
+        expect(row(128)?.closest('[aria-label="Archived PRs"]')).not.toBeNull();
     });
 
     it('shares the current open PR before the branch history includes it', async () => {
@@ -2336,7 +2334,7 @@ describe('Create PR in the sidebar', () => {
         });
         expect(fact.value?.pullRequests.map(pr => pr.number)).toEqual([125]);
         expect(fact.pullRequests.map(pr => pr.number)).toEqual([125, 128]);
-        const active = () => container.querySelector('[aria-label="Pull requests"]');
+        const active = () => container.querySelector('[aria-label="PRs"]');
         expect(active()?.textContent).toContain('PR #128');
 
         // A place read can lose the current PR before the separate branch history catches up.
@@ -2365,7 +2363,7 @@ describe('Create PR in the sidebar', () => {
             gitWrites: { clean: true, remote: 'level' },
         });
 
-        const previous = container.querySelector('[role="row"][aria-label^="Open pull request 125 "]')!;
+        const previous = container.querySelector('[role="row"][aria-label^="Open PR 125 "]')!;
         const create = createPRButton()!;
         expect(previous).not.toBeNull();
         expect(syncButton().compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -2416,7 +2414,7 @@ describe('Create PR in the sidebar', () => {
             await model.facts.status.refresh();
         });
         await vi.waitFor(() =>
-            expect(container.querySelector('[role="row"][aria-label^="Open pull request 190 "]')).not.toBeNull()
+            expect(container.querySelector('[role="row"][aria-label^="Open PR 190 "]')).not.toBeNull()
         );
         expect(
             branchPullRequestsOf(transport).workspaceHistoryBranch(FIXTURE_PROJECT_ID, currentPlace.workspace!, {
@@ -2432,9 +2430,9 @@ describe('Create PR in the sidebar', () => {
         });
         await settle();
 
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 190 "]')).not.toBeNull();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 125 "]')).toBeNull();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128 "]')).toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 190 "]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 125 "]')).toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128 "]')).toBeNull();
         expect(syncButton()).toBeNull();
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Archive PR #190')).toBeUndefined();
@@ -2443,7 +2441,7 @@ describe('Create PR in the sidebar', () => {
     it('shows a pull request row with its title, number and check counts', async () => {
         await start();
 
-        const pr = container.querySelector('[role="row"][aria-label^="Open pull request 128"]')!;
+        const pr = container.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
         expect(pr.textContent).toContain('Charge a weekend surcharge');
         expect(pr.textContent).toContain('PR #128');
         expect(pr.closest('[role="grid"]')?.getAttribute('data-size')).toBe('sm');
@@ -2465,7 +2463,7 @@ describe('Create PR in the sidebar', () => {
             },
         });
 
-        const pr = container.querySelector('[role="row"][aria-label^="Open pull request 31"]')!;
+        const pr = container.querySelector('[role="row"][aria-label^="Open PR 31"]')!;
 
         expect(pr.querySelector('svg[data-state="merged"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('3 passed');
@@ -2480,7 +2478,7 @@ describe('Create PR in the sidebar', () => {
             },
         });
 
-        const pr = container.querySelector('[role="row"][aria-label^="Open pull request 54"]')!;
+        const pr = container.querySelector('[role="row"][aria-label^="Open PR 54"]')!;
 
         expect(pr.textContent).toContain('PR #54');
         expect(pr.textContent).toContain('PR #54Draft');
@@ -2513,7 +2511,7 @@ describe('Create PR in the sidebar', () => {
         expect(commit).not.toHaveBeenCalled();
         expect(pull).not.toHaveBeenCalled();
         expect(sync).not.toHaveBeenCalled();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
     });
 
     it('refuses creation if the branch changes during the push and blocks competing actions', async () => {
@@ -2588,7 +2586,7 @@ describe('Create PR in the sidebar', () => {
         );
         vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
         const push = vi.spyOn(transport, 'pushGit');
-        await press(buttonOf(host === 'gitlab' ? 'Create merge request' : 'Create pull request on GitHub')!);
+        await press(buttonOf(host === 'gitlab' ? 'Create merge request' : 'Create PR on GitHub')!);
         await settle();
         expect(push).toHaveBeenCalledTimes(1);
         expect(opened).toEqual([
@@ -2617,7 +2615,7 @@ describe('Create PR in the sidebar', () => {
         );
         vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
         vi.spyOn(transport, 'pushGit').mockRejectedValueOnce(new TransportError('Push rejected', 409, 'Fetch first'));
-        await press(buttonOf('Create pull request on GitHub')!);
+        await press(buttonOf('Create PR on GitHub')!);
         await settle();
         expect(opened).toEqual([]);
         expect(alert()?.textContent).toContain('Push rejected');
@@ -2689,7 +2687,7 @@ describe('Create PR in the sidebar', () => {
         expect(push).toHaveBeenCalledTimes(1);
         expect(create).not.toHaveBeenCalled();
         expect(opened).toEqual([]);
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 9"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 9"]')).not.toBeNull();
     });
 
     it('creates a PR for a branch that is level with its upstream, or only behind it', async () => {
@@ -2698,7 +2696,7 @@ describe('Create PR in the sidebar', () => {
 
         expect(opened).toEqual([]);
         await settle();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
     });
 
     it('hides Create PR when a branch diverged from origin', async () => {
@@ -2711,7 +2709,7 @@ describe('Create PR in the sidebar', () => {
         await start({ tweak: noPullRequest, key: CHECKOUT });
 
         expect(createPRButton()).toBeUndefined();
-        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        expect(buttonOf('Create PR on GitHub')).toBeUndefined();
     });
 
     it('hides GitHub and GitLab creation when no commits are ahead of the base', async () => {
@@ -2727,7 +2725,7 @@ describe('Create PR in the sidebar', () => {
             })
         );
         expect(createPRButton()).toBeUndefined();
-        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        expect(buttonOf('Create PR on GitHub')).toBeUndefined();
         act(() =>
             runInAction(() => {
                 const info = model.facts.pullRequest.value;
@@ -2755,7 +2753,7 @@ describe('Create PR in the sidebar', () => {
         await press(createPRButton()!);
         expect(opened).toEqual([]);
         await settle();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
 
         act(() => root.unmount());
         stop();
@@ -2771,8 +2769,8 @@ describe('Create PR in the sidebar', () => {
 
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
-        expect(container.textContent).not.toContain('GitHub pull requests');
-        expect(container.textContent).not.toContain('Pull requests unavailable');
+        expect(container.textContent).not.toContain('GitHub PRs');
+        expect(container.textContent).not.toContain('PRs unavailable');
         await press(buttonOf('Open repository in browser')!);
         expect(opened).toEqual(['https://git.example.com/acme/app']);
     });
@@ -2811,7 +2809,7 @@ describe('Create PR in the sidebar', () => {
         const push = vi.spyOn(transport, 'pushGit');
         const create = vi.spyOn(transport, 'createGitPullRequest');
 
-        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        expect(buttonOf('Create PR on GitHub')).toBeUndefined();
         expect(buttonOf('Create merge request')).toBeUndefined();
         expect(createPRButton()?.disabled).toBe(false);
         await press(createPRButton()!);
@@ -2917,12 +2915,12 @@ describe('Create PR in the sidebar', () => {
             );
             vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(model.facts.pullRequest.value!);
             if (access === 'ready') {
-                expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
-                await press(buttonOf('More pull request actions')!);
+                expect(buttonOf('Create PR on GitHub')).toBeUndefined();
+                await press(buttonOf('More PR actions')!);
                 await settle();
                 await press(item('Create PR on GitHub'));
             } else {
-                await press(buttonOf('Create pull request on GitHub')!);
+                await press(buttonOf('Create PR on GitHub')!);
             }
             await settle();
             expect(opened).toEqual(['https://github.com/acme/app/compare/main...clowdy%2Fab12cd34?quick_pull=1']);
@@ -2940,8 +2938,8 @@ describe('Create PR in the sidebar', () => {
                 model.facts.pullRequest.value = { ...current, gitHubCreate: true };
             })
         );
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
-        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
+        expect(buttonOf('Create PR on GitHub')).toBeUndefined();
     });
 
     it('disables browser creation while facts are stale', async () => {
@@ -2957,7 +2955,7 @@ describe('Create PR in the sidebar', () => {
                 model.facts.status.stale = true;
             })
         );
-        expect(buttonOf('More pull request actions')?.disabled).toBe(true);
+        expect(buttonOf('More PR actions')?.disabled).toBe(true);
         expect(opened).toEqual([]);
     });
 
@@ -2968,7 +2966,7 @@ describe('Create PR in the sidebar', () => {
             },
             gitWrites: { remote: 'behind' },
         });
-        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        expect(buttonOf('Create PR on GitHub')).toBeUndefined();
     });
 
     it('does not offer creation for an unidentified host', async () => {

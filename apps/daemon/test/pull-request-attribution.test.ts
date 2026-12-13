@@ -79,7 +79,7 @@ test('a conflict is reported to the app instead of an internal failure', async (
             ok: false,
             error: {
                 code: 'conflict',
-                message: 'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                message: 'PR attribution preferences conflict; resolve this in Source Control settings',
             },
         });
         const resolved = await h.fetch('/v1/pull-request-attribution', {

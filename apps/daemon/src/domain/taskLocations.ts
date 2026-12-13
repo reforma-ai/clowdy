@@ -27,10 +27,10 @@ function validate(store: Store, projectId: string, fields: Partial<Fields>): voi
         try {
             url = new URL(fields.prUrl);
         } catch {
-            throw invalid('The pull request URL is invalid');
+            throw invalid('The PR URL is invalid');
         }
         if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) {
-            throw invalid('The pull request URL must be HTTPS without credentials');
+            throw invalid('The PR URL must be HTTPS without credentials');
         }
     }
 }

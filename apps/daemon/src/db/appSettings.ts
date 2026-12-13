@@ -18,7 +18,7 @@ import { conflict, invalid } from '../errors';
 import type { Database } from 'bun:sqlite';
 import type { ContextPolicyRecord, ContextRecord, ToolDenyRecord } from '@clowdy/protocol';
 
-const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
+const ATTRIBUTION_CONFLICT = 'PR attribution preferences conflict; resolve this in Source Control settings';
 
 export function readBrowserSiteAccess(db: Database): import('@clowdy/protocol').BrowserSiteAccess {
     const value = db
@@ -87,7 +87,7 @@ export function readPullRequestAttribution(db: Database): boolean {
         .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'pullRequestAttribution'")
         .get()?.value;
     if (value === undefined) return true;
-    if (value !== 'true' && value !== 'false') throw invalid('Pull request attribution could not be read');
+    if (value !== 'true' && value !== 'false') throw invalid('PR attribution could not be read');
     return value === 'true';
 }
 

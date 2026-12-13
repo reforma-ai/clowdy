@@ -1250,10 +1250,10 @@ export class BackendTasks {
     private pullRequest(value: unknown): string {
         let url: URL | undefined;
         try {
-            url = new URL(text(value, 'The pull request URL', 2000));
+            url = new URL(text(value, 'The PR URL', 2000));
         } catch {}
         if (!url || url.protocol !== 'https:' || url.username || url.password)
-            throw invalid('The pull request URL must be HTTPS without credentials');
+            throw invalid('The PR URL must be HTTPS without credentials');
         return url.href;
     }
 

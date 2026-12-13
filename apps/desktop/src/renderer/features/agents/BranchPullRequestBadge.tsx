@@ -53,14 +53,14 @@ export function BranchPullRequestBadge({
     const first = pullRequests[0]!;
     const summary =
         pullRequests.length === 1
-            ? `${first.state === 'open' ? 'Open' : first.state === 'draft' ? 'Draft' : 'Merged'} pull request #${first.number}`
+            ? `${first.state === 'open' ? 'Open' : first.state === 'draft' ? 'Draft' : 'Merged'} PR #${first.number}`
             : detail;
     const prLabel = `${summary}${fact?.stale ? ' (last known)' : ''}`;
     const target = pullRequests.find(pr => pr.state === 'open') ?? first;
     const label = crossWorktree
         ? `${m.desktop_conversation_thread_works_in_a_different_worktree()}\n${prLabel}`
         : prLabel;
-    const accessibleLabel = pullRequests.length > 1 ? `${label}, open pull request #${target.number}` : label;
+    const accessibleLabel = pullRequests.length > 1 ? `${label}, open PR #${target.number}` : label;
     const tooltip = crossWorktree ? (
         <>
             {m.desktop_conversation_thread_works_in_a_different_worktree()}

@@ -13,7 +13,7 @@ import type { AgentUsage } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead } from './types';
 
 /** What a run for text costs, as Copilot's own `result` event reports it (`premiumRequests: 1`). Said where the person chooses Copilot for text. */
-const TEXT_COST = 'Each commit message, pull request description and chat title counts as one premium request';
+const TEXT_COST = 'Each commit message, PR description and chat title counts as one premium request';
 
 /** What the card says when Copilot asked for authentication: its chats may still work (see `copilotRead`). */
 const NO_TEXT_LOGIN =

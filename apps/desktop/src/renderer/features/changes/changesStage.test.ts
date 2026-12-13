@@ -57,7 +57,7 @@ describe('changesSummary', () => {
         expect(changesSummary(status({ entries: files(4) }, 2), pullRequest())).toMatchObject({
             stage: 'pullRequest',
             uncommitted: 4,
-            stageLine: 'Pull request #12 is open',
+            stageLine: 'PR #12 is open',
             uncommittedLine: '4 uncommitted files',
         });
     });
@@ -94,7 +94,7 @@ describe('changesSummary', () => {
         ).toBe('clean');
         expect(changesSummary(status({}, 3), pullRequest({ state: 'merged' }))).toMatchObject({
             stage: 'merged',
-            stageLine: 'Pull request #12 is merged',
+            stageLine: 'PR #12 is merged',
         });
     });
 
@@ -141,17 +141,15 @@ describe('changesSummary', () => {
     it('is a pull request while one is open or a draft, and says when its checks are running', () => {
         expect(changesSummary(status({}, 3), pullRequest())).toMatchObject({
             stage: 'pullRequest',
-            stageLine: 'Pull request #12 is open',
+            stageLine: 'PR #12 is open',
         });
-        expect(changesSummary(status({}, 3), pullRequest({ state: 'draft' }))?.stageLine).toBe(
-            'Draft pull request #12'
-        );
+        expect(changesSummary(status({}, 3), pullRequest({ state: 'draft' }))?.stageLine).toBe('Draft PR #12');
         expect(
             changesSummary(
                 status({}, 3),
                 pullRequest({ checks: { state: 'pending', passing: 1, failing: 0, pending: 1, skipped: 0 } })
             )?.stageLine
-        ).toBe('Pull request #12 is open, checks are running');
+        ).toBe('PR #12 is open, checks are running');
     });
 
     it('is a problem for a merge with conflicts, a paused rebase, failing checks, requested changes or a pull request that conflicts', () => {
@@ -174,7 +172,7 @@ describe('changesSummary', () => {
             'Changes requested on #12'
         );
         expect(changesSummary(status(), pullRequest({ mergeability: 'conflicts' }))?.stageLine).toBe(
-            'Pull request #12 conflicts with main'
+            'PR #12 conflicts with main'
         );
     });
 

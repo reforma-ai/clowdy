@@ -83,7 +83,7 @@ export class CreatePullRequests {
         const repo = address && parseRemote(address);
         if (!repo || hostAccess(repo)) throw invalid('Add a GitHub.com origin remote');
         const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${target.branch}`;
-        if (this.#running.has(key)) throw conflict('A pull request is already being created for this branch');
+        if (this.#running.has(key)) throw conflict('A PR is already being created for this branch');
         this.#running.add(key);
         try {
             const provider = this.agents
@@ -127,7 +127,7 @@ export class CreatePullRequests {
                     withRepository(call =>
                         Promise.all([
                             read(call, `${path}/git/ref/heads/${encodeURIComponent(target.branch)}`, () => {
-                                throw conflict('Publish the current branch before creating a pull request');
+                                throw conflict('Publish the current branch before creating a PR');
                             }),
                             read(
                                 call,
@@ -139,9 +139,9 @@ export class CreatePullRequests {
                 if (branch !== target.branch || commit !== target.commit || currentAddress !== address)
                     throw conflict('The branch or remote changed; refresh and try again');
                 if (asString(asObject(asObject(refs)?.object)?.sha) !== target.commit)
-                    throw conflict('Publish the current branch before creating a pull request');
+                    throw conflict('Publish the current branch before creating a PR');
                 if (!Array.isArray(pulls)) throw unavailable(UNREADABLE);
-                if (pulls.length) throw conflict('A pull request already exists for this branch; refresh Changes');
+                if (pulls.length) throw conflict('A PR already exists for this branch; refresh Changes');
                 if (
                     comparison.state !== 'ready' ||
                     comparison.name !== target.base.name ||
@@ -162,19 +162,19 @@ export class CreatePullRequests {
                 if (baseName === target.branch) throw invalid('Choose a branch other than the comparison base');
                 const base = await withRepository(call =>
                     read(call, `${path}/git/ref/heads/${encodeURIComponent(baseName)}`, () => {
-                        throw conflict('Publish the base branch before creating a pull request');
+                        throw conflict('Publish the base branch before creating a PR');
                     })
                 );
                 const baseCommit = asString(asObject(asObject(base)?.object)?.sha);
                 if (!baseCommit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit))
                     throw unavailable("GitHub's base branch couldn't be read");
                 if (baseCommit !== comparison.commit)
-                    throw conflict('The comparison base differs from GitHub; sync it before creating a pull request');
+                    throw conflict('The comparison base differs from GitHub; sync it before creating a PR');
                 return { branch: baseName, commit: baseCommit };
             };
             const base = await inspect();
             const exists = await gitRead(place.path, ['cat-file', '-e', `${base.commit}^{commit}`], { parsed: true });
-            if (!exists.ok) throw conflict('Fetch the base branch before creating a pull request');
+            if (!exists.ok) throw conflict('Fetch the base branch before creating a PR');
             let description: { title: string; body: string };
             try {
                 description = await this.writer.generate({
@@ -189,8 +189,7 @@ export class CreatePullRequests {
                 if (error instanceof PullRequestDescriptionError) {
                     // The agent knew why before it started anything (no key, no model, a program too old): the person is told that.
                     if (error.hint) throw unavailable(error.hint);
-                    if (error.reason === 'unsupported')
-                        throw invalid('The selected agent cannot describe pull requests');
+                    if (error.reason === 'unsupported') throw invalid('The selected agent cannot describe PRs');
                     if (error.reason === 'configuration')
                         throw invalid(
                             'Check Codex configuration: PR creation supports the default OpenAI provider without a profile'
@@ -200,14 +199,14 @@ export class CreatePullRequests {
                     if (error.reason === 'too_large')
                         throw invalid('The branch comparison is too large for the selected agent to describe');
                     if (error.reason === 'timed_out')
-                        throw unavailable('The agent took too long to describe the pull request; try again');
+                        throw unavailable('The agent took too long to describe the PR; try again');
                 }
-                throw unavailable('The agent could not describe the pull request; check its sign-in and configuration');
+                throw unavailable('The agent could not describe the PR; check its sign-in and configuration');
             }
             if (!this.agents.setting(provider, COMMIT_MESSAGE_SETTING_ID))
                 throw conflict('The selected agent changed; try again');
             if (!description.title.trim() || !description.body.trim())
-                throw unavailable('The agent returned an empty pull request description; try again');
+                throw unavailable('The agent returned an empty PR description; try again');
             const currentBase = await inspect();
             if (currentBase.branch !== base.branch || currentBase.commit !== base.commit)
                 throw conflict('The base branch changed; refresh and try again');
@@ -253,7 +252,7 @@ export class CreatePullRequests {
                     throw error;
                 }
                 if (response.status === 422)
-                    throw conflict('GitHub did not take the pull request; refresh Changes and check the branches');
+                    throw conflict('GitHub did not take the PR; refresh Changes and check the branches');
                 if (response.status !== 201)
                     throw unavailable(
                         response.rateLimited || response.status === 403 || response.status === 404
@@ -272,7 +271,7 @@ export class CreatePullRequests {
                 link.username ||
                 link.password
             )
-                throw unavailable('GitHub did not confirm the pull request; refresh Changes before retrying');
+                throw unavailable('GitHub did not confirm the PR; refresh Changes before retrying');
             return { url };
         } finally {
             this.#running.delete(key);

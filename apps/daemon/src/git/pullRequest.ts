@@ -394,7 +394,7 @@ export class PullRequests {
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) throw invalid('This folder has no GitHub remote');
-        if (!Number.isSafeInteger(number) || number <= 0) throw invalid('Choose a pull request');
+        if (!Number.isSafeInteger(number) || number <= 0) throw invalid('Choose a PR');
         if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
 
         const repository = repositoryKey(repo);
@@ -405,9 +405,8 @@ export class PullRequests {
             const pullRequests = readPullRequestHistory(store.db, repository, branch) ?? [];
             const pr = pullRequests.find(entry => entry.number === number);
 
-            if (!pr) throw conflict('This pull request is not in the branch history');
-            if (archived && !canArchivePullRequest(pr))
-                throw conflict('Only closed or merged pull requests can be archived');
+            if (!pr) throw conflict('This PR is not in the branch history');
+            if (archived && !canArchivePullRequest(pr)) throw conflict('Only closed or merged PRs can be archived');
 
             setPullRequestArchive(store.db, repository, number, archived);
 

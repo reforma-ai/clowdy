@@ -620,11 +620,11 @@ withStandIn('Copilot writes text', () => {
         expect(copilot.pullRequest?.kind).toBe('comparison');
         expect(copilot.ownModel).toBeUndefined();
         expect(copilot.textNote).toBe(
-            'Each commit message, pull request description and chat title counts as one premium request'
+            'Each commit message, PR description and chat title counts as one premium request'
         );
         expect(copilot.spec.settings?.map(setting => setting.id)).toEqual(['commitMessage']);
         expect(copilot.spec.settings?.[0]?.description).toBe(
-            'Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, pull request description and chat title counts as one premium request'
+            'Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, PR description and chat title counts as one premium request'
         );
     });
 });

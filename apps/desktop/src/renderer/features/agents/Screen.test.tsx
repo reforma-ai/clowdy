@@ -2636,7 +2636,7 @@ describe('a chat that works in a worktree', () => {
 
         const badge = (id: string) => rowOf(id).querySelector<HTMLElement>('[data-pr-state]');
         const openUrl = vi.spyOn(window, 'open').mockImplementation(() => null);
-        await vi.waitFor(() => expect(badge(first.id)?.getAttribute('aria-label')).toBe('Open pull request #11'));
+        await vi.waitFor(() => expect(badge(first.id)?.getAttribute('aria-label')).toBe('Open PR #11'));
         const selectedBefore = ui().chatId;
         await press(badge(first.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/11', '_blank', 'noopener');
@@ -2696,14 +2696,14 @@ describe('a chat that works in a worktree', () => {
                 pullRequests: [pr(8, 'merged'), pr(11, 'open'), pr(12, 'open'), pr(14, 'draft')],
             });
         });
-        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open pull request #12');
+        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open PR #12');
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
         await press(badge(first.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/12', '_blank', 'noopener');
         await act(async () => {
             fact.accept({ ...fact.value!, pullRequests: [pr(8, 'merged'), pr(14, 'draft')] });
         });
-        expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft pull request #14');
+        expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft PR #14');
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('draft');
         await press(badge(first.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/14', '_blank', 'noopener');
@@ -2720,7 +2720,7 @@ describe('a chat that works in a worktree', () => {
             });
         });
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('merged');
-        expect(badge(second.id)?.getAttribute('aria-label')).toBe('Merged pull request #10');
+        expect(badge(second.id)?.getAttribute('aria-label')).toBe('Merged PR #10');
         await press(badge(second.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/10', '_blank', 'noopener');
         openUrl.mockRestore();
@@ -4070,7 +4070,7 @@ describe('worktree cards', () => {
         );
         const badge = rowOf('c-6b').querySelector('[data-pr-state]')!;
         expect(badge.getAttribute('title')).toBeNull();
-        expect(badge.getAttribute('aria-label')).toBe('Thread works in a different worktree\nOpen pull request #42');
+        expect(badge.getAttribute('aria-label')).toBe('Thread works in a different worktree\nOpen PR #42');
         expect(rowOf('c-6b').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(workspaceKey());
     });
 

@@ -118,7 +118,6 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const closeSummary = useCloseSummary();
     const provider = facts?.provider;
     const forge = forgeWords(provider);
-    const words = { reading: `Reading ${forge.request}s`, unreadable: `Couldn't read ${forge.request}s` };
     let content: ReactNode;
 
     if (git.lookupBlock) {
@@ -168,20 +167,22 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                 {hint}
             </ChangesNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <ChangesNote icon={<MergeInto />}>{words.reading}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>{m.desktop_git_requests_reading({ request: forge.request })}</ChangesNote>
         ) : (pullRequest.error !== undefined && pullRequest.value === undefined) || git.pullRequestsError ? (
-            <ChangesNote icon={<MergeInto />}>{words.unreadable}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>
+                {m.desktop_git_requests_read_failed({ request: forge.request })}
+            </ChangesNote>
         ) : null;
     }
 
     if (!content) return null;
 
     return (
-        <SummaryGroup title={`${forge.Request}s`}>
+        <SummaryGroup title={provider === 'gitlab' ? `${forge.Request}s` : m.desktop_git_github_create_pull_request()}>
             {pullRequests.length > 0 ? (
                 <div className={styles.pullRequests}>{content}</div>
             ) : (
-                <GridList size="sm" aria-label={`${forge.Request} status`}>
+                <GridList size="sm" aria-label={m.desktop_git_requests_status({ request: forge.Request })}>
                     {content}
                 </GridList>
             )}

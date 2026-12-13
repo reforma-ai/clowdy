@@ -1477,7 +1477,7 @@ export class FixtureTransport implements Transport {
             throw new TransportError(
                 info.provider === 'gitlab'
                     ? 'A merge request already exists for this branch'
-                    : 'A pull request already exists for this branch',
+                    : 'A PR already exists for this branch',
                 409
             );
         const scripts = this.#data.pullRequests[folder.path] ?? {};
@@ -1571,11 +1571,11 @@ export class FixtureTransport implements Transport {
         const history = await this.getGitBranchPullRequests(projectId, folderId, branch);
         const pr = history.pullRequests.find(candidate => candidate.number === number);
 
-        if (!pr || !history.repo) throw new TransportError('Pull request not found', 404);
+        if (!pr || !history.repo) throw new TransportError('PR not found', 404);
         if (this.#pullRequestKey(history.repo, number) !== this.#pullRequestKey(repo, number))
             throw new TransportError("The folder's origin has changed", 409);
         if (archived && pr.state !== 'merged' && pr.state !== 'closed')
-            throw new TransportError('Only merged or closed pull requests can be archived', 409);
+            throw new TransportError('Only merged or closed PRs can be archived', 409);
 
         this.#archivedPullRequests.set(this.#pullRequestKey(history.repo, number), archived);
 
@@ -2487,7 +2487,7 @@ export class FixtureTransport implements Transport {
     async getPullRequestAttribution(): Promise<{ enabled: boolean }> {
         if (this.#pullRequestAttributionConflict) {
             throw new TransportError(
-                'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                'PR attribution preferences conflict; resolve this in Source Control settings',
                 409
             );
         }
@@ -2498,7 +2498,7 @@ export class FixtureTransport implements Transport {
         if (migrate && !enabled && this.#pullRequestAttribution === true) {
             this.#pullRequestAttributionConflict = true;
             throw new TransportError(
-                'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                'PR attribution preferences conflict; resolve this in Source Control settings',
                 409
             );
         }
@@ -3737,9 +3737,9 @@ export class FixtureTransport implements Transport {
                     try {
                         const url = new URL(command.prUrl);
                         if (url.protocol !== 'https:' || !url.hostname || url.username || url.password)
-                            return fail('invalid', 'The pull request URL must be HTTPS without credentials');
+                            return fail('invalid', 'The PR URL must be HTTPS without credentials');
                     } catch {
-                        return fail('invalid', 'The pull request URL is invalid');
+                        return fail('invalid', 'The PR URL is invalid');
                     }
                 }
                 const location = {
