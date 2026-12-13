@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -8,7 +8,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare } from '@clowdy/icons/14';
+import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -29,6 +29,7 @@ import {
     disableRemoteControl,
     enableRemoteControl,
     revokeControllerDevice,
+    unpairMachine,
 } from './backendActions';
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
@@ -288,6 +289,20 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
+    const confirmRemoveMachine = (connection: BackendConnection, item: BackendMachineView) => {
+        openConfirmModal({
+            title: m.desktop_connections_confirm_remove({ v0: item.name }),
+            message:
+                m.desktop_connections_the_machine_loses_its_access_to_this_backend_and_its_runs_are_stopped_its_data_stays_on_the_backend(),
+            confirmLabel: m.desktop_connections_remove_machine(),
+            destructive: true,
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                await unpairMachine(backends, connection, item);
+            },
+        });
+    };
+
     const onToggleKeepAwake = async (next: boolean) => {
         if (!root?.transport || savingSleep) return;
         setSavingSleep(true);
@@ -539,6 +554,8 @@ export const MachinesPage = observer(function MachinesPage() {
                                 const ItemIcon = PLATFORM_ICONS[item.platform];
                                 const access = item.workspace?.access;
                                 const canControl = access === 'owner' || access === 'granted';
+                                const isOwner = access === 'owner' || item.ownerUserId === connection.user?.id;
+                                const canAddSpace = Boolean(root && item.online && canControl);
                                 const needsCode = Boolean(item.controllerRequired && !canControl);
                                 const details = [
                                     machineDescription(item, backends.now),
@@ -580,7 +597,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     ? m.desktop_connections_online()
                                                     : m.desktop_conversation_offline()}
                                             </Chip>
-                                            {needsCode ? (
+                                            {needsCode && (
                                                 <Button
                                                     variant="bordered"
                                                     color="secondary"
@@ -589,44 +606,54 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 >
                                                     {m.desktop_connections_enter_code()}
                                                 </Button>
-                                            ) : (
-                                                root &&
-                                                item.online &&
-                                                canControl && (
-                                                    <MenuTrigger>
-                                                        <Button
-                                                            variant="filling"
-                                                            color="secondary"
-                                                            size="sm"
-                                                            iconOnly
+                                            )}
+                                            {(canAddSpace || isOwner) && (
+                                                <MenuTrigger>
+                                                    <Button
+                                                        variant="filling"
+                                                        color="secondary"
+                                                        size="sm"
+                                                        iconOnly
+                                                        aria-label={`${item.name} actions`}
+                                                    >
+                                                        <More size={14} aria-hidden />
+                                                    </Button>
+                                                    <Popover placement="bottom end" width={180}>
+                                                        <Menu
                                                             aria-label={`${item.name} actions`}
+                                                            size="md"
+                                                            onAction={key => {
+                                                                if (key === 'add-space' && root) {
+                                                                    openAddProject(root, {
+                                                                        daemonId: enrolledDaemonId(
+                                                                            connection.id,
+                                                                            item.id
+                                                                        ),
+                                                                    });
+                                                                } else if (key === 'remove') {
+                                                                    confirmRemoveMachine(connection, item);
+                                                                }
+                                                            }}
                                                         >
-                                                            <More size={14} aria-hidden />
-                                                        </Button>
-                                                        <Popover placement="bottom end" width={180}>
-                                                            <Menu
-                                                                aria-label={`${item.name} actions`}
-                                                                size="md"
-                                                                onAction={key => {
-                                                                    if (key === 'add-space') {
-                                                                        openAddProject(root, {
-                                                                            daemonId: enrolledDaemonId(
-                                                                                connection.id,
-                                                                                item.id
-                                                                            ),
-                                                                        });
-                                                                    }
-                                                                }}
-                                                            >
+                                                            {canAddSpace && (
                                                                 <MenuItem
                                                                     id="add-space"
                                                                     text={m.desktop_settings_copy_add_space()}
                                                                     icon={<Plus />}
                                                                 />
-                                                            </Menu>
-                                                        </Popover>
-                                                    </MenuTrigger>
-                                                )
+                                                            )}
+                                                            {canAddSpace && isOwner && <MenuSeparator />}
+                                                            {isOwner && (
+                                                                <MenuItem
+                                                                    id="remove"
+                                                                    text={m.common_remove()}
+                                                                    icon={<Trash />}
+                                                                    isDanger
+                                                                />
+                                                            )}
+                                                        </Menu>
+                                                    </Popover>
+                                                </MenuTrigger>
                                             )}
                                         </div>
                                     </SettingsLayout.Card>

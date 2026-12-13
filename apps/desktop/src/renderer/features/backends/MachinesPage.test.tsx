@@ -121,6 +121,10 @@ async function draw(
             );
             return ok({ ok: true });
         },
+        'DELETE /v1/machines/machine_other': () => {
+            currentMachines = currentMachines.filter(item => item.id !== 'machine_other');
+            return ok({ ok: true });
+        },
     });
     bridge.leave.mockImplementation(async id => {
         if (id === 'cloud') {
@@ -486,6 +490,36 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('Connect directly over SSH');
         expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
         expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
+    });
+
+    it('lets you remove an offline paired machine from its actions menu', async () => {
+        const offlinePaired = machine({
+            id: 'machine_other',
+            name: 'clowdy-linux-2',
+            platform: 'linux',
+            online: false,
+            workspace: { access: 'owner', grants: [] },
+        });
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, offlinePaired],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+
+        const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
+        expect(text(row)).toContain('Offline');
+        await press(buttonNamed(row, 'clowdy-linux-2 actions'));
+        await settle();
+        expect(text(document.body)).toContain('Remove');
+        await press(
+            document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"], [role="menuitem"]')
+        );
+        const modal = confirm.mock.calls.at(-1)?.[0] as OpenConfirmModalOptions;
+        expect(modal.title).toBe('Remove clowdy-linux-2?');
+        await act(async () => modal.onConfirm?.());
+        await settle();
+
+        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
