@@ -3,18 +3,23 @@
 @layer components {
     .root {
         position: relative;
-        display: grid;
-        grid-auto-columns: 1fr;
-        grid-auto-flow: column;
+        display: flex;
+        align-items: center;
         gap: var(--spacing-sm);
         width: 100%;
         cursor: text;
+    }
+
+    .root[data-grouped] {
+        gap: var(--spacing-6);
     }
 
     .box {
         @ruleset typography-heading-3;
 
         display: flex;
+        flex: 1 1 0;
+        min-width: 0;
         align-items: center;
         justify-content: center;
         height: var(--spacing-56);
@@ -25,6 +30,18 @@
         color: var(--color-secondary-content);
         font-variant-numeric: tabular-nums;
         transition: border-color var(--transition-duration-fast) var(--ease-in-out);
+    }
+
+    .separator {
+        @ruleset typography-heading-3;
+
+        flex: 0 0 auto;
+        color: var(--color-secondary-muted-text);
+        user-select: none;
+    }
+
+    .root[data-size='md'] .separator {
+        @ruleset typography-text-md;
     }
 
     .root[data-size='md'] .box {
