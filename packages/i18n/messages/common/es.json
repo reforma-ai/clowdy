@@ -1,0 +1,13 @@
+{
+    "common_language": "Idioma",
+    "common_file_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} archivo",
+                "category=*": "{count} archivos"
+            }
+        }
+    ]
+}

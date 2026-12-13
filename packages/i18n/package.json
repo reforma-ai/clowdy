@@ -1,0 +1,32 @@
+{
+    "name": "@clowdy/i18n",
+    "version": "0.0.0",
+    "private": true,
+    "license": "Apache-2.0",
+    "type": "module",
+    "exports": {
+        ".": "./src/index.ts",
+        "./messages": "./src/generated/messages.js",
+        "./react": "./src/react.tsx"
+    },
+    "scripts": {
+        "build": "paraglide-js compile --project ./project.inlang --outdir ./src/generated",
+        "lint": "biome check",
+        "test": "vitest run",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "mobx": "^7.0.3",
+        "mobx-react-lite": "^5.0.3",
+        "react-aria": "^3.48.0"
+    },
+    "peerDependencies": {
+        "react": "^19.2.8",
+        "react-dom": "^19.2.8"
+    },
+    "devDependencies": {
+        "@clowdy/config-typescript": "workspace:*",
+        "@inlang/paraglide-js": "^2",
+        "@inlang/plugin-message-format": "^4"
+    }
+}

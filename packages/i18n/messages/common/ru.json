@@ -1,0 +1,15 @@
+{
+    "common_language": "Язык",
+    "common_file_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} файл",
+                "category=few": "{count} файла",
+                "category=many": "{count} файлов",
+                "category=*": "{count} файла"
+            }
+        }
+    ]
+}
