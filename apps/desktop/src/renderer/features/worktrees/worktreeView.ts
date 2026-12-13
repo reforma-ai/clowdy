@@ -1,17 +1,19 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { baseDisplayName } from '../changes/baseName';
 
 import type { FolderWorktrees, ProjectFolder, WorktreeInfo } from '@clowdy/protocol';
 
-const countOf = (changes: number) => `${changes} ${changes === 1 ? 'change' : 'changes'}`;
+const countOf = (changes: number) => m.desktop_workspace_worktree_change_count({ count: changes });
 
 /** How much a worktree has changed, in a word: `No local changes`, or `3 changes` (git's status entries, an untracked folder as one). */
 export function changesLabel(changes: number): string {
-    return changes === 0 ? 'No local changes' : countOf(changes);
+    return changes === 0 ? m.desktop_workspace_no_local_changes_text() : countOf(changes);
 }
 
 /** The mark a worktree's work has in the base: what it says, why, and the colour of its badge. */
 export interface MergedMark {
-    label: 'Merged' | 'Not merged';
+    label: string;
     tip: string;
     color: 'success' | 'warning';
 }
@@ -29,25 +31,37 @@ export function mergedMark({
 
     const into = base === undefined ? 'its base' : baseDisplayName(base);
 
-    if (merged) return { label: 'Merged', tip: `Its commits are in ${into}`, color: 'success' };
+    if (merged)
+        return {
+            get label() {
+                return m.desktop_workspace_merged_text();
+            },
+            tip: m.desktop_workspace_worktree_commits_in({ into }),
+            color: 'success',
+        };
 
     return {
-        label: 'Not merged',
-        tip: `Its commits are not in ${into} as last fetched. A squash merge shows as not merged.`,
+        get label() {
+            return m.desktop_workspace_not_merged_text();
+        },
+        tip: m.desktop_workspace_worktree_commits_out({ into }),
         color: 'warning',
     };
 }
 
 /** What a lock says on hover: git's reason when it gave one. */
 export function lockTip(locked: string): string {
-    return locked === '' ? 'Git has it locked' : `Git has it locked: ${locked}`;
+    return locked === ''
+        ? m.desktop_workspace_git_has_it_locked_text()
+        : m.desktop_workspace_worktree_locked_reason({ reason: locked });
 }
 
 /** The one badge of a worktree's row: what it says, why (the tooltip), and the colour (the neutral grey when it has none). */
 export interface WorktreeMark {
-    label: 'Main worktree' | 'Missing on disk' | 'Locked' | 'Used elsewhere' | MergedMark['label'];
+    label: string;
     tip: string;
     color?: MergedMark['color'];
+    merged?: boolean;
 }
 
 /**
@@ -60,17 +74,47 @@ export function worktreeMark(
     worktree: Pick<WorktreeInfo, 'main' | 'missing' | 'locked' | 'merged' | 'base' | 'blocked'>
 ): WorktreeMark | undefined {
     if (worktree.main)
-        return { label: 'Main worktree', tip: 'The checkout used when no separate worktree is selected' };
+        return {
+            get label() {
+                return m.desktop_conversation_main_worktree();
+            },
+            get tip() {
+                return m.desktop_workspace_the_checkout_used_when_no_separate_worktree_is_selected_text();
+            },
+        };
 
     if (worktree.blocked === 'other-space')
-        return { label: 'Used elsewhere', tip: 'Another space or folder has chats in this worktree', color: 'warning' };
+        return {
+            get label() {
+                return m.desktop_workspace_used_elsewhere_text();
+            },
+            get tip() {
+                return m.desktop_workspace_another_space_or_folder_has_chats_in_this_worktree_text();
+            },
+            color: 'warning',
+        };
 
     if (worktree.missing)
-        return { label: 'Missing on disk', tip: 'Git lists it, but its folder is gone', color: 'warning' };
+        return {
+            get label() {
+                return m.desktop_workspace_missing_on_disk_text();
+            },
+            get tip() {
+                return m.desktop_workspace_git_lists_it_but_its_folder_is_gone_text();
+            },
+            color: 'warning',
+        };
 
-    if (worktree.locked !== undefined) return { label: 'Locked', tip: lockTip(worktree.locked) };
+    if (worktree.locked !== undefined)
+        return {
+            get label() {
+                return m.desktop_workspace_locked_text();
+            },
+            tip: lockTip(worktree.locked),
+        };
 
-    return mergedMark(worktree);
+    const mark = mergedMark(worktree);
+    return mark && { ...mark, merged: worktree.merged };
 }
 
 /**
@@ -80,9 +124,10 @@ export function worktreeMark(
 export function removeHint({ blocked, locked }: Pick<WorktreeInfo, 'blocked' | 'locked'>): string | undefined {
     if (blocked === 'locked') return lockTip(locked ?? '');
 
-    if (blocked === 'other-space') return 'Another space or folder has chats in this worktree';
+    if (blocked === 'other-space') return m.desktop_workspace_another_space_or_folder_has_chats_in_this_worktree_text();
 
-    if (blocked === 'main') return "The repository's own working tree, which git does not remove";
+    if (blocked === 'main')
+        return m.desktop_workspace_the_repository_s_own_working_tree_which_git_does_not_remove_text();
 
     return undefined;
 }
@@ -146,34 +191,47 @@ export function removalPlan({
         return {
             ...common,
             kind: 'record',
-            title: 'Remove record?',
-            confirmLabel: 'Remove record',
-            notes: ['The worktree folder is missing. This removes its record from Git.'],
+            get title() {
+                return m.desktop_workspace_remove_record_text();
+            },
+            get confirmLabel() {
+                return m.desktop_workspace_remove_record();
+            },
+            get notes() {
+                return [m.desktop_worktree_forget_missing()];
+            },
         };
     }
-
-    const notes: string[] = [];
-
-    if (changes > 0) notes.push(`${changes} uncommitted ${changes === 1 ? 'change' : 'changes'} will be lost`);
-
-    if (submodules) notes.push('Checked-out submodules and any uncommitted changes in them will be removed');
-
-    if (notes.length === 0) notes.push('The worktree folder will be deleted');
 
     return {
         ...common,
         kind: changes > 0 || submodules ? 'discard' : 'plain',
-        title: 'Remove worktree?',
-        confirmLabel: 'Remove worktree',
-        notes,
+        get title() {
+            return m.desktop_workspace_remove_worktree_text();
+        },
+        get confirmLabel() {
+            return m.desktop_worktree_remove_action();
+        },
+        get notes() {
+            const notes: string[] = [];
+            if (changes > 0) notes.push(m.desktop_worktree_changes_lost({ count: changes }));
+            if (submodules) notes.push(m.desktop_worktree_remove_submodules());
+            return notes.length ? notes : [m.desktop_worktree_remove_folder()];
+        },
     };
 }
 
 const BRANCH_WARNINGS: Record<BranchChoice['standing'], string | undefined> = {
     merged: undefined,
-    unmerged: 'Unmerged commits may be lost if you delete this branch',
-    unknown: 'Couldn’t verify that this branch is merged. Deleting it may lose commits.',
-    base: 'This is the base branch',
+    get unmerged() {
+        return m.desktop_worktree_branch_unmerged();
+    },
+    get unknown() {
+        return m.desktop_worktree_branch_unknown();
+    },
+    get base() {
+        return m.desktop_worktree_branch_base();
+    },
 };
 
 /** What a branch that may be lost says beside its box, or `undefined` when its work is in the base. */
@@ -182,7 +240,7 @@ export function branchWarning({ standing }: BranchChoice): string | undefined {
 }
 
 /** What a detached HEAD whose commits are not in the base says: git may know no branch that keeps them once the worktree is gone. */
-export const STRANDED_WARNING = 'Commits that aren’t on a branch may be lost';
+export const strandedWarning = () => m.desktop_worktree_stranded_warning();
 
 /** What the person chose in a removal's confirmation besides removing. `branchTouched` and `chatsTouched` say they changed a switch themselves. */
 export interface RemoveChoice {
@@ -278,9 +336,9 @@ export function confirmedRemovalDrift(
     { deleteBranch, discard, noChats }: ConfirmedRemoval
 ): string | undefined {
     if (shown.path !== current.path || shown.workspaceId !== current.workspaceId)
-        return 'The worktree changed. Try again';
+        return m.desktop_workspace_the_worktree_changed_try_again_text();
 
-    if (noChats && linkedNow > 0) return 'The chats linked to this worktree changed. Try again';
+    if (noChats && linkedNow > 0) return m.desktop_workspace_the_chats_linked_to_this_worktree_changed_try_again_text();
 
     if (
         deleteBranch &&
@@ -290,7 +348,7 @@ export function confirmedRemovalDrift(
             current.base !== shown.base ||
             current.merged !== shown.merged)
     )
-        return 'The branch changed. Try again';
+        return m.desktop_workspace_the_branch_changed_try_again_text();
 
     if (
         discard &&
@@ -300,7 +358,7 @@ export function confirmedRemovalDrift(
             current.head !== shown.head ||
             current.headOid !== shown.headOid)
     )
-        return 'The local changes in this worktree changed. Try again';
+        return m.desktop_workspace_the_local_changes_in_this_worktree_changed_try_again_text();
 
     return undefined;
 }

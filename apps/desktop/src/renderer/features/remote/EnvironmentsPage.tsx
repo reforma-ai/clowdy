@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 
 import { EnvironmentCard } from './EnvironmentCard';
@@ -17,7 +18,7 @@ export function AddEnvironmentButton() {
     return (
         <Button variant="filled" color="contrast" size="sm" onPress={() => openEnvironmentDialog({ bridge })}>
             <Plus />
-            Add machine
+            {m.desktop_connections_add_machine()}
         </Button>
     );
 }
@@ -32,8 +33,8 @@ export function EnvironmentsPage() {
         return (
             <SettingsLayout.Card>
                 <SettingsLayout.Row
-                    title="Remote environments are unavailable"
-                    description="This version of Clowdy can't connect to a server"
+                    title={m.desktop_connections_remote_environments_are_unavailable()}
+                    description={m.desktop_connections_this_version_of_clowdy_can_t_connect_to_a_server()}
                 />
             </SettingsLayout.Card>
         );
@@ -42,7 +43,9 @@ export function EnvironmentsPage() {
     if (!state) {
         return (
             <Text variant="sm" color="secondary" role="status">
-                {readFailed ? "Couldn't read the environments" : 'Loading…'}
+                {readFailed
+                    ? m.desktop_connections_couldn_t_read_the_environments()
+                    : m.desktop_settings_copy_loading()}
             </Text>
         );
     }
@@ -50,7 +53,7 @@ export function EnvironmentsPage() {
     if (environments.length === 0) return null;
 
     return (
-        <SettingsLayout.Section title="SSH machines">
+        <SettingsLayout.Section title={m.desktop_connections_ssh_machines()}>
             <div className={styles.list}>
                 {environments.map(environment => (
                     <EnvironmentCard

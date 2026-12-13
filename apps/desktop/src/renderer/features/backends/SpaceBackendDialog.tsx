@@ -6,6 +6,7 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
@@ -26,7 +27,11 @@ export interface SpaceBackendDialogProps {
 
 /** Opens the form that points a Space at a backend and one of the backend's Spaces. */
 export function openSpaceBackendDialog(props: SpaceBackendDialogProps): void {
-    openFormDialog({ width: 480, ariaLabel: 'Change backend', component: <SpaceBackendForm {...props} /> });
+    openFormDialog({
+        width: 480,
+        ariaLabel: m.desktop_connections_change_backend(),
+        component: <SpaceBackendForm {...props} />,
+    });
 }
 
 /** What the backend offers for the chosen connection: its Spaces and teams, read when the choice changes. */
@@ -34,7 +39,7 @@ function useChoices(store: Backends, connection: BackendConnection | undefined) 
     const [state, setState] = useState<{
         spaces: BackendSpace[];
         teams: BackendTeam[];
-        error?: string;
+        error?: string | Error;
         loading: boolean;
     }>({
         spaces: [],
@@ -50,7 +55,14 @@ function useChoices(store: Backends, connection: BackendConnection | undefined) 
         setState({ spaces: [], teams: [], loading: true });
         readSpaceChoices(store, connection).then(
             choices => current && setState({ ...choices, loading: false }),
-            error => current && setState({ spaces: [], teams: [], loading: false, error: reasonOf(error) })
+            error =>
+                current &&
+                setState({
+                    spaces: [],
+                    teams: [],
+                    loading: false,
+                    error: error instanceof Error ? error : String(error),
+                })
         );
 
         return () => {
@@ -68,7 +80,7 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
     const connection = connections.find(candidate => candidate.id === connectionId);
     const { spaces, error, loading } = useChoices(store, connection);
     const [spaceKey, setSpaceKey] = useState<string>();
-    const [failure, setFailure] = useState('');
+    const [failure, setFailure] = useState<() => string>();
     const [isPending, setIsPending] = useState(false);
     const spaceItems = spaces.map(space => ({ id: space.id, label: space.name }));
 
@@ -76,12 +88,12 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
         if (isPending || !connection) return;
 
         if (!spaceKey) {
-            setFailure('Choose a Space');
+            setFailure(() => m.desktop_connections_choose_a_space);
             return;
         }
 
         setIsPending(true);
-        setFailure('');
+        setFailure(undefined);
 
         const result: LinkResult = await selectAuthorizedSpace(store, projectId, {
             connection,
@@ -89,37 +101,37 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
         });
 
         if (result.ok) {
-            toast.success({ message: `Now using ${connectionName(connection)}` });
+            toast.success({ message: m.desktop_connections_now_using_v0({ v0: connectionName(connection) }) });
             modal.cancel();
             return;
         }
 
-        setFailure(result.message);
+        setFailure(() => () => result.message);
         setIsPending(false);
     };
 
     return (
         <DialogLayout
             className={styles.form}
-            title="Change backend"
-            description="Existing tasks stay on their current backend"
+            title={m.desktop_connections_change_backend()}
+            description={m.desktop_connections_existing_tasks_stay_on_their_current_backend()}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="contrast" fullWidth isPending={isPending} isDisabled={!connection}>
-                    Use this backend
+                    {m.desktop_connections_use_this_backend()}
                 </Button>
             }
         >
             {connections.length === 0 ? (
                 <Text variant="sm" color="secondary">
-                    Sign in or connect in Settings &gt; Clowdy Cloud first
+                    {m.desktop_connections_sign_in_or_connect_in_settings_clowdy_cloud_first()}
                 </Text>
             ) : (
                 <>
                     <FormField layout="vertical">
-                        <FormField.Label>Backend</FormField.Label>
+                        <FormField.Label>{m.desktop_connections_backend()}</FormField.Label>
                         <Select
-                            aria-label="Backend"
+                            aria-label={m.desktop_connections_backend()}
                             items={connections.map(item => ({ id: item.id, label: connectionName(item) }))}
                             selectedKey={connectionId}
                             onSelectionChange={(key: unknown) => {
@@ -127,7 +139,7 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
 
                                 setConnectionId(key);
                                 setSpaceKey(undefined);
-                                setFailure('');
+                                setFailure(undefined);
                             }}
                         >
                             {choice => <ListBoxItem id={choice.id} text={choice.label} />}
@@ -136,14 +148,16 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
                     <FormField layout="vertical">
                         <FormField.Label>Space</FormField.Label>
                         <Select
-                            aria-label="Backend Space"
+                            aria-label={m.desktop_connections_backend_space()}
                             items={spaceItems}
                             selectedKey={spaceKey}
                             isDisabled={loading || error !== undefined}
-                            placeholder={loading ? 'Loading…' : 'Choose a Space'}
+                            placeholder={
+                                loading ? m.desktop_settings_copy_loading() : m.desktop_connections_choose_a_space()
+                            }
                             onSelectionChange={(key: unknown) => {
                                 if (typeof key === 'string') setSpaceKey(key);
-                                setFailure('');
+                                setFailure(undefined);
                             }}
                         >
                             {choice => <ListBoxItem id={choice.id} text={choice.label} />}
@@ -151,14 +165,14 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
                     </FormField>
                     {error && (
                         <Text variant="sm" color="danger" role="alert">
-                            {`Couldn't read the backend: ${error}`}
+                            {m.desktop_connections_couldn_t_read_the_backend_v0({ v0: reasonOf(error) })}
                         </Text>
                     )}
                 </>
             )}
             {failure && (
                 <Text variant="sm" color="danger" role="alert">
-                    {failure}
+                    {failure()}
                 </Text>
             )}
         </DialogLayout>

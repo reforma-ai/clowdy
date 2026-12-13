@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import * as m from '@clowdy/i18n/messages';
 import { Undo } from '@clowdy/icons/14';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -28,8 +29,8 @@ export function DiscardButton({
             size="sm"
             iconOnly
             className={className}
-            aria-label={`Discard changes to ${file.path}`}
-            tooltip="Discard changes…"
+            aria-label={m.desktop_discard_path({ path: file.path })}
+            tooltip={m.desktop_workspace_discard_changes()}
             tooltipPlacement="bottom"
             data-discard={file.path}
             onPress={event => {

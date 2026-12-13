@@ -465,7 +465,11 @@ describe('commands endpoint', () => {
         const notJson = await post('{nope');
 
         expect(notJson.status).toBe(400);
-        expect(await notJson.json()).toMatchObject({ ok: false, requestId: '', error: { code: 'invalid' } });
+        expect(await notJson.json()).toMatchObject({
+            ok: false,
+            requestId: '',
+            error: { code: 'invalid', messageDescriptor: { key: 'daemon_494771d6611d' } },
+        });
 
         const unknown = await post(JSON.stringify({ requestId: 'req-http-bad-1', type: 'nope' }));
 

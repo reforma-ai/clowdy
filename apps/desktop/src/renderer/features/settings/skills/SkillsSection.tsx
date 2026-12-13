@@ -5,6 +5,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionTriangle, Globe } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -67,12 +68,14 @@ export const SkillsSection = observer(function SkillsSection() {
             />
         ));
     const error = (message: string) => (
-        <ReadFailed message={`Skills could not be loaded: ${message}`} onRetry={reload} />
+        <ReadFailed message={m.desktop_skills_could_not_be_loaded_error({ error: message })} onRetry={reload} />
     );
     const warnings = active.status === 'ready' ? active.catalog.warnings : [];
 
     return (
-        <SettingsLayout.Page description="Skills give agents instructions for specific kinds of work">
+        <SettingsLayout.Page
+            description={m.desktop_settings_copy_skills_give_agents_instructions_for_specific_kinds_of_work()}
+        >
             <RecommendedSkill onInstalled={reload} revision={root.skillsRevision} />
             {warnings.length > 0 && (
                 <Alert color="warning" role="status">
@@ -89,7 +92,7 @@ export const SkillsSection = observer(function SkillsSection() {
                 </Alert>
             )}
             <SettingsLayout.Section
-                title="System skills"
+                title={m.desktop_settings_copy_system_skills()}
                 aside={
                     system && (
                         <Text variant="xs" color="secondary">
@@ -97,7 +100,7 @@ export const SkillsSection = observer(function SkillsSection() {
                         </Text>
                     )
                 }
-                description="Bundled with Clowdy to guide agents"
+                description={m.desktop_settings_copy_bundled_with_clowdy_to_guide_agents()}
             >
                 {global.status === 'loading' ? (
                     <SystemSkeleton />
@@ -107,12 +110,12 @@ export const SkillsSection = observer(function SkillsSection() {
                     <SettingsLayout.Card as="ul" divided>
                         <SettingsLayout.Row
                             as="li"
-                            title="Enable system skills"
-                            description="Changes apply to new agent sessions"
+                            title={m.desktop_settings_copy_enable_system_skills()}
+                            description={m.desktop_settings_copy_changes_apply_to_new_agent_sessions()}
                         >
                             <Switch
                                 size="sm"
-                                aria-label="Enable system skills"
+                                aria-label={m.desktop_settings_copy_enable_system_skills()}
                                 isSelected={global.catalog.systemEnabled}
                                 isPending={pending.has('clowdy:*')}
                                 onChange={enabled => void toggle('clowdy:*', enabled)}
@@ -123,10 +126,10 @@ export const SkillsSection = observer(function SkillsSection() {
                 )}
             </SettingsLayout.Section>
             <SettingsLayout.Section
-                title="Skills"
+                title={m.desktop_settings_extra_skills()}
                 action={
                     <Select
-                        aria-label="Skills scope"
+                        aria-label={m.desktop_settings_extra_skills_scope()}
                         size="sm"
                         icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
@@ -142,10 +145,12 @@ export const SkillsSection = observer(function SkillsSection() {
                         )}
                     </Select>
                 }
-                description={project ? `Skills from ${project.name}` : 'Skills from this computer'}
+                description={
+                    project ? m.desktop_skills_from_name({ name: project.name }) : m.desktop_skills_from_this_computer()
+                }
             >
                 {active.status === 'loading' ? (
-                    <div role="status" aria-label="Loading skills">
+                    <div role="status" aria-label={m.desktop_settings_extra_loading_skills()}>
                         <SettingsLayout.Card>
                             <SettingsLayout.Block>
                                 <ShimmerBlock className={styles.skeletonLine} />
@@ -160,7 +165,11 @@ export const SkillsSection = observer(function SkillsSection() {
                     </SettingsLayout.Card>
                 ) : (
                     <SettingsLayout.EmptyCard
-                        label={project ? `No skills found in ${project.name}` : 'No global skills found'}
+                        label={
+                            project
+                                ? m.desktop_no_skills_found_in_name({ name: project.name })
+                                : m.desktop_no_global_skills_found()
+                        }
                     />
                 )}
             </SettingsLayout.Section>
@@ -170,7 +179,7 @@ export const SkillsSection = observer(function SkillsSection() {
 
 function SystemSkeleton() {
     return (
-        <div role="status" aria-label="Loading system skills">
+        <div role="status" aria-label={m.desktop_settings_skills_loading_system()}>
             <SettingsLayout.Card divided>
                 {[0, 1, 2].map(row => (
                     <SettingsLayout.Block key={row} className={styles.skeletonRow}>

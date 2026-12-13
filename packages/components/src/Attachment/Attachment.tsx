@@ -1,7 +1,9 @@
 import { IMAGE_EXTENSIONS } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { Close, File } from '@clowdy/icons/12';
 import { Refresh } from '@clowdy/icons/14';
 import { cn, extractExtension, formatFileSize } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { Children, type ComponentProps, type HTMLAttributes, useState } from 'react';
 
 import { Button } from '../Button';
@@ -45,10 +47,10 @@ export type AttachmentsProps = HTMLAttributes<HTMLDivElement> & {
 };
 
 /** A wrapping row of {@link Attachment} cards. */
-export function Attachments({
+export const Attachments = observer(function Attachments({
     size = 'md',
     defaultLimitCount,
-    showMoreLabel = 'Show more',
+    showMoreLabel = m.common_show_more(),
     className,
     children,
     ...props
@@ -79,7 +81,7 @@ export function Attachments({
             </Show>
         </div>
     );
-}
+});
 
 export type AttachmentProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
     data: AttachmentData;
@@ -101,7 +103,7 @@ export type AttachmentProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> &
 };
 
 /** A square image preview or a file card with name and size, with loading, error, retry and remove states. */
-export function Attachment({
+export const Attachment = observer(function Attachment({
     data,
     loading = false,
     previewLoading = false,
@@ -141,8 +143,8 @@ export function Attachment({
                                 size="unset"
                                 iconOnly
                                 className={styles.retryButton}
-                                aria-label={`Retry ${label}`}
-                                tooltip="Retry"
+                                aria-label={m.common_retry_label({ label })}
+                                tooltip={m.common_retry()}
                                 tooltipPlacement="top"
                                 onPress={onRetry}
                             >
@@ -200,8 +202,8 @@ export function Attachment({
                         variant="filled"
                         size="unset"
                         iconOnly
-                        aria-label={`Remove ${label}`}
-                        tooltip="Remove"
+                        aria-label={m.common_remove_label({ label })}
+                        tooltip={m.common_remove()}
                         tooltipPlacement="top"
                         onPress={onRemove}
                     >
@@ -211,10 +213,13 @@ export function Attachment({
             </div>
         </Tooltip>
     );
-}
+});
 
 /** An {@link Attachment} whose image opens in a {@link Lightbox} on press. Other files render as a plain card. */
-export function PreviewableAttachment({ gallery, ...props }: AttachmentProps & { gallery?: readonly LightboxImage[] }) {
+export const PreviewableAttachment = observer(function PreviewableAttachment({
+    gallery,
+    ...props
+}: AttachmentProps & { gallery?: readonly LightboxImage[] }) {
     const src = imageSource(props.data);
 
     if (!src) {
@@ -226,10 +231,10 @@ export function PreviewableAttachment({ gallery, ...props }: AttachmentProps & {
             {open => <Attachment {...props} onPress={open} />}
         </Lightbox>
     );
-}
+});
 
 /** The image when there is one to show, else the file's icon. A source that fails to load falls back to the icon. */
-function AttachmentPreview({
+const AttachmentPreview = observer(function AttachmentPreview({
     data,
     label,
     failedSrc,
@@ -269,7 +274,7 @@ function AttachmentPreview({
             </div>
         </Show>
     );
-}
+});
 
 function isImage({ mediaType, filename, preview, url }: AttachmentData): boolean {
     return (
@@ -286,5 +291,5 @@ function imageSource(data: AttachmentData): string | undefined {
 }
 
 function attachmentLabel(data: AttachmentData): string {
-    return data.title || data.filename || (isImage(data) ? 'Image' : 'Attachment');
+    return data.title || data.filename || (isImage(data) ? m.common_image() : m.common_attachment());
 }

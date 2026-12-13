@@ -2,6 +2,7 @@ import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachmen
 import { docMentions } from '@clowdy/components/RichInput';
 import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { use, useEffect, useState } from 'react';
 
 import { restoreAttachmentReferences } from '../features/chats/attachmentReferences';
@@ -142,7 +143,8 @@ export function UserBubble({
                                         who={
                                             reply.role === 'user'
                                                 ? 'You'
-                                                : (agentNameOfChat?.(reply.chatId) ?? 'Assistant')
+                                                : (agentNameOfChat?.(reply.chatId) ??
+                                                  m.desktop_conversation_assistant())
                                         }
                                         onOpen={
                                             hasChat?.(reply.chatId) && onOpenMessage

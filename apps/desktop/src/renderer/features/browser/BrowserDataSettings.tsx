@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
 
@@ -8,14 +9,14 @@ export function BrowserDataSettings() {
     if (!canClearBrowsingData()) return null;
 
     return (
-        <SettingsLayout.Section title="Browsing data">
+        <SettingsLayout.Section title={m.desktop_connections_browsing_data()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Row
-                    title="Clear browsing data"
-                    description="Delete the cookies, site data and cached files of the browser"
+                    title={m.desktop_connections_clear_browsing_data()}
+                    description={m.desktop_connections_delete_the_cookies_site_data_and_cached_files_of_the_browser()}
                 >
                     <Button size="sm" variant="ghost" color="secondary" onPress={openClearBrowsingData}>
-                        Clear
+                        {m.common_clear()}
                     </Button>
                 </SettingsLayout.Row>
             </SettingsLayout.Card>

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { isClosedCategory } from '@clowdy/protocol';
 
 import type { Task, TaskId, TaskStatus } from '@clowdy/protocol';
@@ -20,15 +21,25 @@ export function openWork(task: Task, tree: TaskTree, statuses: readonly TaskStat
 }
 
 /** What a task is called in a sentence: its key for one task, a count for several. */
-const subject = (tasks: readonly Pick<Task, 'key'>[]) => (tasks.length === 1 ? tasks[0].key : `${tasks.length} tasks`);
+const subject = (tasks: readonly Pick<Task, 'key'>[]) =>
+    tasks.length === 1 ? tasks[0].key : m.desktop_workspace_task_count({ count: tasks.length });
 
 /** The wording of the archive action over some tasks: a menu item, a button, the offer to undo. `isOpen` is whether any of them has open work, which the archive cancels. */
 export function archiveWording(tasks: readonly Pick<Task, 'key'>[], isOpen: boolean) {
     return {
-        /** The menu item and the panel's button: "Archive", with the count for several tasks. */
-        action: `${isOpen ? 'Cancel and archive' : 'Archive'}${tasks.length > 1 ? ` ${tasks.length} tasks` : ''}`,
+        /** The menu item and the panel's button: m.desktop_conversation_archive(), with the count for several tasks. */
+        action:
+            tasks.length > 1
+                ? isOpen
+                    ? m.desktop_workspace_archive_cancel_subject({ subject: subject(tasks) })
+                    : m.desktop_workspace_archive_subject({ subject: subject(tasks) })
+                : isOpen
+                  ? m.desktop_workspace_cancel_and_archive_text()
+                  : m.desktop_workspace_archive_action(),
         /** The offer to undo, after the archive. */
-        done: `${isOpen ? 'Canceled and archived' : 'Archived'} ${subject(tasks)}`,
+        done: isOpen
+            ? m.desktop_workspace_archive_canceled_subject({ subject: subject(tasks) })
+            : m.desktop_workspace_archive_done_subject({ subject: subject(tasks) }),
     };
 }
 
@@ -39,14 +50,15 @@ export function cancelDialog(
 ): { title: string; message: string; confirmLabel: string } {
     const what =
         tasks.length === 1
-            ? `"${tasks[0].title}" and everything inside it`
-            : `The ${tasks.length} selected tasks and everything inside them`;
-    const open = openCount === 1 ? '1 open task' : `${openCount} open tasks`;
+            ? m.desktop_workspace_archive_single_scope({ title: tasks[0].title })
+            : m.desktop_workspace_archive_multiple_scope({ count: tasks.length });
 
     return {
-        title: `Cancel and archive ${subject(tasks)}?`,
-        message: `${what} will go to the archive. ${open} will be canceled first.`,
-        confirmLabel: 'Cancel and archive',
+        title: m.desktop_workspace_archive_cancel_question({ subject: subject(tasks) }),
+        message: m.desktop_workspace_archive_cancel_open_count({ what, count: openCount }),
+        get confirmLabel() {
+            return m.desktop_workspace_cancel_and_archive_text();
+        },
     };
 }
 

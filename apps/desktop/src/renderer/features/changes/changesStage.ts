@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { MAX_GIT_STATUS_ENTRIES } from '@clowdy/protocol';
 
 import { baseDisplayName } from './baseName';
@@ -26,16 +27,15 @@ export interface ChangesSummary {
     uncommittedLine?: string;
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
 /** The first thing wrong, as a line, or nothing: a merge or rebase stopped, or an open pull request that checks, a reviewer or its base block. */
 function problemOf(status: Extract<GitStatus, { isRepository: true }>, pr: GitPullRequest | undefined) {
-    if (status.merging && status.merging.conflicts > 0) return 'Merge has conflicts';
-    if (status.rebasing) return 'Rebase is paused';
+    if (status.merging && status.merging.conflicts > 0) return m.desktop_git_stage_merge_conflicts();
+    if (status.rebasing) return m.desktop_git_stage_rebase_paused();
     if (!pr) return undefined;
-    if (pr.checks.state === 'failing') return `Checks are failing on #${pr.number}`;
-    if (pr.reviewDecision === 'changes_requested') return `Changes requested on #${pr.number}`;
-    if (pr.mergeability === 'conflicts') return `Pull request #${pr.number} conflicts with ${pr.base}`;
+    if (pr.checks.state === 'failing') return m.desktop_git_stage_checks_failed({ number: pr.number });
+    if (pr.reviewDecision === 'changes_requested') return m.desktop_git_stage_changes_requested({ number: pr.number });
+    if (pr.mergeability === 'conflicts')
+        return m.desktop_git_stage_request_conflicts({ number: pr.number, base: pr.base });
 
     return undefined;
 }
@@ -62,16 +62,26 @@ export function changesSummary(
         summary.stage = 'problem';
         summary.stageLine = problem;
     } else if (open) {
-        const checks = pr.checks.state === 'pending' ? ', checks are running' : '';
-
+        const checksRunning = pr.checks.state === 'pending';
+        const { number } = pr;
         summary.stage = 'pullRequest';
-        summary.stageLine = `${pr.state === 'draft' ? `Draft pull request #${pr.number}` : `Pull request #${pr.number} is open`}${checks}`;
+        summary.stageLine =
+            pr.state === 'draft'
+                ? checksRunning
+                    ? m.desktop_git_stage_draft_pending({ number })
+                    : m.desktop_git_stage_draft({ number })
+                : checksRunning
+                  ? m.desktop_git_stage_open_pending({ number })
+                  : m.desktop_git_stage_open({ number });
     } else if (pr?.state === 'merged') {
         summary.stage = 'merged';
-        summary.stageLine = `Pull request #${pr.number} is merged`;
+        summary.stageLine = m.desktop_git_stage_merged({ number: pr.number });
     } else if (status.base.state === 'ready' && status.base.ahead > 0) {
         summary.stage = 'ahead';
-        summary.stageLine = `${plural(status.base.ahead, 'commit', 'commits')} not in ${baseDisplayName(status.base.name)}`;
+        summary.stageLine = m.desktop_git_stage_ahead({
+            count: status.base.ahead,
+            base: baseDisplayName(status.base.name),
+        });
     }
 
     // The words are the button's own, so the tab and the panel never say different things about what is to push, to pull or to merge from the base. No action is running in this view of
@@ -85,7 +95,7 @@ export function changesSummary(
     }
 
     if (uncommitted > 0)
-        summary.uncommittedLine = `${uncommitted}${cut ? '+' : ''} uncommitted ${uncommitted === 1 ? 'file' : 'files'}`;
+        summary.uncommittedLine = m.desktop_git_stage_uncommitted({ count: uncommitted, suffix: cut ? '+' : '' });
 
     return summary;
 }

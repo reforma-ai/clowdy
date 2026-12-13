@@ -5,6 +5,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
@@ -30,7 +31,7 @@ const WORKFLOW_OUTCOME: Record<WorkflowEndState, ThreadOutcome> = {
     interrupted: 'interrupted',
 };
 
-const filesLabel = (count: number) => (count === 1 ? '1 file' : `${count} files`);
+const filesLabel = (count: number) => m.common_file_count({ count });
 
 /**
  * What a row says of its message: the words, or the files when there are none. A message another thread wrote starts with that thread's title, so
@@ -44,15 +45,15 @@ export function queuedLabel(item: QueuedMessage): string {
             const index = comments.findIndex(comment => comment.id === id);
             if (index < 0) return reference;
             const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
-            return `Comment ${index + 1}${text ? `: ${text}` : ''}`;
+            return text
+                ? m.desktop_queue_comment_with_text({ number: index + 1, text })
+                : m.desktop_queue_comment_number({ number: index + 1 });
         }) ||
         (comments.length
-            ? comments.length === 1
-                ? '1 browser comment'
-                : `${comments.length} browser comments`
+            ? m.desktop_queue_browser_comment_count({ count: comments.length })
             : count > 0
               ? filesLabel(count)
-              : 'Queued message');
+              : m.desktop_conversation_queued_message());
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
 
@@ -60,8 +61,12 @@ export function queuedLabel(item: QueuedMessage): string {
 }
 
 const PAUSED: Record<QueuePause, string> = {
-    stopped: 'Queue paused after Stop.',
-    failed: 'Queue paused: the reply failed.',
+    get stopped() {
+        return m.desktop_queue_paused_stopped();
+    },
+    get failed() {
+        return m.desktop_queue_paused_failed();
+    },
 };
 
 /** The order a drop made, held until the daemon publishes the chat again, so the list does not jump back meanwhile. */
@@ -100,8 +105,8 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
     // Compaction can only start once the orchestrator finishes.
     const compactWaits = running
         ? chat.queuePaused
-            ? 'Send it once the agent finishes'
-            : 'Runs when the agent finishes'
+            ? m.desktop_conversation_send_it_once_the_agent_finishes()
+            : m.desktop_conversation_runs_when_the_agent_finishes()
         : undefined;
 
     const reorder = async (next: QueuedMessage[], moved: QueuedMessage) => {
@@ -183,13 +188,13 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
             <Show when={chat.queuePaused}>
                 {pause => (
                     <Text role="status" variant="xs" color="secondary" className={styles.paused}>
-                        {`${PAUSED[pause]} Use the up arrow on a message to resume.`}
+                        {PAUSED[pause]}
                     </Text>
                 )}
             </Show>
 
             <SortableList
-                aria-label="Queued messages"
+                aria-label={m.desktop_conversation_queued_messages()}
                 items={items}
                 handle={false}
                 gap="sm"
@@ -219,7 +224,7 @@ function SendQueuedButton({
     sending?: boolean;
     onPress: () => void;
 }) {
-    const label = steer ? 'Steer' : 'Send now';
+    const label = steer ? m.desktop_conversation_steer() : m.desktop_conversation_send_now();
 
     return (
         <Unavailable label={label} hint={waits}>
@@ -302,7 +307,7 @@ function QueuedRow({
 
             <Show when={steering}>
                 <span role="status" className={styles.status}>
-                    Steering…
+                    {m.desktop_steering()}
                 </span>
             </Show>
 
@@ -313,8 +318,8 @@ function QueuedRow({
                     size="xs"
                     variant="filling"
                     color="secondary"
-                    aria-label="Edit"
-                    tooltip="Edit"
+                    aria-label={m.desktop_conversation_edit()}
+                    tooltip={m.desktop_conversation_edit()}
                     onPress={onEdit}
                 >
                     <EditPen />
@@ -324,8 +329,8 @@ function QueuedRow({
                     size="xs"
                     variant="filling"
                     color="secondary"
-                    aria-label="Remove"
-                    tooltip="Remove"
+                    aria-label={m.desktop_conversation_remove()}
+                    tooltip={m.desktop_conversation_remove()}
                     onPress={onRemove}
                 >
                     <Trash />
@@ -362,7 +367,7 @@ function ThreadItemRow({ from, label, isFirst, steering, busy, onSendNow, onRemo
 
             <Show when={steering}>
                 <span role="status" className={styles.status}>
-                    Steering…
+                    {m.desktop_steering()}
                 </span>
             </Show>
 
@@ -373,8 +378,8 @@ function ThreadItemRow({ from, label, isFirst, steering, busy, onSendNow, onRemo
                     size="xs"
                     variant="filling"
                     color="secondary"
-                    aria-label="Remove"
-                    tooltip="Remove"
+                    aria-label={m.desktop_conversation_remove()}
+                    tooltip={m.desktop_conversation_remove()}
                     onPress={onRemove}
                 >
                     <Trash />
@@ -425,8 +430,8 @@ function CompactRow({ label, isFirst, sending, waits, onSendNow, onRemove }: Com
                     size="xs"
                     variant="filling"
                     color="secondary"
-                    aria-label="Remove"
-                    tooltip="Remove"
+                    aria-label={m.desktop_conversation_remove()}
+                    tooltip={m.desktop_conversation_remove()}
                     onPress={onRemove}
                 >
                     <Trash />

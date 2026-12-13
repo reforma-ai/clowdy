@@ -4,6 +4,7 @@ import { GridList, GridListItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
@@ -23,7 +24,7 @@ export function MachineWorkspaceAccess({
     machine: BackendMachineView;
 }) {
     const [users, setUsers] = useState<BackendUser[]>([]);
-    const [error, setError] = useState<string>();
+    const [error, setError] = useState<string | Error>();
     const [busy, setBusy] = useState(false);
     useEffect(() => {
         let active = true;
@@ -36,7 +37,7 @@ export function MachineWorkspaceAccess({
                     if (active) setUsers(value);
                 })
                 .catch(failure => {
-                    if (active) setError(reasonOf(failure));
+                    if (active) setError(failure instanceof Error ? failure : String(failure));
                 });
         }
         return () => {
@@ -60,38 +61,36 @@ export function MachineWorkspaceAccess({
         setBusy(true);
         try {
             await setMachineWorkspaceGrant(store, connection, machine, userId, granted);
-        } catch (failure) {
-            throw new Error(reasonOf(failure));
         } finally {
             setBusy(false);
         }
     };
     return (
         <FormField layout="vertical">
-            <FormField.Label>Full workspace access</FormField.Label>
+            <FormField.Label>{m.desktop_connections_full_workspace_access()}</FormField.Label>
             <Text variant="sm" color="secondary">
-                Only you have access by default. Grant access only to people you trust with this machine.
+                {m.desktop_connections_only_you_have_access_by_default_grant_access_only_to_people_you_trust_with_this_machine()}
             </Text>
             {!machine.workspace ? (
                 <Text variant="sm" color="secondary">
-                    This backend does not support workspace access controls
+                    {m.desktop_connections_this_backend_does_not_support_workspace_access_controls()}
                 </Text>
             ) : !machine.teamId ? (
                 <Text variant="sm" color="secondary">
-                    This personal machine is private to you
+                    {m.desktop_connections_this_personal_machine_is_private_to_you()}
                 </Text>
             ) : machine.workspace.access === 'owner' ? (
                 <>
                     {error && (
                         <Text variant="sm" color="secondary" role="alert">
-                            {error}
+                            {error ? reasonOf(error) : ''}
                         </Text>
                     )}
-                    <GridList aria-label="Workspace access" selectionMode="none">
+                    <GridList aria-label={m.desktop_connections_workspace_access()} selectionMode="none">
                         {[...ids].map(id => {
                             const user = users.find(item => item.id === id);
                             const granted = grants.some(grant => grant.userId === id);
-                            const name = user?.name ?? `Unavailable member (${id})`;
+                            const name = user?.name ?? m.desktop_connections_unavailable_member_v0({ v0: id });
                             return (
                                 <GridListItem key={id} id={id} textValue={name}>
                                     <Text variant="sm">{name}</Text>
@@ -100,7 +99,11 @@ export function MachineWorkspaceAccess({
                                         variant="filled"
                                         color={granted ? 'danger' : 'secondary'}
                                         isDisabled={busy}
-                                        aria-label={`${granted ? 'Revoke' : 'Grant'} workspace access for ${name}`}
+                                        aria-label={
+                                            granted
+                                                ? m.desktop_connections_revoke_workspace_member({ name })
+                                                : m.desktop_connections_grant_workspace_member({ name })
+                                        }
                                         onPress={() => {
                                             if (granted) {
                                                 void change(id, false).catch(failure =>
@@ -108,10 +111,12 @@ export function MachineWorkspaceAccess({
                                                 );
                                             } else {
                                                 openConfirmModal({
-                                                    title: `Trust ${name} with ${machine.name}?`,
-                                                    message:
-                                                        'They can read and change files, open terminals, run processes and access credentials under the machine’s OS account. There is no OS isolation between you and this person. Use an empty or dedicated VPS without personal credentials or production access.',
-                                                    confirmLabel: 'Grant workspace access',
+                                                    title: m.desktop_connections_trust_v0_with_v1({
+                                                        v0: name,
+                                                        v1: machine.name,
+                                                    }),
+                                                    message: m.desktop_connections_machine_access_warning(),
+                                                    confirmLabel: m.desktop_connections_grant_workspace_access(),
                                                     confirmColor: 'contrast',
                                                     errorIn: 'dialog',
                                                     onConfirm: () => change(id, true),
@@ -119,7 +124,7 @@ export function MachineWorkspaceAccess({
                                             }
                                         }}
                                     >
-                                        {granted ? 'Revoke' : 'Grant access'}
+                                        {granted ? 'Revoke' : m.desktop_connections_grant_access()}
                                     </Button>
                                 </GridListItem>
                             );
@@ -127,13 +132,13 @@ export function MachineWorkspaceAccess({
                     </GridList>
                     {ids.size === 0 && !error && (
                         <Text variant="sm" color="secondary">
-                            No eligible members listed
+                            {m.desktop_connections_no_eligible_members_listed()}
                         </Text>
                     )}
                 </>
             ) : (
                 <Text variant="sm" color="secondary">
-                    Only the machine owner can manage workspace access
+                    {m.desktop_connections_only_the_machine_owner_can_manage_workspace_access()}
                 </Text>
             )}
         </FormField>

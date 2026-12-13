@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { isValidRemoteHost, isValidRemotePort, isValidRemoteUser } from '../../../shared/remote';
 
 import type { RemoteEnvironment, RemoteEnvironmentInput } from '../../../shared/remote';
@@ -109,20 +111,25 @@ export function validateFields(fields: EnvironmentFields): EnvironmentErrors {
     const identityFile = fields.identityFile.trim();
     const dataDir = fields.dataDir.trim();
 
-    if (name.length > NAME_MAX_LENGTH) errors.name = `Use ${NAME_MAX_LENGTH} characters or fewer`;
+    if (name.length > NAME_MAX_LENGTH)
+        errors.name = m.desktop_connections_use_v0_characters_or_fewer({ v0: NAME_MAX_LENGTH });
 
-    if (host === '') errors.host = 'Enter a host name or an address';
-    else if (!targetOf(host)) errors.host = 'Use a host name or user@host, without spaces';
-    else if (targetOf(host)?.user && user) errors.user = 'Enter the user only once';
-    if (targetOf(host)?.port && fields.port.trim()) errors.port = 'Enter the port only once';
+    if (host === '') errors.host = m.desktop_connections_enter_a_host_name_or_an_address();
+    else if (!targetOf(host)) errors.host = m.desktop_connections_use_a_host_name_or_user_host_without_spaces();
+    else if (targetOf(host)?.user && user) errors.user = m.desktop_connections_enter_the_user_only_once();
+    if (targetOf(host)?.port && fields.port.trim()) errors.port = m.desktop_connections_enter_the_port_only_once();
 
-    if (user !== '' && !isValidRemoteUser(user)) errors.user = 'Start with a letter, and use no spaces';
+    if (user !== '' && !isValidRemoteUser(user))
+        errors.user = m.desktop_connections_start_with_a_letter_and_use_no_spaces();
 
-    if (port !== undefined && !isValidRemotePort(port)) errors.port = 'Use a number from 1 to 65535';
+    if (port !== undefined && !isValidRemotePort(port))
+        errors.port = m.desktop_connections_use_a_number_from_1_to_65535();
 
-    if (identityFile !== '' && !isValidPath(identityFile)) errors.identityFile = 'Use a path that has no leading dash';
+    if (identityFile !== '' && !isValidPath(identityFile))
+        errors.identityFile = m.desktop_connections_use_a_path_that_has_no_leading_dash();
 
-    if (dataDir !== '' && !isValidPath(dataDir)) errors.dataDir = 'Use a path that has no leading dash';
+    if (dataDir !== '' && !isValidPath(dataDir))
+        errors.dataDir = m.desktop_connections_use_a_path_that_has_no_leading_dash();
 
     return errors;
 }

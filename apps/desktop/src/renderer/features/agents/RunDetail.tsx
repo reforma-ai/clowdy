@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useMemo } from 'react';
 
 import { useProjectState, useRunStream } from '../../stores';
@@ -54,7 +55,9 @@ export function RunDetail({ run }: { run: Run }) {
             messageActions={{}}
             // A sub-agent has no row of its work above a box to say it rests for its background work, so its stream does.
             backgroundLine="Waiting for background work…"
-            emptyState={<Text color="secondary">This sub-agent has not written anything yet</Text>}
+            emptyState={
+                <Text color="secondary">{m.desktop_conversation_this_sub_agent_has_not_written_anything_yet()}</Text>
+            }
             bottom={<SubagentBox run={run} />}
         />
     );

@@ -130,7 +130,7 @@ export const agentsHandlers: Pick<
             services.providers.submitSignInCode(id, code);
         } catch (error) {
             if (error instanceof SignInError) {
-                throw invalid(error.message);
+                throw invalid(error.message, undefined, error.messageDescriptor);
             }
 
             throw error;

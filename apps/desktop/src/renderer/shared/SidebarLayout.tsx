@@ -1,4 +1,5 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
+import * as m from '@clowdy/i18n/messages';
 import { use, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserStorage } from '../stores/storage';
@@ -93,7 +94,7 @@ export function SidebarLayout({
                 {sidebar}
             </ResizablePanel>
 
-            <ResizableHandle aria-label="Resize the sidebar" />
+            <ResizableHandle aria-label={m.desktop_settings_extra_resize_the_sidebar()} />
 
             {/* The panel library sets inline overflow:auto; the page scrolls its own content, not the whole panel. */}
             <ResizablePanel id="main" className={styles.main} minSize={MAIN_MIN_WIDTH} style={{ overflow: 'clip' }}>

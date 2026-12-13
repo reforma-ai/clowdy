@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { type AppLocale, setLocale } from '@clowdy/i18n';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -137,6 +138,7 @@ afterEach(async () => {
     delete (window as { desktop?: unknown }).desktop;
     toasts.info.mockReset();
     toasts.success.mockReset();
+    setLocale('en');
     store.dispose();
     document.body.innerHTML = '';
 });
@@ -224,15 +226,20 @@ describe('the Add space form', () => {
         expect(form()).toBeNull();
     });
 
-    it('keeps the focus in the form when a folder is removed: on the folder in its place, the one above, then Add folders…', async () => {
+    it.each<{ locale: AppLocale; remove: string; add: string }>([
+        { locale: 'en', remove: 'Remove', add: 'Add folders…' },
+        { locale: 'es', remove: 'Eliminar', add: 'Añadir carpetas…' },
+        { locale: 'ru', remove: 'Удалить', add: 'Добавить папки…' },
+    ])('keeps focus in the folder form after removal in $locale', async ({ locale, remove, add }) => {
+        setLocale(locale);
         desktop(['/Users/dev/web', '/Users/dev/api', '/Users/dev/docs']);
         await open();
-        await press(button('Add folders…'));
+        await press(button(add));
 
         for (const [removed, focused] of [
-            ['Remove api', 'Remove docs'],
-            ['Remove docs', 'Remove web'],
-            ['Remove web', 'Add folders…'],
+            [`${remove} api`, `${remove} docs`],
+            [`${remove} docs`, `${remove} web`],
+            [`${remove} web`, add],
         ]) {
             act(() => button(removed)!.focus());
             await press(button(removed));

@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+import { useAppLocale } from '@clowdy/i18n/react';
 import { ChevronDown } from '@clowdy/icons/10';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
@@ -91,6 +93,7 @@ export interface SelectProps<T extends object = object> {
 }
 
 export function Select<T extends object>(props: SelectProps<T>) {
+    const locale = useAppLocale();
     const merged = useSlotContextProps(props as SelectProps<T> & { slot?: string }) as SelectProps<T>;
     const {
         label,
@@ -108,7 +111,7 @@ export function Select<T extends object>(props: SelectProps<T>) {
         iconColor = 'default',
         isActive,
         showSearch = false,
-        searchPlaceholder = 'Search…',
+        searchPlaceholder = m.common_search({}, { locale }),
         isVirtualized = false,
         valueDisplay = 'item',
         items,
@@ -132,7 +135,11 @@ export function Select<T extends object>(props: SelectProps<T>) {
                 autoFocus={autoFocus}
                 className={cn(styles.listBox, isVirtualized && styles.virtualizedListBox)}
                 items={items}
-                renderEmptyState={showEmptyState ? () => <div className={styles.empty}>Nothing found</div> : undefined}
+                renderEmptyState={
+                    showEmptyState
+                        ? () => <div className={styles.empty}>{m.common_nothing_found({}, { locale })}</div>
+                        : undefined
+                }
                 style={isVirtualized ? { maxHeight: SEARCH_LIST_MAX_HEIGHT } : undefined}
             >
                 {children}

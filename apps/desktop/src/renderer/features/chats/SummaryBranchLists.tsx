@@ -3,6 +3,7 @@ import { FileDiffStat, fileDiffStatLabel } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/14';
 import { commitScope } from '@clowdy/protocol';
 import { useState } from 'react';
@@ -58,11 +59,14 @@ export function SummaryBranchLists({
                 </div>
             )}
             <div>
-                <SummaryGroup title="Changed files" summary={changes ? `${changes.fileCount}` : undefined}>
+                <SummaryGroup
+                    title={m.desktop_conversation_changed_files()}
+                    summary={changes ? `${changes.fileCount}` : undefined}
+                >
                     {fileMotion.rows.length ? (
                         <Collapsible as="Fragment" defaultOpen>
                             <ComposerBannerList
-                                label="Changed files"
+                                label={m.desktop_conversation_changed_files()}
                                 listRef={fileMotion.listRef}
                                 onAction={id => {
                                     if (id === 'show-all') setAllFiles(value => !value);
@@ -78,14 +82,22 @@ export function SummaryBranchLists({
                                         data-summary-row-key={file.path}
                                         data-diff-row
                                         isDisabled={phase === 'exit'}
-                                        aria-label={`Open ${file.path} in Changes, ${file.additions !== undefined && file.deletions !== undefined ? fileDiffStatLabel(file.additions, file.deletions) : file.binary ? 'Binary' : 'Line counts unavailable'}`}
+                                        aria-label={m.desktop_open_path_in_changes_detail({
+                                            path: file.path,
+                                            detail:
+                                                file.additions !== undefined && file.deletions !== undefined
+                                                    ? fileDiffStatLabel(file.additions, file.deletions)
+                                                    : file.binary
+                                                      ? m.desktop_conversation_binary()
+                                                      : m.desktop_conversation_line_counts_unavailable(),
+                                        })}
                                         icon={<ChangeKindGlyph kind={file.kind} variant="xs" labelled />}
                                         endAffix={
                                             file.additions !== undefined && file.deletions !== undefined ? (
                                                 <FileDiffStat added={file.additions} removed={file.deletions} />
                                             ) : (
                                                 <Text variant="xs" color="secondary">
-                                                    {file.binary ? 'Binary' : '—'}
+                                                    {file.binary ? m.desktop_conversation_binary() : '—'}
                                                 </Text>
                                             )
                                         }
@@ -101,7 +113,7 @@ export function SummaryBranchLists({
                                         plateless="always"
                                         className={styles.reveal}
                                         aria-expanded={allFiles}
-                                        textValue="Show files"
+                                        textValue={m.desktop_show_files()}
                                         icon={
                                             <ChevronDown
                                                 className={styles.chevron}
@@ -115,7 +127,9 @@ export function SummaryBranchLists({
                                             color="secondary"
                                             className={styles.revealLabel}
                                         >
-                                            {allFiles ? 'Show fewer files' : `Show all ${changes.files.length} files`}
+                                            {allFiles
+                                                ? m.desktop_conversation_show_fewer_files()
+                                                : `Show all ${changes.files.length} files`}
                                         </Text>
                                     </GridListItem>
                                 )}
@@ -124,14 +138,14 @@ export function SummaryBranchLists({
                     ) : (
                         <SummaryNote>
                             {changes
-                                ? 'No changed files'
+                                ? m.desktop_conversation_no_changed_files()
                                 : changes === undefined
-                                  ? 'Reading changed files'
+                                  ? m.desktop_conversation_reading_changed_files()
                                   : "Couldn't read changed files"}
                         </SummaryNote>
                     )}
                     {changes && (changes.truncated || changes.files.length < changes.fileCount) && (
-                        <SummaryNote>Showing the first files</SummaryNote>
+                        <SummaryNote>{m.desktop_conversation_showing_the_first_files()}</SummaryNote>
                     )}
                 </SummaryGroup>
             </div>

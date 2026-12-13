@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { Alert, AlertDescription, AlertIcon } from '../Alert';
@@ -75,10 +77,10 @@ export function confirmDiscardChanges(): Promise<boolean> {
 
         openConfirmModal(
             {
-                title: 'Unsaved changes',
-                message: 'Discard them, or go back and save',
-                confirmLabel: 'Discard changes',
-                cancelLabel: 'Go back',
+                title: m.common_unsaved_changes(),
+                message: m.common_discard_them_or_go_back_and_save(),
+                confirmLabel: m.common_discard_changes(),
+                cancelLabel: m.common_go_back(),
                 destructive: true,
                 onConfirm: () => {
                     finish(true);
@@ -107,12 +109,12 @@ export function openConfirmModal(options: OpenConfirmModalOptions, modalOptions?
     });
 }
 
-export function ConfirmModalContent({
+export const ConfirmModalContent = observer(function ConfirmModalContent({
     title,
     message,
-    confirmLabel = 'Confirm',
+    confirmLabel = m.common_confirm(),
     confirmColor = 'primary',
-    cancelLabel = 'Cancel',
+    cancelLabel = m.common_cancel(),
     cancelVariant = 'bordered',
     showCancel = true,
     destructive,
@@ -145,7 +147,7 @@ export function ConfirmModalContent({
             setIsPending(false);
             modal.setDismissable(true);
 
-            const message = error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+            const message = error instanceof Error ? error.message : m.common_something_went_wrong_please_try_again();
 
             if (errorIn === 'dialog') {
                 setFailure(message);
@@ -256,4 +258,4 @@ export function ConfirmModalContent({
             </Box>
         </Box>
     );
-}
+});

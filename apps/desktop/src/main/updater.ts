@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 const CHECK_INTERVAL_MS = 60 * 60_000;
 
 /** The part of electron-updater's `autoUpdater` the shell uses. */
@@ -73,10 +75,10 @@ export function createUpdater(options: UpdaterOptions) {
             }
 
             const restart = await options.ask({
-                message: `Clowdy ${downloaded} is ready to install`,
-                detail: 'Restart now, or it installs the next time you quit Clowdy',
-                accept: 'Restart to update',
-                decline: 'Later',
+                message: m.main_ready({ version: downloaded }),
+                detail: m.main_restart_now_or_it_installs_the_next_time_you_quit_clowdy(),
+                accept: m.main_restart_to_update(),
+                decline: m.main_later(),
             });
 
             if (restart) updater.quitAndInstall();
@@ -96,10 +98,10 @@ export function createUpdater(options: UpdaterOptions) {
         offered = version;
 
         const open = await options.ask({
-            message: `Clowdy ${version} is available`,
-            detail: "This build can't update itself. Download the new version and replace the app with it.",
-            accept: 'Download',
-            decline: 'Later',
+            message: m.main_available({ version }),
+            detail: m.main_manual_update(),
+            accept: m.main_download(),
+            decline: m.main_later(),
         });
 
         if (open) options.openReleasePage();
@@ -153,12 +155,12 @@ export function createUpdater(options: UpdaterOptions) {
             await scheduledCheck();
         },
         /**
-         * The check behind "Check for Updates…". Resolves like a scheduled check once the sheet is answered, or at once
+         * The check behind m.main_check_for_updates(). Resolves like a scheduled check once the sheet is answered, or at once
          * with null when the shell is current; `onFound` runs before a download. A downloaded update is offered again
          * without a check. Rejects when the check or download fails.
          */
         async checkNow(onFound: (version: string) => void): Promise<string | null> {
-            if (!started) throw new Error('Clowdy can update itself only from the Applications folder');
+            if (!started) throw new Error(m.main_clowdy_can_update_itself_only_from_the_applications_folder());
 
             return check(onFound, true);
         },
@@ -170,10 +172,10 @@ async function installedWhereUpdatesWork({ platform, app, ask }: UpdaterOptions)
     if (platform !== 'darwin' || app.isInApplicationsFolder()) return true;
 
     const move = await ask({
-        message: 'Move Clowdy to Applications?',
-        detail: 'Clowdy can update itself only from the Applications folder',
-        accept: 'Move to Applications',
-        decline: 'Not now',
+        message: m.main_move_clowdy_to_applications(),
+        detail: m.main_clowdy_can_update_itself_only_from_the_applications_folder(),
+        accept: m.main_move_to_applications(),
+        decline: m.main_not_now(),
     });
 
     if (move) {

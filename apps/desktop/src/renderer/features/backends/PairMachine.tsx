@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
@@ -21,7 +22,7 @@ function Expiry({ expiresAt }: { expiresAt: number }) {
 
     return (
         <Text variant="sm" color="secondary" role="status">
-            {`${expiryLabel(expiresAt, now)}. Run this on the computer to add.`}
+            {m.desktop_connections__v0_run_this_on_the_computer_to_add({ v0: expiryLabel(expiresAt, now) })}
         </Text>
     );
 }
@@ -33,7 +34,7 @@ function Expiry({ expiresAt }: { expiresAt: number }) {
 export function PairMachine({ store, connection }: { store: Backends; connection: BackendConnection }) {
     const [pairing, setPairing] = useState<BackendPairing>();
     const [running, setRunning] = useState<'code' | 'self'>();
-    const [failure, setFailure] = useState('');
+    const [failure, setFailure] = useState<string | Error>('');
     const paired = membershipOn(store.worker.memberships, connection.backendId) !== undefined;
     const local = connection.kind === 'local';
 
@@ -47,7 +48,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
         try {
             await action();
         } catch (error) {
-            setFailure(reasonOf(error));
+            setFailure(error instanceof Error ? error : String(error));
         } finally {
             setRunning(undefined);
         }
@@ -56,8 +57,11 @@ export function PairMachine({ store, connection }: { store: Backends; connection
     return (
         <SettingsLayout.Card divided>
             <SettingsLayout.Row
-                title="Add a machine"
-                description={`Machines are enrolled to ${connection.user?.name ?? 'your account'} on ${connection.name}`}
+                title={m.desktop_connections_add_a_machine()}
+                description={m.desktop_connections_machines_are_enrolled_to_v0_on_v1({
+                    v0: connection.user?.name ?? 'your account',
+                    v1: connection.name,
+                })}
             >
                 <div className={styles.actions}>
                     {!paired && (
@@ -70,11 +74,11 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                             onPress={() =>
                                 void run('self', async () => {
                                     await pairThisComputer(store, connection);
-                                    toast.success({ message: 'This computer is paired' });
+                                    toast.success({ message: m.desktop_connections_this_computer_is_paired() });
                                 })
                             }
                         >
-                            Add this computer
+                            {m.desktop_connections_add_this_computer()}
                         </Button>
                     )}
                     {enrollmentUrl && (
@@ -88,7 +92,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                                 void run('code', async () => setPairing(await createPairing(store, connection)))
                             }
                         >
-                            Pair a machine
+                            {m.desktop_connections_pair_a_machine()}
                         </Button>
                     )}
                 </div>
@@ -96,14 +100,14 @@ export function PairMachine({ store, connection }: { store: Backends; connection
             {connection.ssh && (
                 <SettingsLayout.Block>
                     <Text variant="sm" color="secondary">
-                        Machine enrollment is unavailable over SSH: a machine needs an address it can reach on its own
+                        {m.desktop_connections_machine_enrollment_is_unavailable_over_ssh_a_machine_needs_an_address_it_can_reach_on_its_own()}
                     </Text>
                 </SettingsLayout.Block>
             )}
             {paired && (
                 <SettingsLayout.Block>
                     <Text variant="sm" color="secondary">
-                        This computer is enrolled on this backend
+                        {m.desktop_connections_this_computer_is_enrolled_on_this_backend()}
                     </Text>
                 </SettingsLayout.Block>
             )}
@@ -111,17 +115,14 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                 <SettingsLayout.Block className={styles.stack}>
                     <Text variant="sm" color="secondary">
                         {enrollmentUrl
-                            ? `Network enrollment is enabled at ${enrollmentUrl}`
-                            : 'Network enrollment is off'}
+                            ? m.desktop_connections_network_enrollment_is_enabled_at_v0({ v0: enrollmentUrl })
+                            : m.desktop_connections_network_enrollment_is_off()}
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Enable network enrollment with network.json in the backend data folder using an HTTPS address, a
-                        matching TLS certificate and private key. Other computers must trust the certificate authority
-                        and reach that address through your firewall. Changes apply when the backend next starts; Retry
-                        does not restart a running backend
+                        {m.desktop_connections_network_enrollment_setup()}
                     </Text>
                     <CopyField
-                        label="Example network.json"
+                        label={m.desktop_connections_example_network_json()}
                         value={JSON.stringify(
                             {
                                 enabled: true,
@@ -136,40 +137,34 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                         )}
                     />
                     <Text variant="sm" color="secondary">
-                        Replace the example address and file paths with your own. The certificate must match the address
-                        and be current; keep the private key on this computer
+                        {m.desktop_connections_replace_the_example_address_and_file_paths_with_your_own_the_certificate_must_match_the_address_and_be_current_keep_the_private_key_on_this_computer()}
                     </Text>
                     <Text variant="sm" color="secondary">
-                        To recover private access, stop the backend, remove network.json or set enabled to false, then
-                        start it again. Existing data and enrollment stay in place
+                        {m.desktop_connections_to_recover_private_access_stop_the_backend_remove_network_json_or_set_enabled_to_false_then_start_it_again_existing_data_and_enrollment_stay_in_place()}
                     </Text>
                 </SettingsLayout.Block>
             )}
             {pairing && (
                 <SettingsLayout.Block className={styles.stack}>
-                    <CopyField label="Pairing code" value={pairing.code} />
+                    <CopyField label={m.desktop_connections_pairing_code()} value={pairing.code} />
                     <Expiry expiresAt={pairing.expiresAt} />
                     <Text variant="sm" color="secondary">
-                        Enrollment starts as personal access. Organization sharing and Space grants are managed
-                        separately
+                        {m.desktop_connections_enrollment_starts_as_personal_access_organization_sharing_and_space_grants_are_managed_separately()}
                     </Text>
                     {local && (
                         <Text variant="sm" color="secondary">
-                            If this backend uses a private certificate authority, copy its public CA certificate to the
-                            other computer as ca.pem and add --ca ca.pem to the command
+                            {m.desktop_connections_if_this_backend_uses_a_private_certificate_authority_copy_its_public_ca_certificate_to_the_other_computer_as_ca_pem_and_add_ca_ca_pem_to_the_command()}
                         </Text>
                     )}
                     <CopyField
-                        label="Pair command for a Linux server"
+                        label={m.desktop_connections_pair_command_for_a_linux_server()}
                         value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa })}
                     />
                     <Text variant="sm" color="secondary">
-                        Run it on a server set up with the Clowdy server package. The machine is named after its host.
-                        On a computer with the Clowdy app, sign in or add this server in Settings &gt; Clowdy Cloud and
-                        choose Add this computer instead.
+                        {m.desktop_connections_server_setup_instructions()}
                     </Text>
                     <CopyField
-                        label="From a source checkout, in apps/daemon"
+                        label={m.desktop_connections_from_a_source_checkout_in_apps_daemon()}
                         value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa, form: 'source' })}
                     />
                 </SettingsLayout.Block>
@@ -177,7 +172,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
             {failure && (
                 <SettingsLayout.Block>
                     <Text variant="sm" color="danger" role="alert">
-                        {failure}
+                        {failure ? reasonOf(failure) : ''}
                     </Text>
                 </SettingsLayout.Block>
             )}

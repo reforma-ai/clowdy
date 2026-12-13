@@ -1,5 +1,6 @@
 import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useCommands, useHotkeyScope } from '../../hotkeys';
@@ -277,7 +278,7 @@ export function Screen() {
             statuses: () => project.statuses,
             startBlocked: taskId => {
                 if (source && !source.supports('start'))
-                    return source.whyNot('start') ?? 'Chat creation is unavailable';
+                    return source.whyNot('start') ?? m.desktop_workspace_chat_creation_is_unavailable();
                 if (source && project.backendOnly) {
                     const choices = root.spaceMachineChoices(project.id);
                     const directoryLoaded = Boolean(
@@ -292,7 +293,7 @@ export function Screen() {
                         (directoryLoaded || choices.length > 0) &&
                         !choices.some(c => c.online && c.status !== 'revoked')
                     ) {
-                        return 'No machine is available for this Space yet';
+                        return m.desktop_workspace_no_machine_is_available_for_this_space_yet();
                     }
                 }
                 return startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf);
@@ -453,7 +454,11 @@ export function Screen() {
                     onSubtasksChange={setShowSubtasks}
                     canShowSubtasks={!hasNoSubtasks}
                     inTask={scope !== undefined}
-                    createHint={isFull ? DEPTH_LIMIT_HINT : (unavailable ?? (waiting ? 'Loading tasks' : undefined))}
+                    createHint={
+                        isFull
+                            ? DEPTH_LIMIT_HINT
+                            : (unavailable ?? (waiting ? m.desktop_workspace_loading_tasks() : undefined))
+                    }
                     onCreate={createTask}
                     hasDraft={ui.taskDraft.matches(scope?.id ?? null)}
                     filter={filter}
@@ -471,7 +476,7 @@ export function Screen() {
 
                 <div className={styles.canvas}>
                     {(waiting || unavailable !== undefined) && (
-                        <TasksUnavailable reason={unavailable ?? 'Loading tasks…'} />
+                        <TasksUnavailable reason={unavailable ?? m.desktop_workspace_loading_tasks_action()} />
                     )}
 
                     {/* Keyed by the project: the screen stays mounted when the person switches between two projects that both show their archive, and the list of one must not stand under the other. */}

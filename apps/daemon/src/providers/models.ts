@@ -1,6 +1,6 @@
 import { homedir, tmpdir } from 'node:os';
 
-import { failedRead, modelsOf, openedSession } from './acp-options';
+import { failedRead, failedReadMessage, modelsOf, openedSession } from './acp-options';
 import { PROVIDERS } from './builtin';
 
 import type { AgentModels } from '@clowdy/protocol';
@@ -60,6 +60,7 @@ export class ModelCatalog {
                 state: 'unavailable',
                 models: [],
                 detail: `Clowdy cannot list the models of ${this.options.registry.nameOf(id)} yet`,
+                detailMessage: { key: 'daemon_48386477c964', values: { value0: this.options.registry.nameOf(id) } },
             };
         }
 
@@ -70,7 +71,12 @@ export class ModelCatalog {
         }
 
         if (!provider?.models && !probe) {
-            return { state: 'unavailable', models: [], detail: 'Check the agent to discover its models' };
+            return {
+                state: 'unavailable',
+                models: [],
+                detail: 'Check the agent to discover its models',
+                detailMessage: { key: 'daemon_fc26165fd198' },
+            };
         }
 
         // Kept before the first wait, so callers that ask together share one read.
@@ -81,7 +87,12 @@ export class ModelCatalog {
                 try {
                     session = await openedSession(context, context.args ?? []);
                 } catch (error) {
-                    return { state: 'error', models: [], detail: failedRead(error, this.options.registry.nameOf(id)) };
+                    return {
+                        state: 'error',
+                        models: [],
+                        detail: failedRead(error, this.options.registry.nameOf(id)),
+                        detailMessage: failedReadMessage(error, this.options.registry.nameOf(id)),
+                    };
                 }
                 const models =
                     modelsOf(session.options)?.map(
@@ -90,7 +101,13 @@ export class ModelCatalog {
                 const capabilities = session.capabilities;
                 return models
                     ? { state: 'ok', models, fetchedAt: this.now(), capabilities }
-                    : { state: 'unavailable', models: [], detail: 'The agent did not list models', capabilities };
+                    : {
+                          state: 'unavailable',
+                          models: [],
+                          detail: 'The agent did not list models',
+                          detailMessage: { key: 'daemon_cf48cb7ae031' },
+                          capabilities,
+                      };
             });
         const entry: Cached = { at: this.now(), models: this.read(id, route) };
 
@@ -116,6 +133,7 @@ export class ModelCatalog {
                     state: 'unavailable',
                     models: [],
                     detail: `${this.options.registry.nameOf(id)} is not installed or is switched off in Clowdy`,
+                    detailMessage: { key: 'daemon_95685ebad4ee', values: { value0: this.options.registry.nameOf(id) } },
                 };
             }
 

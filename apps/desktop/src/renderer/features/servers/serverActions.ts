@@ -1,9 +1,10 @@
 import { toast } from '@clowdy/components/Toast';
-import { errorMessage } from '@clowdy/lib';
+import * as m from '@clowdy/i18n/messages';
 import { when } from 'mobx';
 
 import { isLocalAddress } from '../../../shared/linkDestinations';
 import { TransportError } from '../../daemon/transport';
+import { displayError } from '../../shared/i18nDaemon';
 import { browserPreference } from '../browser/browserPreference';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
@@ -45,28 +46,30 @@ export const serverKeyOf = ({ projectId, place }: ServerContext): ServerPlaceKey
 
 /** Why a start or a stop was refused, as one phrase: what the daemon's refusal means to a person, not its own sentence, which names the daemon's terms. */
 export function serverFailure(error: unknown, action: 'start' | 'stop'): string {
-    if (!(error instanceof TransportError)) return errorMessage(error);
+    if (!(error instanceof TransportError)) return displayError(error);
 
     const { reason, port } = (typeof error.details === 'object' && error.details !== null ? error.details : {}) as {
         reason?: unknown;
         port?: unknown;
     };
-    const named = typeof port === 'number' ? `Port ${port}` : 'The port';
+    const named = typeof port === 'number' ? m.desktop_workspace_server_port({ port }) : m.desktop_server_the_port();
 
     if (reason === 'external')
-        return action === 'start' ? `${named} is already in use` : `${named} is held by another program`;
+        return action === 'start'
+            ? m.desktop_workspace_server_port_used({ named })
+            : m.desktop_workspace_server_port_other({ named });
 
-    if (reason === 'limit') return 'Too many terminals are running';
+    if (reason === 'limit') return m.desktop_workspace_too_many_terminals_are_running_text();
 
     // A 404 is the entry that no file lists, which the daemon marks (`unlisted`), or the place of the server: a worktree that was removed, a folder or a project that is gone. The daemon names
     // its ids in that sentence, so the place has a phrase of its own.
     if (error.status === 404)
         return reason === 'unlisted'
-            ? 'This server is no longer in the launch files'
-            : 'The place of this server is gone';
+            ? m.desktop_workspace_this_server_is_no_longer_in_the_launch_files_text()
+            : m.desktop_workspace_the_place_of_this_server_is_gone_text();
 
     // The entry's own problem, as the daemon words it, is what to show for an entry that cannot run.
-    return error.message;
+    return displayError(error);
 }
 
 /**
@@ -91,7 +94,7 @@ export async function startServer(
     const key = serverKeyOf(context);
     const servers = store.of(key);
     const release = store.observe(key);
-    const title = `Starting ${name}`;
+    const title = m.desktop_workspace_server_start_named({ name });
     const progress = toast.progress({ title, total: 1, initialValue: null, format: () => title });
 
     try {
@@ -102,7 +105,7 @@ export async function startServer(
         } catch (error) {
             const message = serverFailure(error, 'start');
 
-            toast.error({ title: `Couldn’t start ${name}`, message });
+            toast.error({ title: m.desktop_workspace_server_start_failed_named({ name }), message });
 
             return refused(message);
         }
@@ -131,7 +134,7 @@ export async function startServer(
             () => false
         );
 
-        if (!waited) return refused('The server is still starting');
+        if (!waited) return refused(m.desktop_server_still_starting());
 
         const row = current();
 
@@ -149,20 +152,25 @@ export async function startServer(
         }
 
         if (row?.status === 'failed' || row?.status === 'external') {
-            const message = row.problem ?? 'The server did not start';
+            const message = row.problem ?? m.desktop_workspace_the_server_did_not_start_text();
 
             toast.error({
                 title: `${name} did not start`,
                 message,
                 ...(row.terminalId !== null && {
-                    action: { label: 'Show output', onPress: () => void showServerOutput(context, row) },
+                    action: {
+                        get label() {
+                            return m.desktop_workspace_show_output();
+                        },
+                        onPress: () => void showServerOutput(context, row),
+                    },
                 }),
             });
 
             return refused(message);
         }
 
-        return refused('The server stopped');
+        return refused(m.desktop_server_stopped());
     } finally {
         progress.close();
         release();
@@ -185,7 +193,7 @@ export async function stopServer(context: ServerContext, server: ServerInfo): Pr
     } catch (error) {
         const message = serverFailure(error, 'stop');
 
-        toast.error({ title: `Couldn’t stop ${server.name}`, message });
+        toast.error({ title: m.desktop_stop_failed_named({ name: server.name }), message });
 
         return refused(message);
     }
@@ -205,30 +213,36 @@ export function whyNotOpen(
     browserEnabled = true,
     transport?: Pick<Transport, 'isLocal'>
 ): string | undefined {
-    if (browserEnabled && !window.desktop?.browser) return 'The browser is available in the desktop app';
+    if (browserEnabled && !window.desktop?.browser)
+        return m.desktop_workspace_the_browser_is_available_in_the_desktop_app_text();
 
-    if (projectId === undefined) return 'No project is open';
+    if (projectId === undefined) return m.desktop_workspace_no_project_is_open_text();
 
     if (transport?.isLocal === false) return whyNotOpenRemoteServer(server);
 
-    if (server.url === null) return 'This server has no address';
+    if (server.url === null) return m.desktop_workspace_this_server_has_no_address_text();
 
     // A link opens whether or not its port answers: the page it leads to says so.
-    if (server.kind === 'link') return server.status === 'invalid' ? 'This link can’t be used' : undefined;
+    if (server.kind === 'link')
+        return server.status === 'invalid' ? m.desktop_workspace_this_link_can_t_be_used_text() : undefined;
 
-    if (server.status !== 'running' && server.status !== 'external') return 'This server is not answering yet';
+    if (server.status !== 'running' && server.status !== 'external')
+        return m.desktop_workspace_this_server_is_not_answering_yet_text();
 
     return undefined;
 }
 
 export function whyNotOpenRemoteServer(server: ServerInfo): string | undefined {
-    if (!server.url) return 'This server has no address';
+    if (!server.url) return m.desktop_workspace_this_server_has_no_address_text();
     const url = URL.parse(server.url);
     if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-        return 'This link can’t be used';
-    if (isLocalAddress(url.href)) return 'Use an address reachable from this computer';
-    if (server.kind === 'link') return server.status === 'invalid' ? 'This link can’t be used' : undefined;
-    return server.status === 'running' || server.status === 'external' ? undefined : 'This server is not answering yet';
+        return m.desktop_workspace_this_link_can_t_be_used_text();
+    if (isLocalAddress(url.href)) return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
+    if (server.kind === 'link')
+        return server.status === 'invalid' ? m.desktop_workspace_this_link_can_t_be_used_text() : undefined;
+    return server.status === 'running' || server.status === 'external'
+        ? undefined
+        : m.desktop_workspace_this_server_is_not_answering_yet_text();
 }
 
 /**
@@ -249,7 +263,7 @@ export async function openServer(
     const browser = window.desktop?.browser;
 
     if (why !== undefined || projectId === undefined || server.url === null)
-        return refused(why ?? 'This server has no address');
+        return refused(why ?? m.desktop_workspace_this_server_has_no_address_text());
 
     // The address goes to the system browser when the built-in browser is off, and, from outside the panel, where the person sends such links (Settings → Browser). The window's own `open` is a link like any other: the main process takes it there.
     if (!enabled || (mode === 'new-tab' && browserPreference.destinationOf(server.url) === 'system')) {
@@ -269,7 +283,11 @@ export async function openServer(
 
         return done;
     } catch {
-        toast.error({ message: 'Couldn’t open the link' });
+        toast.error({
+            get message() {
+                return m.desktop_conversation_couldn_t_open_the_link();
+            },
+        });
 
         return refused('Couldn’t open the link');
     }
@@ -286,7 +304,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
 
     const { terminalId } = server;
 
-    if (terminalId === null) return refused('This server has no output');
+    if (terminalId === null) return refused(m.desktop_server_no_output());
 
     const ui = root.projectUi(projectId);
     const version = ui.beginSidePanelNavigation();
@@ -304,9 +322,16 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     if (!current()) return done;
 
     if (!session) {
-        toast.error({ title: 'Couldn’t show the output', message: 'The terminal is gone' });
+        toast.error({
+            get title() {
+                return m.desktop_workspace_couldn_t_show_the_output_text();
+            },
+            get message() {
+                return m.desktop_workspace_the_terminal_is_gone_text();
+            },
+        });
 
-        return refused('The terminal is gone');
+        return refused(m.desktop_workspace_the_terminal_is_gone_text());
     }
 
     terminals.select(session);

@@ -1,11 +1,12 @@
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
-import { Fragment, useMemo } from 'react';
+import * as m from '@clowdy/i18n/messages';
+import { useAppLocale } from '@clowdy/i18n/react';
+import { Fragment } from 'react';
 
 import { PressesHotkey } from '../../hotkeys';
 import { groupHelpEntries, type HelpEntry } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
-import { panelOrder } from '../sidePanel/panelOrder';
 import styles from './ShortcutsPage.module.css';
 
 /**
@@ -13,13 +14,13 @@ import styles from './ShortcutsPage.module.css';
  * `?` opens Settings here. The list is the whole keymap (`shortcutEntries`), not the registry, which holds only the commands of the section that is mounted, and Settings takes its place.
  */
 export function ShortcutsPage() {
-    const order = panelOrder.order.join(',');
-    const groups = useMemo(() => groupHelpEntries(shortcutEntries()), [order]);
+    useAppLocale();
+    const groups = groupHelpEntries(shortcutEntries());
 
     return (
-        <SettingsLayout.Page description="The keys that run commands in Clowdy">
+        <SettingsLayout.Page description={m.desktop_settings_extra_the_keys_that_run_commands_in_clowdy()}>
             {groups.map(group => (
-                <SettingsLayout.Section key={group.name} title={group.name}>
+                <SettingsLayout.Section key={group.id} title={group.name}>
                     <SettingsLayout.Card divided>
                         {group.entries.map(({ command, sequences }) => (
                             <SettingsLayout.Row key={command.id} title={command.title}>
@@ -42,7 +43,7 @@ function Keys({ sequences }: { sequences: HelpEntry['sequences'] }) {
                 <Fragment key={index}>
                     {index > 0 && (
                         <Text variant="xs" color="secondary">
-                            or
+                            {m.desktop_settings_shortcuts_or()}
                         </Text>
                     )}
                     <PressesHotkey presses={presses} />

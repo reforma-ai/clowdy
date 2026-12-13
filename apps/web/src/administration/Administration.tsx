@@ -7,6 +7,7 @@ import { Dialog } from '@clowdy/components/Modal';
 import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Plus } from '@clowdy/icons/14';
 import { Projects, Settings, Team } from '@clowdy/icons/16';
@@ -75,7 +76,7 @@ export function Administration({
             })
             .catch(cause => {
                 if (generation !== epoch.current) return;
-                setError('Couldn’t load your Organizations');
+                setError(m.web_couldn_t_load_your_organizations());
                 if (cause instanceof AuthError && cause.status === 401) onAccountChange();
             });
         const timer = window.setTimeout(reload, 30000);
@@ -100,8 +101,8 @@ export function Administration({
     }
     const items = [
         ...(org ? [{ id: 'overview', name: 'Spaces', icon: <Projects /> }] : []),
-        ...(admin ? [{ id: 'people', name: 'People', icon: <Team /> }] : []),
-        ...(org ? [{ id: 'policy', name: 'Policy', icon: <Settings /> }] : []),
+        ...(admin ? [{ id: 'people', name: m.web_people(), icon: <Team /> }] : []),
+        ...(org ? [{ id: 'policy', name: m.web_policy(), icon: <Settings /> }] : []),
     ];
     // A Space's page is one of the Organization's Spaces: the sidebar keeps Spaces selected.
     const active = page === 'space' ? 'space' : items.some(item => item.id === page) ? page : 'overview';
@@ -115,7 +116,8 @@ export function Administration({
     const pageKey = active === 'space' ? 'overview' : active;
     const back = (id: string) =>
         active === 'space' && id === 'overview' ? () => navigate(org?.shortId ?? '', id) : undefined;
-    if (data && organization && !org) return <Text role="alert">You no longer have access to this Organization</Text>;
+    if (data && organization && !org)
+        return <Text role="alert">{m.web_you_no_longer_have_access_to_this_organization()}</Text>;
     if (data && location.pathname === '/organizations' && org) return <Navigate to={adminRoute(org.shortId)} replace />;
     return (
         <div className={styles.shell}>
@@ -124,7 +126,7 @@ export function Administration({
                     <>
                         <MenuTrigger>
                             <Button
-                                aria-label={org ? `Organization: ${org.name}` : 'Organizations'}
+                                aria-label={org ? m.web_organization_label({ name: org.name }) : 'Organizations'}
                                 isDisabled={!org && !canCreateOrganization}
                                 variant="transparent"
                                 className={styles.organization}
@@ -149,7 +151,7 @@ export function Administration({
                                             endAffix={
                                                 item.id === org?.id ? (
                                                     <Text color="secondary" variant="xs">
-                                                        Current
+                                                        {m.web_current()}
                                                     </Text>
                                                 ) : undefined
                                             }
@@ -166,7 +168,7 @@ export function Administration({
                                     {canCreateOrganization && (
                                         <MenuItem
                                             id="create"
-                                            text="Create organization"
+                                            text={m.web_create_organization()}
                                             icon={<Plus />}
                                             onAction={() => setCreating(true)}
                                         />
@@ -177,7 +179,7 @@ export function Administration({
                         {/* A narrow page has no room for the list: the same pages are a menu beside the Organization. */}
                         {items.length > 0 && (
                             <Select
-                                aria-label="Page"
+                                aria-label={m.web_page()}
                                 className={styles.pages}
                                 selectedKey={pageKey}
                                 onSelectionChange={(key: unknown) => navigate(org?.shortId ?? '', String(key))}
@@ -192,7 +194,7 @@ export function Administration({
                         )}
                         {items.length > 0 && (
                             <ListBox
-                                aria-label="Administration"
+                                aria-label={m.web_administration()}
                                 className={styles.navigation}
                                 size="md"
                                 selectionMode="single"
@@ -234,8 +236,8 @@ export function Administration({
                                     size="sm"
                                     variant="transparent"
                                     iconOnly
-                                    tooltip="Profile settings"
-                                    aria-label="Profile settings"
+                                    tooltip={m.web_profile_settings()}
+                                    aria-label={m.web_profile_settings()}
                                     onPress={() => setSettingsSection('profile')}
                                 >
                                     <Settings />
@@ -246,7 +248,7 @@ export function Administration({
                 )}
             </aside>
             {canCreateOrganization && (
-                <Dialog title="Create organization" width={400} isOpen={creating} onOpenChange={setCreating}>
+                <Dialog title={m.web_create_organization()} width={400} isOpen={creating} onOpenChange={setCreating}>
                     <CreateOrganization
                         session={session}
                         created={id => {
@@ -291,13 +293,13 @@ export function Administration({
                                 </Text>
                                 <div>
                                     <Button variant="bordered" size="sm" onPress={reload}>
-                                        Try again
+                                        {m.web_try_again()}
                                     </Button>
                                 </div>
                             </div>
                         ) : (
                             <Text role="status" color="secondary">
-                                Loading your Organizations…
+                                {m.web_loading_your_organizations()}
                             </Text>
                         )
                     ) : (
@@ -305,12 +307,12 @@ export function Administration({
                             <header className={styles.heading}>
                                 <div className={styles.title}>
                                     <Text as="h1" variant="heading-1">
-                                        {org ? title : 'No organizations yet'}
+                                        {org ? title : m.web_no_organizations_yet()}
                                     </Text>
                                 </div>
                                 <div className={styles.actions}>
                                     <Button variant="bordered" size="md" onPress={reload}>
-                                        Refresh
+                                        {m.web_refresh()}
                                     </Button>
                                     {active === 'people' && admin && <div ref={setHeaderAction} />}
                                 </div>

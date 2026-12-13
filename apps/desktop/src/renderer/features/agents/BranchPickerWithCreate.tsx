@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Separator } from '@clowdy/components/Separator';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
@@ -72,7 +73,7 @@ export function BranchPickerWithCreate({
                                 onPress={() => showCreate(true)}
                             >
                                 <Plus aria-hidden="true" />
-                                New branch…
+                                {localizedMessages.desktop_git_new_branch()}
                             </Button>
                         </div>
                     )}

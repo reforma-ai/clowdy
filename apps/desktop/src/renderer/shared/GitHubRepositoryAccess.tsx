@@ -4,6 +4,7 @@ import { Card } from '@clowdy/components/Card';
 import { FormField } from '@clowdy/components/FormField';
 import { Text } from '@clowdy/components/Text';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import * as m from '@clowdy/i18n/messages';
 import { Github } from '@clowdy/icons/logo';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -199,10 +200,12 @@ export function GitHubRepositoryAccess({
 
     const modeField = !outlined && repository && (
         <FormField layout="vertical">
-            <FormField.Label>GitHub access</FormField.Label>
-            <FormField.Description>Choose how Clowdy accesses this repository</FormField.Description>
+            <FormField.Label>{m.desktop_settings_extra_github_access()}</FormField.Label>
+            <FormField.Description>
+                {m.desktop_settings_extra_choose_how_clowdy_accesses_this_repository()}
+            </FormField.Description>
             <ToggleButtonGroup
-                aria-label="GitHub access"
+                aria-label={m.desktop_settings_extra_github_access()}
                 fullWidth
                 selectedKeys={[switching ?? repository.mode]}
                 isDisabled={switching !== undefined}
@@ -211,20 +214,27 @@ export function GitHubRepositoryAccess({
                     if (mode === 'native' || mode === 'app') void switchMode(repository, mode);
                 }}
             >
-                <ToggleButtonGroupItem value="native">Git and GitHub CLI</ToggleButtonGroupItem>
+                <ToggleButtonGroupItem value="native">
+                    {m.desktop_settings_extra_git_and_github_cli()}
+                </ToggleButtonGroupItem>
                 <ToggleButtonGroupItem value="app">Clowdy GitHub App</ToggleButtonGroupItem>
             </ToggleButtonGroup>
         </FormField>
     );
 
     const content = (
-        <Box gap="sm" align={outlined ? 'start' : 'stretch'} role="group" aria-label="GitHub repository access">
+        <Box
+            gap="sm"
+            align={outlined ? 'start' : 'stretch'}
+            role="group"
+            aria-label={m.desktop_settings_extra_github_repository_access()}
+        >
             {modeField}
             {error && (
                 <Box gap="xs">
                     {outlined && (
                         <Text variant="xs" weight="medium">
-                            GitHub access problem
+                            {m.desktop_github_access_problem()}
                         </Text>
                     )}
                     <Text variant="xs" color="danger" select="text" role="alert">
@@ -248,8 +258,7 @@ export function GitHubRepositoryAccess({
             {outlined && repository && !app && (
                 <>
                     <Text variant="xs" color="secondary">
-                        Git uses the credentials set up on this computer, and pull requests, checks and publishing use
-                        your GitHub CLI login. You can switch this repository to the optional Clowdy GitHub App.
+                        {m.desktop_github_access_description()}
                     </Text>
                     {switchButton('app', 'Use GitHub App')}
                 </>
@@ -274,12 +283,12 @@ export function GitHubRepositoryAccess({
                             onPress={() => openEffects.openUrl(repository.installUrl)}
                         >
                             <Github size={14} aria-hidden="true" />
-                            Grant GitHub access
+                            {m.desktop_github_grant()}
                         </Button>
                     )}
                     {repository.state === 'unavailable' && (
                         <Text variant="xs" color="secondary">
-                            GitHub access could not be checked
+                            {m.desktop_github_access_read_failed()}
                         </Text>
                     )}
                     {outlined && switchButton('native', 'Use Git and GitHub CLI')}
@@ -287,7 +296,7 @@ export function GitHubRepositoryAccess({
             )}
             {(error || (app && repository?.state === 'unavailable')) && (
                 <Button size="sm" variant="bordered" isDisabled={busy} onPress={recheck}>
-                    Try again
+                    {m.desktop_try_again()}
                 </Button>
             )}
         </Box>

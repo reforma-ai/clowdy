@@ -761,20 +761,26 @@ export interface BackendBrowserAccount {
 }
 export interface BackendAuthRoutes {
     'GET /auth/capabilities': { response: BackendAuthCapabilities };
-    'POST /auth/register/start': { body: { email: string; name: string; password: string }; response: { ok: true } };
-    'POST /auth/register/resend': { body: Record<string, never>; response: { ok: true } };
+    'POST /auth/register/start': {
+        body: { email: string; name: string; password: string; locale?: 'en' | 'es' | 'ru' };
+        response: { ok: true };
+    };
+    'POST /auth/register/resend': { body: { locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/register/verify': {
-        body: { code: string };
+        body: { code: string; locale?: 'en' | 'es' | 'ru' };
         response: { backendId: string; userId: string; csrf: string; proof: string; expiresAt: number };
     };
-    'POST /auth/register': { body: { email: string }; response: { ok: true } };
+    'POST /auth/register': { body: { email: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/register/inspect': { body: { token: string }; response: { email: string; expiresAt: number } };
     'POST /auth/register/complete': {
-        body: { token: string; name: string; password: string };
+        body: { token: string; name: string; password: string; locale?: 'en' | 'es' | 'ru' };
         response: { ok: true; userId: string };
     };
-    'POST /auth/recover': { body: { email: string }; response: { ok: true } };
-    'POST /auth/reset': { body: { token: string; password: string }; response: { ok: true } };
+    'POST /auth/recover': { body: { email: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
+    'POST /auth/reset': {
+        body: { token: string; password: string; locale?: 'en' | 'es' | 'ru' };
+        response: { ok: true };
+    };
     'GET /auth/account': { response: BackendBrowserAccount };
     /** `link` needs a session and `x-clowdy-csrf`; navigate the page to `url`. `desktop` is not allowed with `link`. */
     'POST /auth/social/start': {
@@ -787,9 +793,12 @@ export interface BackendAuthRoutes {
     /** Refused (409) when it would leave the account without a password or another usable provider account. */
     'POST /auth/social/unlink': { body: { provider: BackendSocialProviderId }; response: { ok: true } };
     /** `password` is the current password of the signed-in account. */
-    'POST /auth/email': { body: { email: string; password: string }; response: { ok: true } };
+    'POST /auth/email': {
+        body: { email: string; password: string; locale?: 'en' | 'es' | 'ru' };
+        response: { ok: true };
+    };
     /** Needs a session of the account that asked. */
-    'POST /auth/email/confirm': { body: { token: string }; response: { ok: true } };
+    'POST /auth/email/confirm': { body: { token: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
     'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
@@ -807,7 +816,7 @@ export interface BackendAuthRoutes {
     'POST /auth/preferences': { body: BackendSettingsDocument; response: BackendSettingsDocument };
     'GET /auth/profile': { response: BackendBrowserProfile };
     'POST /auth/profile': {
-        body: { name?: string; avatar?: BackendProfileAvatarUpdate };
+        body: { name?: string; avatar?: BackendProfileAvatarUpdate; preferredLocale?: 'en' | 'es' | 'ru' };
         response: BackendBrowserProfile;
     };
     'GET /auth/directory': { response: BackendBrowserDirectory };
@@ -849,7 +858,7 @@ export interface BackendAuthRoutes {
 
     /** `login` is a username or a verified email address. */
     'POST /auth/login': {
-        body: { login: string; password: string };
+        body: { login: string; password: string; locale?: 'en' | 'es' | 'ru' };
         response: BackendBrowserSession & { proof: string };
     };
     'POST /auth/setup': { body: { token: string; login: string; password: string }; response: { ok: true } };
@@ -897,6 +906,7 @@ export type BackendProfileAvatar =
     | { kind: 'upload'; dataUrl: string };
 export type BackendProfileAvatarUpdate = { kind: 'gaze' | 'gravatar' } | { kind: 'upload'; dataUrl: string };
 export interface BackendBrowserProfile {
+    preferredLocale?: 'en' | 'es' | 'ru';
     id: BackendUserId;
     name: string;
     email: string | null;

@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { BackendTaskChatActivity } from '@clowdy/protocol';
 
 /** One line of a shared task's Chats section. */
@@ -48,22 +50,38 @@ export function localChatResolver(
 }
 
 const RUN_STATUS: Record<string, string> = {
-    queued: 'Queued',
-    running: 'Working',
-    waiting_background: 'Working',
-    waiting_user: 'Waiting for an answer',
+    get queued() {
+        return m.desktop_status_queued();
+    },
+    get running() {
+        return m.desktop_status_working();
+    },
+    get waiting_background() {
+        return m.desktop_status_working();
+    },
+    get waiting_user() {
+        return m.desktop_conversation_waiting_for_an_answer();
+    },
     blocked: 'Blocked',
-    succeeded: 'Finished',
-    failed: 'Failed',
-    cancelled: 'Stopped',
-    interrupted: 'Interrupted',
+    get succeeded() {
+        return m.desktop_workspace_finished();
+    },
+    get failed() {
+        return m.desktop_status_failed();
+    },
+    get cancelled() {
+        return m.desktop_connections_stopped();
+    },
+    get interrupted() {
+        return m.desktop_status_interrupted();
+    },
 };
 
 export function activityStatus(activity: Pick<BackendTaskChatActivity, 'state' | 'runStatus'>): string {
-    if (activity.state === 'pending') return 'Starting';
-    if (activity.state === 'failed') return "Couldn't start";
-    if (activity.runStatus === null) return 'Not started';
-    return RUN_STATUS[activity.runStatus] ?? 'Working';
+    if (activity.state === 'pending') return m.desktop_workspace_starting();
+    if (activity.state === 'failed') return m.desktop_connections_couldn_t_start();
+    if (activity.runStatus === null) return m.desktop_connections_not_started();
+    return RUN_STATUS[activity.runStatus] ?? m.desktop_status_working();
 }
 
 /**
@@ -97,7 +115,7 @@ export function taskChatActivityRows(
                 )
               : {
                     key: `private:${index}`,
-                    title: 'Private chat',
+                    title: m.desktop_connections_private_chat(),
                     who: nameOf(item.creatorUserId),
                     status: activityStatus(item),
                     private: true,
@@ -125,14 +143,14 @@ function localRow(
     };
     if (own) return { ...base, title: own.title, localChatId, machineId };
     const name = machineName?.(machineId);
-    const where = name ? `On ${name}` : 'On another machine';
+    const where = name ? m.desktop_connections_on_v0({ v0: name }) : m.desktop_connections_on_another_machine();
     if (remote) {
         return {
             ...base,
-            title: remote.title ?? 'Local chat',
+            title: remote.title ?? m.desktop_connections_local_chat(),
             ...(remote.canOpen && localChatId ? { localChatId, remote: true, machineId } : {}),
             where,
         };
     }
-    return { ...base, title: 'Local chat', where };
+    return { ...base, title: m.desktop_connections_local_chat(), where };
 }

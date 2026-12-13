@@ -1,5 +1,6 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import {
     AttentionCircle,
     Commit,
@@ -35,8 +36,12 @@ import type { ReactNode } from 'react';
 import type { LastRunPlateData } from './LastRunPlate';
 
 const WORDS: SummaryWords = {
-    pending: 'No changes until the worktree is made',
-    reading: 'Reading the changes',
+    get pending() {
+        return m.desktop_conversation_no_changes_until_the_worktree_is_made();
+    },
+    get reading() {
+        return m.desktop_conversation_reading_the_changes();
+    },
     unreadable: "Couldn't read the changes",
 };
 
@@ -111,7 +116,7 @@ function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }
                 if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
             }}
         >
-            Last run
+            {m.desktop_run_last()}
         </SummaryRow>
     );
 }
@@ -159,7 +164,7 @@ export function SummaryChanges({
                     icon={<Diff aria-hidden="true" />}
                     detail={`${base.ahead} ahead, ${base.behind} behind`}
                 >
-                    Compared with {baseDisplayName(base.name)}
+                    {m.desktop_compared_with()} {baseDisplayName(base.name)}
                 </SummaryRow>
             );
 
@@ -183,7 +188,8 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow key="base" icon={<Commit />}>
                     <span className={styles.note}>
-                        {baseStateWords(branch.baseState) ?? 'There is no base branch to compare with yet'}
+                        {baseStateWords(branch.baseState) ??
+                            m.desktop_conversation_there_is_no_base_branch_to_compare_with_yet()}
                     </span>
                 </SummaryRow>
             );
@@ -230,7 +236,10 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup title="Workspace" summary={git.place.workspace ? 'Worktree' : 'Main worktree'}>
+        <SummaryGroup
+            title={m.desktop_conversation_workspace()}
+            summary={git.place.workspace ? m.desktop_conversation_worktree() : m.desktop_conversation_main_worktree()}
+        >
             <div
                 onKeyDown={event => {
                     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -250,7 +259,7 @@ export function SummaryChanges({
                 }}
             >
                 <WorkspaceMenuOwner>
-                    <GridList aria-label="Changes in this chat" size="sm">
+                    <GridList aria-label={m.desktop_conversation_changes_in_this_chat()} size="sm">
                         {parent && (
                             <SummaryRow
                                 icon={<Message aria-hidden="true" />}
@@ -261,7 +270,7 @@ export function SummaryChanges({
                                     closeSummary();
                                 }}
                             >
-                                Parent
+                                {m.desktop_workspace_parent()}
                             </SummaryRow>
                         )}
                         <FolderRow

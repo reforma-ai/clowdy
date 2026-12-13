@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useState } from 'react';
 
 import { TransportError } from '../../../daemon/transport';
@@ -85,8 +86,8 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                                   kind: 'failed',
                                   message:
                                       error instanceof TransportError && error.status === 404
-                                          ? 'After active work finishes, restart Clowdy to use Briefback installation'
-                                          : "Couldn't check Briefback installation. Try again",
+                                          ? m.desktop_briefback_restart()
+                                          : m.desktop_couldn_t_check_briefback_installation_try_again(),
                               }
                     )
             );
@@ -117,20 +118,24 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
         const { status } = state;
         const reinstall = installed && update === 'up-to-date';
         openConfirmModal({
-            title: reinstall ? 'Reinstall Briefback' : installed ? 'Update Briefback' : 'Install Briefback',
-            message: 'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there',
+            title: reinstall
+                ? m.desktop_reinstall_briefback()
+                : installed
+                  ? m.desktop_update_briefback()
+                  : m.desktop_install_briefback(),
+            message: m.desktop_briefback_goes_in_agents_skills_and_claude_skills_replacing_any_copy_already_there(),
             confirmLabel: reinstall ? 'Reinstall' : installed ? 'Update' : 'Install',
             confirmColor: 'contrast',
             initialFocus: 'cancel',
             onConfirm: () => {
                 if (activeInstalls.has(transport)) {
-                    toast.info({ message: 'Briefback installation is already running' });
+                    toast.info({ message: m.desktop_briefback_installation_is_already_running() });
                     return;
                 }
                 activeInstalls.add(transport);
                 setInstalling(true);
                 const progress = toast.progress({
-                    title: 'Installing Briefback',
+                    title: m.desktop_installing_briefback(),
                     total: 1,
                     initialValue: null,
                     format: () => 'Working…',
@@ -143,7 +148,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                         setUpdateAttempt(n => n + 1);
                         setState({ kind: 'ready', status: next });
                         success = true;
-                        toast.success({ message: 'Briefback is ready' });
+                        toast.success({ message: m.desktop_briefback_is_ready() });
                     } catch (error) {
                         const message =
                             error instanceof TransportError && (error.status === 503 || error.status === 409)
@@ -179,10 +184,10 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 : unsupported
                   ? 'Unavailable'
                   : installed
-                    ? 'Installed'
+                    ? m.desktop_settings_dictation_installed()
                     : partial
                       ? 'Partially installed'
-                      : 'Not installed';
+                      : m.desktop_connections_not_installed();
     const retry = state.kind === 'failed' || needsRecovery || unsupported;
     const showUpdate = installed && !needsRecovery && !unsupported;
     const showAction = !retry && (installing || !installed || update !== 'checking');
@@ -197,7 +202,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
             : 'Update';
 
     return (
-        <SettingsLayout.Section title="Recommended skills">
+        <SettingsLayout.Section title={m.desktop_settings_copy_recommended_skills()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Block className={styles.row}>
                     <div className={styles.body}>
@@ -210,14 +215,12 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             </Chip>
                         </div>
                         <Text variant="sm" color="secondary">
-                            Agents research the work, plan it, build it and review it before they call it done
+                            {m.desktop_briefback_desc()}
                         </Text>
                         {needsRecovery ? (
                             <div className={styles.recovery} role="alert">
                                 <Text color="danger" variant="sm">
-                                    To restore each backup, first move any current briefback folder aside. Then move the
-                                    backup into its skill folder under the name briefback, without overwriting anything.
-                                    Check again when finished
+                                    {m.desktop_briefback_restore_steps()}
                                 </Text>
                                 {backups?.map(path => (
                                     <Text key={path} variant="sm">
@@ -227,7 +230,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             </div>
                         ) : unsupported ? (
                             <Text color="danger" variant="sm" role="alert">
-                                After active work finishes, restart Clowdy to use Briefback installation
+                                {m.desktop_briefback_restart()}
                             </Text>
                         ) : !installing && (state.kind === 'failed' || (state.kind === 'ready' && state.error)) ? (
                             <Text color="danger" variant="sm" role="alert">
@@ -255,7 +258,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                                     setAttempt(n => n + 1);
                                 }}
                             >
-                                Try again
+                                {m.desktop_try_again()}
                             </Button>
                         ) : showAction ? (
                             <Button

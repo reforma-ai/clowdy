@@ -21,6 +21,7 @@ import {
 } from '@clowdy/components/Scrollable';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, ArrowDown, ArrowUp, More, Search, Trash } from '@clowdy/icons/14';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Collection } from 'react-aria-components';
@@ -122,8 +123,8 @@ export function ArchiveList({
                 variant="inline"
                 className={styles.search}
                 autoFocus={autoFocus}
-                aria-label="Search archived chats"
-                placeholder="Search chats"
+                aria-label={m.desktop_conversation_search_archived_chats()}
+                placeholder={m.desktop_conversation_search_chats()}
                 value={query}
                 onChange={value => {
                     setQuery(value);
@@ -136,18 +137,18 @@ export function ArchiveList({
             <Separator spacing="xs" />
             {chats.length === 0 ? (
                 <Text variant="sm" color="secondary" className={styles.empty}>
-                    No archived chats
+                    {m.desktop_no_archived_chats()}
                 </Text>
             ) : groups.length === 0 ? (
                 <Text variant="sm" color="secondary" className={styles.empty}>
-                    No matching chats
+                    {m.desktop_no_matching_chats()}
                 </Text>
             ) : (
                 <ArchiveScroll viewport={viewport}>
                     <GridList
                         ref={setViewport}
                         virtualized
-                        aria-label="Archived chats"
+                        aria-label={m.desktop_conversation_archived_chats()}
                         size="sm"
                         className={styles.list}
                         onAction={key => {
@@ -176,7 +177,7 @@ export function ArchiveList({
                                                 icon={
                                                     hasChildren ? (
                                                         <RowFold
-                                                            label={`${expanded ? 'Collapse' : 'Expand'} ${chat.title}`}
+                                                            label={`${expanded ? m.desktop_conversation_collapse() : m.desktop_conversation_expand()} ${chat.title}`}
                                                             isExpanded={expanded}
                                                             icon={icon}
                                                             revealOnFocus
@@ -383,7 +384,7 @@ function ArchivedEnd({
             <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
                 <RowActionButton
                     icon={<More />}
-                    label={`Actions of ${chat.title}`}
+                    label={m.desktop_actions_of_name({ name: chat.title })}
                     tooltip={null}
                     // Kept while the menu is open, though the pointer has left the row.
                     data-show={isOpen ? undefined : listBoxItemDataShow.itemBoth}
@@ -391,7 +392,7 @@ function ArchivedEnd({
                 <Popover placement="bottom end" spacing="xs">
                     <PopoverScroll>
                         <Menu
-                            aria-label="Archived chat actions"
+                            aria-label={m.desktop_conversation_archived_chat_actions()}
                             size="sm"
                             onAction={key => {
                                 onOpenChange(false);
@@ -402,18 +403,18 @@ function ArchivedEnd({
                                 else if (key === 'delete') onDelete();
                             }}
                         >
-                            <MenuItem id="unarchive" icon={<Archive />} textValue="Unarchive">
-                                Unarchive
+                            <MenuItem id="unarchive" icon={<Archive />} textValue={m.desktop_chat_unarchive()}>
+                                {m.desktop_chat_unarchive()}
                             </MenuItem>
-                            <MenuItem id="download" icon={<ArrowDown />} text="Download" />
+                            <MenuItem id="download" icon={<ArrowDown />} text={m.desktop_settings_copy_download()} />
                             {onPromote && (
-                                <MenuItem id="promote" icon={<ArrowUp />} textValue="Move to root chats">
-                                    Move to root chats
+                                <MenuItem id="promote" icon={<ArrowUp />} textValue={m.desktop_chat_move_root()}>
+                                    {m.desktop_chat_move_root()}
                                 </MenuItem>
                             )}
                             <MenuSeparator />
-                            <MenuItem id="delete" icon={<Trash />} textValue="Delete" isDanger>
-                                Delete
+                            <MenuItem id="delete" icon={<Trash />} textValue={m.common_delete()} isDanger>
+                                {m.common_delete()}
                             </MenuItem>
                         </Menu>
                     </PopoverScroll>

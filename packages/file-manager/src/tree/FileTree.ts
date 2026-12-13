@@ -1,3 +1,4 @@
+import { getLocale } from '@clowdy/i18n';
 import { Minimatch } from 'minimatch';
 import { action, computed, observable, observableShallow, runInAction } from 'mobx';
 
@@ -18,7 +19,17 @@ export interface FileTreeFilters {
 
 type Visibility = 'shown' | 'hidden' | 'excluded';
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const collators = new Map<string, Intl.Collator>();
+
+function activeCollator(): Intl.Collator {
+    const locale = getLocale();
+    let collator = collators.get(locale);
+    if (!collator) {
+        collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' });
+        collators.set(locale, collator);
+    }
+    return collator;
+}
 /** The first listing. `src/app/foo` is included; `src/app/foo/bar.ts` waits until `foo` is opened. */
 const INITIAL_DEPTH = 3;
 
@@ -31,7 +42,7 @@ function compareEntries(a: FileEntry, b: FileEntry): number {
     const nameB = basename(b.path);
 
     // Siblings have distinct names, so a case-only tie still gets a stable order.
-    return collator.compare(nameA, nameB) || (nameA < nameB ? -1 : 1);
+    return activeCollator().compare(nameA, nameB) || (nameA < nameB ? -1 : 1);
 }
 
 function addEntry(entries: Map<string, FileEntry>, entry: FileEntry): void {

@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import styles from './SubtaskCard.module.css';
 import { type DraftField, TaskComposer } from './TaskComposer';
@@ -42,7 +43,7 @@ export function SubtaskCard({
     return (
         <div className={styles.card}>
             <TaskComposer
-                aria-label="New sub-task"
+                aria-label={m.desktop_workspace_new_sub_task()}
                 variant="card"
                 fields={SUBTASK_FIELDS}
                 draft={draft}
@@ -53,7 +54,7 @@ export function SubtaskCard({
                 foot={
                     <>
                         <Button size="sm" variant="filling" isDisabled={isPending} onPress={onCancel}>
-                            Cancel
+                            {m.common_cancel()}
                         </Button>
                         <Button
                             size="sm"

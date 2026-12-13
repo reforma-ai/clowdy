@@ -1,6 +1,6 @@
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
-import type { PermissionPresetId } from '@clowdy/protocol';
+import type { MessageDescriptor, PermissionPresetId } from '@clowdy/protocol';
 
 /** How an agent is started over ACP. */
 export type Launch =
@@ -22,7 +22,9 @@ export interface SettingEffect {
 /** A switch of an agent that Clowdy can turn by itself: it changes the environment or the session options the agent starts with, or is read by the daemon alone. */
 export interface AgentSettingSpec {
     id: string;
+    labelMessage?: MessageDescriptor;
     label: string;
+    descriptionMessage?: MessageDescriptor;
     description: string;
     default: boolean;
     /** What the agent is started with for a value; absent for a switch only the daemon reads (it does nothing to the agent). */
@@ -38,12 +40,17 @@ export const COMMIT_MESSAGE_SETTING = COMMIT_MESSAGE_SETTING_ID;
 export const commitMessageSetting = (agent: string, ownModel = false, note?: string): AgentSettingSpec => ({
     id: COMMIT_MESSAGE_SETTING,
     label: 'Commit messages',
+    labelMessage: { key: 'daemon_c3b7f4d18d4f' },
     // An agent that has no model of its own (OpenCode, Pi, Hermes) sends it to whichever model the person set it up with: where that is, is theirs to know. `note` is what a run costs, when the agent bills it.
     description: `${
         ownModel
             ? `Send the changed files to the model ${agent} is set up with to write commit messages`
             : `Send the changed files to ${agent} to write commit messages`
     }${note ? `. ${note}` : ''}`,
+    descriptionMessage: {
+        key: ownModel ? 'daemon_commit_configured_model' : 'daemon_commit_agent',
+        values: { agent, note: note ?? '' },
+    },
     default: false,
 });
 

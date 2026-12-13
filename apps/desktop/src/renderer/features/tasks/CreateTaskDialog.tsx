@@ -6,9 +6,11 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronRight, Clip, Close, Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { ProjectProvider, RootStoreProvider } from '../../stores';
 import styles from './CreateTaskDialog.module.css';
 import { Section } from './DetailSections';
@@ -52,7 +54,7 @@ export function openCreateTask(props: CreateTaskDialogProps, { onClose }: { onCl
         // The head is drawn in the form, with its own close button at the end of the path.
         closeButton: false,
         handle: false,
-        ariaLabel: props.parentId ? 'New sub-task' : 'New task',
+        ariaLabel: props.parentId ? m.desktop_workspace_new_sub_task() : m.desktop_workspace_new_task(),
         component: (
             // The window is drawn outside the screen's tree: the pills read the project from here.
             <RootStoreProvider value={props.root}>
@@ -75,7 +77,7 @@ interface SubtaskDraft {
     draft: TaskDraft;
 }
 
-/** The key of the task a `task.create` answered with, for the toast of "Create more". */
+/** The key of the task a `task.create` answered with, for the toast of Create more. */
 function createdKey(data: unknown): string | undefined {
     const task = data && typeof data === 'object' && 'task' in data ? data.task : undefined;
 
@@ -111,7 +113,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
     // Files of a draft read after a restart are gone: said once, when the draft comes back.
     useEffect(() => {
         if (restored?.hadFiles && store.files.length === 0)
-            toast.info({ message: 'Attached files were not kept with the draft' });
+            toast.info({ message: m.desktop_workspace_attached_files_were_not_kept_with_the_draft() });
     }, [restored, store]);
 
     // What becomes of the work when the window goes: kept as the draft, unless it was made or thrown away. Read at close, so it sees the last state.
@@ -143,14 +145,14 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         }
 
         openConfirmModal({
-            title: 'Save to drafts?',
-            message: 'You can finish this task later from your drafts',
-            confirmLabel: 'Save',
+            title: m.desktop_workspace_save_to_drafts(),
+            message: m.desktop_workspace_you_can_finish_this_task_later_from_your_drafts(),
+            confirmLabel: m.common_save(),
             onConfirm: () => {
                 modal.cancel();
             },
             secondaryAction: {
-                label: 'Discard',
+                label: m.desktop_workspace_discard(),
                 onPress: () => {
                     outcome.current = 'discard';
                     modal.cancel();
@@ -177,7 +179,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         const result = await root.commandForProject(project, createCommand(project.id, draft));
 
         if (!result.ok) {
-            setError(result.error.message);
+            setError(displayError(result.error));
             setIsPending(false);
 
             return;
@@ -191,7 +193,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
             for (const subtask of subtasks) {
                 const made = await root.commandForProject(project, createCommand(project.id, subtask.draft, taskId));
 
-                if (!made.ok) failed.push(`${subtask.draft.title.trim()}: ${made.error.message}`);
+                if (!made.ok) failed.push(`${subtask.draft.title.trim()}: ${displayError(made.error)}`);
             }
 
         const unattached: string[] = [];
@@ -218,7 +220,9 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
             toast.error({
                 title:
                     failed.length === subtasks.length
-                        ? `The sub-tasks of ${createdKey(result.data) ?? 'the task'} were not created`
+                        ? m.desktop_task_subtasks_create_failed({
+                              task: createdKey(result.data) ?? m.desktop_task_reference(),
+                          })
                         : `${failed.length} of ${subtasks.length} sub-tasks were not created`,
                 message: failed.join('\n'),
             });
@@ -239,7 +243,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
 
             const key = createdKey(result.data);
 
-            if (key) toast.success({ message: `Created ${key}` });
+            if (key) toast.success({ message: m.desktop_created_named({ name: key }) });
 
             return;
         }
@@ -273,27 +277,34 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
             }}
         >
             <div className={styles.head}>
-                <nav aria-label="Path" className={styles.path}>
+                <nav aria-label={m.desktop_workspace_path()} className={styles.path}>
                     <Text color="secondary" truncate>
-                        {parent ? parent.key : 'Tasks'}
+                        {parent ? parent.key : m.desktop_workspace_tasks()}
                     </Text>
                     <ChevronRight aria-hidden className={styles.separator} />
                     <Text as="h2" weight="medium" truncate className={styles.page}>
-                        {parent ? 'New sub-task' : 'New task'}
+                        {parent ? m.desktop_workspace_new_sub_task() : m.desktop_workspace_new_task()}
                     </Text>
                 </nav>
                 {hasWork && (
                     <Button size="sm" variant="bordered" onPress={() => modal.cancel()}>
-                        Save as draft
+                        {m.desktop_task_save_draft()}
                     </Button>
                 )}
-                <Button iconOnly size="sm" variant="filling" aria-label="Close" tooltip="Close" onPress={close}>
+                <Button
+                    iconOnly
+                    size="sm"
+                    variant="filling"
+                    aria-label={m.common_close()}
+                    tooltip={m.common_close()}
+                    onPress={close}
+                >
                     <Close />
                 </Button>
             </div>
 
             <TaskComposer
-                aria-label="New task"
+                aria-label={m.desktop_workspace_new_task()}
                 variant="dialog"
                 fields={ALL_DRAFT_FIELDS}
                 draft={draft}
@@ -321,8 +332,8 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
                             size="sm"
                             variant="bordered"
                             rounded
-                            aria-label="Attach files"
-                            tooltip="Attach files"
+                            aria-label={m.desktop_workspace_attach_files()}
+                            tooltip={m.desktop_workspace_attach_files()}
                             className={styles.attach}
                             onPress={() => picker.current?.click()}
                         >
@@ -334,23 +345,23 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
                             </Text>
                         )}
                         <Switch size="sm" isSelected={createMore} onChange={setCreateMore}>
-                            Create more
+                            {m.desktop_workspace_create_more()}
                         </Switch>
                         <Button
                             color="primary"
                             isDisabled={!canCreate(draft)}
                             isPending={isPending}
-                            tooltip={tooltipWithHotkey('Create task', ['mod', 'enter'])}
+                            tooltip={tooltipWithHotkey(m.desktop_workspace_create_task(), ['mod', 'enter'])}
                             onPress={() => void create()}
                         >
-                            Create task
+                            {m.desktop_workspace_create_task()}
                         </Button>
                     </>
                 }
             >
                 <div className={styles.subtasks}>
                     <Section
-                        title="Sub-tasks"
+                        title={m.desktop_workspace_sub_tasks()}
                         count={subtasks.length}
                         aside={
                             !card && (
@@ -361,13 +372,13 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
                                     onPress={() => setCard({ draft: emptyDraft(project.statuses), generation: 0 })}
                                 >
                                     <Plus />
-                                    Add
+                                    {m.desktop_add_button()}
                                 </Button>
                             )
                         }
                     >
                         {subtasks.length > 0 && (
-                            <GridList aria-label="Sub-tasks to create">
+                            <GridList aria-label={m.desktop_workspace_sub_tasks_to_create()}>
                                 {subtasks.map(({ id, draft: subtask }) => {
                                     const status = project.statuses.find(
                                         candidate => candidate.id === subtask.statusId
@@ -411,8 +422,8 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
                 </div>
 
                 {files.length > 0 && (
-                    <Section title="Attachments" count={files.length}>
-                        <GridList aria-label="Files to attach">
+                    <Section title={m.desktop_workspace_attachments()} count={files.length}>
+                        <GridList aria-label={m.desktop_workspace_files_to_attach()}>
                             {files.map((file, index) => (
                                 <GridListItem
                                     // Two picked files may share a name: the place tells them apart.

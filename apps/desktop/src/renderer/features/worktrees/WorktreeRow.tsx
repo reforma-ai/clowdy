@@ -8,6 +8,7 @@ import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { Merge, MergeCancel, More, Plus, Settings, Split, Version } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useId, useRef, useState } from 'react';
@@ -61,11 +62,11 @@ function WorktreeChats({ chats, onOpenChat }: { chats: WorktreeChat[]; onOpenCha
     return (
         <MenuTrigger>
             <Button variant="inline" className={styles.chatCount}>
-                {chats.length} {chats.length === 1 ? 'chat' : 'chats'}
+                {m.desktop_workspace_chat_count({ count: chats.length })}
             </Button>
             <Popover placement="bottom start" spacing="xs" width={280}>
                 <PopoverScroll maxHeight={280}>
-                    <Menu aria-label="Active chats in this worktree" size="sm">
+                    <Menu aria-label={m.desktop_workspace_active_chats_in_this_worktree()} size="sm">
                         <For each={chats}>
                             {chat => (
                                 <MenuItem
@@ -100,11 +101,11 @@ const WorktreeArchive = observer(function WorktreeArchive({
         return (
             <div className={styles.archiveNotice}>
                 <Text variant="sm" color="secondary" role="status">
-                    Couldn't load archived chats
+                    {m.desktop_worktree_chats_load_failed()}
                 </Text>
                 {project && (
                     <Button variant="inline" size="xs" onPress={() => void project.load()}>
-                        Try again
+                        {m.desktop_try_again()}
                     </Button>
                 )}
             </div>
@@ -113,7 +114,7 @@ const WorktreeArchive = observer(function WorktreeArchive({
     if (project.status === 'loading') {
         return (
             <Text variant="sm" color="secondary" className={styles.archiveNotice} role="status">
-                Loading archived chats…
+                {m.desktop_worktree_chats_loading()}
             </Text>
         );
     }
@@ -167,7 +168,7 @@ function WorktreeRowSummary({
                     )}
                     {archivedCount > 0 && (
                         <Text variant="sm" color="secondary">
-                            {archivedCount} archived {archivedCount === 1 ? 'chat' : 'chats'}
+                            {m.desktop_settings_archived_chat_count({ count: archivedCount })}
                         </Text>
                     )}
                 </span>
@@ -179,18 +180,14 @@ function WorktreeRowSummary({
 function WorktreeStatus({ worktree }: { worktree: WorktreeInfo }) {
     const mark = worktreeMark(worktree);
     if (!mark) return null;
-    const MarkIcon = worktree.merged ? Merge : MergeCancel;
+    const MarkIcon = mark.merged ? Merge : MergeCancel;
     return (
         <Badge
             size="xs"
-            color={mark.label === 'Merged' ? 'accent' : mark.color}
+            color={mark.merged ? 'accent' : mark.color}
             textValue={mark.label}
             tooltip={mark.tip}
-            icon={
-                mark.label === 'Merged' || mark.label === 'Not merged' ? (
-                    <MarkIcon className={styles.markIcon} aria-hidden="true" />
-                ) : undefined
-            }
+            icon={mark.merged !== undefined ? <MarkIcon className={styles.markIcon} aria-hidden="true" /> : undefined}
         >
             {mark.label}
         </Badge>
@@ -237,7 +234,7 @@ export function WorktreeRow({
                             size="sm"
                             isDisabled={!canRemove(worktree)}
                             isSelected={selection.isSelected(worktree)}
-                            aria-label={`Remove ${label}: ${worktree.path}`}
+                            aria-label={m.desktop_remove_worktree_path({ name: label, path: worktree.path })}
                             onChange={checked => selection.onChange(worktree, checked)}
                         />
                     ) : worktree.main ? (
@@ -271,8 +268,8 @@ export function WorktreeRow({
                             variant="filling"
                             size="sm"
                             iconOnly
-                            aria-label={`More for ${label}`}
-                            tooltip="More"
+                            aria-label={m.desktop_more_named({ name: label })}
+                            tooltip={m.desktop_workspace_more()}
                         >
                             <More />
                         </Button>
@@ -331,9 +328,14 @@ export function WorktreeGroup({
         [scrollToFolder]
     );
     const setupAction = onSetup && (
-        <Button variant="filling" size="sm" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
+        <Button
+            variant="filling"
+            size="sm"
+            aria-label={m.desktop_worktree_settings_named({ name: group.name })}
+            onPress={onSetup}
+        >
             <Settings aria-hidden="true" />
-            Worktree settings…
+            {m.desktop_worktree_settings_open()}
         </Button>
     );
 
@@ -352,7 +354,9 @@ export function WorktreeGroup({
             </Text>
             {!group.isRepository ? (
                 <SettingsLayout.Card>
-                    <SettingsLayout.Row title="This folder is not a git repository">{setupAction}</SettingsLayout.Row>
+                    <SettingsLayout.Row title={m.desktop_workspace_this_folder_is_not_a_git_repository()}>
+                        {setupAction}
+                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
             ) : (
                 <>
@@ -375,7 +379,7 @@ export function WorktreeGroup({
                     <SettingsLayout.ListActions>
                         <Button color="contrast" size="sm" onPress={onCreate}>
                             <Plus aria-hidden="true" />
-                            New worktree
+                            {m.desktop_workspace_new_worktree()}
                         </Button>
                     </SettingsLayout.ListActions>
                 </>

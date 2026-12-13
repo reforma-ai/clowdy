@@ -1,6 +1,7 @@
 import { Menu, MenuItem, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Check, ChevronRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
@@ -19,13 +20,17 @@ export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAcc
             <MenuItem
                 id="github-access"
                 icon={<Github size={14} aria-hidden="true" />}
-                text="GitHub access"
+                text={m.desktop_workspace_github_access()}
                 preserveLabel
                 isDisabled={disabled || !repository || switching !== undefined}
                 endAffix={
                     <>
                         <Text variant="xs" color="secondary" truncate title={error || undefined}>
-                            {mode ? LABELS[mode] : error ? 'Unavailable' : 'Loading…'}
+                            {mode
+                                ? LABELS[mode]
+                                : error
+                                  ? m.desktop_workspace_unavailable()
+                                  : m.desktop_workspace_loading()}
                         </Text>
                         <ChevronRight />
                     </>
@@ -33,7 +38,7 @@ export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAcc
             />
             <Popover spacing="xs" width={180}>
                 <Menu
-                    aria-label="GitHub access"
+                    aria-label={m.desktop_workspace_github_access()}
                     size="sm"
                     selectionMode="single"
                     disallowEmptySelection

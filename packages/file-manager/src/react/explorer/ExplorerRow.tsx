@@ -3,6 +3,8 @@ import { Input } from '@clowdy/components/Input';
 import { TreeChevron } from '@clowdy/components/Panel';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -80,7 +82,13 @@ export function ExplorerDragPreview({ mouse, id, dragIds, isDragging }: DragPrev
 }
 
 /** The inline name input of a rename or a new row. Enter or leaving it applies a valid name; Escape cancels. */
-function NameInput({ node, onValueChange }: { node: NodeApi<ExplorerItem>; onValueChange?: (value: string) => void }) {
+const NameInput = observer(function NameInput({
+    node,
+    onValueChange,
+}: {
+    node: NodeApi<ExplorerItem>;
+    onValueChange?: (value: string) => void;
+}) {
     const { manager, draftParent, fileName } = useExplorer();
     const { kind, name } = node.data;
     const draft = node.id === DRAFT_ID;
@@ -137,7 +145,13 @@ function NameInput({ node, onValueChange }: { node: NodeApi<ExplorerItem>; onVal
                 inputRef={input}
                 value={value}
                 spellCheck={false}
-                aria-label={draft ? `New ${kind === 'file' ? 'file' : 'folder'} name` : `Rename ${name}`}
+                aria-label={
+                    draft
+                        ? kind === 'file'
+                            ? m.common_new_file_name()
+                            : m.common_new_folder_name()
+                        : m.common_rename_name({ name })
+                }
                 isInvalid={problem !== null}
                 onChange={next => {
                     setValue(next);
@@ -169,7 +183,7 @@ function NameInput({ node, onValueChange }: { node: NodeApi<ExplorerItem>; onVal
             </Show>
         </span>
     );
-}
+});
 
 /** The gray label that heads a root of a scope. Its right-click menu makes new items and pastes in the root it heads. */
 function ExplorerHeading({ name, folder }: { name: string; folder: string }) {

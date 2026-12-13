@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { failedRead } from './acp-options';
+import { failedRead, failedReadMessage } from './acp-options';
 import { RpcError, withAppServer } from './appserver';
 
 import type { AgentModel, AgentModels } from '@clowdy/protocol';
@@ -75,7 +75,7 @@ function accountKey({ program, env }: ProbeContext): string {
 }
 
 /** When a session of this program, home and account last gave no list, and so is not opened again until the time shown, with what the picker is told meanwhile. */
-const nothingToPick = new Map<string, { until: number; detail: string }>();
+const nothingToPick = new Map<string, { until: number; detail: string; detailMessage: { key: string } }>();
 
 /**
  * Opens an empty session in the same home and environment as a chat and reads its model option. Copilot keeps that session in its home (a folder in `session-state`, a log, rows in its
@@ -88,7 +88,8 @@ export async function copilotModels(context: ProbeContext): Promise<AgentModels>
 
     const held = nothingToPick.get(key);
 
-    if (held && held.until > context.now()) return { state: 'unavailable', models: [], detail: held.detail };
+    if (held && held.until > context.now())
+        return { state: 'unavailable', models: [], detail: held.detail, detailMessage: held.detailMessage };
 
     try {
         const models = await withAppServer(
@@ -122,10 +123,11 @@ export async function copilotModels(context: ProbeContext): Promise<AgentModels>
         }
 
         const detail = models.length > 0 ? NO_DEFAULT : NOTHING_TO_PICK;
+        const detailMessage = { key: models.length > 0 ? 'daemon_copilot_no_default' : 'daemon_copilot_no_models' };
 
-        nothingToPick.set(key, { until: context.now() + NOTHING_TO_PICK_MS, detail });
+        nothingToPick.set(key, { until: context.now() + NOTHING_TO_PICK_MS, detail, detailMessage });
 
-        return { state: 'unavailable', models: [], detail };
+        return { state: 'unavailable', models: [], detail, detailMessage };
     } catch (error) {
         return {
             state: 'error',
@@ -134,6 +136,10 @@ export async function copilotModels(context: ProbeContext): Promise<AgentModels>
                 error instanceof RpcError && error.code === AUTH_REQUIRED
                     ? 'Copilot is not signed in: run copilot login'
                     : failedRead(error, 'Copilot'),
+            detailMessage:
+                error instanceof RpcError && error.code === AUTH_REQUIRED
+                    ? { key: 'daemon_copilot_signin' }
+                    : failedReadMessage(error, 'Copilot'),
         };
     }
 }

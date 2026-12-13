@@ -17,11 +17,12 @@ import type {
     WriteOptions,
 } from '@clowdy/file-manager/provider';
 import type { FolderId, WorkspaceId } from '@clowdy/protocol';
+import type { FetchRequest } from './requestScheduler';
 
 export interface HttpFileSystemOptions {
     /** The daemon's address and the headers that go with every request, asked for each request: the daemon may be replaced while the app runs. */
     target: () => { base: string; headers: Record<string, string> };
-    fetch: typeof fetch;
+    fetch: FetchRequest;
     /** `/v1/projects/:id/fs`. */
     route: string;
     folderId: FolderId;

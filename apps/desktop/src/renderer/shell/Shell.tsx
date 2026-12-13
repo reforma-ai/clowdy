@@ -1,5 +1,7 @@
 import { Loader } from '@clowdy/components/Loader';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
+import { useAppLocale } from '@clowdy/i18n/react';
 import { cn } from '@clowdy/lib';
 import { useEffect } from 'react';
 
@@ -31,6 +33,7 @@ import { Unreachable } from './Unreachable';
  * project's panel is open. Settings is a window over all this.
  */
 export function Shell() {
+    useAppLocale();
     const root = useRootStore();
     const panel = useSidePanel();
 
@@ -103,7 +106,7 @@ function Outlet() {
         if (pending.status === 'connecting') return <Loading />;
         return (
             <Unreachable
-                message={pending.error ?? 'This remote Space is unavailable'}
+                message={pending.error ?? m.desktop_settings_space_remote_lost()}
                 onRetry={() => void root.retryPendingSelection()}
                 onUseLocal={() => root.clearPendingSelection()}
             />
@@ -134,7 +137,7 @@ function Loading() {
     return (
         <div className={styles.center}>
             <Loader size="xs" />
-            <Text color="secondary">Loading…</Text>
+            <Text color="secondary">{m.desktop_settings_copy_loading()}</Text>
         </div>
     );
 }

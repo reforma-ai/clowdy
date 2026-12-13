@@ -2,6 +2,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
+import * as m from '@clowdy/i18n/messages';
 
 import { commandPresses, PressesHotkey } from '../../hotkeys';
 import { treeLayout } from '../files';
@@ -27,7 +28,7 @@ function AppSelect({
     return (
         <Select
             size="sm"
-            placeholder="None found"
+            placeholder={m.desktop_settings_copy_none_found()}
             icon={selected && <AppIcon app={selected} kind={kind} />}
             isDisabled={apps.length === 0}
             items={apps}
@@ -47,12 +48,14 @@ export function FilesPage() {
     const apps = useOpenApps();
 
     return (
-        <SettingsLayout.Page description="Choose how files are shown, and the programs that open your folders">
-            <SettingsLayout.Section title="File tree">
+        <SettingsLayout.Page
+            description={m.desktop_settings_copy_choose_how_files_are_shown_and_the_programs_that_open_your_folders()}
+        >
+            <SettingsLayout.Section title={m.common_file_tree()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Show hidden files"
-                        description="Files that start with a dot, and node_modules"
+                        title={m.common_show_hidden_files()}
+                        description={m.desktop_settings_copy_files_that_start_with_a_dot_and_node_modules()}
                     >
                         <PressesHotkey presses={commandPresses({ keys: SHOW_HIDDEN_KEYS })} />
                         <Switch
@@ -63,11 +66,11 @@ export function FilesPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Open with">
+            <SettingsLayout.Section title={m.desktop_settings_copy_open_with()}>
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title="Default IDE"
-                        description="The editor that opens a folder as a workspace"
+                        title={m.desktop_settings_copy_default_ide()}
+                        description={m.desktop_settings_copy_the_editor_that_opens_a_folder_as_a_workspace()}
                         controlWidth
                     >
                         <AppSelect
@@ -78,8 +81,8 @@ export function FilesPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Default file manager"
-                        description="The program that shows a folder with the rest of your files"
+                        title={m.desktop_settings_copy_default_file_manager()}
+                        description={m.desktop_settings_copy_the_program_that_shows_a_folder_with_the_rest_of_your_files()}
                         controlWidth
                     >
                         <AppSelect
@@ -90,8 +93,8 @@ export function FilesPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Default terminal"
-                        description="The terminal that opens a shell in a folder"
+                        title={m.desktop_settings_copy_default_terminal()}
+                        description={m.desktop_settings_copy_the_terminal_that_opens_a_shell_in_a_folder()}
                         controlWidth
                     >
                         <AppSelect

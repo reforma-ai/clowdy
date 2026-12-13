@@ -33,10 +33,12 @@ import type {
     BackendSpaceAccess,
     BackendTeam,
     BackendUser,
+    MessageDescriptor,
 } from '@clowdy/protocol';
+import type { MailLocale } from './locale';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 27;
+export const SCHEMA_VERSION = 28;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode =
@@ -51,7 +53,8 @@ export class BackendError extends Error {
     constructor(
         public readonly code: BackendErrorCode,
         /** Safe to show to the caller; never contains credentials. */
-        public readonly detail?: string
+        public readonly detail?: string,
+        public readonly messageDescriptor?: MessageDescriptor
     ) {
         super(detail ?? code);
     }
@@ -156,12 +159,23 @@ export type WorkspaceRevocationReason =
 
 type MembershipChange = { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
 
+/** Existing accounts and in-flight signups can start without a saved language. */
+function addAccountLocales(db: Database): void {
+    for (const table of ['users', 'pending_signups']) {
+        const columns = db.query(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (!columns.some(column => column.name === 'preferred_locale'))
+            db.exec(
+                `ALTER TABLE ${table} ADD COLUMN preferred_locale TEXT CHECK(preferred_locale IN ('en','es','ru'))`
+            );
+    }
+}
+
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
     readonly db: Database;
     readonly backendId: string;
     readonly access: BackendAccess;
-    /** The backup written by a v9 upgrade at this start, if one ran. */
+    /** The backup of the original database layout, if an upgrade ran at this start. */
     readonly upgradeBackup?: string;
     /** Does not repair membership: a revoked membership must stay revoked. Safe inside signup transactions. */
     ensurePersonalOrganization(userId: string): string {
@@ -220,6 +234,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 27 &&
             version !== 26 &&
             version !== 25 &&
             version !== 24 &&
@@ -599,6 +614,26 @@ export class BackendStore {
                 .immediate();
             this.upgradeBackup ??= backup;
         }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 27) {
+            const backup = join(directory, `backend.v27-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 27)
+                        return;
+                    addAccountLocales(this.db);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 27, to: 28, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=28');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
@@ -610,6 +645,7 @@ export class BackendStore {
             this.db.exec(SIGNUP_SCHEMA);
             this.db.exec(PERSONAL_ORGANIZATION_SCHEMA);
             this.db.exec(PROFILE_SCHEMA);
+            addAccountLocales(this.db);
         }
         this.db.exec(MACHINE_SCHEMA);
         if (!existing) {
@@ -639,6 +675,12 @@ export class BackendStore {
                 return backendId;
             })
             .immediate();
+    }
+    preferredLocale(userId: string): MailLocale | undefined {
+        const row = this.db.query('SELECT preferred_locale FROM users WHERE id=?').get(userId) as {
+            preferred_locale: MailLocale | null;
+        } | null;
+        return row?.preferred_locale ?? undefined;
     }
     bootstrap(persist?: (bootstrap: BackendBootstrap) => void): BackendBootstrap | null {
         return this.db
@@ -796,7 +838,9 @@ export class BackendStore {
             )
                 throw new BackendError('invalid');
             if (change.spaceIds !== undefined && change.spaceAccess !== 'selected')
-                throw new BackendError('invalid', 'spaceIds go with selected Space access');
+                throw new BackendError('invalid', 'spaceIds go with selected Space access', {
+                    key: 'daemon_11d3a0f80250',
+                });
         }
         this.db
             .transaction(() => {
@@ -805,14 +849,18 @@ export class BackendStore {
                     .query('SELECT role, spaceAccess FROM memberships WHERE teamId=? AND userId=?')
                     .get(teamId, userId) as { role: BackendRole; spaceAccess: BackendSpaceAccess } | null;
                 if (!current && actor.kind !== 'admin')
-                    throw new BackendError('forbidden', 'Only the server administrator adds people for now');
+                    throw new BackendError('forbidden', 'Only the server administrator adds people for now', {
+                        key: 'daemon_dcc89f5c24e1',
+                    });
                 // Check the scoped target first: Organization administrators cannot probe unrelated account IDs.
                 this.userRow(userId);
                 if (!current && change === null) return;
                 const before = this.access.spaceIdsIn(teamId, userId);
                 const losesAdmin = current?.role === 'admin' && change?.role !== 'admin';
                 if (losesAdmin && this.access.isAdmin(teamId, userId) && this.access.activeAdmins(teamId) <= 1)
-                    throw new BackendError('conflict', 'An Organization keeps at least one administrator');
+                    throw new BackendError('conflict', 'An Organization keeps at least one administrator', {
+                        key: 'daemon_4015ed59f45b',
+                    });
                 if (change === null) {
                     // Full trust in this Organization ends both ways: grants the user held, and grants on the user's machines.
                     this.revokeWorkspaceGrants(
@@ -843,7 +891,9 @@ export class BackendStore {
                         this.db.run('DELETE FROM membership_spaces WHERE teamId=? AND userId=?', [teamId, userId]);
                     for (const spaceId of spaceAccess === 'selected' ? new Set(change.spaceIds ?? []) : []) {
                         if (!this.db.query('SELECT 1 FROM spaces WHERE id=? AND teamId=?').get(spaceId, teamId))
-                            throw new BackendError('invalid', 'Every selected Space belongs to the Organization');
+                            throw new BackendError('invalid', 'Every selected Space belongs to the Organization', {
+                                key: 'daemon_e7f28c02db42',
+                            });
                         this.db.run('INSERT INTO membership_spaces VALUES (?,?,?)', [teamId, userId, spaceId]);
                     }
                     this.audit(actor, 'membership.set', teamId, userId, {
@@ -937,7 +987,9 @@ export class BackendStore {
                         .query("SELECT teamId FROM memberships WHERE userId=? AND role='admin'")
                         .all(userId) as { teamId: string }[];
                     if (teams.some(({ teamId }) => this.access.activeAdmins(teamId) <= 1))
-                        throw new BackendError('conflict', 'An Organization keeps at least one administrator');
+                        throw new BackendError('conflict', 'An Organization keeps at least one administrator', {
+                            key: 'daemon_4015ed59f45b',
+                        });
                     const spaces = this.access.spacesOf(userId).map(space => space.id);
                     this.db.run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), userId]);
                     this.revokeSpaces(userId, spaces, true);
@@ -1148,7 +1200,10 @@ export class BackendStore {
             archivedAt: number | null;
         } | null;
         if (!row) throw new BackendError('not_found');
-        if (row.archivedAt !== null) throw new BackendError('conflict', 'Restore this Space before making changes');
+        if (row.archivedAt !== null)
+            throw new BackendError('conflict', 'Restore this Space before making changes', {
+                key: 'daemon_ccb646c87b14',
+            });
     }
     updateSpace(
         actor: BackendPrincipal,

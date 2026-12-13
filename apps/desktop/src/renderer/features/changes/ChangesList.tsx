@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { type Ref, useImperativeHandle, useRef } from 'react';
 
 import styles from './ChangesList.module.css';
@@ -62,7 +63,7 @@ export function ChangesList({
                     description={state.message}
                     action={
                         <Button variant="filling" color="secondary" size="sm" onPress={() => model.reload()}>
-                            Try again
+                            {localizedMessages.desktop_try_again()}
                         </Button>
                     }
                 />
@@ -76,7 +77,7 @@ export function ChangesList({
                     description={LIST_TEXT.filteredHint}
                     action={
                         <Button variant="filling" color="secondary" size="sm" onPress={() => model.setFilter('')}>
-                            Clear the filter
+                            {localizedMessages.desktop_git_clear_filter()}
                         </Button>
                     }
                 />
@@ -88,7 +89,7 @@ export function ChangesList({
                     description={LIST_TEXT.allViewedHint}
                     action={
                         <Button variant="filled" color="secondary" size="sm" onPress={() => model.setHideViewed(false)}>
-                            Show viewed files
+                            {localizedMessages.desktop_git_show_viewed()}
                         </Button>
                     }
                 />

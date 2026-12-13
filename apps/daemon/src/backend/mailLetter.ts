@@ -1,3 +1,6 @@
+import * as messages from '@clowdy/i18n/messages';
+
+import type { MailLocale } from './locale';
 /**
  * The HTML part of a public-account mail, ported from Reforma's transactional letter (`transactional.hbs`): the same
  * layout, type and colors, with Clowdy's name and icon. It loads nothing remote: no web font, no tracking, and the icon
@@ -26,12 +29,12 @@ const FONT = "Onest,'Segoe UI',Helvetica,Arial,sans-serif";
 const SMOOTH = '-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;';
 
 /** The letter as one HTML document; `publicOrigin` is the canonical origin, used for the header and the sign-in link. */
-export function renderLetterHtml(letter: BackendLetter, publicOrigin: string): string {
+export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, locale: MailLocale = 'en'): string {
     const e = escapeHtml;
     const home = `${publicOrigin}/`;
     const login = `${publicOrigin}/login`;
     const host = new URL(publicOrigin).host;
-    const preheader = letter.code ? `Your Clowdy verification code is ${letter.code}` : letter.lead;
+    const preheader = letter.code ? messages.emails_code_preheader({ code: letter.code }, { locale }) : letter.lead;
     const code = letter.code
         ? `
                             <p style="margin:24px 0 0;padding:16px 0;border-radius:10px;background:#f0ece8;font-family:${FONT};font-size:32px;line-height:36px;font-weight:600;letter-spacing:8px;text-align:center;color:#191715;">${e(letter.code)}</p>`
@@ -46,7 +49,7 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string): s
                                 </tr>
                             </table>
                             <p style="margin:16px 0 0;font-family:${FONT};font-size:12px;line-height:16px;font-weight:400;color:#282522;">
-                                Or paste this link into your browser:<br>
+                                ${e(messages.emails_paste({}, { locale }))}<br>
                                 <a class="link" href="${e(letter.action.url)}" style="color:#191715;text-decoration:underline;overflow-wrap:anywhere;">${e(letter.action.url)}</a>
                             </p>`
         : '';
@@ -55,7 +58,7 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string): s
                             <p style="margin:24px 0 0;font-family:${FONT};font-size:12px;line-height:16px;font-weight:400;color:#282522;">${e(letter.note)}</p>`
         : '';
     return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${locale}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -106,7 +109,7 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string): s
                                         </a>
                                     </td>
                                     <td valign="middle" align="right">
-                                        <a class="signin" href="${e(login)}" style="display:inline-block;height:30px;padding:0 10px;border-radius:8px;background:#ffffff;box-shadow:0 0 0 1px #e9e5df;font-family:${FONT};font-size:12px;line-height:30px;font-weight:400;color:#282522;text-decoration:none;">Sign in</a>
+                                        <a class="signin" href="${e(login)}" style="display:inline-block;height:30px;padding:0 10px;border-radius:8px;background:#ffffff;box-shadow:0 0 0 1px #e9e5df;font-family:${FONT};font-size:12px;line-height:30px;font-weight:400;color:#282522;text-decoration:none;">${e(messages.emails_signin({}, { locale }))}</a>
                                     </td>
                                 </tr>
                             </table>
@@ -120,7 +123,7 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string): s
                     </tr>
                     <tr>
                         <td style="padding-top:32px;text-align:center;font-family:${FONT};${SMOOTH}">
-                            <p style="margin:0;font-size:12px;line-height:16px;font-weight:400;color:#282522;">Sent by the Clowdy server at <a class="link" href="${e(home)}" style="color:#191715;text-decoration:underline;">${e(host)}</a></p>
+                            <p style="margin:0;font-size:12px;line-height:16px;font-weight:400;color:#282522;">${e(messages.emails_sent({}, { locale }))} <a class="link" href="${e(home)}" style="color:#191715;text-decoration:underline;">${e(host)}</a></p>
                         </td>
                     </tr>
                 </table>

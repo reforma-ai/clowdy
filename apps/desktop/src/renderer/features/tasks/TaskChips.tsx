@@ -1,5 +1,6 @@
 import { Chip } from '@clowdy/components/Chip';
 import { RowControls } from '@clowdy/components/List';
+import * as m from '@clowdy/i18n/messages';
 import { Checkbox, Split } from '@clowdy/icons/12';
 
 import styles from './TaskChips.module.css';
@@ -41,7 +42,7 @@ export function RollUpChip({ rollUp, taskKey, onPress }: RollUpChipProps) {
             <Chip
                 icon={<Split />}
                 tone={toneOf(rollUp)}
-                aria-label={`Open sub-tasks of ${taskKey}, ${title}`}
+                aria-label={m.desktop_open_subtasks_named({ key: taskKey, title })}
                 tooltip={title}
                 onPress={onPress}
             >

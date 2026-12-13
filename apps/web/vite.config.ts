@@ -3,6 +3,7 @@
 
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import localesPlugin from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import observingComponentsPlugin from 'babel-plugin-observing-components';
 import UnoCSS from 'unocss/vite';
@@ -38,6 +39,7 @@ export default defineConfig({
         assetsInlineLimit: 0,
     },
     plugins: [
+        { ...localesPlugin.vite({ locales: ['en-US', 'es-ES', 'ru-RU'] }), enforce: 'pre' },
         pinCssLayerOrderPlugin(),
         babel({
             include: /\.(ts|tsx)$/,

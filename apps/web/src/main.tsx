@@ -6,9 +6,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
+import { initLocale } from './locale';
 import { watchAppearance } from './profileSettings/appearance';
 
 watchAppearance();
+initLocale();
 
 const root = document.getElementById('root');
 

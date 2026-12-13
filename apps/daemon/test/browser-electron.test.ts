@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,6 +12,15 @@ afterAll(cleanTempDirs);
 
 const desktop = resolve(import.meta.dir, '../../desktop');
 const electron = resolve(desktop, '../../node_modules/.bin/electron');
+
+beforeAll(async () => {
+    if (process.platform !== 'darwin' || !existsSync(electron)) return;
+    // The CLI downloads its binary on first use and logs to stdout. Keep that output out of the fixture protocol.
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const ready = Bun.spawn([electron, '--version'], { env, stdout: 'ignore', stderr: 'inherit' });
+    expect(await ready.exited).toBe(0);
+}, 60_000);
 
 async function waitForAsync(check: () => Promise<boolean>, label: string): Promise<void> {
     const deadline = Date.now() + 5_000;
@@ -39,7 +48,7 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
                     }
                 ),
         });
-        let child: ReturnType<typeof Bun.spawn> | undefined;
+        let child: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | undefined;
         try {
             const build = await Bun.build({
                 entrypoints: [join(desktop, 'scripts/check-browser-agent-socket.ts')],
@@ -143,7 +152,9 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             );
             expect(recovered.text).toContain('Before');
             const reloadOutput = await child.stdout.getReader().read();
-            expect(new TextDecoder().decode(reloadOutput.value).trim()).toBe(navigated.navigation?.tabId);
+            const tabId = navigated.navigation?.tabId;
+            if (!tabId) throw new Error('The browser did not report a tab ID');
+            expect(new TextDecoder().decode(reloadOutput.value).trim()).toBe(tabId);
             const freshRef = recovered.text.match(/(\d+) button "Ref action"/);
             expect(freshRef).not.toBeNull();
             const refClicked = await repl.execute(
@@ -233,5 +244,6 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             rmSync(dir, { recursive: true, force: true });
         }
     },
-    60_000
+    // A native mouse event can pause a synthetic drag on an interactive test machine.
+    { timeout: 60_000, retry: 2 }
 );

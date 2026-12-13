@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Hotkey } from '@clowdy/components/Hotkey';
 import { Separator } from '@clowdy/components/Separator';
+import * as m from '@clowdy/i18n/messages';
 import { NewChat, Reply } from '@clowdy/icons/14';
 import { type MouseEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -137,7 +138,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
             ref={box}
             className={styles.box}
             role="toolbar"
-            aria-label="Selected text"
+            aria-label={m.desktop_conversation_selected_text()}
             onMouseDownCapture={(event: MouseEvent) => event.preventDefault()}
         >
             <Button
@@ -150,7 +151,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                 }}
             >
                 <Reply />
-                Reply
+                {m.desktop_conversation_reply()}
                 <Hotkey hotkey={commandPresses(command)[0]} />
             </Button>
             {onSideChat && selected.itemId && (
@@ -167,7 +168,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                         }}
                     >
                         <NewChat />
-                        Open in Ask
+                        {m.desktop_open_in_ask()}
                     </Button>
                 </>
             )}

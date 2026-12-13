@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 
 import { Box } from '../Box';
 import { Loader } from '../Loader';
@@ -22,14 +24,20 @@ export function PanelEmptyRow({ children, className }: { children: ReactNode; cl
 PanelEmptyRow.displayName = 'PanelEmptyRow';
 
 /** Centered loader and a line on what is loading, in place of a list or a page that is still on its way. */
-export function PanelLoadingState({ label = 'Loading', className }: { label?: ReactNode; className?: string }) {
+export const PanelLoadingState = observer(function PanelLoadingState({
+    label = m.common_loading(),
+    className,
+}: {
+    label?: ReactNode;
+    className?: string;
+}) {
     return (
         <Box direction="row" align="center" gap="md" padding="lg" role="status" className={cn('m-auto', className)}>
             <Loader size="xs" />
             <Text color="secondary">{label}</Text>
         </Box>
     );
-}
+});
 
 PanelLoadingState.displayName = 'PanelLoadingState';
 

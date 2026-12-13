@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { app, BaseWindow, ipcMain, WebContentsView } from 'electron';
 
 import type { DesktopCapturerSource, IpcMainEvent } from 'electron';
@@ -8,9 +10,10 @@ export interface CaptureChoice {
     shareAudio: boolean;
 }
 
-const pickerPage = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>
+const pickerPage =
+    () => `<!doctype html><html lang="${getLocale()}"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>
 *{box-sizing:border-box}body{margin:0;padding:20px;font:13px system-ui;background:Canvas;color:CanvasText}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 16px;overflow-wrap:anywhere}.sources{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;max-height:52vh;overflow:auto}button{color:inherit;font:inherit;cursor:pointer}.source{background:transparent;border:1px solid color-mix(in srgb,CanvasText 24%,transparent);border-radius:8px;padding:5px;text-align:left;min-width:0}.source:focus-visible,.source:hover{outline:2px solid Highlight}.source img{width:100%;aspect-ratio:16/10;object-fit:contain;background:color-mix(in srgb,CanvasText 8%,Canvas);border-radius:4px}.source span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 3px}.footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}.footer button{padding:6px 14px}label[hidden]{display:none}
-</style></head><body><h1>Choose what to share</h1><p id="origin"></p><div class="sources" role="group" aria-label="Screens and windows"></div><p id="empty" hidden>No screens or windows found</p><div class="footer"><label hidden><input type="checkbox"> Share system audio from all apps</label><button type="button" id="cancel">Cancel</button></div></body></html>`;
+</style></head><body><h1>${escapeHtml(m.main_choose_what_to_share())}</h1><p id="origin"></p><div class="sources" role="group" aria-label="${escapeHtml(m.main_screens_and_windows())}"></div><p id="empty" hidden>${escapeHtml(m.main_no_screens_or_windows_found())}</p><div class="footer"><label hidden><input type="checkbox"> ${escapeHtml(m.main_share_system_audio_from_all_apps())}</label><button type="button" id="cancel">${escapeHtml(m.main_cancel())}</button></div></body></html>`;
 
 /** The picker gets only source names and thumbnails; the requesting page cannot access its IPC. */
 export function pickDisplaySource(
@@ -30,7 +33,7 @@ export function pickDisplaySource(
             minWidth: 360,
             minHeight: 300,
             show: false,
-            title: 'Share screen',
+            title: m.main_share_screen(),
         });
         const view = new WebContentsView({
             webPreferences: {
@@ -90,7 +93,11 @@ export function pickDisplaySource(
             window.show();
         });
         void view.webContents
-            .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(pickerPage)}`)
+            .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(pickerPage())}`)
             .catch(() => finish(null));
     });
+}
+
+function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 }

@@ -1,3 +1,5 @@
+import { type MessageDescriptor, messageDescriptorSchema } from '@clowdy/protocol';
+
 import type { FileSystemProvider, SearchService } from '@clowdy/file-manager/provider';
 import type {
     AgentInfo,
@@ -683,6 +685,7 @@ export interface TransportFailure {
 }
 
 export class TransportError extends Error {
+    readonly messageDescriptor?: MessageDescriptor;
     readonly code?: TransportFailure['code'];
     readonly outcome?: TransportFailure['outcome'];
 
@@ -696,10 +699,13 @@ export class TransportError extends Error {
         readonly status?: number,
         readonly hint?: string,
         readonly details?: unknown,
-        failure?: TransportFailure
+        failure?: TransportFailure,
+        descriptor?: unknown
     ) {
         super(message);
         this.name = 'TransportError';
+        const parsed = messageDescriptorSchema.safeParse(descriptor);
+        this.messageDescriptor = parsed.success ? parsed.data : undefined;
         this.code = failure?.code;
         this.outcome = failure?.outcome;
     }

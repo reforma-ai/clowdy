@@ -1,3 +1,4 @@
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { describe, expect, it } from 'vitest';
 
 import { branchOptions, canCreate, heldRowWords, heldWords, newBranchStarts, START_WORDS } from './branchChoices';
@@ -21,6 +22,23 @@ const listing = (overrides: Partial<BranchListing> = {}): BranchListing => ({
 const rowsOf = (options: ReturnType<typeof branchOptions>) => options.map(({ id, label, group }) => [id, label, group]);
 
 describe('branchOptions', () => {
+    it('translates an existing branch group without changing the group or branch identifiers', () => {
+        const previous = getLocale();
+        const options = branchOptions(listing());
+        const recent = options.find(option => option.id === 'dev');
+
+        try {
+            setLocale('es');
+            expect(recent?.groupLabel?.()).toBe('Recientes');
+            setLocale('ru');
+            expect(recent?.groupLabel?.()).toBe('Недавние');
+            expect(recent?.group).toBe('Recent');
+            expect(recent?.label).toBe('dev');
+        } finally {
+            setLocale(previous);
+        }
+    });
+
     it('names a branch that only origin has the same as a local one when the choice is a comparison base, and keeps the ref in its id', () => {
         const options = branchOptions(listing(), undefined, true);
 

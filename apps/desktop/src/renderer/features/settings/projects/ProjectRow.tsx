@@ -3,6 +3,7 @@ import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/L
 import { Popover } from '@clowdy/components/Popover';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Folder, More, Sliders, Trash } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 
@@ -12,7 +13,7 @@ import { PathText } from '../../../shared/PathText';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { projectSwitchCommand } from '../../../shell/projectSwitch';
 import styles from './ProjectRow.module.css';
-import { holdingMarks, plural } from './projectView';
+import { holdingMarks } from './projectView';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
 
@@ -56,8 +57,8 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
             marks={
                 <>
                     {missing && (
-                        <Badge size="xs" color="warning" textValue="Folder missing">
-                            Folder missing
+                        <Badge size="xs" color="warning" textValue={m.desktop_folder_missing()}>
+                            {m.desktop_folder_missing()}
                         </Badge>
                     )}
                     {holdings.map(text => (
@@ -89,13 +90,17 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
                                 else if (key === REMOVE) onRemove?.();
                             }}
                         >
-                            <MenuItem id={CONFIGURE} text="Configure" icon={<Sliders />} />
-                            <MenuItem id={OPEN} text="Open space" icon={<Folder />} />
+                            <MenuItem
+                                id={CONFIGURE}
+                                text={m.desktop_settings_delegation_configure()}
+                                icon={<Sliders />}
+                            />
+                            <MenuItem id={OPEN} text={m.desktop_space_open()} icon={<Folder />} />
                             {onRemove && <MenuSeparator />}
                             {onRemove && (
                                 <MenuItem
                                     id={REMOVE}
-                                    text="Remove…"
+                                    text={m.desktop_workspace_remove()}
                                     icon={<Trash />}
                                     isDanger
                                     isDisabled={(info?.activeRuns ?? 0) > 0}
@@ -112,7 +117,9 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
             >
                 <PathText path={path} variant="sm" color="secondary" />
                 {more > 0 && (
-                    <Text variant="sm" color="secondary" className={styles.more}>{`+${plural(more, 'folder')}`}</Text>
+                    <Text variant="sm" color="secondary" className={styles.more}>
+                        {m.desktop_settings_project_more_folders({ count: more })}
+                    </Text>
                 )}
             </span>
         </CardRow>

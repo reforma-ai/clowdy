@@ -2,6 +2,7 @@ import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import {
     ArrowDown,
     ArrowDownRight,
@@ -165,9 +166,14 @@ export function RemoteMenu({
         !facts.status.loading;
     const view: SyncView | undefined =
         facts.changingBase && normalView
-            ? { kind: 'running', label: 'Changing base' }
+            ? {
+                  kind: 'running',
+                  get label() {
+                      return m.desktop_conversation_changing_base();
+                  },
+              }
             : mergePrimary && normalView
-              ? { ...normalView, label: 'Merge into main worktree…', action: undefined }
+              ? { ...normalView, label: m.desktop_git_merge_main_worktree(), action: undefined }
               : normalView;
 
     // A chat on a GitHub identity other than this computer's own Git: what each move to origin may do, and why not.
@@ -233,7 +239,7 @@ export function RemoteMenu({
     const offHint = creating
         ? `A ${forgeWords(facts.provider).request} is being created`
         : facts.switching
-          ? 'The branch is being changed'
+          ? m.desktop_workspace_the_branch_is_being_changed_text()
           : (mainGated ?? view.title);
     const hasOrigin = status?.isRepository === true && status.origin;
     const updateBlocked =
@@ -244,14 +250,14 @@ export function RemoteMenu({
     const selectedBase = base && 'name' in base ? base.name : undefined;
     const baseLabel =
         !base && facts.status.loading
-            ? 'Loading…'
+            ? m.desktop_workspace_loading()
             : base?.state === 'no_base' && selectedBase
               ? `${baseDisplayName(selectedBase)} (unavailable)`
               : base?.state === 'no_merge_base'
                 ? `${baseDisplayName(base.name)} (no common history)`
                 : selectedBase !== undefined
                   ? baseDisplayName(selectedBase)
-                  : 'Unavailable';
+                  : m.desktop_workspace_unavailable();
     const sync = () => {
         if (current !== undefined) void issue(() => remote.sync({ branch: current }));
     };
@@ -333,10 +339,14 @@ export function RemoteMenu({
                 showMenu={status?.isRepository === true}
                 isMenuDisabled={creating || facts.changingBase}
                 menuLabel="More source control actions"
-                menuTooltip="Source control actions"
+                menuTooltip={m.desktop_workspace_source_control_actions()}
                 menuWidth={220}
                 menu={
-                    <Menu aria-label="Source control actions" size="sm" onAction={key => run(String(key))}>
+                    <Menu
+                        aria-label={m.desktop_workspace_source_control_actions()}
+                        size="sm"
+                        onAction={key => run(String(key))}
+                    >
                         {actions.map(action => (
                             <MenuItem
                                 key={action.id}
@@ -365,7 +375,7 @@ export function RemoteMenu({
                             id="change-base"
                             icon={<MergeBase aria-hidden="true" />}
                             preserveLabel
-                            text="Change base"
+                            text={m.desktop_git_change_base()}
                             isDisabled={remote.busy}
                             endAffix={
                                 <Text variant="xs" color="secondary" truncate title={baseLabel}>
@@ -402,7 +412,7 @@ export function RemoteMenu({
                             <MenuItem
                                 id="merge-into-checkout"
                                 icon={<MergeInto />}
-                                text="Merge into main worktree…"
+                                text={m.desktop_git_merge_main_worktree()}
                                 isDisabled={current === undefined || facts.switching || creating}
                             />
                         )}

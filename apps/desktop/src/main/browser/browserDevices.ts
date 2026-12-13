@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { dialog, webContents } from 'electron';
 
 import type { BaseWindow, Session, WebContents, WebFrameMain } from 'electron';
@@ -41,14 +42,14 @@ async function chooseDevice(
             const pages = Math.max(1, Math.ceil(items.length / 3));
             page = Math.min(page, pages - 1);
             const visible = items.slice(page * 3, page * 3 + 3);
-            const buttons = ['Cancel', ...visible.map(item => `Device: ${item.name}`)];
-            if (page > 0) buttons.push('Previous');
-            if (page + 1 < pages) buttons.push('More');
-            buttons.push('Refresh');
+            const buttons = [m.main_cancel(), ...visible.map(item => m.main_device_name({ name: item.name }))];
+            if (page > 0) buttons.push(m.main_previous());
+            if (page + 1 < pages) buttons.push(m.main_more());
+            buttons.push(m.main_refresh());
             const result = await dialog.showMessageBox(window, {
                 type: 'question',
-                message: `Choose a ${label} device`,
-                detail: `${origin}${embeddedRequester ? '\nThe request may come from an embedded frame' : ''}\n${items.length ? 'Choose a device to share' : 'No devices found'}`,
+                message: m.main_device({ label }),
+                detail: `${origin}${embeddedRequester ? `\n${m.main_embedded_frame()}` : ''}\n${items.length ? m.main_choose_a_device_to_share() : m.main_no_devices_found()}`,
                 buttons,
                 defaultId: 0,
                 cancelId: 0,

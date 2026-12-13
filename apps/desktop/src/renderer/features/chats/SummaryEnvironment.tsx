@@ -1,5 +1,6 @@
 import { PathText } from '@clowdy/components/PathText';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -85,7 +86,7 @@ export function BranchRow({
                         placement="bottom start"
                         spacing="xs"
                         width={288}
-                        aria-label="Branches"
+                        aria-label={m.desktop_conversation_branches()}
                         shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
                     >
                         <BranchPicker
@@ -98,7 +99,7 @@ export function BranchRow({
                 )
             }
         >
-            Branch
+            {m.desktop_branch_label()}
         </SummaryRow>
     );
 }
@@ -155,7 +156,11 @@ export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean 
                               <PathMenu
                                   target={target}
                                   onClose={workspace ? controls.close : controls.done}
-                                  label={workspace ? 'Worktree actions' : 'Folder actions'}
+                                  label={
+                                      workspace
+                                          ? m.desktop_conversation_worktree_actions()
+                                          : m.desktop_conversation_folder_actions()
+                                  }
                                   chatActions={chatActions}
                                   extra={
                                       workspace &&

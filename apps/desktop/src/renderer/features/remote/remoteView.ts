@@ -1,19 +1,25 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { RemoteEnvironment, RemoteFailure, RemoteStatus } from '../../../shared/remote';
 import type { StatusTone } from '../../shared';
 
 /** What this computer is called next to a remote environment: the Mac the app runs on, or the computer on other systems. */
 export function thisComputerName(platform: string | undefined = globalThis.window?.desktop?.platform): string {
-    return platform === 'win32' || platform === 'linux' ? 'This computer' : 'This Mac';
+    return platform === 'win32' || platform === 'linux'
+        ? m.desktop_connections_this_computer()
+        : m.desktop_connections_this_mac();
 }
 
 /** The name in the middle of a sentence: `this Mac`, `this computer`. */
-export function thisComputerInSentence(platform?: string): string {
-    return thisComputerName(platform).replace(/^This/, 'this');
+export function thisComputerInSentence(platform = globalThis.window?.desktop?.platform): string {
+    return platform === 'win32' || platform === 'linux'
+        ? m.desktop_connections_this_computer_sentence()
+        : m.desktop_connections_this_mac_sentence();
 }
 
 /** Why an action that acts on this computer's disk or programs is off while the window works on a remote environment. */
 export function localOnlyHint(): string {
-    return `Available on ${thisComputerInSentence()} only`;
+    return m.desktop_connections_available_on_v0_only({ v0: thisComputerInSentence() });
 }
 
 /** `user@host:port` as the person would type it to `ssh`, with the port always said and an IPv6 address in brackets. */
@@ -36,31 +42,48 @@ export interface StatusView {
 }
 
 const FAILURE_LABELS: Record<RemoteFailure, string> = {
-    'ssh-missing': 'SSH missing',
-    unreachable: 'Unreachable',
-    'host-key-changed': 'Host key changed',
-    auth: 'Key refused',
-    'no-daemon': 'Server unavailable',
-    'protocol-mismatch': 'Version mismatch',
-    unknown: 'Failed',
+    get 'ssh-missing'() {
+        return m.desktop_connections_ssh_missing();
+    },
+    get unreachable() {
+        return m.desktop_connections_unreachable();
+    },
+    get 'host-key-changed'() {
+        return m.desktop_connections_host_key_changed();
+    },
+    get auth() {
+        return m.desktop_connections_key_refused();
+    },
+    get 'no-daemon'() {
+        return m.desktop_connections_server_unavailable();
+    },
+    get 'protocol-mismatch'() {
+        return m.desktop_connections_version_mismatch();
+    },
+    get unknown() {
+        return m.desktop_status_failed();
+    },
 };
 
 /** The badge of a status. */
 export function statusView(status: RemoteStatus, environment?: RemoteEnvironment): StatusView {
     switch (status.state) {
         case 'idle':
-            return { label: 'Not connected', tone: 'neutral' };
+            return { label: m.desktop_connections_not_connected(), tone: 'neutral' };
         case 'needs-trust':
-            return { label: 'Needs trust', tone: 'warning' };
+            return { label: m.desktop_connections_needs_trust(), tone: 'warning' };
         case 'connecting':
-            return { label: 'Connecting', tone: 'accent' };
+            return { label: m.desktop_connections_connecting(), tone: 'accent' };
         case 'connected':
-            return { label: 'Connected', tone: 'success' };
+            return { label: m.desktop_connections_connected(), tone: 'success' };
         case 'reconnecting':
-            return { label: 'Reconnecting', tone: 'warning' };
+            return { label: m.desktop_connections_reconnecting(), tone: 'warning' };
         case 'failed':
             return {
-                label: environment?.transport === 'direct' ? 'Retired' : FAILURE_LABELS[status.failure],
+                label:
+                    environment?.transport === 'direct'
+                        ? m.desktop_connections_retired()
+                        : FAILURE_LABELS[status.failure],
                 tone: 'danger',
             };
     }
@@ -78,46 +101,46 @@ export interface Advice {
 export function failureAdvice(failure: RemoteFailure, environment: RemoteEnvironment): Advice {
     if (environment.transport === 'direct') {
         return {
-            title: 'Direct connections have been retired',
-            body: 'Your saved connection and credentials are preserved. Choose this computer or enroll the machine with a backend. SSH installation and tunnels remain available.',
+            title: m.desktop_connections_direct_connections_have_been_retired(),
+            body: m.desktop_connections_your_saved_connection_and_credentials_are_preserved_choose_this_computer_or_enroll_the_machine_with_a_backend_ssh_installation_and_tunnels_remain_available(),
         };
     }
     switch (failure) {
         case 'ssh-missing':
             return {
-                title: "SSH isn't installed on this computer",
-                body: 'Clowdy reaches your server through the ssh program. Install an OpenSSH client, then connect again.',
+                title: m.desktop_connections_ssh_isn_t_installed_on_this_computer(),
+                body: m.desktop_connections_clowdy_reaches_your_server_through_the_ssh_program_install_an_openssh_client_then_connect_again(),
             };
         case 'unreachable':
             return {
-                title: `Can't reach ${environment.host}`,
-                body: 'Check the host name and the port, that the server is on, and that your network lets the connection through. Then connect again.',
+                title: m.desktop_connections_can_t_reach_v0({ v0: environment.host }),
+                body: m.desktop_connections_check_the_host_name_and_the_port_that_the_server_is_on_and_that_your_network_lets_the_connection_through_then_connect_again(),
             };
         case 'host-key-changed':
             return {
-                title: "The server's identity changed",
-                body: `${environment.host} presented a different key than the one you trusted, so Clowdy refuses to connect. The server may have been reinstalled, or someone may be intercepting the connection. Check the new key with whoever runs the server. To trust it, remove this environment and add it again.`,
+                title: m.desktop_connections_the_server_s_identity_changed(),
+                body: m.desktop_connections_ssh_host_key_changed({ v0: environment.host }),
             };
         case 'auth':
             return {
-                title: 'The server refused your key',
-                body: "Check that the key in ~/.ssh is listed in the server's authorized_keys, or choose the key file in this environment's settings. Clowdy doesn't ask for passwords.",
+                title: m.desktop_connections_the_server_refused_your_key(),
+                body: m.desktop_connections_check_that_the_key_in_ssh_is_listed_in_the_server_s_authorized_keys_or_choose_the_key_file_in_this_environment_s_settings_clowdy_doesn_t_ask_for_passwords(),
             };
         case 'no-daemon':
             return {
-                title: 'Clowdy could not reach the server',
-                body: 'SSH works, but the server did not answer. Check its installation or run this on the server to see why.',
+                title: m.desktop_connections_clowdy_could_not_reach_the_server(),
+                body: m.desktop_connections_ssh_works_but_the_server_did_not_answer_check_its_installation_or_run_this_on_the_server_to_see_why(),
                 command: STATUS_COMMAND,
             };
         case 'protocol-mismatch':
             return {
-                title: 'The server and the app are different versions',
-                body: 'The app and server need compatible versions. Check the server version and Settings > About.',
+                title: m.desktop_connections_the_server_and_the_app_are_different_versions(),
+                body: m.desktop_connections_the_app_and_server_need_compatible_versions_check_the_server_version_and_settings_about(),
             };
         case 'unknown':
             return {
-                title: 'Something went wrong',
-                body: 'Connect again. If it keeps failing, check the details below.',
+                title: m.desktop_connections_something_went_wrong(),
+                body: m.desktop_connections_connect_again_if_it_keeps_failing_check_the_details_below(),
             };
     }
 }

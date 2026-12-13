@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useMemo } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -65,9 +66,9 @@ export function MainBranchPicker({
             placement="right top"
             options={options}
             selectedIds={selected === undefined ? [] : [selected]}
-            aria-label="Branches of the folder"
-            placeholder="Filter branches"
-            empty="No branches to show"
+            aria-label={m.desktop_conversation_branches_of_the_folder()}
+            placeholder={m.desktop_conversation_filter_branches()}
+            empty={m.desktop_git_branches_empty()}
             loading={loading}
             footer={
                 (why || listFailure) && (

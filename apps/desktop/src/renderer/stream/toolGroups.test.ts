@@ -1,3 +1,4 @@
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -62,6 +63,23 @@ describe('tool group icon', () => {
 });
 
 describe('summarizeTools', () => {
+    it('keeps Clowdy operations grouped when the locale changes and uses Russian task plurals', () => {
+        const previous = getLocale();
+        const create = Array.from({ length: 3 }, () => clowdy('task create --title Example'));
+        const update = [clowdy('task update CLO-1 --title Example')];
+        const calls = [...create, ...update];
+
+        try {
+            setLocale('es');
+            expect(summarizeTools(calls)).toBe('Creó 3 tareas, actualizó 1 tarea');
+            setLocale('ru');
+            expect(summarizeTools(calls)).toBe('Создал 3 задачи, обновил 1 задачу');
+            expect(clowdyGroupOf(calls)).toBe('task');
+        } finally {
+            setLocale(previous);
+        }
+    });
+
     it('counts the commands a run ran', () => {
         expect(summarizeTools([run('pwd')])).toBe('Ran 1 command');
         expect(summarizeTools(Array.from({ length: 18 }, () => run()))).toBe('Ran 18 commands');

@@ -6,6 +6,7 @@ import { Separator } from '@clowdy/components/Separator';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Copy, Plus, Trash } from '@clowdy/icons/14';
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
@@ -71,7 +72,10 @@ export function BranchList({
                                 trailing: (
                                     <>
                                         {option.trailing}
-                                        <Spinner size="xs" aria-label={`Switching to ${option.label}`} />
+                                        <Spinner
+                                            size="xs"
+                                            aria-label={m.desktop_switching_branch({ name: option.label })}
+                                        />
                                     </>
                                 ),
                             }
@@ -132,7 +136,7 @@ export function BranchList({
         const branch = options.find(option => option.id === menuBranch);
         if (!branch) return;
         close();
-        copyWithFeedback(branch.label, () => toast.success({ message: 'Branch name copied' }));
+        copyWithFeedback(branch.label, () => toast.success({ message: m.desktop_workspace_branch_name_copied() }));
     };
 
     const pick = async (name: string) => {
@@ -151,8 +155,8 @@ export function BranchList({
                     options={rowsShown}
                     selectedIds={current === undefined ? [] : [current]}
                     highlightSelected
-                    aria-label="Branches"
-                    placeholder="Filter branches"
+                    aria-label={m.desktop_workspace_branches()}
+                    placeholder={m.desktop_workspace_filter_branches()}
                     loading={model.loading}
                     onQueryChange={setQuery}
                     onPick={name => void pick(name)}
@@ -160,7 +164,7 @@ export function BranchList({
             ) : (
                 <div className={styles.status} role="status">
                     <Text variant="xs" color="secondary">
-                        No branches to show
+                        {m.desktop_git_branches_empty()}
                     </Text>
                 </div>
             )}
@@ -174,7 +178,7 @@ export function BranchList({
                     onPress={() => setShowUnavailable(true)}
                 >
                     <ChevronDown aria-hidden="true" />
-                    Show unavailable branches
+                    {m.desktop_git_show_unavailable_branches()}
                 </Button>
             )}
             <SwitchReasons model={model} showRunning={false} />
@@ -191,7 +195,7 @@ export function BranchList({
                     onPress={onCreate}
                 >
                     <Plus aria-hidden="true" />
-                    New branch…
+                    {m.desktop_git_new_branch()}
                 </Button>
             </div>
             {contextMenu.isOpen && (local || remote) && (
@@ -202,18 +206,22 @@ export function BranchList({
                     data-branch-context-menu=""
                 >
                     <Menu
-                        aria-label="Branch actions"
+                        aria-label={m.desktop_workspace_branch_actions()}
                         size="sm"
                         onAction={key => {
                             if (key === 'copy') copyBranchName();
                             else if (key === 'delete') deleteBranch();
                         }}
                     >
-                        <MenuItem id="copy" icon={<Copy aria-hidden="true" />} text="Copy branch name" />
+                        <MenuItem
+                            id="copy"
+                            icon={<Copy aria-hidden="true" />}
+                            text={m.desktop_workspace_copy_branch_name()}
+                        />
                         <MenuItem
                             id="delete"
                             icon={<Trash aria-hidden="true" />}
-                            text="Delete branch…"
+                            text={m.desktop_git_delete_branch()}
                             isDanger
                             isDisabled={deleteDisabled}
                         />

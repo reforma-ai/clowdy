@@ -1,4 +1,5 @@
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 
 import { dictation } from './dictationStore';
 import { VoiceWaveform } from './VoiceWaveform';
@@ -18,10 +19,10 @@ export function DictationRowStatus({ className }: { className?: string }) {
     const { kind } = dictation.phase;
     const label =
         kind === 'recording'
-            ? 'Dictation is recording'
+            ? m.desktop_conversation_dictation_is_recording()
             : kind === 'transcribing'
-              ? 'Dictation is being transcribed'
-              : 'Dictation is waiting for the microphone';
+              ? m.desktop_conversation_dictation_is_being_transcribed()
+              : m.desktop_conversation_dictation_is_waiting_for_the_microphone();
 
     return (
         <Tooltip content={label}>

@@ -8,6 +8,7 @@ import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
@@ -115,11 +116,15 @@ function WithRecommendedMark({ label }: { label: string }) {
                 <TooltipTrigger>
                     {/* The tip is for the pointer: the mark is no stop of its own in the list, and its meaning is in the name. */}
                     <Focusable excludeFromTabOrder>
-                        <span className={styles.recommended} role="img" aria-label="Recommended option">
+                        <span
+                            className={styles.recommended}
+                            role="img"
+                            aria-label={m.desktop_conversation_recommended_option()}
+                        >
                             <CircleCheck aria-hidden />
                         </span>
                     </Focusable>
-                    <TooltipContent>Recommended option</TooltipContent>
+                    <TooltipContent>{m.desktop_conversation_recommended_option()}</TooltipContent>
                 </TooltipTrigger>
             </span>
         </>
@@ -357,16 +362,18 @@ function QuestionOptionsCard({
                                             )}
                                             <AnsweredFiles attachments={answeredAttachments} />
                                             {answeredText.trim() === '' && answeredAttachments.length === 0 && (
-                                                <span className={styles.fieldLabel}>Other</span>
+                                                <span className={styles.fieldLabel}>
+                                                    {m.desktop_conversation_other()}
+                                                </span>
                                             )}
                                         </>
                                     ) : (
-                                        <span className={styles.fieldLabel}>Other</span>
+                                        <span className={styles.fieldLabel}>{m.desktop_conversation_other()}</span>
                                     )}
                                 </div>
                             ) : (
                                 <>
-                                    <span className={styles.fieldLabel}>Other</span>
+                                    <span className={styles.fieldLabel}>{m.desktop_conversation_other()}</span>
                                     {own?.render({
                                         selected: customSelected,
                                         placeholder,
@@ -400,7 +407,9 @@ function QuestionOptionsCard({
                 aria-expanded={showUnpicked}
                 onPress={() => setShowUnpicked(value => !value)}
             >
-                {showUnpicked ? 'Hide not accepted options' : 'Show not accepted options'}
+                {showUnpicked
+                    ? m.desktop_conversation_hide_not_accepted_options()
+                    : m.desktop_conversation_show_not_accepted_options()}
                 <ChevronDown className="chevron" aria-expanded={showUnpicked} aria-hidden />
             </Button>
         </div>
@@ -510,8 +519,8 @@ export function QuestionPanel({
                     rows={1}
                     className={styles.plain}
                     textareaClassName={styles.field}
-                    aria-label="Your own answer"
-                    placeholder={controls.placeholder ?? 'Write it here'}
+                    aria-label={m.desktop_conversation_your_own_answer()}
+                    placeholder={controls.placeholder ?? m.desktop_conversation_write_it_here()}
                     ref={element => {
                         fieldRefs.current[q.id] = element;
                     }}
@@ -577,13 +586,9 @@ export function QuestionPanel({
 
     const unanswered = questions.filter(q => !resolvedByQuestion[q.id]);
     const answeredCount = questions.length - unanswered.length;
-    const blockedReasons = questions.flatMap(q => {
-        const selected = selection[q.id] ?? [];
-        const own = ownFor(q);
-        return selected.includes(CUSTOM_ID) && own.blocked ? [own.blocked] : [];
-    });
-    const anyUploading = Boolean(contextOwn?.uploading) || blockedReasons.includes('Wait until the files are uploaded');
-    const failedMessage = blockedReasons.find(reason => reason !== 'Wait until the files are uploaded');
+    const selectedOwnAnswers = questions.filter(q => selection[q.id]?.includes(CUSTOM_ID)).map(ownFor);
+    const anyUploading = Boolean(contextOwn?.uploading) || selectedOwnAnswers.some(own => own.uploading);
+    const failedMessage = selectedOwnAnswers.find(own => own.blocked && !own.uploading)?.blocked;
 
     const submit = async () => {
         if (!canSubmit || isPending || anyUploading) return;
@@ -679,7 +684,7 @@ export function QuestionPanel({
                             />
                             <Show when={isOpen}>
                                 <Text variant="sm" color="danger" role="alert">
-                                    Answer this to continue
+                                    {m.desktop_answer_continue()}
                                 </Text>
                             </Show>
                         </div>
@@ -704,8 +709,8 @@ export function QuestionPanel({
                                 size="sm"
                                 variant="filling"
                                 iconOnly
-                                aria-label="Previous question"
-                                tooltip="Previous question"
+                                aria-label={m.desktop_conversation_previous_question()}
+                                tooltip={m.desktop_conversation_previous_question()}
                                 isDisabled={activeIndex <= 0}
                                 preventFocusOnPress
                                 onPress={() => jumpToQuestion(activeIndex - 1)}
@@ -717,8 +722,8 @@ export function QuestionPanel({
                                 size="sm"
                                 variant="filling"
                                 iconOnly
-                                aria-label="Next question"
-                                tooltip="Next question"
+                                aria-label={m.desktop_conversation_next_question()}
+                                tooltip={m.desktop_conversation_next_question()}
                                 isDisabled={activeIndex >= questions.length - 1}
                                 preventFocusOnPress
                                 onPress={() => jumpToQuestion(activeIndex + 1)}
@@ -736,14 +741,14 @@ export function QuestionPanel({
                         size="sm"
                         variant="filling"
                         isDisabled={!onCancel || isPending || cancelBlocked}
-                        tooltip={cancelBlocked ? 'Wait until the files are uploaded' : undefined}
+                        tooltip={cancelBlocked ? m.desktop_conversation_wait_until_the_files_are_uploaded() : undefined}
                         onPress={() => {
                             if (!onCancel) return;
                             setIsPending(true);
                             void onCancel().finally(() => setIsPending(false));
                         }}
                     >
-                        Cancel
+                        {m.common_cancel()}
                     </Button>
                     <Button
                         type="submit"
@@ -753,8 +758,12 @@ export function QuestionPanel({
                         rounded
                         isDisabled={!canSubmit || anyUploading}
                         isPending={isPending}
-                        aria-label="Next"
-                        tooltip={anyUploading ? 'Wait until the files are uploaded' : (failedMessage ?? 'Send')}
+                        aria-label={m.desktop_conversation_next()}
+                        tooltip={
+                            anyUploading
+                                ? m.desktop_conversation_wait_until_the_files_are_uploaded()
+                                : (failedMessage ?? m.desktop_conversation_send())
+                        }
                     >
                         <SendBold className={styles.sendIcon} />
                     </Button>
@@ -826,7 +835,7 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
                             />
                             {index === 0 && (
                                 <Text variant="sm" color="secondary" className={styles.prose}>
-                                    Question cancelled
+                                    {m.desktop_question_cancelled()}
                                 </Text>
                             )}
                             <div className={styles.card}>

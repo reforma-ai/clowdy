@@ -3,6 +3,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
@@ -12,15 +13,25 @@ import { useRootStore } from '../../stores';
 import type { ArchiveRetention } from '@clowdy/protocol';
 
 const CHOICES: ReadonlyArray<{ id: string; value: ArchiveRetention; label: string }> = [
-    { id: 'never', value: 'never', label: 'Never' },
-    ...ARCHIVE_RETENTION_DAYS.map(days => ({ id: String(days), value: days, label: `After ${days} days` })),
+    {
+        id: 'never',
+        value: 'never',
+        get label() {
+            return m.desktop_settings_copy_never();
+        },
+    },
+    ...ARCHIVE_RETENTION_DAYS.map(days => ({
+        id: String(days),
+        value: days,
+        get label() {
+            return m.desktop_settings_archive_retention_days({ days });
+        },
+    })),
 ];
 
 /** What the confirmation says: how many chats the new choice deletes right away, that their age is the time since they were archived, and that the deletion is for good. */
 function deletionNotice(chats: number, days: number): string {
-    return `${chats} ${chats === 1 ? 'chat has' : 'chats have'} been archived for more than ${days} days. ${
-        chats === 1 ? 'It' : 'They'
-    } will be deleted for good with ${chats === 1 ? 'its' : 'their'} files, and this cannot be undone. Worktrees and branches stay.`;
+    return m.desktop_settings_archive_delete_notice({ count: chats, days });
 }
 
 /**
@@ -73,7 +84,7 @@ export function ArchiveRetentionRow() {
             try {
                 chats = (await transport.previewArchiveRetention(next)).chats;
             } catch (failure) {
-                toast.error({ title: "Couldn't check the archive", message: errorMessage(failure) });
+                toast.error({ title: m.desktop_settings_archive_preview_failed(), message: errorMessage(failure) });
                 return;
             } finally {
                 setBusy(false);
@@ -82,9 +93,9 @@ export function ArchiveRetentionRow() {
 
         if (next !== 'never' && chats > 0) {
             openConfirmModal({
-                title: `Delete archived chats after ${next} days?`,
+                title: m.desktop_settings_archive_retention_title({ days: next }),
                 message: deletionNotice(chats, next),
-                confirmLabel: `Delete ${chats} ${chats === 1 ? 'chat' : 'chats'}`,
+                confirmLabel: m.desktop_settings_archive_delete_count({ count: chats }),
                 destructive: true,
                 initialFocus: 'cancel',
                 // A refusal is the dialog's to toast: it stays open, so the person can try again or cancel.
@@ -96,19 +107,19 @@ export function ArchiveRetentionRow() {
         try {
             await save(next);
         } catch (failure) {
-            toast.error({ title: "Couldn't save the setting", message: errorMessage(failure) });
+            toast.error({ title: m.desktop_settings_archive_setting_save_failed(), message: errorMessage(failure) });
         }
     }
 
     return (
         <SettingsLayout.Row
-            title="Delete archived chats"
+            title={m.desktop_settings_extra_delete_archived_chats()}
             description={
                 error
-                    ? "Couldn't load this setting"
+                    ? m.desktop_settings_archive_setting_load_failed()
                     : unreadable
-                      ? 'The saved choice could not be read, so no chat is deleted. Pick a choice to replace it.'
-                      : 'Archived chats and their files are deleted for good, but worktrees and branches stay'
+                      ? m.desktop_settings_archive_unreadable_option()
+                      : m.desktop_settings_archive_retention_desc()
             }
         >
             <Select

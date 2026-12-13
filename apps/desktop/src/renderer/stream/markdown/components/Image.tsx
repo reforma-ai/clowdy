@@ -1,6 +1,7 @@
 import { Image } from '@clowdy/components/Image';
 import { Lightbox, type LightboxOpen } from '@clowdy/components/Lightbox';
 import { Pressable } from '@clowdy/components/Pressable';
+import * as m from '@clowdy/i18n/messages';
 import { use } from 'react';
 
 import { StreamLinksContext } from '../../StreamLinks';
@@ -16,7 +17,7 @@ export function StreamdownImage(props: ExtraProps) {
     const imageAlt = typeof alt === 'string' ? alt : '';
 
     const { machineContentUnavailable } = use(StreamLinksContext);
-    if (machineContentUnavailable) return <span>{imageAlt || 'Image'}</span>;
+    if (machineContentUnavailable) return <span>{imageAlt || m.desktop_conversation_image()}</span>;
 
     if (!imageSrc) {
         return (
@@ -27,9 +28,13 @@ export function StreamdownImage(props: ExtraProps) {
     }
 
     return (
-        <Lightbox src={imageSrc} alt={imageAlt || 'Image'}>
+        <Lightbox src={imageSrc} alt={imageAlt || m.desktop_conversation_image()}>
             {(open: LightboxOpen) => (
-                <Pressable data-streamdown="image-wrapper" aria-label={imageAlt || 'View image'} onPress={open}>
+                <Pressable
+                    data-streamdown="image-wrapper"
+                    aria-label={imageAlt || m.desktop_conversation_view_image()}
+                    onPress={open}
+                >
                     <Image data-streamdown="image" src={imageSrc} alt={imageAlt} {...rest} />
                 </Pressable>
             )}

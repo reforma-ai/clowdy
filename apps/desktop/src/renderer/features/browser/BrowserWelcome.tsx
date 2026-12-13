@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import * as m from '@clowdy/i18n/messages';
 import { BrowserChrome, BrowserEdge, BrowserFirefox, BrowserSafari } from '@clowdy/icons/assets';
 
 import styles from './BrowserWelcome.module.css';
@@ -35,22 +36,22 @@ export function BrowserWelcome({
                     <BrowserSafari size={28} />
                 </div>
                 <h2 id="browser-import-welcome-title" className={styles.title}>
-                    Stay signed in to your sites
+                    {m.desktop_connections_stay_signed_in_to_your_sites()}
                 </h2>
                 <p className={styles.description}>
-                    Import cookies and supported site data from another browser on this computer
+                    {m.desktop_connections_import_cookies_and_supported_site_data_from_another_browser_on_this_computer()}
                 </p>
                 <ul className={styles.points}>
-                    <li>Passwords aren’t imported</li>
-                    <li>Import is performed on this computer</li>
-                    <li>Some sites may still ask you to sign in</li>
+                    <li>{m.desktop_connections_passwords_aren_t_imported()}</li>
+                    <li>{m.desktop_connections_import_is_performed_on_this_computer()}</li>
+                    <li>{m.desktop_connections_some_sites_may_still_ask_you_to_sign_in()}</li>
                 </ul>
                 <div className={styles.actions}>
                     <Button variant="filled" color="contrast" size="sm" onPress={onImport} autoFocus>
-                        Import browser data
+                        {m.desktop_connections_import_browser_data()}
                     </Button>
                     <Button variant="filled" color="secondary" size="sm" onPress={onLater}>
-                        Not now
+                        {m.desktop_connections_not_now()}
                     </Button>
                     <Button
                         variant="filling"
@@ -62,7 +63,7 @@ export function BrowserWelcome({
                             onLater();
                         }}
                     >
-                        Don’t ask again
+                        {m.desktop_connections_don_t_ask_again()}
                     </Button>
                 </div>
             </div>

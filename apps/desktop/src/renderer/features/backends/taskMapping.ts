@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type {
     Actor,
     BackendActor,
@@ -99,7 +101,10 @@ export function claimRun(uiProjectId: string, claim: BackendTaskClaim): Run {
         rootRunId: `${CLAIM_RUN_PREFIX}${claim.id}`,
         ...(chatId && { chatId }),
         role: 'executor',
-        name: claim.state === 'pending' ? 'Waiting for a machine' : 'Working on a machine',
+        name:
+            claim.state === 'pending'
+                ? m.desktop_connections_waiting_for_a_machine()
+                : m.desktop_connections_working_on_a_machine(),
         summary: '',
         status: claim.state === 'pending' ? 'queued' : 'running',
         // The agent runs on another machine: it has no engine here, and the chip draws its neutral mark.

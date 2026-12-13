@@ -1,0 +1,305 @@
+{
+    "common_language": "Язык",
+    "common_file_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} файл",
+                "category=few": "{count} файла",
+                "category=many": "{count} файлов",
+                "category=*": "{count} файла"
+            }
+        }
+    ],
+    "common_show_more": "Показать ещё",
+    "common_retry": "Повторить",
+    "common_remove": "Удалить",
+    "common_image": "Изображение",
+    "common_attachment": "Вложение",
+    "common_loading": "Загрузка",
+    "common_show_full_code": "Показать весь код",
+    "common_show_fewer_lines": "Показать меньше строк",
+    "common_confirm": "Подтвердить",
+    "common_couldn_t_copy": "Не удалось скопировать",
+    "common_copied": "Скопировано",
+    "common_copy": "Копировать",
+    "common_no_line_changes": "Нет изменений строк",
+    "common_hide_password": "Скрыть пароль",
+    "common_show_password": "Показать пароль",
+    "common_clear": "Очистить",
+    "common_images": "Изображения",
+    "common_couldn_t_load_image": "Не удалось загрузить изображение",
+    "common_front_matter": "Метаданные документа",
+    "common_text": "Текст",
+    "common_bold": "Полужирный",
+    "common_italic": "Курсив",
+    "common_strikethrough": "Зачёркнутый",
+    "common_bulleted_list": "Маркированный список",
+    "common_numbered_list": "Нумерованный список",
+    "common_task_list": "Список задач",
+    "common_quote": "Цитата",
+    "common_code_block": "Блок кода",
+    "common_formatting": "Форматирование",
+    "common_text_style": "Стиль текста",
+    "common_link": "Ссылка",
+    "common_apply": "Применить",
+    "common_this_markdown_file_can_only_be_edited_in_source_mode": "Этот файл Markdown можно редактировать только в режиме исходного кода",
+    "common_the_file_is_larger_than_256_kb": "Размер файла превышает 256 КБ",
+    "common_unsupported_diagram_configuration": "Неподдерживаемая конфигурация диаграммы",
+    "common_invalid_diagram_image": "Некорректное изображение диаграммы",
+    "common_show_source": "Показать исходный код",
+    "common_diagram_unavailable": "Диаграмма недоступна",
+    "common_rendering_diagram": "Построение диаграммы…",
+    "common_show_diagram": "Показать диаграмму",
+    "common_copy_code": "Копировать код",
+    "common_mermaid_diagram": "Диаграмма Mermaid",
+    "common_close": "Закрыть",
+    "common_suggestions": "Подсказки",
+    "common_search": "Поиск…",
+    "common_nothing_found": "Ничего не найдено",
+    "common_settings_sections": "Разделы настроек",
+    "common_unsaved_changes": "Несохранённые изменения",
+    "common_tags": "Теги",
+    "common_progress": "Ход выполнения",
+    "common_discard_them_or_go_back_and_save": "Отмените изменения или вернитесь и сохраните их",
+    "common_discard_changes": "Отменить изменения",
+    "common_go_back": "Вернуться",
+    "common_cancel": "Отмена",
+    "common_something_went_wrong_please_try_again": "Что-то пошло не так. Попробуйте ещё раз.",
+    "common_couldn_t_find_files": "Не удалось найти файлы",
+    "common_couldn_t_list_the_folder": "Не удалось прочитать папку",
+    "common_couldn_t_read_the_clipboard": "Не удалось прочитать буфер обмена",
+    "common_nothing_to_paste": "Нечего вставлять",
+    "common_couldn_t_list_files": "Не удалось получить список файлов",
+    "common_enter_a_name": "Введите имя",
+    "common_a_folder_can_t_move_into_itself": "Нельзя переместить папку внутрь неё самой",
+    "common_items_with_the_same_name_can_t_move_into_one_folder": "Нельзя переместить элементы с одинаковыми именами в одну папку",
+    "common_the_copied_items_no_longer_exist": "Скопированные элементы больше не существуют",
+    "common_a_folder_can_t_be_copied_into_itself": "Нельзя скопировать папку внутрь неё самой",
+    "common_filter_files": "Фильтр файлов",
+    "common_searching": "Поиск",
+    "common_file_tree": "Дерево файлов",
+    "common_hide_the_file_tree": "Скрыть дерево файлов",
+    "common_show_the_file_tree": "Показать дерево файлов",
+    "common_resize_the_file_tree": "Изменить размер дерева файлов",
+    "common_rich_text": "Форматированный текст",
+    "common_preview": "Предпросмотр",
+    "common_view": "Вид",
+    "common_source": "Исходный код",
+    "common_changed_on_disk": "Изменён на диске",
+    "common_the_file_on_disk_is_newer_than_your_edits_reload_to_discard_your_edits_or_overwrite_the_file_with_them": "Файл на диске новее ваших изменений. Загрузите его заново, чтобы отменить изменения, или перезапишите файл своими изменениями.",
+    "common_reload": "Загрузить заново",
+    "common_overwrite": "Перезаписать",
+    "common_shown_as_source": "Показан исходный код",
+    "common_binary_file": "Двоичный файл",
+    "common_this_file_isn_t_utf_8_text_so_it_can_t_be_edited_here": "Этот файл не является текстом UTF-8, поэтому его нельзя редактировать здесь",
+    "common_too_large_to_open": "Слишком большой для открытия",
+    "common_couldn_t_open_this_file": "Не удалось открыть этот файл",
+    "common_open_file": "Открыть файл",
+    "common_select_a_file_from_the_tree": "Выберите файл в дереве",
+    "common_edit_in_source": "Редактировать исходный код",
+    "common_your_changes_are_lost_if_you_don_t_save_them": "Изменения будут потеряны, если их не сохранить",
+    "common_don_t_save": "Не сохранять",
+    "common_save": "Сохранить",
+    "common_fold_line": "Свернуть строку",
+    "common_unfold_line": "Развернуть строку",
+    "common_delete": "Удалить",
+    "common_replace": "Заменить",
+    "common_files": "Файлы",
+    "common_couldn_t_read_the_dropped_files": "Не удалось прочитать перетащенные файлы",
+    "common_no_matches": "Нет совпадений",
+    "common_file_actions": "Действия с файлом",
+    "common_new_file": "Новый файл",
+    "common_new_folder": "Новая папка",
+    "common_rename": "Переименовать",
+    "common_paste": "Вставить",
+    "common_files_actions": "Действия с файлами",
+    "common_show_hidden_files": "Показать скрытые файлы",
+    "common_retry_label": "Повторить {label}",
+    "common_remove_label": "Удалить {label}",
+    "common_heading": "Заголовок {level}",
+    "common_create_failed": "Не удалось создать {path}",
+    "common_rename_failed": "Не удалось переименовать {path}",
+    "common_reload_failed": "Не удалось заново загрузить {path}",
+    "common_save_step_failed": "Не удалось выполнить шаг сохранения для {path}",
+    "common_save_failed": "Не удалось сохранить {path}",
+    "common_changes_in": "Изменения в {name}",
+    "common_close_name": "Закрыть {name}",
+    "common_size_limit": "Файлы размером более {size} МБ здесь не открываются",
+    "common_save_prompt": "Сохранить изменения в {name}?",
+    "common_new_file_name": "Имя нового файла",
+    "common_new_folder_name": "Имя новой папки",
+    "common_rename_name": "Переименовать {name}",
+    "common_invalid_name": "«{name}» — недопустимое имя",
+    "common_is_file": "«{name}» — файл",
+    "common_inside_itself": "Нельзя поместить «{name}» внутрь себя",
+    "common_already_exists": "«{name}» уже существует",
+    "common_today": "Сегодня",
+    "common_yesterday": "Вчера",
+    "common_just_now": "Только что",
+    "common_minutes_ago": "{count} мин назад",
+    "common_hours_ago": "{count} ч назад",
+    "common_days_ago": "{count} д назад",
+    "common_unknown_error": "Неизвестная ошибка",
+    "common_move_failed": "Не удалось переместить {name}",
+    "common_move_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Не удалось переместить {count} элемент",
+                "category=few": "Не удалось переместить {count} элемента",
+                "category=many": "Не удалось переместить {count} элементов",
+                "category=*": "Не удалось переместить {count} элемента"
+            }
+        }
+    ],
+    "common_copy_failed": "Не удалось скопировать {name}",
+    "common_copy_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Не удалось скопировать {count} элемент",
+                "category=few": "Не удалось скопировать {count} элемента",
+                "category=many": "Не удалось скопировать {count} элементов",
+                "category=*": "Не удалось скопировать {count} элемента"
+            }
+        }
+    ],
+    "common_upload_failed": "Не удалось загрузить {name}",
+    "common_upload_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Не удалось загрузить {count} элемент",
+                "category=few": "Не удалось загрузить {count} элемента",
+                "category=many": "Не удалось загрузить {count} элементов",
+                "category=*": "Не удалось загрузить {count} элемента"
+            }
+        }
+    ],
+    "common_paste_failed": "Не удалось вставить {name}",
+    "common_paste_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Не удалось вставить {count} элемент",
+                "category=few": "Не удалось вставить {count} элемента",
+                "category=many": "Не удалось вставить {count} элементов",
+                "category=*": "Не удалось вставить {count} элемента"
+            }
+        }
+    ],
+    "common_delete_failed": "Не удалось удалить {name}",
+    "common_delete_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Не удалось удалить {count} элемент",
+                "category=few": "Не удалось удалить {count} элемента",
+                "category=many": "Не удалось удалить {count} элементов",
+                "category=*": "Не удалось удалить {count} элемента"
+            }
+        }
+    ],
+    "common_delete_items": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Удалить {count} элемент",
+                "category=few": "Удалить {count} элемента",
+                "category=many": "Удалить {count} элементов",
+                "category=*": "Удалить {count} элемента"
+            }
+        }
+    ],
+    "common_replace_items": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Заменить {count} элемент?",
+                "category=few": "Заменить {count} элемента?",
+                "category=many": "Заменить {count} элементов?",
+                "category=*": "Заменить {count} элемента?"
+            }
+        }
+    ],
+    "common_delete_folder": "Удалить папку",
+    "common_delete_file": "Удалить файл",
+    "common_replace_name": "Заменить «{name}»?",
+    "common_delete_folder_undo": "Удалить {name} и всё содержимое? Это действие можно отменить.",
+    "common_delete_file_undo": "Удалить {name}? Это действие можно отменить.",
+    "common_delete_items_undo": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Удалить {count} элемент? Это действие можно отменить.",
+                "category=few": "Удалить {count} элемента? Это действие можно отменить.",
+                "category=many": "Удалить {count} элементов? Это действие можно отменить.",
+                "category=*": "Удалить {count} элемента? Это действие можно отменить."
+            }
+        }
+    ],
+    "common_replace_many_undo": "В папке уже есть элементы с именами {names}. Это действие можно отменить.",
+    "common_replace_one_undo": "В папке уже есть элемент с таким именем. Это действие можно отменить.",
+    "common_delete_folder_permanent": "Удалить {name} и всё содержимое? Это действие нельзя отменить.",
+    "common_delete_file_permanent": "Удалить {name}? Это действие нельзя отменить.",
+    "common_delete_items_permanent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Удалить {count} элемент? Это действие нельзя отменить.",
+                "category=few": "Удалить {count} элемента? Это действие нельзя отменить.",
+                "category=many": "Удалить {count} элементов? Это действие нельзя отменить.",
+                "category=*": "Удалить {count} элемента? Это действие нельзя отменить."
+            }
+        }
+    ],
+    "common_replace_many_permanent": "В папке уже есть элементы с именами {names}. Это действие нельзя отменить.",
+    "common_replace_one_permanent": "В папке уже есть элемент с таким именем. Это действие нельзя отменить.",
+    "common_diff_added": "Добавлено: {count}",
+    "common_diff_removed": "Удалено: {count}",
+    "common_diff_both": "Добавлено: {added}, удалено: {removed}",
+    "common_path_folder": "{path} — папка",
+    "common_path_exists": "{path} уже существует",
+    "common_path_changed": "{path} изменён на диске",
+    "common_path_missing": "{path} не существует",
+    "common_path_not_file": "{path} не является файлом",
+    "common_path_file": "{path} — файл",
+    "common_path_self": "{path} нельзя переместить внутрь себя",
+    "common_invalid_date": "Недопустимая дата",
+    "common_items_processed": "Обработано {count} из {total}",
+    "common_editor_find": "Поиск",
+    "common_editor_next": "далее",
+    "common_editor_previous": "назад",
+    "common_editor_all": "все",
+    "common_editor_match_case": "учитывать регистр",
+    "common_editor_regexp": "регулярное выражение",
+    "common_editor_by_word": "целые слова",
+    "common_editor_replace": "заменить",
+    "common_editor_replace_all": "заменить все",
+    "common_editor_close": "закрыть",
+    "common_editor_go_to_line": "Перейти к строке",
+    "common_editor_go": "перейти",
+    "common_editor_current_match": "текущее совпадение",
+    "common_editor_on_line": "в строке",
+    "common_editor_replaced_on_line": "заменено совпадение в строке {line}",
+    "common_editor_replaced_matches": "заменено совпадений: {count}",
+    "common_editor_folded_code": "свёрнутый код",
+    "common_editor_unfold": "развернуть",
+    "common_editor_folded_lines": "Свёрнуты строки",
+    "common_editor_unfolded_lines": "Развёрнуты строки",
+    "common_editor_line_range_to": "по",
+    "common_editor_control_character": "Управляющий символ",
+    "common_editor_unchanged_lines": "Строк без изменений: {count}",
+    "common_toast_source_connector": " в "
+}

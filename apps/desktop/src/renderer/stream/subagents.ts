@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { basename } from '@clowdy/lib';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
@@ -17,7 +18,11 @@ export const isSubagentTool = (name: string): boolean => SUBAGENT_TOOLS.has(name
 const LABELS: Record<string, string> = { 'general-purpose': 'General' };
 
 /** The verb a running agent of a known type gets instead of `Running <Label>`. */
-const LIVE_VERBS: Record<string, string> = { explore: 'Exploring', plan: 'Planning', verify: 'Verifying' };
+const LIVE_VERBS: Record<string, () => string> = {
+    explore: m.desktop_agent_exploring,
+    plan: m.desktop_agent_planning,
+    verify: m.desktop_agent_verifying,
+};
 
 /** How the card names a sub-agent: its type (Claude's `subagent_type`, `Explore`) or name, capitalized; nothing when the call names none. */
 export function subagentLabel(name: string | undefined): string | undefined {
@@ -41,42 +46,38 @@ export function subagentName(input: unknown): string | undefined {
 }
 
 /** The label as a name: `General` is `General agent`, and a label that already says agent stays as it is. */
-const asAgent = (label: string): string => (/agent$/i.test(label) ? label : `${label} agent`);
+const asAgent = (label: string): string => (/agent$/i.test(label) ? label : m.desktop_agent_named({ name: label }));
 
 /** The name of a sub-agent that was given no purpose: a verb while it works, then its type as a name (`Explore agent`, `General agent`, as the banner, the header and the list say it). */
 export function subagentTitle(label: string | undefined, live: boolean): string {
-    if (!live) return label ? asAgent(label) : 'Agent';
+    if (!live) return label ? asAgent(label) : m.desktop_settings_extra_agent();
 
-    if (!label) return 'Running agent';
+    if (!label) return m.desktop_agent_running();
 
-    return LIVE_VERBS[label.toLowerCase()] ?? `Running ${asAgent(label)}`;
+    const type = label.toLowerCase();
+    return Object.hasOwn(LIVE_VERBS, type)
+        ? LIVE_VERBS[type]()
+        : m.desktop_agent_running_named({ agent: asAgent(label) });
 }
-
-/** The verbs of `describeTool` as a sub-agent's activity says them, with the thing it works on after them. */
-const ACTIVITY_VERBS: Record<string, string> = {
-    'Reading file': 'Reading',
-    'Editing file': 'Editing',
-    'Writing file': 'Writing',
-    'Finding files': 'Finding',
-    Call: 'Calling',
-};
 
 /** One tool call as a line of activity: `Reading form.tsx`, `Searching useBookingPrice`, `Running bun test`, `Using Task get`. */
 export function toolActivity(name: string, input: unknown): string {
-    if (name === COMPACT_TOOL) return 'Compacting context';
+    if (name === COMPACT_TOOL) return m.desktop_compacting_context();
 
-    const view = describeTool(name, input);
-    const target = view.target && (view.icon === 'file' || view.icon === 'edit') ? basename(view.target) : view.target;
+    const card = describeTool(name, input);
+    const target = card.target && (card.icon === 'file' || card.icon === 'edit') ? basename(card.target) : card.target;
 
-    if (view.icon === 'terminal') return target ? `Running ${target}` : 'Running a command';
+    if (card.icon === 'terminal')
+        return target ? m.desktop_tool_running_target({ target }) : m.desktop_tool_running_a_command();
 
-    if (view.verb === 'Using skill') return target ? `${view.verb} ${target}` : view.verb;
+    if (card.icon === 'tool' || (card.icon === 'mcp' && card.verb.startsWith('MCP '))) {
+        return m.desktop_tool_using_name({ tool: card.verb });
+    }
 
-    if (view.icon === 'tool' || (view.icon === 'mcp' && view.verb.startsWith('MCP '))) return `Using ${view.verb}`;
+    if (!target) return card.verb;
 
-    const verb = ACTIVITY_VERBS[view.verb] ?? view.verb;
-
-    return target ? `${verb} ${target}` : view.verb;
+    const { verb } = describeTool(name, input, undefined, undefined, 'activity');
+    return m.desktop_tool_activity_target({ activity: verb, target });
 }
 
 /**
@@ -88,9 +89,9 @@ export function activityOf(body: StreamItemBody | undefined): string | undefined
         case 'tool':
             return toolActivity(body.name, body.input);
         case 'assistant':
-            return body.done ? 'Thinking…' : 'Finishing reply';
+            return body.done ? m.desktop_conversation_thinking() : m.desktop_agent_finishing_reply();
         case 'question':
-            return body.answer === undefined ? 'Waiting for you' : undefined;
+            return body.answer === undefined ? m.desktop_status_waiting_for_you() : undefined;
         default:
             return undefined;
     }
@@ -110,7 +111,7 @@ export function latestActivity(items: readonly StreamItem[]): string | undefined
 
 /** The line under a working sub-agent's name: what it does now, `Starting…` before its first step. */
 export function agentActivityLine(activity?: string): string {
-    return activity ?? 'Starting…';
+    return activity ?? m.desktop_agent_starting();
 }
 
 /**

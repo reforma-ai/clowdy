@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { useRef, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
@@ -24,8 +25,8 @@ export function StatusProperty({ statusId, statuses, onChange }: StatusPropertyP
         <>
             <PropertyPill
                 ref={trigger}
-                name="Status"
-                text={status?.name ?? 'Unknown'}
+                name={m.desktop_workspace_status()}
+                text={status?.name ?? m.desktop_conversation_unknown()}
                 icon={status && <StatusIcon category={status.category} />}
                 isStatic={!onChange}
                 keepsText
@@ -37,8 +38,8 @@ export function StatusProperty({ statusId, statuses, onChange }: StatusPropertyP
                     anchor={anchor}
                     options={statusOptions(statuses)}
                     selectedIds={[statusId]}
-                    aria-label="Status"
-                    placeholder="Change status…"
+                    aria-label={m.desktop_workspace_status()}
+                    placeholder={m.desktop_workspace_change_status()}
                     onPick={id => id !== statusId && onChange?.(id)}
                     onClose={() => setAnchor(null)}
                 />

@@ -1,23 +1,30 @@
+import * as m from '@clowdy/i18n/messages';
 /**
  * What a thought of the agent's is called in the stream: `Thinking…` while it goes on, then `Thought 3s` for the time it took (`Thought 1m 5s` past a
  * minute), and plain `Thought` when it took under a second or its time is unknown.
  */
 export function thoughtLabel(done: boolean, durationMs?: number): string {
-    if (!done) return 'Thinking…';
+    if (!done) return m.desktop_conversation_thinking();
 
-    if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 1000) return 'Thought';
+    if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 1000)
+        return m.desktop_conversation_thought();
 
     const seconds = Math.round(durationMs / 1000);
 
-    if (seconds < 60) return `Thought ${seconds}s`;
+    if (seconds < 60) return m.desktop_conversation_thought_value0_s({ value0: seconds });
 
     const minutes = Math.floor(seconds / 60);
 
-    if (minutes < 60) return seconds % 60 === 0 ? `Thought ${minutes}m` : `Thought ${minutes}m ${seconds % 60}s`;
+    if (minutes < 60)
+        return seconds % 60 === 0
+            ? m.desktop_conversation_thought_value0_m({ value0: minutes })
+            : m.desktop_conversation_thought_value0_m_value1_s({ value0: minutes, value1: seconds % 60 });
 
     const hours = Math.floor(minutes / 60);
 
-    return minutes % 60 === 0 ? `Thought ${hours}h` : `Thought ${hours}h ${minutes % 60}m`;
+    return minutes % 60 === 0
+        ? m.desktop_conversation_thought_value0_h({ value0: hours })
+        : m.desktop_conversation_thought_value0_h_value1_m({ value0: hours, value1: minutes % 60 });
 }
 
 /**
@@ -25,7 +32,7 @@ export function thoughtLabel(done: boolean, durationMs?: number): string {
  * The heading is copied as text, so a `$` in it stays as it was written.
  */
 export function headingLabel(fallback: string, title: string): string {
-    const word = 'Thought';
+    const word = m.desktop_conversation_thought();
 
     return fallback.startsWith(word) ? title + fallback.slice(word.length) : fallback;
 }

@@ -2,12 +2,14 @@ import { Chip } from '@clowdy/components/Chip';
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, Folder, More, NewChat, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
+import { displayError } from '../../shared/i18nDaemon';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
@@ -76,7 +78,7 @@ export function WorktreeCardHeader({
     const branch = card.main
         ? undefined
         : (card.pending || card.missing) && !card.branch && !card.head
-          ? 'Worktree'
+          ? m.desktop_conversation_worktree()
           : worktreeLabel(card);
     const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
     const machineBadge =
@@ -89,17 +91,21 @@ export function WorktreeCardHeader({
                 className={styles.worktreeMachine}
                 tooltip={
                     card.daemonStatus === 'revoked'
-                        ? (card.daemonError ?? 'Workspace access was revoked')
+                        ? (card.daemonError ?? m.desktop_conversation_workspace_access_was_revoked())
                         : card.daemonStatus === 'offline'
-                          ? (card.daemonError ?? 'This machine is offline')
-                          : `Runs on ${card.machineName}`
+                          ? (card.daemonError ?? m.desktop_conversation_this_machine_is_offline())
+                          : m.desktop_runs_on_name({ name: card.machineName })
                 }
                 data-machine-badge={card.daemonId}
             >
                 {card.machineName}
             </Chip>
         ) : null;
-    const status = card.pending ? 'Worktree not prepared yet' : card.missing ? 'Worktree no longer exists' : undefined;
+    const status = card.pending
+        ? m.desktop_conversation_worktree_not_prepared_yet()
+        : card.missing
+          ? m.desktop_conversation_worktree_no_longer_exists()
+          : undefined;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
         setMenuOpen(false);
@@ -207,7 +213,11 @@ export function WorktreeCardHeader({
                         <span
                             className={styles.worktreeStatus}
                             role="img"
-                            aria-label={activity === 'asking' ? 'Chats waiting for you' : 'Chats working'}
+                            aria-label={
+                                activity === 'asking'
+                                    ? m.desktop_worktree_chats_waiting()
+                                    : m.desktop_worktree_chats_working()
+                            }
                         >
                             <StatusDot
                                 className={styles.worktreeStatusDot}
@@ -277,7 +287,7 @@ function WorktreeCardMenu({
             });
             if (!isCurrent()) return;
             if (!result.ok) {
-                toast.error({ message: result.error.message });
+                toast.error({ message: displayError(result.error) });
                 return;
             }
             selected = (result.data as { workspace: ChatWorkspace }).workspace;
@@ -294,7 +304,7 @@ function WorktreeCardMenu({
         const place = selected ? { folder: card.folder, workspace: selected } : { folder: card.folder };
         if (tab === 'files') {
             if (!(await openInFiles(root, project.id, place, '', isCurrent)))
-                toast.error({ message: 'Couldn’t open this path' });
+                toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() });
         } else await openInTerminal(root, project.id, place, '', isCurrent);
     };
     return (
@@ -328,7 +338,7 @@ function WorktreeCardMenu({
                           previewLabel: card.branch,
                       })
             }
-            aria-label="Worktree actions"
+            aria-label={m.desktop_conversation_worktree_actions()}
         />
     );
 }

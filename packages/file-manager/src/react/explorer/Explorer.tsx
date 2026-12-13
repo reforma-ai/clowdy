@@ -9,6 +9,7 @@ import {
     useScrollChrome,
 } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { computed } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -157,13 +158,20 @@ function confirmDelete(manager: FileManager, targets: readonly FileEntry[]): voi
     const name = `“${basename(first.path)}”`;
     const folder = first.kind === 'directory';
     const many = targets.length > 1;
+    const undo = manager.provider.capabilities?.trash;
 
     openConfirmModal({
-        title: many ? `Delete ${targets.length} items` : `Delete ${folder ? 'folder' : 'file'}`,
-        message: `Delete ${many ? `${targets.length} items` : folder ? `${name} and everything in it` : name}? ${
-            manager.provider.capabilities?.trash ? 'You can undo this.' : 'This can’t be undone.'
-        }`,
-        confirmLabel: 'Delete',
+        title: many
+            ? m.common_delete_items({ count: targets.length })
+            : folder
+              ? m.common_delete_folder()
+              : m.common_delete_file(),
+        message: many
+            ? (undo ? m.common_delete_items_undo : m.common_delete_items_permanent)({ count: targets.length })
+            : folder
+              ? (undo ? m.common_delete_folder_undo : m.common_delete_folder_permanent)({ name })
+              : (undo ? m.common_delete_file_undo : m.common_delete_file_permanent)({ name }),
+        confirmLabel: m.common_delete(),
         destructive: true,
         onConfirm: async () => {
             await manager.operations.delete(targets.map(target => target.path));
@@ -174,15 +182,20 @@ function confirmDelete(manager: FileManager, targets: readonly FileEntry[]): voi
 /** Asks whether to replace items a move would overwrite. */
 function askToReplace(manager: FileManager, names: readonly string[]): Promise<boolean> {
     const many = names.length > 1;
+    const undo = manager.provider.capabilities?.trash;
 
     return new Promise(resolve => {
         openConfirmModal(
             {
-                title: many ? `Replace ${names.length} items?` : `Replace “${names[0]}”?`,
-                message: `The folder already has ${many ? `items named ${names.map(name => `“${name}”`).join(', ')}` : 'an item with this name'}. ${
-                    manager.provider.capabilities?.trash ? 'You can undo this.' : 'This can’t be undone.'
-                }`,
-                confirmLabel: 'Replace',
+                title: many
+                    ? m.common_replace_items({ count: names.length })
+                    : m.common_replace_name({ name: names[0]! }),
+                message: many
+                    ? (undo ? m.common_replace_many_undo : m.common_replace_many_permanent)({
+                          names: names.map(name => `“${name}”`).join(', '),
+                      })
+                    : (undo ? m.common_replace_one_undo : m.common_replace_one_permanent)(),
+                confirmLabel: m.common_replace(),
                 destructive: true,
                 onConfirm: () => resolve(true),
             },
@@ -575,7 +588,7 @@ export const Explorer = observer(function Explorer({
                     manager.reveal(first);
                 }
             })
-            .catch((error: unknown) => manager.notify('Couldn’t read the dropped files', error));
+            .catch((error: unknown) => manager.notify(m.common_couldn_t_read_the_dropped_files(), error));
     };
 
     return (
@@ -647,7 +660,7 @@ export const Explorer = observer(function Explorer({
                                     (node.data.heading !== undefined && matchedHeadings.has(node.data.heading))
                                 }
                                 className={styles.list}
-                                aria-label={scope?.label ?? 'Files'}
+                                aria-label={scope?.label ?? m.common_files()}
                                 // A label row is neither selected, renamed nor dragged.
                                 disableSelect={item => item.heading !== undefined}
                                 disableEdit={item => manager.readonly || item.heading !== undefined}
@@ -695,7 +708,7 @@ export const Explorer = observer(function Explorer({
 
                                     if (open) {
                                         manager.tree.load(id).catch((error: unknown) => {
-                                            manager.notify('Couldn’t list the folder', error);
+                                            manager.notify(m.common_couldn_t_list_the_folder(), error);
                                             api?.close(id);
                                         });
                                     }
@@ -725,7 +738,7 @@ export const Explorer = observer(function Explorer({
                             </Tree>
                         </Show>
                         <Show when={filterResult?.paths.size === 0}>
-                            <PanelEmptyRow className={styles.empty}>No matches</PanelEmptyRow>
+                            <PanelEmptyRow className={styles.empty}>{m.common_no_matches()}</PanelEmptyRow>
                         </Show>
                         <Show when={emptyText !== undefined && !hasRows && !draft && !filterResult}>
                             <PanelEmptyRow className={styles.empty}>{emptyText}</PanelEmptyRow>

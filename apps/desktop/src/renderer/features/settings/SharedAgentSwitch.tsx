@@ -2,9 +2,12 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 
 export const SharedAgentSwitch = observer(function SharedAgentSwitch({
@@ -27,7 +30,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
         setSaving(true);
         const result = await root.command({ type: 'agents.setSharedSetting', id, enabled });
         if (result.ok) await refresh();
-        else toast.error({ message: result.error.message });
+        else toast.error({ message: displayError(result.error) });
         setSaving(false);
     }
     return (
@@ -35,7 +38,9 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
             title={title}
             description={
                 mixed
-                    ? `${description}. Providers have different saved choices until you change this switch.`
+                    ? m.desktop_description_providers_have_different_saved_choices_until_you_change_this_switch({
+                          description,
+                      })
                     : description
             }
         >
@@ -48,7 +53,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
             />
             {mixed && (
                 <Button size="sm" variant="inline" isDisabled={saving} onPress={() => void setEnabled(false)}>
-                    Turn off for all
+                    {localizedMessages.desktop_agents_turn_off_all()}
                 </Button>
             )}
         </SettingsLayout.Row>

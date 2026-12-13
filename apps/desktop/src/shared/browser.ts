@@ -13,6 +13,16 @@ export interface BrowserFindState {
 }
 
 /** State sent from the isolated browser process to the app window. */
+export interface BrowserPopupLocale {
+    language: string;
+    back: string;
+    forward: string;
+    reload: string;
+    address: string;
+    placeholder: string;
+    invalidAddress: string;
+}
+
 export interface BrowserTabState {
     id: string;
     title: string;

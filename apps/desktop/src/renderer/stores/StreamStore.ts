@@ -1,5 +1,7 @@
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
+import { displayError } from '../shared/i18nDaemon';
+
 import type { RunId, StreamItem } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
@@ -21,7 +23,13 @@ export const RELEASED_STREAMS_KEPT = 20;
  */
 export class RunStream {
     status: StreamStatus = 'idle';
-    error = '';
+    errorData: unknown = '';
+    get error(): string {
+        return displayError(this.errorData);
+    }
+    set error(value: unknown) {
+        this.errorData = value;
+    }
     olderBefore: number | undefined;
     loadingOlder = false;
     /** The item ids in `seq` order. */

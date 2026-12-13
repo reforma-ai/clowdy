@@ -467,7 +467,8 @@ describe('QuestionPanel', () => {
                 scrollHeight: { value: 1800, configurable: true },
             });
             scroller.scrollTop = 100;
-            const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
+            const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+                const top = typeof options === 'number' ? y : options?.top;
                 if (typeof top === 'number') scroller.scrollTop = top;
             });
             scroller.scrollTo = scrollTo;

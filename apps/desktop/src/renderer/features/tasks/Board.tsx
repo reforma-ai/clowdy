@@ -1,4 +1,5 @@
 import { PanelEmptyRow } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { type DragEvent, useCallback, useRef, useState } from 'react';
 
 import { ArchiveDropTarget } from './ArchiveDropTarget';
@@ -126,7 +127,7 @@ export function Board({
                                     onDragEnd={endDrag}
                                 />
                             ))}
-                            {tasks.length === 0 && <PanelEmptyRow>No tasks</PanelEmptyRow>}
+                            {tasks.length === 0 && <PanelEmptyRow>{m.desktop_workspace_no_tasks()}</PanelEmptyRow>}
                         </div>
                     </section>
                 ))}

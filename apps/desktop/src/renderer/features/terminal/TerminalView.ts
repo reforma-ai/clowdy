@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Hotkey } from '@clowdy/components/Hotkey';
+import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { TERMINAL_SCROLLBACK } from '@clowdy/protocol';
 import { FitAddon } from '@xterm/addon-fit';
@@ -384,7 +385,7 @@ export class TerminalView implements TerminalViewHandle {
                         variant: 'filling',
                         size: 'sm',
                         preventFocusOnPress: true,
-                        'aria-label': 'Add to chat',
+                        'aria-label': m.desktop_workspace_add_to_chat(),
                         onPress: () => this.#addToChat(),
                     },
                     createElement(Message),

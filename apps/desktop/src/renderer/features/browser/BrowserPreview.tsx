@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Expand } from '@clowdy/icons/12';
 import { Minus } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
@@ -25,9 +26,30 @@ export { PREVIEW_HEIGHT, PREVIEW_WIDTH };
 const PREVIEW_OVERLAYS = '[role="search"]';
 
 const STATUS: Record<Exclude<Control['phase'], 'active'>, { label: string; detail: string }> = {
-    paused: { label: 'Paused', detail: 'The agent is paused' },
-    handed_off: { label: 'Your turn', detail: 'The agent handed the tab to you' },
-    isolated: { label: 'Isolated', detail: 'The tab is isolated' },
+    paused: {
+        get label() {
+            return m.desktop_connections_paused();
+        },
+        get detail() {
+            return m.desktop_connections_the_agent_is_paused();
+        },
+    },
+    handed_off: {
+        get label() {
+            return m.desktop_connections_your_turn();
+        },
+        get detail() {
+            return m.desktop_connections_the_agent_handed_the_tab_to_you();
+        },
+    },
+    isolated: {
+        get label() {
+            return m.desktop_connections_isolated();
+        },
+        get detail() {
+            return m.desktop_connections_the_tab_is_isolated();
+        },
+    },
 };
 
 /**
@@ -149,8 +171,10 @@ function PreviewCard({
     const phase = control.phase;
     const status = phase === 'active' ? undefined : STATUS[phase];
     const statusTipPlacement = docked ? 'top' : 'left';
-    const expandLabel = docked ? 'Expand preview' : 'Show in the browser panel';
-    const collapseLabel = docked ? 'Collapse preview' : 'Minimize preview';
+    const expandLabel = docked
+        ? m.desktop_connections_expand_preview()
+        : m.desktop_connections_show_in_the_browser_panel();
+    const collapseLabel = docked ? m.desktop_connections_collapse_preview() : m.desktop_connections_minimize_preview();
     const actionTipPlacement = docked ? 'top' : 'bottom';
     // Floating keeps the page's shape inside 144x90; docked stretches across the Info panel width without card borders.
     const frame = previewFrame(tab.viewport);
@@ -175,7 +199,7 @@ function PreviewCard({
     return (
         <section
             className={styles.card}
-            aria-label="Browser preview"
+            aria-label={m.desktop_connections_browser_preview()}
             data-browser-preview=""
             data-docked={docked || undefined}
         >
@@ -184,13 +208,13 @@ function PreviewCard({
                 <div className={styles.heading}>
                     {docked && (
                         <Text variant="xs" weight="medium" className={styles.title}>
-                            Browser
+                            {m.desktop_browser()}
                         </Text>
                     )}
                     {status ? (
                         <Chip
                             tone={phase === 'isolated' ? 'neutral' : 'warning'}
-                            tooltip={`${status.detail}. Show in the browser panel`}
+                            tooltip={m.desktop_connections__v0_show_in_the_browser_panel({ v0: status.detail })}
                             tooltipPlacement={statusTipPlacement}
                             onPress={onExpand}
                         >

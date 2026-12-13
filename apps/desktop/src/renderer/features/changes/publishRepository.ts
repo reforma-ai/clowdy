@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { refreshFolderGit } from '../openWith';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import { gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
@@ -11,31 +13,79 @@ export const MAX_REPOSITORY_DESCRIPTION = 350;
 
 /** The words of the dialog that publishes a repository, in one place so the view and its tests say the same words. */
 export const PUBLISH_DIALOG_TEXT = {
-    title: 'Publish Repository',
-    publish: 'Publish Repository',
-    cancel: 'Cancel',
-    account: 'Account',
-    name: 'Name',
-    description: 'Description',
-    private: 'Keep this code private',
-    organization: 'Organization',
-    noOrganization: 'None',
-    destination: 'Destination',
-    group: 'Group',
-    noGroup: 'None',
-    loading: 'Loading your GitHub account…',
-    loadingGitLab: 'Loading your GitLab account…',
-    noGlab: 'GitLab CLI is not installed',
-    notSignedInGitLab: (host: string) => `GitLab CLI is not signed in to ${host}`,
-    accountFailedGitLab: "Couldn't read your GitLab account",
-    noGh: 'GitHub CLI is not installed',
-    noGhHint: 'Install it in Settings, then publish',
-    notSignedIn: 'GitHub CLI is not signed in',
-    notSignedInHint: 'Sign in in Settings, then publish',
-    openSettings: 'Open Settings',
-    accountFailed: "Couldn't read your GitHub account",
-    retry: 'Try again',
-    createdHint: 'Use Publish branch in the sidebar to send this branch to it',
+    get title() {
+        return m.desktop_git_publish_title();
+    },
+    get publish() {
+        return m.desktop_git_publish_title();
+    },
+    get cancel() {
+        return m.common_cancel();
+    },
+    get account() {
+        return m.desktop_git_publish_account();
+    },
+    get name() {
+        return m.desktop_settings_copy_name();
+    },
+    get description() {
+        return m.desktop_workspace_description();
+    },
+    get private() {
+        return m.desktop_git_publish_private();
+    },
+    get organization() {
+        return m.desktop_git_publish_organization();
+    },
+    get noOrganization() {
+        return m.desktop_settings_copy_none();
+    },
+    get destination() {
+        return m.desktop_git_publish_destination();
+    },
+    get group() {
+        return m.desktop_git_publish_group();
+    },
+    get noGroup() {
+        return m.desktop_settings_copy_none();
+    },
+    get loading() {
+        return m.desktop_git_publish_loading();
+    },
+    get loadingGitLab() {
+        return m.desktop_git_publish_loadinggitlab();
+    },
+    get noGlab() {
+        return m.desktop_workspace_gitlab_cli_is_not_installed();
+    },
+    notSignedInGitLab: (host: string) => m.desktop_git_publish_glab_not_signed_in({ host }),
+    get accountFailedGitLab() {
+        return m.desktop_git_publish_accountfailedgitlab();
+    },
+    get noGh() {
+        return m.desktop_workspace_github_cli_is_not_installed();
+    },
+    get noGhHint() {
+        return m.desktop_git_publish_noghhint();
+    },
+    get notSignedIn() {
+        return m.desktop_workspace_github_cli_is_not_signed_in();
+    },
+    get notSignedInHint() {
+        return m.desktop_git_publish_notsignedinhint();
+    },
+    get openSettings() {
+        return m.desktop_git_publish_opensettings();
+    },
+    get accountFailed() {
+        return m.desktop_git_publish_accountfailed();
+    },
+    get retry() {
+        return m.desktop_try_again();
+    },
+    get createdHint() {
+        return m.desktop_git_publish_createdhint();
+    },
 } as const;
 
 /** How the active account is shown in the dialog: GitHub Desktop's `@login - GitHub.com`. */
@@ -102,13 +152,14 @@ export function repositoryNameOf(folderPath: string): string {
 export function repositoryNameProblem(name: string): string | undefined {
     const trimmed = name.trim();
 
-    if (trimmed === '') return 'Enter a name';
+    if (trimmed === '') return m.common_enter_a_name();
 
-    if (trimmed === '.' || trimmed === '..') return 'Use a name other than . or ..';
+    if (trimmed === '.' || trimmed === '..') return m.desktop_git_repository_invalid_name_dots();
 
-    if (trimmed.length > MAX_REPOSITORY_NAME) return `Use at most ${MAX_REPOSITORY_NAME} characters`;
+    if (trimmed.length > MAX_REPOSITORY_NAME)
+        return m.desktop_git_repository_name_limit({ count: MAX_REPOSITORY_NAME });
 
-    if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return 'Use letters, digits, dots, dashes and underscores';
+    if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return m.desktop_git_repository_invalid_name_characters();
 }
 
 /** Whether a failure of the publish is one that came after the repository was made: the daemon says so (`Created <owner>/<name> on GitHub, but …`) and never deletes it. */

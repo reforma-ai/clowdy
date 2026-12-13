@@ -1,0 +1,18 @@
+{
+    "extends": ["//"],
+    "tasks": {
+        "build": {
+            "inputs": ["$TURBO_EXTENDS$", "messages/**", "project.inlang/*.json", "project.inlang/*.js"],
+            "outputs": ["src/generated/**"]
+        },
+        "dev:prepare": {
+            "dependsOn": ["$TURBO_EXTENDS$", "build"]
+        },
+        "test": {
+            "dependsOn": ["build"]
+        },
+        "typecheck": {
+            "dependsOn": ["build"]
+        }
+    }
+}

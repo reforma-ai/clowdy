@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
 import { searchInEditor } from '@clowdy/file-manager/editor-search';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronUp, Close } from '@clowdy/icons/14';
 import { type KeyboardEvent, type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -20,9 +21,9 @@ interface Position {
 function matchLabel(query: string, position: Position | null): string | null {
     if (query === '' || position === null) return null;
 
-    if (position.total === 0) return 'No matches';
+    if (position.total === 0) return m.common_no_matches();
 
-    return `${position.index + 1} of ${position.total}`;
+    return m.desktop_connections__v0_of_v1({ v0: position.index + 1, v1: position.total });
 }
 
 /**
@@ -167,14 +168,20 @@ export function FindBar() {
     };
 
     return (
-        <div ref={bar} className={styles.bar} role="search" aria-label="Find in page" onMouseDown={focusField}>
+        <div
+            ref={bar}
+            className={styles.bar}
+            role="search"
+            aria-label={m.desktop_settings_copy_find_in_page()}
+            onMouseDown={focusField}
+        >
             <Input
                 className={styles.field}
                 variant="transparent"
                 type="text"
                 size="sm"
-                aria-label="Find in page"
-                placeholder="Find"
+                aria-label={m.desktop_settings_copy_find_in_page()}
+                placeholder={m.common_editor_find()}
                 value={query}
                 inputRef={field}
                 onChange={(value: string) => {
@@ -194,8 +201,11 @@ export function FindBar() {
                         variant="filling"
                         size="xs"
                         iconOnly
-                        aria-label="Previous match"
-                        tooltip={commandTooltip('Previous match', 'find.previous') ?? 'Previous match'}
+                        aria-label={m.desktop_settings_copy_previous_match()}
+                        tooltip={
+                            commandTooltip(m.desktop_settings_find_previous_match(), 'find.previous') ??
+                            m.desktop_settings_find_previous_match()
+                        }
                         tooltipPlacement="bottom"
                         preventFocusOnPress
                         onPress={() => step(false)}
@@ -206,8 +216,11 @@ export function FindBar() {
                         variant="filling"
                         size="xs"
                         iconOnly
-                        aria-label="Next match"
-                        tooltip={commandTooltip('Next match', 'find.next') ?? 'Next match'}
+                        aria-label={m.desktop_settings_copy_next_match()}
+                        tooltip={
+                            commandTooltip(m.desktop_settings_find_next_match(), 'find.next') ??
+                            m.desktop_settings_find_next_match()
+                        }
                         tooltipPlacement="bottom"
                         preventFocusOnPress
                         onPress={() => step(true)}
@@ -218,8 +231,8 @@ export function FindBar() {
                         variant="filling"
                         size="xs"
                         iconOnly
-                        aria-label="Close find"
-                        tooltip="Close"
+                        aria-label={m.desktop_settings_copy_close_find()}
+                        tooltip={m.common_close()}
                         tooltipPlacement="bottom"
                         preventFocusOnPress
                         onPress={close}

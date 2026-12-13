@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../shared/daemons';
@@ -13,6 +14,7 @@ import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { homeFolder } from '../shared/homeFolder';
+import { displayError } from '../shared/i18nDaemon';
 import { ActivityStore } from './ActivityStore';
 import { BrowserSettingsStore } from './BrowserSettingsStore';
 import { GitHubStore } from './GitHubStore';
@@ -198,7 +200,13 @@ export interface RootStoreOptions {
 export class RootStore {
     /** `unreachable` when the first snapshot could not be fetched. */
     phase: RootPhase = 'loading';
-    loadError = '';
+    loadErrorData: unknown = '';
+    get loadError(): string {
+        return displayError(this.loadErrorData);
+    }
+    set loadError(value: unknown) {
+        this.loadErrorData = value;
+    }
     projects: Project[] = [];
     worktreeStart: WorktreeStart = 'checkout';
     worktreeStartRevision = 0;
@@ -321,7 +329,13 @@ export class RootStore {
     agents: AgentInfo[] = [];
     /** `loading` until the first answer; `failed` when the last fetch failed (`agents` then keeps what was known). */
     agentsStatus: 'loading' | 'ready' | 'failed' = 'loading';
-    agentsError = '';
+    agentsErrorData: unknown = '';
+    get agentsError(): string {
+        return displayError(this.agentsErrorData);
+    }
+    set agentsError(value: unknown) {
+        this.agentsErrorData = value;
+    }
     readonly ui: UiStore;
     readonly activity: ActivityStore;
     readonly daemons: DaemonRegistry;
@@ -1288,7 +1302,7 @@ export class RootStore {
         } catch (error) {
             runInAction(() => {
                 this.phase = 'unreachable';
-                this.loadError = error instanceof Error ? error.message : String(error);
+                this.loadError = error;
             });
         }
     }
@@ -1464,7 +1478,7 @@ export class RootStore {
 
             runInAction(() => {
                 this.agentsStatus = 'failed';
-                this.agentsError = error instanceof Error ? error.message : String(error);
+                this.agentsError = error;
             });
         }
     }
@@ -1571,10 +1585,18 @@ export class RootStore {
         }
         const isPeerState = Boolean(peerOwner) || (localState !== project && !project.backendOnly);
         if (!isPeerState && localState !== project && project.backendOnly)
-            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: { code: 'unavailable', message: m.desktop_connections_space_unavailable() },
+            };
         if (project.source && isTaskCommand(input)) return project.source.command(input);
         if (project.backendOnly)
-            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: { code: 'unavailable', message: m.desktop_connections_space_unavailable() },
+            };
         const daemonId = peerOwner
             ? peerOwner.daemonId
             : localState === project
@@ -1595,7 +1617,11 @@ export class RootStore {
             typeof input.projectId === 'string' &&
             input.projectId.startsWith('[\"')
         )
-            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: { code: 'unavailable', message: m.desktop_connections_space_unavailable() },
+            };
         if (isTaskCommand(input)) {
             const state = this.#sourceStateOf(input);
 
@@ -1624,7 +1650,7 @@ export class RootStore {
                 requestId: 'unsent',
                 error: {
                     code: 'unavailable',
-                    message: error instanceof Error ? error.message : 'The daemon cannot be reached',
+                    message: error instanceof Error ? error.message : m.desktop_the_daemon_cannot_be_reached(),
                 },
             };
         }
@@ -1662,7 +1688,7 @@ export class RootStore {
                     requestId: 'unsent',
                     error: {
                         code: 'unavailable',
-                        message: error instanceof Error ? error.message : 'Remote machine unavailable',
+                        message: error instanceof Error ? error.message : m.desktop_settings_space_remote_unavailable(),
                     },
                 };
             }
@@ -1695,7 +1721,8 @@ export class RootStore {
                         requestId: 'unsent',
                         error: {
                             code: 'unavailable',
-                            message: error instanceof Error ? error.message : 'Backend unavailable',
+                            message:
+                                error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
                         },
                     };
                 }
@@ -1745,7 +1772,8 @@ export class RootStore {
                     requestId: 'unsent',
                     error: {
                         code: 'unavailable',
-                        message: error instanceof Error ? error.message : 'Local backend unavailable',
+                        message:
+                            error instanceof Error ? error.message : m.desktop_connections_local_backend_unavailable(),
                     },
                 };
             }

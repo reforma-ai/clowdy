@@ -3,6 +3,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog } from '../features/remote/useRemoteMode';
@@ -52,9 +53,7 @@ interface TargetAnswer {
 }
 
 /** A failure belongs to the address and the folder it came with: once either changes it no longer describes them, and it goes. */
-interface KeptFailure extends CloneFailure {
-    inputs: string;
-}
+type KeptFailure = { inputs: string } & (CloneFailure | { chooseOneFolder: true });
 
 /** A path without the separators at its end, and on Windows (a drive letter) without the difference of letter case: two paths of one folder compare equal. */
 function comparable(path: string): string {
@@ -155,7 +154,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
     const pick = () =>
         void choose?.().then(
             ([picked, ...more]) => {
-                if (more.length > 0) setKept({ inputs, message: 'Choose one folder' });
+                if (more.length > 0) setKept({ inputs, chooseOneFolder: true });
                 else if (picked) setFolder(picked);
             },
             () => undefined
@@ -163,13 +162,13 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
 
     return (
         <form className={styles.form} onSubmit={submit}>
-            <Text variant="heading-3">Clone repository</Text>
+            <Text variant="heading-3">{m.desktop_settings_copy_clone_repository()}</Text>
 
             <FormField layout="vertical">
-                <FormField.Label>Address</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_address()}</FormField.Label>
                 <Input
                     type="text"
-                    aria-label="Repository address"
+                    aria-label={m.desktop_settings_copy_repository_address()}
                     value={url}
                     onChange={setUrl}
                     placeholder="https://github.com/owner/repo.git"
@@ -197,8 +196,10 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
 
             {failure && (
                 <div className={styles.failure} role="alert">
-                    <Text color="danger">{failure.message}</Text>
-                    {failure.hint && (
+                    <Text color="danger">
+                        {'chooseOneFolder' in failure ? m.desktop_settings_folder_choose_one() : failure.message}
+                    </Text>
+                    {'hint' in failure && failure.hint && (
                         <Text variant="sm" color="secondary">
                             {failure.hint}
                         </Text>
@@ -208,7 +209,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
 
             <div className={styles.actions}>
                 <Button type="submit" color="contrast" fullWidth isDisabled={!canClone}>
-                    Clone
+                    {m.desktop_settings_clone_submit()}
                 </Button>
             </div>
         </form>
@@ -241,11 +242,13 @@ function FolderChoice({ chosen, typed, shown, home, isLocked, onPick, onType, on
     if (!onPick) {
         return (
             <FormField layout="vertical">
-                <FormField.Label>Folder</FormField.Label>
-                <FormField.Description>Left empty, the Clowdy default folder is used</FormField.Description>
+                <FormField.Label>{m.desktop_settings_copy_folder()}</FormField.Label>
+                <FormField.Description>
+                    {m.desktop_settings_copy_left_empty_the_clowdy_default_folder_is_used()}
+                </FormField.Description>
                 <Input
                     type="text"
-                    aria-label="Folder"
+                    aria-label={m.desktop_settings_copy_folder()}
                     value={typed}
                     onChange={onType}
                     placeholder={shown ? tildePath(shown, home) : '/Users/you/code'}
@@ -257,11 +260,11 @@ function FolderChoice({ chosen, typed, shown, home, isLocked, onPick, onType, on
 
     return (
         <div className={styles.field}>
-            <Text variant="heading-5">Folder</Text>
+            <Text variant="heading-5">{m.desktop_settings_copy_folder()}</Text>
             <div className={styles.folder}>
                 <div className={styles.where}>
                     <Text variant="sm" color="secondary">
-                        {chosen ? 'The folder you chose' : 'Clowdy default folder'}
+                        {chosen ? m.desktop_settings_folder_chosen() : m.desktop_settings_folder_default()}
                     </Text>
                     {where ? (
                         <Text variant="sm" className={styles.value} title={where}>
@@ -276,11 +279,11 @@ function FolderChoice({ chosen, typed, shown, home, isLocked, onPick, onType, on
                 <div className={styles.buttons}>
                     {chosen && (
                         <Button variant="ghost" size="sm" isDisabled={isLocked} onPress={onReset}>
-                            Use default folder
+                            {m.desktop_settings_folder_use_default()}
                         </Button>
                     )}
                     <Button ref={chooseRef} variant="bordered" size="sm" isDisabled={isLocked} onPress={onPick}>
-                        Choose folder…
+                        {m.desktop_settings_copy_choose_folder()}
                     </Button>
                 </div>
             </div>
@@ -304,11 +307,10 @@ function SaveTo({ answer, home, isStale }: SaveToProps & { home?: string }) {
     const target = answer?.target;
     const path = target?.path;
     const parts = target && path ? targetParts({ ...target, path }, home) : undefined;
-    const subject = answer?.chosen ? 'The folder' : 'The default folder';
 
     return (
         <div className={styles.target} aria-live="polite" aria-busy={isStale} data-stale={isStale || undefined}>
-            <Text variant="heading-5">Save to</Text>
+            <Text variant="heading-5">{m.desktop_settings_copy_save_to()}</Text>
             {answer?.error ? (
                 <Text variant="sm" color="danger">
                     {answer.error}
@@ -329,19 +331,19 @@ function SaveTo({ answer, home, isStale }: SaveToProps & { home?: string }) {
                         </Text>
                     ) : parts?.inside ? (
                         <Text variant="sm" color="secondary">
-                            {answer?.chosen ? 'The folder has files, so a folder named ' : 'A folder named '}
-                            <Text variant="sm" bold>
-                                {parts.name}
-                            </Text>
-                            {answer?.chosen ? ' will be made inside it' : ' will be made in the default folder'}
+                            {answer?.chosen
+                                ? m.desktop_settings_clone_folder_nonempty({ name: parts.name })
+                                : m.desktop_settings_clone_default_subfolder({ name: parts.name })}
                         </Text>
                     ) : parts ? (
                         <Text variant="sm" color="secondary">
-                            {`${subject} is empty or new, so the repository will be the folder itself`}
+                            {answer?.chosen
+                                ? m.desktop_settings_clone_folder_empty()
+                                : m.desktop_settings_clone_default_empty()}
                         </Text>
                     ) : (
                         <Text variant="sm" color="secondary">
-                            Enter a repository address to see where it will be saved
+                            {m.desktop_settings_folder_enter_repository()}
                         </Text>
                     )}
                 </>

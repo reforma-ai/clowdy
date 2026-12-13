@@ -1,6 +1,8 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf } from './gitFacts';
 import { remoteActionsOf } from './RemoteActions';
@@ -24,7 +26,7 @@ export async function changeComparisonBase(
     const gitFacts = gitFactsOf(transport);
     const remote = root ? remoteActionsOf(facts, transport, () => gitFacts.refresh(facts.key)) : undefined;
     if (remote?.busy || facts.switching || facts.changingBase) {
-        showGitFailure('Could not change base', { message: 'Wait for the current Git operation to finish' });
+        showGitFailure('Could not change base', { message: m.desktop_git_wait_for_current_operation() });
         return;
     }
     const { projectId, folderId, workspaceId } = facts.key;
@@ -38,7 +40,7 @@ export async function changeComparisonBase(
             : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch } };
         const result =
             root && transport === root.transport ? await root.command(input) : await transport.command(input);
-        if (!result.ok) throw new Error(result.error.message);
+        if (!result.ok) throw new Error(displayError(result.error));
         gitFacts.refresh(facts.key);
         await facts.status.refresh();
     } catch (error) {

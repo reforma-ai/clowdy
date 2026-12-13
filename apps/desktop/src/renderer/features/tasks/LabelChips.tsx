@@ -1,4 +1,5 @@
 import { Chip } from '@clowdy/components/Chip';
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 
 import { useProjectState } from '../../stores';
@@ -19,7 +20,7 @@ export function LabelChip({ label }: { label: TaskLabel }) {
             className={styles.chip}
             icon={<LabelDot color={label.color} />}
             role="img"
-            aria-label={`Label ${label.name}`}
+            aria-label={m.desktop_label_named({ name: label.name })}
             title={label.name}
             data-label-id={label.id}
         >
@@ -49,7 +50,7 @@ export function LabelChips({ labels, max = MAX_SHOWN_LABELS }: { labels: readonl
             {hidden.length > 0 && (
                 <Chip
                     role="img"
-                    aria-label={`${hidden.length} more ${hidden.length === 1 ? 'label' : 'labels'}: ${names}`}
+                    aria-label={m.desktop_settings_task_hidden_label_count({ count: hidden.length, names })}
                     title={names}
                     data-label-more=""
                 >

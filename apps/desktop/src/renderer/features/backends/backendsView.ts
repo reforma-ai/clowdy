@@ -1,3 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
+
+import { i18nDaemon } from '../../shared/i18nDaemon';
 import { formatAgo } from '../tasks/taskView';
 
 import type { ChipTone } from '@clowdy/components/Chip';
@@ -23,20 +26,47 @@ export interface ConnectionStatusView {
 export function connectionStatus(connection: BackendConnection): ConnectionStatusView {
     switch (connection.status) {
         case 'connected':
-            return { label: 'Connected', tone: 'success' };
+            return { label: m.desktop_connections_connected(), tone: 'success' };
         case 'starting':
-            return { label: 'Starting', tone: 'accent' };
+            return { label: m.desktop_workspace_starting(), tone: 'accent' };
         case 'unreachable':
-            return { label: "Can't reach it", tone: 'danger', detail: connection.detail };
+            return {
+                label: m.desktop_connections_can_t_reach_it(),
+                tone: 'danger',
+                detail: connection.detail
+                    ? i18nDaemon(
+                          connection.detail,
+                          'detailMessage' in connection ? connection.detailMessage : undefined
+                      )
+                    : undefined,
+            };
         case 'unauthorized':
-            return { label: 'Credential refused', tone: 'danger', detail: connection.detail };
+            return {
+                label: m.desktop_connections_credential_refused(),
+                tone: 'danger',
+                detail: connection.detail
+                    ? i18nDaemon(
+                          connection.detail,
+                          'detailMessage' in connection ? connection.detailMessage : undefined
+                      )
+                    : undefined,
+            };
         case 'unavailable':
-            return { label: 'Not available in this build', tone: 'neutral', detail: connection.detail };
+            return {
+                label: m.desktop_connections_not_available_in_this_build(),
+                tone: 'neutral',
+                detail: connection.detail
+                    ? i18nDaemon(
+                          connection.detail,
+                          'detailMessage' in connection ? connection.detailMessage : undefined
+                      )
+                    : undefined,
+            };
         case 'signedOut':
             return {
-                label: 'Signed out',
+                label: m.desktop_connections_signed_out(),
                 tone: 'neutral',
-                ...(connection.ssh && { detail: 'Enter a member credential to connect' }),
+                ...(connection.ssh && { detail: m.desktop_connections_enter_a_member_credential_to_connect() }),
             };
     }
 }
@@ -49,14 +79,14 @@ export const needsCredential = (connection: BackendConnection): boolean =>
 
 /** What to do about a connection that is not connected, from the pages outside Settings > Clowdy Cloud. */
 export function connectionNextStep(connection: BackendConnection): string | undefined {
-    if (needsCredential(connection)) return 'Enter a member credential in Settings > Clowdy Cloud';
+    if (needsCredential(connection)) return m.desktop_connections_enter_a_member_credential_in_settings_clowdy_cloud();
 
     switch (connection.status) {
         case 'signedOut':
         case 'unauthorized':
-            return 'Sign in from Settings > Clowdy Cloud';
+            return m.desktop_connections_sign_in_from_settings_clowdy_cloud();
         case 'unreachable':
-            return 'Retry from Settings > Clowdy Cloud';
+            return m.desktop_connections_retry_from_settings_clowdy_cloud();
         default:
             return undefined;
     }
@@ -68,7 +98,7 @@ export const isConnected = (connection: BackendConnection): boolean =>
 
 /** The name a connection is shown under. */
 export const connectionName = (connection: BackendConnection): string =>
-    connection.kind === 'local' ? THIS_COMPUTER : connection.name;
+    connection.kind === 'local' ? m.desktop_connections_this_computer() : connection.name;
 
 const PLATFORMS: Record<BackendMachinePlatform, string> = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' };
 
@@ -91,7 +121,7 @@ export function machineDescription(
 
     return machine.online || machine.lastSeenAt === null
         ? platform
-        : `${platform}, last seen ${formatAgo(machine.lastSeenAt, now)}`;
+        : m.desktop_connections__v0_last_seen_v1({ v0: platform, v1: formatAgo(machine.lastSeenAt, now) });
 }
 
 export interface MachineGroup {
@@ -111,13 +141,13 @@ export function groupMachines(machines: readonly BackendMachineView[], teams: re
     const groups: MachineGroup[] = [];
     const personal = machines.filter(machine => machine.teamId === null).sort(byName);
 
-    if (personal.length > 0) groups.push({ teamId: null, title: 'Personal', machines: personal });
+    if (personal.length > 0) groups.push({ teamId: null, title: m.desktop_connections_personal(), machines: personal });
 
     const teamIds = new Set(machines.flatMap(machine => (machine.teamId === null ? [] : [machine.teamId])));
     const named = [...teams].sort(byName).filter(team => teamIds.has(team.id));
     const unknown = [...teamIds].filter(id => !teams.some(team => team.id === id)).sort();
 
-    for (const { id, name } of [...named, ...unknown.map(id => ({ id, name: 'Other team' }))]) {
+    for (const { id, name } of [...named, ...unknown.map(id => ({ id, name: m.desktop_connections_other_team() }))]) {
         groups.push({
             teamId: id,
             title: name,
@@ -159,11 +189,11 @@ export function pairCommand(
     return pinnedCa ? `${command} --ca ca.pem` : command;
 }
 
-/** `Expires in 9 minutes`, or that it ran out. */
+/** `The code will expire in 9 minutes`, or that it ran out. */
 export function expiryLabel(expiresAt: number, now: number): string {
     const minutes = Math.ceil((expiresAt - now) / 60_000);
 
-    if (minutes <= 0) return 'Code expired';
+    if (minutes <= 0) return m.desktop_connections_code_expired();
 
-    return minutes === 1 ? 'Expires in 1 minute' : `Expires in ${minutes} minutes`;
+    return m.desktop_connections_pairing_expires({ count: minutes });
 }

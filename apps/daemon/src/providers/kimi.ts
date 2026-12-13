@@ -50,9 +50,18 @@ export const kimi: Provider = {
             {
                 id: 'ask',
                 description: 'Asks before editing files or running commands, read-only ones run on their own',
+                descriptionMessage: { key: 'daemon_cb38b2052569' },
             },
-            { id: 'auto', description: 'Runs routine edits and commands itself, asks before risky actions' },
-            { id: 'full', description: 'Never asks, and Clowdy allows everything it still asks about' },
+            {
+                id: 'auto',
+                description: 'Runs routine edits and commands itself, asks before risky actions',
+                descriptionMessage: { key: 'daemon_655406c4ba94' },
+            },
+            {
+                id: 'full',
+                description: 'Never asks, and Clowdy allows everything it still asks about',
+                descriptionMessage: { key: 'daemon_40dca7cd40ff' },
+            },
         ],
         apply: preset =>
             preset === 'ask'

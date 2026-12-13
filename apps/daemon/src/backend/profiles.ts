@@ -1,5 +1,6 @@
 import { inflateSync } from 'node:zlib';
 
+import { explicitLocale } from './locale';
 import { BackendError, digest, nameOf } from './store';
 
 import type {
@@ -166,7 +167,8 @@ export class BackendProfiles {
     get(userId: string): BackendBrowserProfile {
         const profile = this.identityUser(userId);
         if (!profile) throw new BackendError('unauthorized');
-        return profile as BackendBrowserProfile;
+        const locale = this.store.preferredLocale(userId);
+        return { ...(profile as BackendBrowserProfile), ...(locale && { preferredLocale: locale }) };
     }
     /** Safe user summary for `/v1/identity`: returns `undefined` if no matching user row exists. */
     identityUser(userId: string): BackendUser | undefined {
@@ -177,6 +179,7 @@ export class BackendProfiles {
         return { id: row.id, name: row.name, email: row.email, avatar: this.avatar(userId) };
     }
     update(userId: string, body: Record<string, unknown>): BackendBrowserProfile {
+        const locale = explicitLocale(body.preferredLocale);
         const name = body.name === undefined ? undefined : nameOf(body.name as string);
         let avatar: BackendProfileAvatarUpdate | undefined;
         if (body.avatar !== undefined) {
@@ -191,6 +194,8 @@ export class BackendProfiles {
         }
         this.store.db
             .transaction(() => {
+                if (locale !== undefined)
+                    this.store.db.run('UPDATE users SET preferred_locale=? WHERE id=?', [locale, userId]);
                 if (name !== undefined) this.store.db.run('UPDATE users SET name=? WHERE id=?', [name, userId]);
                 if (avatar)
                     this.store.db.run(

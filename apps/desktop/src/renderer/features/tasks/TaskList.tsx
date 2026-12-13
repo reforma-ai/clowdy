@@ -1,5 +1,6 @@
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { FoldButton } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { createContext, memo, use, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 
 import { AgentChip } from '../../shared';
@@ -187,7 +188,7 @@ export function TaskList({
             <RowContext value={context}>
                 <GridList
                     ref={list}
-                    aria-label="Tasks"
+                    aria-label={m.desktop_workspace_tasks()}
                     className={styles.grid}
                     items={items}
                     // The cache of a row holds while its item is the same object; the open task is the one thing outside the item that changes the row itself.
@@ -304,7 +305,9 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
     return (
         <span className={styles.line}>
             {/* A row carries no level (React Aria passes no `aria-level` through), so a screen reader is told it here, as the first words of the row. */}
-            <span className={styles.level} data-level="">{`Level ${depth + 1}`}</span>
+            <span className={styles.level} data-level="">
+                {m.desktop_task_level({ level: depth + 1 })}
+            </span>
             {/* A row with nothing inside leaves the room, so the titles of one level line up, and a press there is a press on the row. The keys fold from the keyboard, so the button is for the pointer. */}
             {hasFolds && (
                 <span className={styles.fold} data-fold="">
@@ -315,7 +318,7 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
                                 size="xxs"
                                 excludeFromTabOrder
                                 isExpanded={!collapsed}
-                                label={`${collapsed ? 'Expand' : 'Collapse'} ${task.key}`}
+                                label={`${collapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${task.key}`}
                                 onToggle={() => onToggle(task.id)}
                             />
                         </RowControls>
@@ -325,8 +328,8 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
             <span
                 className={styles.status}
                 role="img"
-                aria-label={`Status ${status?.name ?? 'Unknown'}`}
-                title={status?.name ?? 'Unknown status'}
+                aria-label={m.desktop_task_status_value({ status: status?.name ?? m.desktop_conversation_unknown() })}
+                title={status?.name ?? m.desktop_workspace_unknown_status_text()}
                 data-status-id={task.statusId}
             >
                 {status && <StatusIcon category={status.category} />}

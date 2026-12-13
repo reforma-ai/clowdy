@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { reasonOf } from '../remote/remoteActions';
@@ -96,7 +97,10 @@ export async function unpairMachine(
         await store.refresh();
 
         if (left.revocationPending)
-            throw new Error(left.detail ?? 'This computer is disconnected here but still enrolled on the backend');
+            throw new Error(
+                left.detail ??
+                    m.desktop_connections_this_computer_is_disconnected_here_but_still_enrolled_on_the_backend()
+            );
 
         return;
     }
@@ -159,7 +163,13 @@ export async function linkProjectToBackend(
 
         return { ok: true };
     } catch (error) {
-        return { ok: false, step, message: `${STEP_FAILURES[step]}: ${reasonOf(error)}` };
+        return {
+            ok: false,
+            step,
+            get message() {
+                return `${reasonOf(STEP_FAILURES[step])}: ${reasonOf(error)}`;
+            },
+        };
     }
 }
 
@@ -207,7 +217,13 @@ export async function selectAuthorizedSpace(
         await store.refreshWorker();
         return { ok: true };
     } catch (error) {
-        return { ok: false, step: 'link', message: reasonOf(error) };
+        return {
+            ok: false,
+            step: 'link',
+            get message() {
+                return reasonOf(error);
+            },
+        };
     }
 }
 
@@ -277,7 +293,7 @@ export async function readSpaceChoices(
 }
 
 export const teamName = (teams: readonly BackendTeam[], id: string): string =>
-    teams.find(team => team.id === id)?.name ?? 'Unknown team';
+    teams.find(team => team.id === id)?.name ?? m.desktop_connections_unknown_team();
 
 /** Changes explicit trust only after re-reading the account's canonical machine state. */
 export async function setMachineWorkspaceGrant(

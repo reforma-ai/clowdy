@@ -1,4 +1,5 @@
-import { capitalize, plural } from '@clowdy/lib';
+import * as m from '@clowdy/i18n/messages';
+import { capitalize } from '@clowdy/lib';
 
 import { clowdyCommand } from './clowdyActivity';
 import { isImageView } from './imageViews';
@@ -19,7 +20,7 @@ interface Tally {
     /** What a browser call did (`click`), or nothing when it did not say: the clause is the words of that (`BROWSER_CLAUSES`). */
     browser?: string;
     /** What a Clowdy command did, for the clause that tells it (`started 2 threads`); it takes the place of the clause's own words. */
-    clowdy?: { verb: string; noun?: readonly [string, string] };
+    clowdy?: ClowdyClause;
     files: Set<string>;
     folders: Set<string>;
     searches: number;
@@ -40,59 +41,64 @@ const CLAUSE_OF = {
  * What Clowdy's own commands (`clowdy thread tell`, `clowdy task update`) are called in a summary. They are shell commands to the agent and no commands to the
  * person: the agent deals with its threads, tasks and chats through them, so a run of them says `started 2 threads, updated 1 task` and not `ran 3 commands`.
  */
-const CLOWDY_TOPICS: Record<string, { noun: readonly [string, string]; verbs: Record<string, string> }> = {
+type ClowdyClause = (value: { count: number }) => string;
+
+const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record<string, ClowdyClause> }> = {
     thread: {
-        noun: ['thread', 'threads'],
-        verbs: {
-            spawn: 'started',
-            tell: 'messaged',
-            stop: 'stopped',
-            wait: 'waited for',
-            output: 'read',
-            log: 'read',
-            list: 'listed',
+        fallback: m.desktop_tool_group_thread_fallback,
+        operations: {
+            spawn: m.desktop_tool_group_thread_spawn,
+            tell: m.desktop_tool_group_thread_tell,
+            stop: m.desktop_tool_group_thread_stop,
+            wait: m.desktop_tool_group_thread_wait,
+            output: m.desktop_tool_group_thread_output,
+            log: m.desktop_tool_group_thread_output,
+            list: m.desktop_tool_group_thread_list,
         },
     },
     task: {
-        noun: ['task', 'tasks'],
-        verbs: {
-            create: 'created',
-            update: 'updated',
-            comment: 'commented on',
-            link: 'linked',
-            archive: 'archived',
-            unarchive: 'restored',
-            get: 'read',
-            comments: 'read',
-            list: 'listed',
+        fallback: m.desktop_tool_group_task_fallback,
+        operations: {
+            create: m.desktop_tool_group_task_create,
+            update: m.desktop_tool_group_task_update,
+            comment: m.desktop_tool_group_task_comment,
+            link: m.desktop_tool_group_task_link,
+            archive: m.desktop_tool_group_task_archive,
+            unarchive: m.desktop_tool_group_task_unarchive,
+            get: m.desktop_tool_group_task_get,
+            comments: m.desktop_tool_group_task_get,
+            list: m.desktop_tool_group_task_list,
         },
     },
-    chat: { noun: ['chat', 'chats'], verbs: { read: 'read' } },
+    chat: {
+        fallback: m.desktop_tool_group_chat_fallback,
+        operations: {
+            read: m.desktop_tool_group_chat_read,
+        },
+    },
     workflow: {
-        noun: ['workflow', 'workflows'],
-        verbs: {
-            run: 'ran',
-            validate: 'checked',
-            stop: 'stopped',
-            status: 'read',
-            history: 'read',
-            list: 'listed',
+        fallback: m.desktop_tool_group_workflow_fallback,
+        operations: {
+            run: m.desktop_tool_group_workflow_run,
+            validate: m.desktop_tool_group_workflow_validate,
+            stop: m.desktop_tool_group_workflow_stop,
+            status: m.desktop_tool_group_workflow_status,
+            history: m.desktop_tool_group_workflow_status,
+            list: m.desktop_tool_group_workflow_list,
         },
     },
 };
 
-/** What the call says of itself when it is a Clowdy command: its group (`thread`) and how its clause reads. */
-function clowdyClause(call: ToolBody): { group: string; verb: string; noun?: readonly [string, string] } | undefined {
+function clowdyClause(call: ToolBody): ClowdyClause | undefined {
     const command = clowdyCommand(call.name, call.input);
     if (!command) return undefined;
 
-    const topic = CLOWDY_TOPICS[command.group];
-    if (!topic) return { group: command.group, verb: 'used Clowdy' };
+    const topic = Object.hasOwn(CLOWDY_TOPICS, command.group) ? CLOWDY_TOPICS[command.group] : undefined;
+    if (!topic) return m.desktop_tool_group_used_clowdy;
 
-    // A task place (`location-add`) is the task being changed.
-    const verb = topic.verbs[command.operation] ?? (command.operation.startsWith('location-') ? 'updated' : 'used');
-
-    return { group: command.group, verb, noun: topic.noun };
+    const operation =
+        command.operation.startsWith('location-') && command.group === 'task' ? 'update' : command.operation;
+    return Object.hasOwn(topic.operations, operation) ? topic.operations[operation] : topic.fallback;
 }
 
 /** The group of Clowdy commands every call belongs to (`thread`), when they all do, and the same one: the icon of that group is the icon of the run. */
@@ -107,16 +113,16 @@ export function clowdyGroupOf(calls: readonly ToolBody[]): string | undefined {
  * `read` (a look at the page) is what most calls end with, so it speaks only for a call that did nothing else. A call that does not say what it did is `used the browser`.
  */
 const BROWSER_CLAUSES: Record<string, (count: number) => string> = {
-    navigate: count => (count === 1 ? 'opened a page' : `opened ${count} pages`),
-    click: count => (count === 1 ? 'clicked' : `clicked ${count} times`),
-    drag: count => (count === 1 ? 'dragged' : `dragged ${count} times`),
-    type: count => (count === 1 ? 'typed' : `typed ${count} times`),
-    select: count => (count === 1 ? 'selected an option' : `selected ${count} options`),
-    scroll: count => (count === 1 ? 'scrolled' : `scrolled ${count} times`),
-    hover: count => (count === 1 ? 'hovered' : `hovered ${count} times`),
-    app: count => (count === 1 ? 'used an app' : `used an app ${count} times`),
-    wait: count => (count === 1 ? 'waited' : `waited ${count} times`),
-    read: count => (count === 1 ? 'looked at the page' : `looked at the page ${count} times`),
+    navigate: count => m.desktop_conversation_browser_clause_navigate({ count }),
+    click: count => m.desktop_conversation_browser_clause_click({ count }),
+    drag: count => m.desktop_conversation_browser_clause_drag({ count }),
+    type: count => m.desktop_conversation_browser_clause_type({ count }),
+    select: count => m.desktop_conversation_browser_clause_select({ count }),
+    scroll: count => m.desktop_conversation_browser_clause_scroll({ count }),
+    hover: count => m.desktop_conversation_browser_clause_hover({ count }),
+    app: count => m.desktop_conversation_browser_clause_app({ count }),
+    wait: count => m.desktop_conversation_browser_clause_wait({ count }),
+    read: count => m.desktop_conversation_browser_clause_read({ count }),
 };
 
 /** The clauses a browser call counts for: what it did besides looking, or the look alone, or `''` for a call that does not say. */
@@ -160,7 +166,7 @@ export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
  * `Ran 18 commands, explored 3 files, 2 searches`. Counts distinct files and folders.
  */
 export function summarizeTools(calls: readonly ToolBody[]): string {
-    const tallies = new Map<string, Tally>();
+    const tallies = new Map<string | ClowdyClause, Tally>();
 
     for (const call of calls) {
         if (call.state === 'running') continue;
@@ -190,10 +196,10 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         const clowdy = clowdyClause(call);
         const clause: Clause = CLAUSE_OF[activity];
         // The commands of the groups with no topic of their own (`board`, `git`) are one clause, `used Clowdy`.
-        const key = clowdy ? `clowdy ${clowdy.noun?.[0] ?? ''} ${clowdy.verb}` : clause;
+        const key = clowdy ? clowdy : clause;
         const tally = tallies.get(key) ?? {
             clause,
-            ...(clowdy && { clowdy: { verb: clowdy.verb, ...(clowdy.noun && { noun: clowdy.noun }) } }),
+            ...(clowdy && { clowdy }),
             ...emptyTally(),
         };
 
@@ -206,37 +212,35 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
     }
 
     const clauses = [...tallies.values()].map(tally => {
-        if (tally.view) return `viewed ${plural(tally.calls, 'image', 'images')}`;
+        if (tally.view) return m.desktop_conversation_group_view_images({ count: tally.calls });
 
-        if (tally.browser !== undefined) return BROWSER_CLAUSES[tally.browser]?.(tally.calls) ?? 'used the browser';
+        if (tally.browser !== undefined)
+            return BROWSER_CLAUSES[tally.browser]?.(tally.calls) ?? m.desktop_conversation_used_the_browser();
 
-        if (tally.clowdy) {
-            const { verb, noun } = tally.clowdy;
-
-            return noun ? `${verb} ${plural(tally.calls, noun[0], noun[1])}` : verb;
-        }
+        if (tally.clowdy) return tally.clowdy({ count: tally.calls });
 
         switch (tally.clause) {
             case 'run':
-                return `ran ${plural(tally.calls, 'command', 'commands')}`;
+                return m.desktop_conversation_group_run_commands({ count: tally.calls });
             case 'edit':
-                return `edited ${plural(tally.files.size, 'file', 'files')}`;
+                return m.desktop_conversation_group_edit_files({ count: tally.files.size });
             case 'explore': {
                 const parts = [
-                    tally.files.size > 0 && plural(tally.files.size, 'file', 'files'),
-                    tally.folders.size > 0 && plural(tally.folders.size, 'folder', 'folders'),
-                    tally.searches > 0 && plural(tally.searches, 'search', 'searches'),
+                    tally.files.size > 0 && m.desktop_conversation_group_count_file({ count: tally.files.size }),
+                    tally.folders.size > 0 && m.desktop_conversation_group_count_folder({ count: tally.folders.size }),
+                    tally.searches > 0 && m.desktop_conversation_group_count_search({ count: tally.searches }),
                 ];
 
-                return `explored ${parts.filter(Boolean).join(', ')}`;
+                return m.desktop_conversation_explored_parts({ parts: parts.filter(Boolean).join(', ') });
             }
             case 'other':
-                return `used ${plural(tally.calls, 'tool', 'tools')}`;
+                return m.desktop_conversation_group_use_tools({ count: tally.calls });
         }
     });
 
     // A run of browser calls, none of them done, says no more than the browser.
-    if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name))) return 'Used the browser';
+    if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name)))
+        return m.desktop_conversation_used_the_browser();
 
-    return clauses.length ? capitalize(clauses.join(', ')) : 'Tools';
+    return clauses.length ? capitalize(clauses.join(', ')) : m.desktop_conversation_tools();
 }

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
 import {
@@ -580,11 +581,12 @@ export class Dictation {
     remove(): void {
         if (this.busy) this.cancel();
 
-        void this.bridge
-            ?.remove()
-            .catch(error =>
-                this.environment.notify({ tone: 'error', message: message(error) || "Couldn't remove the model" })
-            );
+        void this.bridge?.remove().catch(error =>
+            this.environment.notify({
+                tone: 'error',
+                message: message(error) || m.desktop_couldn_t_remove_the_model(),
+            })
+        );
     }
 
     private tick(): void {

@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { pathVariants, tildePath } from '../../shared/displayPath';
 
 import type { GitBranches, GitBranchHolder, GitHead, GitSwitchStart } from '@clowdy/protocol';
@@ -11,15 +13,12 @@ const RECENT_BRANCH_GROUP = 'Recent';
 
 /** What a worktree that has a branch checked out is called in a reason: its path, with the home folder as `~`, or the folder's own checkout. */
 export function holderWords(holder: GitBranchHolder, home: string | undefined): string {
-    return holder.main ? 'the main worktree' : tildePath(holder.path, home);
+    return holder.main ? m.desktop_git_branch_main_worktree() : tildePath(holder.path, home);
 }
-
-/** What comes before where, for a branch that a worktree holds. */
-const HELD = 'Checked out in ';
 
 /** `Checked out in <where>`: why a branch that a worktree holds is not offered. The daemon refuses it with the same words. */
 export const heldWords = (holder: GitBranchHolder, home: string | undefined): string =>
-    `${HELD}${holderWords(holder, home)}`;
+    m.desktop_git_branch_held({ place: holderWords(holder, home) });
 
 /** How many characters the second line of a row has room for in the 288 px popover, before the list cuts the end of it. */
 const ROW_CHARS = 38;
@@ -33,7 +32,9 @@ export function heldRowWords(holder: GitBranchHolder, home: string | undefined):
 
     const forms = pathVariants(tildePath(holder.path, home));
 
-    return `${HELD}${forms.find(form => HELD.length + form.length <= ROW_CHARS) ?? forms.at(-1)}`;
+    const place =
+        forms.find(form => m.desktop_git_branch_held({ place: form }).length <= ROW_CHARS) ?? forms.at(-1) ?? '';
+    return m.desktop_git_branch_held({ place });
 }
 
 /**
@@ -56,20 +57,30 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
 
         taken.add(name);
 
-        if (local?.heldBy && !comparison) {
+        const holder = local?.heldBy;
+        if (holder && !comparison) {
             unavailable.push({
                 id: name,
                 label: name,
                 group: UNAVAILABLE_BRANCH_GROUP,
+                groupLabel: m.desktop_workspace_unavailable,
                 isDisabled: true,
                 stacked: true,
-                description: heldRowWords(local.heldBy, home),
+                get description() {
+                    return heldRowWords(holder, home);
+                },
             });
         } else {
             options.push({
                 id: comparison && !local ? `origin/${name}` : name,
                 label: local || comparison ? name : `origin/${name}`,
                 group,
+                groupLabel:
+                    group === RECENT_BRANCH_GROUP
+                        ? m.desktop_git_branch_recent
+                        : group
+                          ? m.desktop_git_branch_other
+                          : undefined,
             });
         }
     };
@@ -107,14 +118,18 @@ export function newBranchStarts(listing: BranchListing | undefined, head: GitHea
 export const START_WORDS: Record<GitSwitchStart, { label: (name: string | undefined) => string; description: string }> =
     {
         default: {
-            label: name => (name === undefined ? 'The default branch' : `The default branch (${name})`),
-            description:
-                "The default branch in your repository. Pick this to start on something new that's not dependent on your current branch.",
+            label: name =>
+                name === undefined ? m.desktop_git_branch_default() : m.desktop_git_branch_default_named({ name }),
+            get description() {
+                return m.desktop_git_branch_default_description();
+            },
         },
         current: {
-            label: name => (name === undefined ? 'The current branch' : `The current branch (${name})`),
-            description:
-                'The currently checked out branch. Pick this if you need to build on work done on this branch.',
+            label: name =>
+                name === undefined ? m.desktop_git_branch_current() : m.desktop_git_branch_current_named({ name }),
+            get description() {
+                return m.desktop_git_branch_current_description();
+            },
         },
     };
 

@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import * as m from '@clowdy/i18n/messages';
 import { Search } from '@clowdy/icons/14';
 
 import { openQuickSearch, QUICK_SEARCH_COMMAND } from '../features/quickSearch';
@@ -14,7 +15,7 @@ export function SearchButton() {
             variant="filling"
             size="sm"
             iconOnly
-            aria-label="Search"
+            aria-label={m.desktop_settings_copy_search()}
             tooltip={commandTooltip('Search', QUICK_SEARCH_COMMAND) ?? 'Search'}
             tooltipPlacement="bottom"
             isDisabled={!root.showsProjectScreen}

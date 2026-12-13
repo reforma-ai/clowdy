@@ -5,10 +5,13 @@ import { Input } from '@clowdy/components/Input';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { branchNameProblem } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
+import { messageWithPart } from '../../shared/messageWithPart';
 import { branchPrefix } from '../chats/branchPrefix';
 import { refreshFolderGit } from '../openWith';
 import styles from './ManageWorktrees.module.css';
@@ -31,7 +34,7 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
     const { modal } = useModalContext();
     const [name, setName] = useState('');
     const [pending, setPending] = useState(false);
-    const [failure, setFailure] = useState<string>();
+    const [failure, setFailure] = useState<{ message: string }>();
     const branchName = name.trim();
     const problem = branchName === '' ? undefined : branchNameProblem(branchName);
     const prefix = branchPrefix.value;
@@ -57,39 +60,47 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
         setPending(false);
 
         if (!result.ok) {
-            setFailure(result.error.message);
+            setFailure(result.error);
 
             return;
         }
 
         const { warning } = result.data as CreatedWorktree;
 
-        if (warning) toast.warning({ title: 'Worktree created', message: warning });
-        else toast.success({ title: 'Worktree ready' });
+        if (warning)
+            toast.warning({
+                get title() {
+                    return m.desktop_workspace_worktree_created();
+                },
+                message: warning,
+            });
+        else
+            toast.success({
+                get title() {
+                    return m.desktop_workspace_worktree_ready();
+                },
+            });
 
         modal.cancel();
     };
 
     return (
-        <DialogLayout title="New worktree" onSubmit={() => void submit()}>
+        <DialogLayout title={m.desktop_workspace_new_worktree()} onSubmit={() => void submit()}>
             <FormField layout="vertical">
-                <FormField.Label>Worktree name</FormField.Label>
+                <FormField.Label>{m.desktop_workspace_worktree_name()}</FormField.Label>
                 <FormField.Description>
-                    {branch ? (
-                        <>
-                            Creates a separate Git branch named <span className={styles.branchName}>{branch}</span>.{' '}
-                        </>
-                    ) : (
-                        <>
-                            Creates a separate Git branch with the prefix{' '}
-                            <span className={styles.branchName}>{prefix}/</span>.{' '}
-                        </>
-                    )}
-                    Change the prefix in Settings → Worktrees → Branch prefix.
+                    {messageWithPart(
+                        value =>
+                            branch
+                                ? m.desktop_settings_worktree_named_branch({ branch: value })
+                                : m.desktop_settings_worktree_branch_prefix({ prefix: value }),
+                        <span className={styles.branchName}>{branch || `${prefix}/`}</span>
+                    )}{' '}
+                    {m.desktop_worktree_prefix_path()}
                 </FormField.Description>
                 <Input
                     type="text"
-                    aria-label="Worktree name"
+                    aria-label={m.desktop_workspace_worktree_name()}
                     value={name}
                     onChange={value => {
                         setName(value);
@@ -106,7 +117,7 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
-                    <AlertDescription className="select-text">{failure}</AlertDescription>
+                    <AlertDescription className="select-text">{displayError(failure)}</AlertDescription>
                 </Alert>
             )}
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
@@ -118,7 +129,7 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
                 isPending={pending}
                 spinnerPlacement="start"
             >
-                {pending ? 'Preparing worktree…' : 'Create worktree'}
+                {pending ? m.desktop_workspace_preparing_worktree_text() : m.desktop_workspace_create_worktree_text()}
             </Button>
         </DialogLayout>
     );

@@ -6,6 +6,7 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { SSH_FINGERPRINT_PROMPT } from '../../../shared/backends';
@@ -19,7 +20,11 @@ import type { BackendConnection, BackendsBridge } from '../../../shared/backends
 
 /** Opens the form that adds a self-hosted backend: by signing in with the browser, or with a member credential. */
 export function openAddBackendDialog(bridge: BackendsBridge): void {
-    openFormDialog({ width: 480, ariaLabel: 'Add server', component: <AddBackendForm bridge={bridge} /> });
+    openFormDialog({
+        width: 480,
+        ariaLabel: m.desktop_connections_add_server(),
+        component: <AddBackendForm bridge={bridge} />,
+    });
 }
 
 /**
@@ -33,7 +38,9 @@ export function openRenameBackendDialog(
 ): void {
     openFormDialog({
         width: 420,
-        ariaLabel: connection.ssh ? `Edit ${connection.name}` : `Rename ${connection.name}`,
+        ariaLabel: connection.ssh
+            ? m.desktop_connections_edit_v0({ v0: connection.name })
+            : m.desktop_connections_rename_v0({ v0: connection.name }),
         component: <RenameBackendForm bridge={bridge} connection={connection} focus={focus} />,
     });
 }
@@ -51,10 +58,11 @@ export function backendFieldProblems(
     const url = normalizeBackendUrl(fields.url);
     const problems: { url?: string; token?: string } = {};
 
-    if (!url) problems.url = 'Enter the server address';
-    else if (!/^https?:\/\/[^\s/]+/i.test(url)) problems.url = 'Enter an address such as https://server.example';
+    if (!url) problems.url = m.desktop_connections_enter_the_server_address();
+    else if (!/^https?:\/\/[^\s/]+/i.test(url))
+        problems.url = m.desktop_connections_enter_an_address_such_as_https_server_example();
 
-    if (withToken && !fields.token.trim()) problems.token = 'Enter the member credential';
+    if (withToken && !fields.token.trim()) problems.token = m.desktop_connections_enter_the_member_credential();
 
     return problems;
 }
@@ -115,7 +123,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
     const [token, setToken] = useState('');
     const [ca, setCa] = useState('');
     const [submitted, setSubmitted] = useState(false);
-    const [failure, setFailure] = useState('');
+    const [failure, setFailure] = useState<string | Error>('');
     const [isPending, setIsPending] = useState(false);
     const [waiting, setWaiting] = useState(false);
     // Read by the cleanup and the rejection handler: a sign-in this form cancelled ends without an error.
@@ -123,7 +131,11 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
     const cancelledRef = useRef(false);
     const browser = !ssh && mode === 'browser';
     // Main's first answer for a host new to this computer is the fingerprint to check, a step of the flow rather than a failure.
-    const trustStep = ssh && failure.startsWith(SSH_FINGERPRINT_PROMPT);
+    const trustStep =
+        ssh &&
+        (failure instanceof Error ? failure.message : failure)
+            .replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
+            .startsWith(SSH_FINGERPRINT_PROMPT);
     const pending = useSignInPending(bridge);
     const problems = submitted ? backendFieldProblems({ url, token }, !browser) : {};
 
@@ -175,7 +187,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             setIsPending(false);
 
             // The main process checked the address, the credential or the sign-in: its words are the answer.
-            if (!cancelledRef.current) setFailure(reasonOf(error));
+            if (!cancelledRef.current) setFailure(error instanceof Error ? error : String(error));
         }
     };
 
@@ -185,7 +197,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
         try {
             await bridge.cancelSignIn();
         } catch (error) {
-            setFailure(reasonOf(error));
+            setFailure(error instanceof Error ? error : String(error));
         }
     };
 
@@ -197,9 +209,11 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
     return (
         <DialogLayout
             className={styles.form}
-            title="Add server"
+            title={m.desktop_connections_add_server()}
             description={
-                browser ? 'Sign in to a self-hosted server in your browser' : 'Connect to a self-hosted server'
+                browser
+                    ? m.desktop_connections_sign_in_to_a_self_hosted_server_in_your_browser()
+                    : m.desktop_connections_connect_to_a_self_hosted_server()
             }
             onSubmit={() => void submit()}
             actions={
@@ -209,7 +223,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                     verificationCode={pending?.connectionId === null ? pending.verificationCode : undefined}
                     loopback={pending?.connectionId === null ? pending.loopback : undefined}
                     pending={isPending && !waiting}
-                    label={browser ? 'Sign in with browser' : 'Add server'}
+                    label={browser ? m.desktop_connections_sign_in_with_browser() : m.desktop_connections_add_server()}
                     color="contrast"
                     size="md"
                     fullWidth
@@ -218,10 +232,10 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             }
         >
             <FormField layout="vertical">
-                <FormField.Label>Connect with</FormField.Label>
+                <FormField.Label>{m.desktop_connections_connect_with()}</FormField.Label>
                 <ToggleButtonGroup
                     size="sm"
-                    aria-label="Connect with"
+                    aria-label={m.desktop_connections_connect_with()}
                     selectedKeys={[ssh ? 'ssh' : 'https']}
                     isDisabled={isPending}
                     onSelectionChange={keys => {
@@ -237,15 +251,15 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             {ssh && (
                 <>
                     <Field
-                        label="SSH host"
-                        description="Host or alias from your SSH config, with your own keys. The first connection must reach it directly, not through a jump host"
+                        label={m.desktop_connections_ssh_host()}
+                        description={m.desktop_connections_host_or_alias_from_your_ssh_config_with_your_own_keys_the_first_connection_must_reach_it_directly_not_through_a_jump_host()}
                         placeholder="build-host"
                         value={host}
                         onChange={edited(setHost)}
                     />
                     <Field
-                        label="Verified host fingerprint"
-                        description="Leave empty the first time and Clowdy shows the host's fingerprint. Check it with the host's administrator, then enter it here"
+                        label={m.desktop_connections_verified_host_fingerprint()}
+                        description={m.desktop_connections_leave_empty_the_first_time_and_clowdy_shows_the_host_s_fingerprint_check_it_with_the_host_s_administrator_then_enter_it_here()}
                         placeholder="SHA256:…"
                         value={fingerprint}
                         onChange={edited(setFingerprint)}
@@ -253,16 +267,22 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                 </>
             )}
             <Field
-                label="Name"
-                description={ssh ? 'Defaults to the SSH host' : 'Defaults to the address'}
-                placeholder="Team server"
+                label={m.desktop_settings_copy_name()}
+                description={
+                    ssh
+                        ? m.desktop_connections_defaults_to_the_ssh_host()
+                        : m.desktop_connections_defaults_to_the_address()
+                }
+                placeholder={m.desktop_connections_team_server()}
                 autoFocus
                 value={name}
                 onChange={setName}
             />
             <Field
-                label={ssh ? 'Server address on the SSH host' : 'URL'}
-                description={ssh ? 'The loopback address the server listens on, on that host' : undefined}
+                label={ssh ? m.desktop_connections_server_address_on_the_ssh_host() : 'URL'}
+                description={
+                    ssh ? m.desktop_connections_the_loopback_address_the_server_listens_on_on_that_host() : undefined
+                }
                 placeholder={ssh ? 'http://127.0.0.1:8443' : 'https://server.example:8443'}
                 error={problems.url}
                 value={url}
@@ -270,9 +290,9 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             />
             {!browser && (
                 <Field
-                    label="Member credential"
+                    label={m.desktop_connections_member_credential()}
                     type="password"
-                    description="Provided by your administrator"
+                    description={m.desktop_connections_provided_by_your_administrator()}
                     error={problems.token}
                     value={token}
                     onChange={edited(setToken)}
@@ -280,10 +300,10 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             )}
             {!ssh && (
                 <FormField layout="vertical">
-                    <FormField.Label>Certificate authority</FormField.Label>
-                    <FormField.Description>Optional PEM certificate</FormField.Description>
+                    <FormField.Label>{m.desktop_connections_certificate_authority()}</FormField.Label>
+                    <FormField.Description>{m.desktop_connections_optional_pem_certificate()}</FormField.Description>
                     <Textarea
-                        aria-label="Certificate authority"
+                        aria-label={m.desktop_connections_certificate_authority()}
                         placeholder="-----BEGIN CERTIFICATE-----"
                         value={ca}
                         rows={4}
@@ -297,7 +317,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             )}
             {failure && (
                 <Text variant="sm" color={trustStep ? 'secondary' : 'danger'} role={trustStep ? 'status' : 'alert'}>
-                    {failure}
+                    {failure ? reasonOf(failure) : ''}
                 </Text>
             )}
             {/* An inline button takes the type around it: the line sets the dialog's small text and the underline marks it as a link. */}
@@ -313,7 +333,9 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                             setFailure('');
                         }}
                     >
-                        {browser ? 'Use a member credential instead' : 'Sign in with browser instead'}
+                        {browser
+                            ? m.desktop_connections_use_a_member_credential_instead()
+                            : m.desktop_connections_sign_in_with_browser_instead()}
                     </Button>
                 </Text>
             )}
@@ -334,9 +356,15 @@ export function sshCredentialNeed(
 }
 
 const CREDENTIAL_HELP = {
-    changed: 'Required when the host or address changes',
-    refused: 'Required: the server refused the saved credential',
-    missing: 'Required: no credential is saved on this computer',
+    get changed() {
+        return m.desktop_connections_required_when_the_host_or_address_changes();
+    },
+    get refused() {
+        return m.desktop_connections_required_the_server_refused_the_saved_credential();
+    },
+    get missing() {
+        return m.desktop_connections_required_no_credential_is_saved_on_this_computer();
+    },
 } as const;
 
 function RenameBackendForm({
@@ -355,10 +383,12 @@ function RenameBackendForm({
     const [token, setToken] = useState('');
     const [fingerprint, setFingerprint] = useState('');
     const [tokenError, setTokenError] = useState<string>();
-    const [failure, setFailure] = useState('');
+    const [failure, setFailure] = useState<string | Error>('');
     const [isPending, setIsPending] = useState(false);
     const need = connection.ssh ? sshCredentialNeed(connection, { host, url }) : undefined;
-    const trustStep = failure.startsWith(SSH_FINGERPRINT_PROMPT);
+    const trustStep = (failure instanceof Error ? failure.message : failure)
+        .replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
+        .startsWith(SSH_FINGERPRINT_PROMPT);
 
     const submit = async () => {
         const next = name.trim();
@@ -366,7 +396,7 @@ function RenameBackendForm({
         if (isPending) return;
 
         if (!next) {
-            setFailure('Enter a name');
+            setFailure(m.common_enter_a_name());
             return;
         }
 
@@ -376,7 +406,7 @@ function RenameBackendForm({
         const nameOnly = need !== 'changed' && !typed && !verified;
 
         if (connection.ssh && !typed && need !== undefined && !(nameOnly && next !== connection.name)) {
-            setTokenError('Enter the member credential');
+            setTokenError(m.desktop_connections_enter_the_member_credential());
             return;
         }
 
@@ -403,7 +433,7 @@ function RenameBackendForm({
             } else await bridge.rename(connection.id, next);
             modal.cancel();
         } catch (error) {
-            setFailure(reasonOf(error));
+            setFailure(error instanceof Error ? error : String(error));
             setIsPending(false);
         }
     };
@@ -411,24 +441,37 @@ function RenameBackendForm({
     return (
         <DialogLayout
             className={styles.form}
-            title={connection.ssh ? 'Edit SSH server' : 'Rename server'}
+            title={connection.ssh ? m.desktop_connections_edit_ssh_server() : m.desktop_connections_rename_server()}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="contrast" fullWidth isPending={isPending}>
-                    Save
+                    {m.common_save()}
                 </Button>
             }
         >
-            <Field label="Name" autoFocus={focus === 'name'} value={name} onChange={setName} />
+            <Field
+                label={m.desktop_settings_copy_name()}
+                autoFocus={focus === 'name'}
+                value={name}
+                onChange={setName}
+            />
             {connection.ssh && (
                 <>
-                    <Field label="SSH host" value={host} onChange={setHost} />
-                    <Field label="Server address on the SSH host" value={url} onChange={setUrl} />
+                    <Field label={m.desktop_connections_ssh_host()} value={host} onChange={setHost} />
                     <Field
-                        label="Member credential"
+                        label={m.desktop_connections_server_address_on_the_ssh_host()}
+                        value={url}
+                        onChange={setUrl}
+                    />
+                    <Field
+                        label={m.desktop_connections_member_credential()}
                         type="password"
                         autoFocus={focus === 'credential'}
-                        description={need ? CREDENTIAL_HELP[need] : 'Leave empty to keep the saved credential'}
+                        description={
+                            need
+                                ? CREDENTIAL_HELP[need]
+                                : m.desktop_connections_leave_empty_to_keep_the_saved_credential()
+                        }
                         error={tokenError}
                         value={token}
                         onChange={value => {
@@ -437,8 +480,8 @@ function RenameBackendForm({
                         }}
                     />
                     <Field
-                        label="Verified host fingerprint"
-                        description="Needed only for a host that is new to this computer"
+                        label={m.desktop_connections_verified_host_fingerprint()}
+                        description={m.desktop_connections_needed_only_for_a_host_that_is_new_to_this_computer()}
                         placeholder="SHA256:…"
                         value={fingerprint}
                         onChange={setFingerprint}
@@ -447,7 +490,7 @@ function RenameBackendForm({
             )}
             {failure && (
                 <Text variant="sm" color={trustStep ? 'secondary' : 'danger'} role={trustStep ? 'status' : 'alert'}>
-                    {failure}
+                    {failure ? reasonOf(failure) : ''}
                 </Text>
             )}
         </DialogLayout>

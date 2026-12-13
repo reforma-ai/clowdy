@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { Unavailable } from '../../shared/Unavailable';
 import { ComposerSend, type ComposerSendProps } from './ComposerSend';
 import { useHasWords } from './composerDocBox';
@@ -35,7 +37,10 @@ export function ComposerSendSlot({
     const hasMessage = useHasWords(docBox, docKey, pageDoc) || hasOther;
 
     return (
-        <Unavailable label={label ?? 'Send'} hint={hasMessage && !send.isPending ? blockedHint : undefined}>
+        <Unavailable
+            label={label ?? m.desktop_conversation_send()}
+            hint={hasMessage && !send.isPending ? blockedHint : undefined}
+        >
             <ComposerSend
                 {...send}
                 label={label}

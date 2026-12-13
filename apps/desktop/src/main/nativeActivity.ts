@@ -1,4 +1,5 @@
 import path from 'node:path';
+import * as m from '@clowdy/i18n/messages';
 import { app, Menu, nativeImage, Tray } from 'electron';
 
 import {
@@ -70,12 +71,13 @@ function rowIcon(status: RowStatus, draft: boolean, withPen: boolean) {
     }
     return image;
 }
-const ROW_STATUS_WORDS = {
-    working: 'Working',
-    inside: 'Agents work inside',
-    unread: 'Unread',
-    attention: 'Waiting for you',
-} as const;
+const rowStatusWords = () =>
+    ({
+        working: m.main_working(),
+        inside: m.main_agents_work_inside(),
+        unread: m.main_unread(),
+        attention: m.main_waiting_for_you(),
+    }) as const;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Native menu labels must not contain control characters
 const clean = (value: string) => value.replace(/[\r\n\t\u0000-\u001f]/g, ' ').slice(0, 200);
@@ -95,6 +97,9 @@ export class NativeActivity {
         },
         private readonly loadAddon: () => StatusAppearanceAddon | undefined = loadStatusAppearance
     ) {}
+    refreshLocale(): void {
+        if (this.#snapshot) this.update(this.#snapshot);
+    }
     get enabled(): boolean {
         return !!this.#tray;
     }
@@ -110,13 +115,13 @@ export class NativeActivity {
             snapshot.status === 'ready'
                 ? `Clowdy: ${nativeActivityLabel(snapshot.counts)}`
                 : snapshot.status === 'loading'
-                  ? 'Clowdy: loading activity'
-                  : 'Clowdy: activity unavailable'
+                  ? m.main_clowdy_loading_activity()
+                  : m.main_clowdy_activity_unavailable()
         );
         const items: MenuItemConstructorOptions[] = [];
         if (snapshot.status !== 'ready')
             items.push({
-                label: snapshot.status === 'loading' ? 'Loading activity' : 'Activity unavailable',
+                label: snapshot.status === 'loading' ? m.main_loading_activity() : m.main_activity_unavailable(),
                 enabled: false,
             });
         const withPen = snapshot.groups.some(group => group.entries.some(entry => entry.draft));
@@ -129,18 +134,19 @@ export class NativeActivity {
                         label: `${'   '.repeat(Math.min(entry.depth, 10))}${clean(entry.title)}`,
                         icon: rowIcon(status, entry.draft, withPen),
                         toolTip:
-                            [status && ROW_STATUS_WORDS[status], entry.draft && 'Draft'].filter(Boolean).join(', ') ||
-                            undefined,
+                            [status && rowStatusWords()[status], entry.draft && m.main_draft()]
+                                .filter(Boolean)
+                                .join(', ') || undefined,
                         click: () => this.actions.open(entry.target),
                     };
                 }),
             });
         }
-        if (!items.length) items.push({ label: 'No activity', enabled: false });
+        if (!items.length) items.push({ label: m.main_no_activity(), enabled: false });
         items.push(
             { type: 'separator' },
-            { label: 'Open Clowdy', click: () => this.actions.open() },
-            { label: 'Quit Clowdy', click: () => this.actions.quit() }
+            { label: m.main_open_clowdy(), click: () => this.actions.open() },
+            { label: m.main_quit_clowdy(), click: () => this.actions.quit() }
         );
         tray.setContextMenu(Menu.buildFromTemplate(items));
     }

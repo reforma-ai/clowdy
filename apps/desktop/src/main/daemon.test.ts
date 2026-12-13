@@ -1,4 +1,5 @@
 import path from 'node:path';
+import * as m from '@clowdy/i18n/messages';
 import { type Health, PROTOCOL_VERSION } from '@clowdy/protocol';
 import { describe, expect, test } from 'vitest';
 
@@ -178,7 +179,9 @@ describe('ensureDaemon: attach or start', () => {
         const { world, context } = setup({ running: { ...INFO, protocol: PROTOCOL_VERSION + 1 } });
         const error = await failureOf(ensureDaemon(context));
 
-        expect(error.message).toContain(`speaks protocol ${PROTOCOL_VERSION + 1}`);
+        expect(error.message).toBe(
+            m.main_daemon_protocol({ pid: INFO.pid, actual: PROTOCOL_VERSION + 1, expected: PROTOCOL_VERSION })
+        );
         expect(world.launches).toEqual([]);
     });
 
@@ -270,7 +273,7 @@ describe('ensureDaemon: how the daemon is started', () => {
         const { world, context } = setup({ runtime: null });
         const error = await failureOf(ensureDaemon(context));
 
-        expect(error.message).toBe('Daemon is not bundled in this build.');
+        expect(error.message).toBe(m.main_daemon_missing());
         expect(world.launches).toEqual([]);
     });
 
@@ -353,7 +356,7 @@ describe('ensureDaemon: failures and races', () => {
         });
         const error = await failureOf(ensureDaemon(context));
 
-        expect(error.message).toBe('The daemon exited with code 1.');
+        expect(error.message).toBe(m.main_daemon_exit({ code: '1' }));
         expect(error.details).toContain('Last lines of daemon.log');
         expect(error.details).toContain('line 30');
         expect(error.details).toContain('line 11');
@@ -383,7 +386,7 @@ describe('ensureDaemon: failures and races', () => {
         const { world, context } = setup({ files: { [LOG_FILE]: 'starting...\n' } });
         const error = await failureOf(ensureDaemon(context));
 
-        expect(error.message).toBe('The daemon did not answer within 15 seconds.');
+        expect(error.message).toBe(m.main_daemon_timeout({ seconds: 15 }));
         expect(error.details).toContain('starting...');
         expect(world.clock).toBeGreaterThanOrEqual(15_000);
         expect(world.clock).toBeLessThan(15_500);

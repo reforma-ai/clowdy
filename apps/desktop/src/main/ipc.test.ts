@@ -720,3 +720,14 @@ test('retired Direct IPC channels are not registered', () => {
     const { handlers } = register();
     expect([...handlers.keys()].filter(name => /localDirect|local-direct/.test(name))).toEqual([]);
 });
+
+describe('locale IPC validation', () => {
+    test('rejects untrusted senders before validating locale input', () => {
+        const handler = register().handlers.get(IPC_CHANNELS.setLocale)!;
+        expect(() => handler(callFrom({ url: 'https://evil.test/' }), { locale: 'ru' })).toThrow('Untrusted sender');
+    });
+    test('rejects unsupported choices from a trusted frame', () => {
+        const handler = register().handlers.get(IPC_CHANNELS.setLocale)!;
+        expect(() => handler(callFrom({ url: `${TRUSTED}/` }), 'fr')).toThrow('Invalid locale choice');
+    });
+});

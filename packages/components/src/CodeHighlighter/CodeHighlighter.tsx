@@ -1,15 +1,8 @@
 import { SHIKI_THEME_DARK, SHIKI_THEME_LIGHT } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { cn, dedentText, isHtmlProp, useMediaQuery } from '@clowdy/lib';
-import {
-    type CSSProperties,
-    type FC,
-    type HTMLAttributes,
-    lazy,
-    type ReactNode,
-    Suspense,
-    useMemo,
-    useState,
-} from 'react';
+import { observer } from 'mobx-react-lite';
+import { type CSSProperties, type HTMLAttributes, lazy, type ReactNode, Suspense, useMemo, useState } from 'react';
 
 import { Scrollable, type ScrollableProps, ScrollExpandChevronButton } from '../Scrollable';
 import styles from './CodeHighlighter.module.css';
@@ -67,14 +60,9 @@ export type CodeHighlighterProps = Omit<ShikiHighlighterProps, 'children' | 'the
     dedent?: boolean;
 } & CodeHighlighterScrollableHtmlProps;
 
-const DEFAULT_COLLAPSE_LABELS = {
-    expand: 'Show full code',
-    collapse: 'Show fewer lines',
-} as const;
-
 const ShikiHighlighter = lazy(async () => import('react-shiki'));
 
-export const CodeHighlighter: FC<CodeHighlighterProps> = ({
+export const CodeHighlighter = observer(function CodeHighlighter({
     code,
     language,
     theme: themeProp,
@@ -91,7 +79,7 @@ export const CodeHighlighter: FC<CodeHighlighterProps> = ({
     preloadLanguages: preloadLanguagesProp,
     style,
     ...props
-}) => {
+}: CodeHighlighterProps) {
     const defaults = useCodeHighlighterDefaults();
     const prefersDark = useMediaQuery('(prefers-color-scheme: dark)');
     const systemTheme = prefersDark ? 'dark' : 'light';
@@ -109,8 +97,8 @@ export const CodeHighlighter: FC<CodeHighlighterProps> = ({
     const collapsible = collapseThresholdLines != null && lineCount > collapseThresholdLines;
     const [collapseExpanded, setCollapseExpanded] = useState(false);
 
-    const collapseLabelExpand = collapseLabels?.expand ?? DEFAULT_COLLAPSE_LABELS.expand;
-    const collapseLabelCollapse = collapseLabels?.collapse ?? DEFAULT_COLLAPSE_LABELS.collapse;
+    const collapseLabelExpand = collapseLabels?.expand ?? m.common_show_full_code();
+    const collapseLabelCollapse = collapseLabels?.collapse ?? m.common_show_fewer_lines();
 
     const scrollDomProps: Record<string, unknown> = {};
     const shikiProps: Record<string, unknown> = {};
@@ -181,4 +169,4 @@ export const CodeHighlighter: FC<CodeHighlighterProps> = ({
             </Suspense>
         </Scrollable>
     );
-};
+});

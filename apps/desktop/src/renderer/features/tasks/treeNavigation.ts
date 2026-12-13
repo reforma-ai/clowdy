@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { TaskId } from '@clowdy/protocol';
 import type { TreeRow } from './taskTree';
 

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { use } from 'react';
@@ -46,9 +47,9 @@ export const SubagentCard = observer(function SubagentCard({ call, active, paren
     const status = child && shownRunStatus(child);
     const liveActivity =
         status === 'waiting_user'
-            ? 'Waiting for you'
+            ? m.desktop_conversation_waiting_for_you()
             : status === 'waiting_background'
-              ? 'Waiting for background work'
+              ? m.desktop_conversation_waiting_for_background_work()
               : agentActivityLine(activity);
     // Only the call names the type: the child's own name is the same, or the daemon's placeholder for a call that names none.
     const label = subagentLabel(subagentName(call.input));

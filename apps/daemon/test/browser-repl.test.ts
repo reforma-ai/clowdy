@@ -237,7 +237,9 @@ test('an explicit navigation still opens its approved URL if control expires dur
     await repl.execute('await tab.goto("https://example.test/"); await tab.goto("https://next.example/")', signal());
 
     expect(activeAtApproval).toBe(true);
-    const opens = messages.filter(message => message.type === 'action' && message.action.type === 'open');
+    const opens = messages.flatMap(message =>
+        message.type === 'action' && message.action.type === 'open' ? [message] : []
+    );
     const ended = messages.find(message => message.type === 'end');
     expect(ended).toMatchObject({ leaseId: opens[0]?.leaseId });
     expect(opens[1]).toMatchObject({ action: { type: 'open', url: 'https://next.example/' } });
@@ -1234,7 +1236,9 @@ test('attachSelected releases any existing lease and surfaces noSelectedPage whe
     const { repl, messages } = setup();
     await repl.execute('await tab.goto("https://example.test/");', signal());
     await repl.execute('await tab.attachSelected();', signal());
-    const opens = messages.filter(m => m.type === 'action' && m.action.type === 'open').map(m => m.action);
+    const opens = messages.flatMap(message =>
+        message.type === 'action' && message.action.type === 'open' ? [message.action] : []
+    );
     expect(opens).toEqual([
         { type: 'open', url: 'https://example.test/' },
         { type: 'open', url: 'https://example.com/', attachSelected: true },

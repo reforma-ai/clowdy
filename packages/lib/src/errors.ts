@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 /** Trimmed non-empty string message, if present. */
 export function readErrorMessage(value: unknown): string | undefined {
     if (typeof value !== 'string') {
@@ -33,7 +35,7 @@ export function errorMessage(error: unknown, fallback?: string): string {
         }
     }
 
-    return fallback ?? 'Unknown error';
+    return fallback ?? m.common_unknown_error();
 }
 
 /** Message from the direct `Error.cause` link (one level — not a full chain walk). */

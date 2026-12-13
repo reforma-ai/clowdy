@@ -1,4 +1,5 @@
 import { Spinner } from '@clowdy/components/Spinner';
+import * as m from '@clowdy/i18n/messages';
 
 import { useRootStore } from '../stores';
 import styles from './SyncBanner.module.css';
@@ -14,7 +15,7 @@ export function SyncBanner() {
     return (
         <div className={styles.banner} role="status">
             <Spinner size="xs" />
-            Can't reach the daemon. Retrying…
+            {m.desktop_retrying()}
         </div>
     );
 }

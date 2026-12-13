@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Version } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -117,9 +118,9 @@ export const BranchPickerView = observer(function BranchPickerView({
             isPending={model.running !== undefined}
             isDisabled={previewing || (model.busy && model.running === undefined)}
             spinnerPlacement="start"
-            aria-label={`Current branch: ${label}`}
+            aria-label={m.desktop_git_current_branch_label({ label })}
             // Constant while the popover is open or not: a button that gains or loses its tooltip is drawn in another place of the tree, and would lose the focus the popover gives back.
-            tooltip={`Current branch: ${label}`}
+            tooltip={m.desktop_git_current_branch_label({ label })}
             tooltipPlacement="bottom"
         >
             {model.running === undefined && <Version aria-hidden="true" className={styles.icon} />}
@@ -189,7 +190,7 @@ export const BranchPickerView = observer(function BranchPickerView({
                 placement="bottom start"
                 width={288}
                 spacing="xs"
-                aria-label="Branches"
+                aria-label={m.desktop_workspace_branches()}
                 shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
             >
                 {content}

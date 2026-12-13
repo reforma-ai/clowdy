@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { panelOrder } from './panelOrder';
 
 import type { SidePanelTab } from '../../stores';
@@ -23,14 +25,30 @@ export const sidePanelTabKeys = (tab: SidePanelTab) =>
 
 /** The tabs' names, on the rail, the tooltips and the shortcuts page. */
 export const SIDE_PANEL_TAB_LABELS: Record<SidePanelTab, string> = {
-    info: 'Info',
-    files: 'Files',
-    docs: 'Docs',
-    terminal: 'Terminal',
-    tasks: 'Tasks',
-    browser: 'Browser',
-    changes: 'Changes',
-    sideChats: 'Ask',
+    get info() {
+        return m.desktop_workspace_tab_info();
+    },
+    get files() {
+        return m.common_files();
+    },
+    get docs() {
+        return m.desktop_workspace_docs();
+    },
+    get terminal() {
+        return m.desktop_workspace_tab_terminal();
+    },
+    get tasks() {
+        return m.desktop_conversation_tasks();
+    },
+    get browser() {
+        return m.desktop_browser();
+    },
+    get changes() {
+        return m.desktop_workspace_tab_changes();
+    },
+    get sideChats() {
+        return m.desktop_conversation_ask();
+    },
 };
 
 /** The command that opens the panel on its Terminal tab, or shuts the panel when that tab is already there. */

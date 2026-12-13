@@ -45,10 +45,12 @@
         "snappyjs": "0.7.0",
         "streamdown": "2.7.1",
         "tinykeys": "4.0.1",
-        "ws": "8.23.0"
+        "ws": "8.23.0",
+        "@clowdy/i18n": "workspace:*"
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",
+        "@react-aria/optimize-locales-plugin": "^2.1.1",
         "@types/snappyjs": "0.7.1",
         "@types/ws": "8.18.2",
         "electron": "45.2.1",

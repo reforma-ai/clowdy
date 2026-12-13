@@ -1,6 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { editDraftKey, replyPrefix } from './composerDrafts';
 import { beginEditSession, endEditSession } from './editSession';
@@ -66,7 +68,7 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
     useEffect(() => {
         if (!lost) return;
 
-        if (writable) toast.warning({ message: 'The message is no longer available' });
+        if (writable) toast.warning({ message: m.desktop_the_message_is_no_longer_available() });
 
         close();
     }, [lost, writable, close]);
@@ -124,7 +126,7 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                 });
 
                 if (result.ok) close(true);
-                else toast.error({ message: result.error.message || "Couldn't edit the message" });
+                else toast.error({ message: displayError(result.error) || m.desktop_couldn_t_edit_the_message() });
             } finally {
                 busy.current = false;
                 setPending(false);

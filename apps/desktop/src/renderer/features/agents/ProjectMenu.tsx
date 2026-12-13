@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Switch } from '@clowdy/components/Switch';
+import * as m from '@clowdy/i18n/messages';
 import { AddFolder, Archive, Check, ChevronRight, Eye, List, More, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
@@ -13,9 +14,24 @@ import { CHAT_LIST_OPTIONS } from './chatListPreferences';
 import styles from './ProjectMenu.module.css';
 
 const layouts = [
-    { id: 'simple', label: 'Simple list' },
-    { id: 'folder', label: 'By folder' },
-    { id: 'worktree', label: 'By worktree' },
+    {
+        id: 'simple',
+        get label() {
+            return m.desktop_conversation_simple_list();
+        },
+    },
+    {
+        id: 'folder',
+        get label() {
+            return m.desktop_conversation_by_folder();
+        },
+    },
+    {
+        id: 'worktree',
+        get label() {
+            return m.desktop_conversation_by_worktree();
+        },
+    },
 ] as const;
 
 /** Project actions and the display options for its chat list. */
@@ -46,33 +62,38 @@ export function ProjectMenu() {
                     variant="filling"
                     size="sm"
                     iconOnly
-                    aria-label="Space menu"
-                    tooltip="Space menu"
+                    aria-label={m.desktop_conversation_space_menu()}
+                    tooltip={m.desktop_conversation_space_menu()}
                 >
                     <More />
                 </Button>
                 <Popover placement="bottom end" spacing="xs" width={240}>
-                    <Menu aria-label="Space menu" size="sm">
+                    <Menu aria-label={m.desktop_conversation_space_menu()} size="sm">
                         {!project.personal && (
-                            <MenuItem id="add-folder" text="Add to space…" icon={<AddFolder />} onAction={addFolder} />
+                            <MenuItem
+                                id="add-folder"
+                                text={m.desktop_settings_folder_add_to_space()}
+                                icon={<AddFolder />}
+                                onAction={addFolder}
+                            />
                         )}
                         <MenuItem
                             id="settings"
-                            text="Space settings…"
+                            text={m.desktop_space_settings_open()}
                             icon={<Settings />}
                             onAction={() => root.ui.openProjectSettings(project.id)}
                         />
                         {!!project.folders.length && (
                             <MenuItem
                                 id="manage-worktrees"
-                                text="Manage worktrees"
+                                text={m.desktop_worktree_manage()}
                                 icon={<WorktreeFolder />}
                                 onAction={() => root.ui.openWorktreeSettings(project.id)}
                             />
                         )}
                         <MenuItem
                             id="archive"
-                            text="Archived chats"
+                            text={m.desktop_settings_copy_archived_chats()}
                             icon={<Archive />}
                             onAction={() => setArchiveOpen(true)}
                         />
@@ -80,7 +101,7 @@ export function ProjectMenu() {
                         <SubmenuTrigger>
                             <MenuItem
                                 id="layout"
-                                text="Layout"
+                                text={m.desktop_conversation_layout()}
                                 icon={<List />}
                                 endAffix={
                                     <span className={styles.summary}>
@@ -90,7 +111,7 @@ export function ProjectMenu() {
                             />
                             <Popover spacing="xs" width={240}>
                                 <Menu
-                                    aria-label="Layout"
+                                    aria-label={m.desktop_conversation_layout()}
                                     size="sm"
                                     selectionMode="single"
                                     disallowEmptySelection
@@ -113,9 +134,14 @@ export function ProjectMenu() {
                             </Popover>
                         </SubmenuTrigger>
                         <SubmenuTrigger>
-                            <MenuItem id="display" text="Display" icon={<Eye />} endAffix={<ChevronRight />} />
+                            <MenuItem
+                                id="display"
+                                text={m.desktop_conversation_display()}
+                                icon={<Eye />}
+                                endAffix={<ChevronRight />}
+                            />
                             <Popover spacing="xs" width={260}>
-                                <Menu aria-label="Display" size="sm">
+                                <Menu aria-label={m.desktop_conversation_display()} size="sm">
                                     <MenuSection
                                         selectionMode="multiple"
                                         selectedKeys={filters}

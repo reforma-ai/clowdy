@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -56,7 +57,7 @@ export function ComparisonBasePicker({
     return (
         <PickerPopover
             anchor={anchor}
-            aria-label="Comparison base"
+            aria-label={m.desktop_workspace_comparison_base()}
             options={[]}
             onPick={() => {}}
             onClose={onClose}
@@ -108,8 +109,8 @@ function ComparisonList({
             options={options}
             selectedIds={selectedId ? [selectedId] : []}
             highlightSelected
-            aria-label="Branches"
-            placeholder="Filter branches"
+            aria-label={m.desktop_workspace_branches()}
+            placeholder={m.desktop_workspace_filter_branches()}
             loading={loading}
             onPick={onPick}
         />

@@ -853,3 +853,31 @@ test('trusted proxy mode honors X-Forwarded-Proto and isolates admin and peer ra
     });
     expect(otherClient.status).toBe(200);
 });
+
+test('verified signup saves locale and anonymous recovery cannot change the account preference', async () => {
+    const b = backend();
+    const started = await b.call('/auth/register/start', {
+        email: 'locale@example.test',
+        name: 'Person',
+        password: PASSWORD,
+        locale: 'es',
+    });
+    expect(started.status).toBe(200);
+    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    await flush();
+    expect(b.mail[0]!.subject).toContain('verificación');
+    expect(b.mail[0]!.html).toContain('lang="es"');
+    const code = />(\d{6})<\/p>/.exec(b.mail[0]!.html!)![1];
+    const verified = await b.call('/auth/register/verify', { code });
+    expect(verified.status).toBe(200);
+    expect(
+        b.store.db.query('SELECT preferred_locale FROM users WHERE id=?').get(verified.body.userId as string)
+    ).toEqual({ preferred_locale: 'es' });
+    b.jar.cookie = undefined;
+    expect((await b.call('/auth/recover', { email: 'locale@example.test', locale: 'ru' })).status).toBe(200);
+    await flush();
+    expect(b.mail.at(-1)!.html).toContain('lang="ru"');
+    expect(
+        b.store.db.query('SELECT preferred_locale FROM users WHERE id=?').get(verified.body.userId as string)
+    ).toEqual({ preferred_locale: 'es' });
+});

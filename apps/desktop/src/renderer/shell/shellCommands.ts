@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { openNewChat } from '../features/agents/openNewChat';
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
 import { openProject } from '../features/settings/projects/projectActions';
@@ -68,7 +70,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
     return [
         {
             id: 'help.open',
-            title: 'Show keyboard shortcuts',
+            title: m.desktop_settings_command_show_shortcuts(),
             group: 'General',
             keys: ['?', '$mod+/', '$mod+?'],
             when: () => root.phase === 'ready',
@@ -76,7 +78,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: SETTINGS_COMMAND,
-            title: 'Open settings',
+            title: m.desktop_settings_command_open_settings(),
             group: 'General',
             keys: SETTINGS_KEYS,
             // From a text field too: the message box is where a hand is.
@@ -86,7 +88,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: NEW_CHAT_COMMAND,
-            title: 'New chat',
+            title: m.desktop_conversation_new_chat(),
             group: 'Agents',
             keys: '$mod+n',
             inInputs: true,
@@ -97,7 +99,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: 'browser.reopen',
-            title: 'Reopen closed browser tab',
+            title: m.desktop_settings_command_reopen_browser_tab(),
             group: 'Browser',
             keys: '$mod+Shift+t',
             inInputs: true,
@@ -126,7 +128,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: SIDE_CHATS_COMMAND,
-            title: 'Toggle Ask',
+            title: m.desktop_settings_command_toggle_ask(),
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,
@@ -143,7 +145,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: SIDE_PANEL_COMMAND,
-            title: 'Toggle side panel',
+            title: m.desktop_settings_command_toggle_panel(),
             group: 'General',
             keys: SIDE_PANEL_KEYS,
             inInputs: true,
@@ -155,7 +157,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: SIDE_PANEL_EXPAND_COMMAND,
-            title: 'Toggle expanded side panel',
+            title: m.desktop_settings_command_expand_panel(),
             group: 'General',
             keys: SIDE_PANEL_EXPAND_KEYS,
             inInputs: true,
@@ -171,7 +173,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: TERMINAL_COMMAND,
-            title: 'Toggle terminal',
+            title: m.desktop_settings_command_toggle_terminal(),
             group: 'General',
             keys: TERMINAL_KEYS,
             // From a text field too, and from the terminal itself, which hands the key on (`isAppShortcut`).
@@ -184,7 +186,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         // The tabs of the panel, one key to open the panel on a tab and the same key to shut it, as a click on the tab's item in the rail does, from a text field too, and from the terminal, which hands the keys on (`isAppShortcut`).
         ...panelOrder.order.map(tab => ({
             id: sidePanelTabCommand(tab),
-            title: `Toggle ${SIDE_PANEL_TAB_LABELS[tab]} in the side panel`,
+            title: m.desktop_settings_command_toggle_panel_tab({ tab: SIDE_PANEL_TAB_LABELS[tab] }),
             group: 'General',
             keys: sidePanelTabKeys(tab),
             inInputs: true,
@@ -215,7 +217,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         })),
         {
             id: 'chats.switchRecent',
-            title: 'Switch to previous chat',
+            title: m.desktop_settings_command_previous_chat(),
             group: 'Navigation',
             keys: 'Control+Tab',
             inInputs: true,
@@ -224,7 +226,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: 'nav.back',
-            title: 'Go back',
+            title: m.desktop_settings_command_back(),
             group: 'Navigation',
             keys: BACK_KEYS,
             when: () => root.history.canGoBack,
@@ -232,7 +234,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: 'nav.forward',
-            title: 'Go forward',
+            title: m.desktop_settings_command_forward(),
             group: 'Navigation',
             keys: FORWARD_KEYS,
             when: () => root.history.canGoForward,

@@ -458,6 +458,22 @@ describe('subscription limits', () => {
 
         await waitFor(() => h.run(first).status === 'blocked', 'the run to wait for the reset');
         expect(h.run(first).statusReason).toMatch(/^The fake engine is at its usage limit; retrying at .+$/);
+        const blocked = h
+            .events()
+            .find(
+                event =>
+                    event.data.type === 'run.upserted' &&
+                    event.data.run.id === first &&
+                    event.data.run.status === 'blocked'
+            );
+        expect(blocked?.data).toMatchObject({
+            run: {
+                statusReasonMessage: {
+                    key: 'daemon_usage_limit',
+                    values: { engine: 'The fake engine', until: resets },
+                },
+            },
+        });
         expect(h.run(first).usageLimitUntil).toBe(resets);
         expect(limits.pausedUntil('fake')).toBe(resets);
         expect((h.store.db.query('SELECT until FROM engine_pauses').get() as { until: number }).until).toBe(resets);
@@ -481,6 +497,16 @@ describe('subscription limits', () => {
         expect(engine.turns).toHaveLength(1);
 
         await waitFor(() => h.run(first).status === 'succeeded', 'the run to continue after the reset', 5000);
+        const resumedStatus = h
+            .events()
+            .findLast(
+                event =>
+                    event.data.type === 'run.upserted' &&
+                    event.data.run.id === first &&
+                    event.data.run.status === 'running'
+            );
+        expect(resumedStatus?.data).toMatchObject({ run: { status: 'running' } });
+        expect(resumedStatus?.data).not.toHaveProperty('run.statusReasonMessage');
         expect(Date.now()).toBeGreaterThanOrEqual(resets);
 
         const resumed = engine.turns.find(options => options.resumeSessionId);
@@ -564,6 +590,10 @@ describe('subscription limits', () => {
         const first = start();
         await waitFor(() => h.run(first).status === 'blocked', 'the custom agent to pause');
         expect(h.run(first).statusReason).toContain('My Agent is at its usage limit');
+        expect(h.run(first).statusReasonMessage).toEqual({
+            key: 'daemon_usage_limit',
+            values: { engine: 'My Agent', until: resets },
+        });
         expect(h.events().find(event => event.data.type === 'notice')?.data).toMatchObject({
             text: expect.stringContaining('My Agent reached its usage limit'),
         });

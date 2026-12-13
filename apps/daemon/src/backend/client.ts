@@ -1,4 +1,4 @@
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/protocol';
 
 import { CommandError } from '../errors';
 import { WorkerStore } from './worker/store';
@@ -40,7 +40,9 @@ export function backendLinkOf(dataDir: string, projectId: string): BackendTaskLi
     try {
         link = workerStoreFor(dataDir).linkOf(projectId);
     } catch {
-        throw new CommandError('unavailable', "The machine's backend memberships cannot be read");
+        throw new CommandError('unavailable', "The machine's backend memberships cannot be read", undefined, {
+            key: 'daemon_d009bf82002e',
+        });
     }
     if (!link) return undefined;
     const { url, token, ca } = link.membership;
@@ -123,12 +125,34 @@ export class BackendTaskClient {
                 'The collaboration backend did not answer; read the task again before retrying a change'
             );
         }
-        const result = (await readBackendResponse(response)) as { error?: string; message?: string };
-        if (!response.ok)
+        const result = await readBackendResponse(response);
+        if (!response.ok) {
+            const body =
+                result && typeof result === 'object'
+                    ? (result as { error?: unknown; message?: unknown; messageDescriptor?: unknown })
+                    : {};
+            const nested =
+                body.error && typeof body.error === 'object'
+                    ? (body.error as {
+                          code?: unknown;
+                          message?: unknown;
+                          details?: unknown;
+                          messageDescriptor?: unknown;
+                      })
+                    : undefined;
+            const rawCode = nested?.code ?? body.error;
+            const code = typeof rawCode === 'string' ? rawCode : undefined;
+            const message = nested?.message ?? body.message;
+            const descriptor = messageDescriptorSchema.safeParse(nested?.messageDescriptor ?? body.messageDescriptor);
             throw new CommandError(
-                CODES[result.error ?? ''] ?? 'unavailable',
-                result.message ?? `The collaboration backend refused the request (${result.error ?? response.status})`
+                code && Object.hasOwn(CODES, code) ? CODES[code]! : 'unavailable',
+                typeof message === 'string'
+                    ? message
+                    : `The collaboration backend refused the request (${code ?? response.status})`,
+                nested?.details,
+                descriptor.success ? descriptor.data : undefined
             );
+        }
         return result as T;
     }
 }

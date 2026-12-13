@@ -1,4 +1,5 @@
 import { type RichInputHandle } from '@clowdy/components/RichInput';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -100,9 +101,9 @@ function useOwnAnswerSlot(
         ),
         empty: !hasWords && attach.files.length === 0,
         blocked: attach.uploading
-            ? 'Wait until the files are uploaded'
+            ? m.desktop_conversation_wait_until_the_files_are_uploaded()
             : attach.failed
-              ? 'Retry or remove the file that did not upload'
+              ? m.desktop_conversation_retry_or_remove_the_file_that_did_not_upload()
               : undefined,
         focus: () => field.current?.focus(),
         take: () => {

@@ -2,15 +2,27 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 
 import type { WorktreeStart } from '@clowdy/protocol';
 
 const CHOICES = [
-    { id: 'checkout', label: 'Default checkout' },
-    { id: 'base', label: 'Base branch' },
+    {
+        id: 'checkout',
+        get label() {
+            return m.desktop_settings_worktree_default_checkout();
+        },
+    },
+    {
+        id: 'base',
+        get label() {
+            return m.desktop_settings_copy_base_branch();
+        },
+    },
 ] as const;
 
 export function WorktreeStartRow() {
@@ -24,9 +36,9 @@ export function WorktreeStartRow() {
         try {
             const result = await root.transport.command({ type: 'settings.setWorktreeStart', value });
             if (result.ok) root.setWorktreeStart(value, revision);
-            else toast.error({ message: result.error.message });
+            else toast.error({ message: displayError(result.error) });
         } catch {
-            toast.error({ message: 'Could not save worktree start setting' });
+            toast.error({ message: m.desktop_settings_worktree_start_save_failed() });
         } finally {
             setSaving(false);
         }
@@ -34,11 +46,11 @@ export function WorktreeStartRow() {
 
     return (
         <SettingsLayout.Row
-            title="Start from"
-            description="Branch for new worktrees, including those created by agents"
+            title={m.desktop_settings_copy_start_from()}
+            description={m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents()}
         >
             <Select
-                aria-label="Start from"
+                aria-label={m.desktop_settings_copy_start_from()}
                 size="sm"
                 isDisabled={saving}
                 aria-busy={saving || undefined}

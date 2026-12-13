@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
+import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
@@ -28,6 +28,7 @@ import {
     listActiveRuns,
     listEnginePauses,
     listRunsWithProcess,
+    refreshRunMessages,
     saveEnginePause,
     setRunWork,
     upsertRun,
@@ -213,7 +214,10 @@ export class RunService {
         const engine = preferred ?? this.config.engine;
 
         if (!this.engines.has(engine)) {
-            throw unavailable(`The ${engine} engine is not available in this daemon`);
+            throw unavailable(`The ${engine} engine is not available in this daemon`, undefined, {
+                key: 'daemon_deb8a98497c8',
+                values: { value0: engine },
+            });
         }
 
         return engine;
@@ -440,6 +444,7 @@ export class RunService {
                 delete next.failureCode;
             }
 
+            refreshRunMessages(next);
             upsertRun(this.store.db, next);
             if (status === 'running' && run.activeSince === undefined) {
                 // After the first slot, the prompt may reach the provider: only a normal rewind remains safe.
@@ -552,7 +557,7 @@ export class RunService {
                 if (item.body.kind === 'question' && !item.body.durable && !this.answers.has(item.body.questionId)) {
                     updateItem(this.store, runId, item.seq, { ...item.body, state: 'expired' });
                 } else {
-                    throw conflict('Another question is already open');
+                    throw conflict('Another question is already open', undefined, { key: 'daemon_8df42c45fd56' });
                 }
             }
             const questionId = newId('qst');
@@ -571,7 +576,7 @@ export class RunService {
         this.store.tx(() => {
             const item = findQuestion(this.store.db, runId, questionId);
             if (!item || item.body.kind !== 'question' || item.body.state !== 'preparing')
-                throw conflict('Question is no longer pending');
+                throw conflict('Question is no longer pending', undefined, { key: 'daemon_6faae8143d8a' });
             const { state: _state, ...body } = item.body;
             updateItem(this.store, runId, item.seq, body);
             if (this.statusOf(runId) !== 'waiting_user') {
@@ -687,7 +692,7 @@ export class RunService {
             const item = findQuestion(this.store.db, runId, questionId);
             if (!item || item.body.kind !== 'question') throw notFound('Question', questionId);
             if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
-                throw conflict('This question is no longer open');
+                throw conflict('This question is no longer open', undefined, { key: 'daemon_6017ec92f788' });
             updateItem(this.store, runId, item.seq, { ...item.body, state: 'dismissed' });
             this.setAwaitingUser(runId, false);
             this.setStatus(runId, 'cancelled', { reason: 'Question cancelled' });
@@ -784,7 +789,7 @@ export class RunService {
             const ids = input.attachmentIds ?? [];
 
             if (!words && ids.length === 0) {
-                throw invalid('The answer is empty');
+                throw invalid('The answer is empty', undefined, { key: 'daemon_59a74f053cdf' });
             }
         }
 
@@ -797,19 +802,20 @@ export class RunService {
             }
 
             if (item.body.state !== undefined) {
-                throw conflict('This question is no longer open');
+                throw conflict('This question is no longer open', undefined, { key: 'daemon_6017ec92f788' });
             }
 
             if (item.body.answer !== undefined) {
-                throw conflict('This question has already been answered');
+                throw conflict('This question has already been answered', undefined, { key: 'daemon_b46ec22ea9ae' });
             }
 
             const resolve = this.answers.get(questionId);
 
             if (item.body.durable) {
-                if (run.status !== 'waiting_user') throw conflict('The run is not waiting for an answer');
+                if (run.status !== 'waiting_user')
+                    throw conflict('The run is not waiting for an answer', undefined, { key: 'daemon_4ad4086fa761' });
             } else if (run.status !== 'waiting_user' || !resolve) {
-                throw conflict('The run is not waiting for an answer');
+                throw conflict('The run is not waiting for an answer', undefined, { key: 'daemon_4ad4086fa761' });
             }
 
             const questions = item.body.questions;
@@ -820,11 +826,17 @@ export class RunService {
 
             if (input.answers !== undefined) {
                 if (!questions?.length) {
-                    throw invalid('This question does not take per-question answers');
+                    throw invalid('This question does not take per-question answers', undefined, {
+                        key: 'daemon_33a385cb9c1e',
+                    });
                 }
                 const expectedIds = new Set(questions.map(q => q.id));
                 for (const key of Object.keys(input.answers)) {
-                    if (!expectedIds.has(key)) throw invalid(`Unknown question: ${key}`);
+                    if (!expectedIds.has(key))
+                        throw invalid(`Unknown question: ${key}`, undefined, {
+                            key: 'daemon_5d30b2d214cc',
+                            values: { value0: key },
+                        });
                 }
                 const seenFiles = new Set<string>();
                 storedAnswers = {};
@@ -833,14 +845,21 @@ export class RunService {
 
                 for (const question of questions) {
                     const entry = input.answers[question.id];
-                    if (!entry) throw invalid(`Missing answer for question: ${question.id}`);
+                    if (!entry)
+                        throw invalid(`Missing answer for question: ${question.id}`, undefined, {
+                            key: 'daemon_c64e326830fd',
+                            values: { value0: question.id },
+                        });
                     const entryWords = entry.answer.trim();
                     const entryIds = entry.attachmentIds ?? [];
                     if (!entryWords && entryIds.length === 0) {
-                        throw invalid('The answer is empty');
+                        throw invalid('The answer is empty', undefined, { key: 'daemon_59a74f053cdf' });
                     }
                     for (const fileId of entryIds) {
-                        if (seenFiles.has(fileId)) throw invalid('A file cannot be attached to more than one question');
+                        if (seenFiles.has(fileId))
+                            throw invalid('A file cannot be attached to more than one question', undefined, {
+                                key: 'daemon_674a0b243542',
+                            });
                         seenFiles.add(fileId);
                     }
                     const claimed = this.claimAnswerFiles(run, entryIds);
@@ -865,7 +884,7 @@ export class RunService {
                               .join('\n');
             } else {
                 if ((questions?.length ?? 0) > 1) {
-                    throw invalid('Answer every question');
+                    throw invalid('Answer every question', undefined, { key: 'daemon_12cf8c66080b' });
                 }
                 words = (input.answer ?? '').trim();
                 allFiles = this.claimAnswerFiles(run, input.attachmentIds ?? []);
@@ -910,7 +929,7 @@ export class RunService {
 
         if (files.length > 0) {
             if (!run.chatId) {
-                throw invalid('This run has no chat to keep files in');
+                throw invalid('This run has no chat to keep files in', undefined, { key: 'daemon_71fa98c2368d' });
             }
 
             this.attachments.markSent(files, run.chatId, run.id);
@@ -935,17 +954,21 @@ export class RunService {
             }
 
             if (item.body.state !== 'open') {
-                throw conflict('This approval has already been decided or withdrawn');
+                throw conflict('This approval has already been decided or withdrawn', undefined, {
+                    key: 'daemon_7edcf690407d',
+                });
             }
 
             if (!item.body.decisions.includes(decision)) {
-                throw invalid('The agent did not offer that answer');
+                throw invalid('The agent did not offer that answer', undefined, { key: 'daemon_39fdf2f9b60c' });
             }
 
             const waiting = this.approvals.get(approvalId);
 
             if (!waiting) {
-                throw conflict('The agent is no longer waiting for this approval');
+                throw conflict('The agent is no longer waiting for this approval', undefined, {
+                    key: 'daemon_925d854cfbb9',
+                });
             }
 
             updateItem(this.store, runId, item.seq, { ...item.body, state: 'decided', decision });
@@ -1091,7 +1114,9 @@ export class RunService {
 
             if (run.origin === 'native' && isActive(run.status)) {
                 if (!this.stopAlone(run, reason)) {
-                    throw conflict('A sub-agent runs inside its parent run; cancel the parent run instead');
+                    throw conflict('A sub-agent runs inside its parent run; cancel the parent run instead', undefined, {
+                        key: 'daemon_a9c4ab97dc43',
+                    });
                 }
 
                 // Claude's adapter ends that sub-agent and leaves the ones it started working, so each of them is asked too: the Stop is of the whole branch.
@@ -1290,7 +1315,12 @@ export class RunService {
                 updateItem(this.store, run.id, pending.seq, body);
                 for (const item of listRunningTools(this.store.db, run.id)) {
                     if (item.body.kind === 'tool')
-                        updateItem(this.store, run.id, item.seq, { ...item.body, state: 'error', error: STOPPED_TOOL });
+                        updateItem(this.store, run.id, item.seq, {
+                            ...item.body,
+                            state: 'error',
+                            error: STOPPED_TOOL,
+                            errorMessage: STOPPED_TOOL_MESSAGE,
+                        });
                 }
                 for (const item of listOpenThoughts(this.store.db, run.id)) {
                     if (item.body.kind === 'reasoning')
@@ -1326,7 +1356,12 @@ export class RunService {
 
                 for (const { seq, body } of listRunningTools(this.store.db, run.id)) {
                     if (body.kind === 'tool') {
-                        updateItem(this.store, run.id, seq, { ...body, state: 'error', error: STOPPED_TOOL });
+                        updateItem(this.store, run.id, seq, {
+                            ...body,
+                            state: 'error',
+                            error: STOPPED_TOOL,
+                            errorMessage: STOPPED_TOOL_MESSAGE,
+                        });
                     }
                 }
 
@@ -1371,6 +1406,7 @@ export class RunService {
                         type: 'notice',
                         level: 'warn',
                         text: `The daemon restarted; ${count} ${count === 1 ? 'run was' : 'runs were'} interrupted`,
+                        textMessage: { key: 'daemon_restarted', values: { count } },
                     },
                     undefined,
                     owner,
@@ -1530,7 +1566,10 @@ export class RunService {
         const project = getProject(this.store.db, run.projectId);
 
         if (!project) {
-            throw invalid(`Space ${run.projectId} of run ${run.id} is gone`);
+            throw invalid(`Space ${run.projectId} of run ${run.id} is gone`, undefined, {
+                key: 'daemon_79faa5fe8ced',
+                values: { value0: run.projectId, value1: run.id },
+            });
         }
 
         return project;

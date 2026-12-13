@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { GridListItem, RowControls } from '@clowdy/components/List';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
 
 import styles from './AgentList.module.css';
@@ -30,7 +31,7 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
                     truncate
                     className={styles.groupToggle}
                     contentClassName={styles.groupToggleContent}
-                    aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${text}`}
+                    aria-label={`${collapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${text}`}
                     aria-expanded={!collapsed}
                     onPress={onToggle}
                 >
