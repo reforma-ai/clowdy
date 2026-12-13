@@ -33,7 +33,7 @@ import type { GitHubRepo, GitPullRequestInfo } from '@clowdy/protocol';
 import type { PlaceFacts } from './gitFacts';
 
 /** Shown when this button must not push because the daemon has not verified the push destination. */
-const PUSH_FIRST = 'Push the commits to origin first';
+const pushFirst = m.desktop_git_pull_request_push_first;
 
 function sameRepository(left: GitHubRepo | undefined, right: GitHubRepo | undefined): boolean {
     return (
@@ -142,10 +142,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 const destination = await transport.getGitPullRequest(facts.key.projectId, place);
                 if (request?.signal.aborted) return;
                 if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
-                    throw new Error('Cannot verify the push destination. Refresh and try again');
+                    throw new Error(m.desktop_git_push_destination_unverified());
                 }
                 if (!mayPush(destination, kind)) {
-                    throw new Error(PUSH_FIRST);
+                    throw new Error(pushFirst());
                 }
                 await transport.pushGit(facts.key.projectId, place, { branch, commit });
             }
@@ -169,7 +169,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 throw changed;
             }
             if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
-                throw new Error('Cannot verify the push destination. Refresh and try again');
+                throw new Error(m.desktop_git_push_destination_unverified());
             }
             if (openPullRequest(destination.pullRequest?.state)) {
                 throw new Error(m.desktop_git_request_existing({ request: words.request }));
@@ -375,7 +375,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         size: 'sm' as const,
         isPending: facts.creatingPullRequest && !generating,
         isDisabled: generating ? creation.stopping : facts.creatingPullRequest || held || pushUnverified,
-        disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? PUSH_FIRST : undefined,
+        disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? pushFirst() : undefined,
         'aria-label': generating
             ? m.desktop_git_request_stop_generation({ request: words.request })
             : m.desktop_git_request_generate({ request: words.short }),

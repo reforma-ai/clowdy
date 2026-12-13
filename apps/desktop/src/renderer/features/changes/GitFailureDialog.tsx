@@ -46,7 +46,7 @@ export function showGitFailure(
 /** Retry only the branch that failed, and explain when the checkout is busy. */
 export function retryGitSync(remote: RemoteActions, branch: string): void {
     if (remote.facts.switching || remote.facts.creatingPullRequest) {
-        throw new Error('The checkout is busy. Try again when it is ready');
+        throw new Error(m.desktop_git_checkout_busy());
     }
     void remote.sync({ branch });
 }

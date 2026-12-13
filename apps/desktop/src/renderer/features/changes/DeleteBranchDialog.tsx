@@ -85,7 +85,7 @@ export async function openDeleteBranch(
         });
 
     try {
-        if (options?.localOnly && remote) throw new Error('Remote deletion unavailable');
+        if (options?.localOnly && remote) throw new Error(localizedMessages.desktop_git_remote_delete_unavailable());
         const preview = await transport.deleteGitBranch(key.projectId, place, {
             action: 'preview',
             branch,
@@ -93,13 +93,15 @@ export async function openDeleteBranch(
         });
         if (!isCurrent()) return;
 
-        if (preview.state !== 'preview' || preview.branch !== branch) throw new Error("Couldn't inspect the branch");
+        if (preview.state !== 'preview' || preview.branch !== branch)
+            throw new Error(localizedMessages.desktop_git_branch_inspect_failed());
         if (preview.blocked) throw new Error(preview.blocked);
         if (remote ? preview.localCommit || !preview.originCommit : !preview.localCommit)
-            throw new Error("Couldn't inspect the branch");
-        if (model.busy) throw new Error('A branch operation is running');
+            throw new Error(localizedMessages.desktop_git_branch_inspect_failed());
+        if (model.busy) throw new Error(localizedMessages.desktop_git_branch_operation_busy());
 
-        if (options?.localOnly && preview.switchTo) throw new Error('Cannot delete the checked-out branch');
+        if (options?.localOnly && preview.switchTo)
+            throw new Error(localizedMessages.desktop_git_delete_checked_out_unavailable());
         const choice = { origin: remote };
         const shown = options?.localOnly ? { ...preview, originCommit: undefined, originUnmerged: undefined } : preview;
         openConfirmModal(
@@ -134,8 +136,8 @@ export async function openDeleteBranch(
                     void (async () => {
                         try {
                             if (options?.canConfirm && !options.canConfirm())
-                                throw new Error('Workspace changed; reopen the confirmation');
-                            if (model.busy) throw new Error('A branch operation is running');
+                                throw new Error(localizedMessages.desktop_git_workspace_changed_reopen());
+                            if (model.busy) throw new Error(localizedMessages.desktop_git_branch_operation_busy());
                             const result = await model.around(undefined, () =>
                                 transport.deleteGitBranch(key.projectId, place, {
                                     action: 'delete',

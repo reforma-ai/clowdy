@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, removeStored, writeStored } from '../../stores/storage';
@@ -66,7 +67,7 @@ export async function currentPullRequestAttribution(transport: AttributionTransp
     const storage = browserStorage();
     if (readStored(storage, PR_ATTRIBUTION_KEY) === false) {
         const result = await transport.setPullRequestAttribution(false, true);
-        if (result.enabled) throw new Error('The saved attribution preference differs from this daemon’s setting');
+        if (result.enabled) throw new Error(m.desktop_git_attribution_preference_mismatch());
         clearLegacyPullRequestAttribution();
         return false;
     }

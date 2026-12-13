@@ -217,7 +217,7 @@ const StashDialog = observer(function StashDialog({
             initialFocus: 'cancel',
             errorIn: 'dialog',
             onConfirm: async () => {
-                if (!permissions.remove()) throw new Error('Workspace operation unavailable');
+                if (!permissions.remove()) throw new Error(m.desktop_git_stash_operation_unavailable());
                 const outcome = await stashes.remove(stash);
 
                 if (!outcome.ok)

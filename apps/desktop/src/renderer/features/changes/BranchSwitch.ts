@@ -129,7 +129,7 @@ export class BranchSwitch {
 
         try {
             if (createOnly && (!create || !this.transport.createGitBranch))
-                throw new Error('Branch creation is unavailable');
+                throw new Error(m.desktop_git_branch_create_unavailable());
             const result =
                 createOnly && create && this.transport.createGitBranch
                     ? await this.transport.createGitBranch(key.projectId, placeRef(key), branch, create)

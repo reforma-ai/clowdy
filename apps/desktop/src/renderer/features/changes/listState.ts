@@ -46,11 +46,11 @@ export const LIST_TEXT = {
 export function baseStateWords(state: GitBaseState | undefined): string | undefined {
     switch (state) {
         case 'unborn':
-            return 'The branch has no commits yet';
+            return m.desktop_git_branch_has_no_commits();
         case 'no_base':
             return m.desktop_conversation_there_is_no_base_branch_to_compare_with_yet();
         case 'no_merge_base':
-            return 'The branch shares no history with its base';
+            return m.desktop_git_branch_has_no_common_history();
         default:
             return undefined;
     }

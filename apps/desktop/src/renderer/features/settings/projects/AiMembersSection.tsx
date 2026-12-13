@@ -32,7 +32,7 @@ export const SpaceAiMembers = observer(function SpaceAiMembers({ project }: { pr
         <MembersSection
             members={project.settings.aiMembers ?? []}
             save={async member => {
-                if (backends.linkOf(project.id)) throw new Error('The Space backend changed');
+                if (backends.linkOf(project.id)) throw new Error(m.desktop_project_ai_members_backend_changed());
                 const result = await root.command({ type: 'project.update', projectId: project.id, aiMember: member });
                 if (!result.ok) throw new Error(displayError(result.error));
             }}
@@ -133,9 +133,9 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
             members={members}
             canManage={canManage}
             save={async member => {
-                if (!mounted.current || !current()) throw new Error('The Space backend changed');
-                if (!authority.current) throw new Error('Only Organization administrators can manage AI members');
-                if (writing.current) throw new Error('AI members are being updated');
+                if (!mounted.current || !current()) throw new Error(m.desktop_project_ai_members_backend_changed());
+                if (!authority.current) throw new Error(m.desktop_project_ai_members_admin_required());
+                if (writing.current) throw new Error(m.desktop_project_ai_members_saving());
                 writing.current = true;
                 ++reads.current;
                 try {
@@ -147,7 +147,7 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
                     authority.current = policy.canEditPolicy === true;
                     if (mounted.current) setCanManage(authority.current);
                     if (!mounted.current || !current() || !authority.current)
-                        throw new Error('AI member management unavailable');
+                        throw new Error(m.desktop_project_ai_members_unavailable());
                     const saved = await backends.request<AiMember>(connection.id, 'POST', path, member);
                     if (mounted.current && current())
                         setMembers(previous => [...(previous ?? []).filter(item => item.id !== saved.id), saved]);

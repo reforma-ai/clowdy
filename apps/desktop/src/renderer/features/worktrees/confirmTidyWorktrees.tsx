@@ -265,14 +265,14 @@ export function confirmTidyWorktrees({
                 try {
                     const target = { root, projectId, folderId, path: row.path, deferRefresh: true };
                     const read = await readRemoval(target, { worktree: row, chats });
-                    if (read.forgotten) throw new Error('Git no longer lists this worktree. Remove it individually');
+                    if (read.forgotten) throw new Error(m.desktop_worktree_tidy_forgotten());
                     const expectedChats = chats.affected.map(chat =>
                         archivedByThisAction.has(chat.id) && chat.archivedAt === undefined
                             ? { ...chat, archivedAt: 1 }
                             : chat
                     );
                     if (read.drift.branch || read.drift.chats || chatPreviewChanged(expectedChats, read.chats.affected))
-                        throw new Error('The worktree or linked chats changed. Try again');
+                        throw new Error(m.desktop_worktree_tidy_changed());
                     const origin = origins.get(keyOf(folderId, row.path));
                     if (safe) {
                         const result = await runWorktreeRemoval(root, {

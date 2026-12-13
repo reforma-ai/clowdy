@@ -247,13 +247,13 @@ function BranchMergeDialog({
                     ...(method !== 'merge' && { strategy: method }),
                 });
 
-                if (response.state !== 'preview') throw new Error("Couldn't compare the branches");
+                if (response.state !== 'preview') throw new Error(m.desktop_git_compare_branches_failed());
                 if (
                     (method === 'squash' || method === 'rebase') &&
                     response.mode !== method &&
                     response.mode !== 'up-to-date'
                 )
-                    throw new Error(`Update Clowdy to use ${STRATEGIES[method].label}`);
+                    throw new Error(m.desktop_git_branch_action_update_required({ action: STRATEGIES[method].label }));
                 if (round === previewRound.current) setPreview(response);
             } catch (error) {
                 if (round === previewRound.current) setFailure(failureOf(error));
@@ -295,7 +295,7 @@ function BranchMergeDialog({
                         .find(project => project.projectId === projectId)
                         ?.folders.find(folder => folder.folderId === placeKey.folderId);
                     if (!folder?.exists || folder.detached || !folder.branch || folder.branch === current)
-                        throw new Error('The main checkout is no longer on a different branch');
+                        throw new Error(m.desktop_git_main_checkout_branch_changed());
 
                     preferredCheckout = folder.branch;
                 }
@@ -461,7 +461,7 @@ function BranchMergeDialog({
                     return;
 
                 default:
-                    throw new Error("Couldn't apply the branch action");
+                    throw new Error(m.desktop_git_apply_branch_action_failed());
             }
         } catch (error) {
             if (action === 'merge') setPreview(undefined);
@@ -617,7 +617,7 @@ function BranchMergeDialog({
                                 },
                             });
                     } else notice = () => toast.success({ message: mergeMessage(response.target) });
-                } else throw new Error("Couldn't apply the branch action");
+                } else throw new Error(m.desktop_git_apply_branch_action_failed());
             } catch (error) {
                 const cause = failureOf(error);
                 const saved = outcome;
