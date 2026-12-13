@@ -27,7 +27,13 @@ import { placeChangesOf } from './PlaceChanges';
 import { remoteActionsOf } from './RemoteActions';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
-import type { GitPullRequestSummary, GitRemoteResult, GitSyncProgress, GitSyncResult } from '@clowdy/protocol';
+import type {
+    GitBranchMergeResult,
+    GitPullRequestSummary,
+    GitRemoteResult,
+    GitSyncProgress,
+    GitSyncResult,
+} from '@clowdy/protocol';
 import type { FixtureGitWritesOptions } from '../../daemon/fixtureGitWrites';
 import type { Place } from '../sidePanel/currentPlace';
 import type { PlaceChanges } from './PlaceChanges';
@@ -205,6 +211,7 @@ afterEach(async () => {
     stop?.();
     store.dispose();
     sourceControlPreferences.setAutoSync(true);
+    sourceControlPreferences.setSmartMode(true);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -1541,15 +1548,15 @@ describe('merging branches from the sync menu', () => {
         await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
+        expect(dialog()).toBeNull();
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
-        await press(closeButton());
-        await settle();
         await act(async () => releaseMerge.resolve());
         await settle();
         expect(sync).toHaveBeenCalledTimes(1);
         expect(dialog()).toBeNull();
         await act(async () => releaseSync.resolve());
         await settle();
+        expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(2);
         expect(dialog()).toBeNull();
     });
 
@@ -1667,6 +1674,96 @@ describe('merging branches from the sync menu', () => {
         });
         expect(dialog()).toBeNull();
         expect(info).toHaveBeenCalledWith({ message: 'Merge into clowdy/ab12cd34 aborted' });
+    });
+
+    it('queues an outgoing merge behind an active update and passes recheck and autoUpdateSource', async () => {
+        await start({ gitWrites: { clean: true, remote: 'behind' } });
+        const updateReply = Promise.withResolvers<GitRemoteResult>();
+        const events: string[] = [];
+        vi.spyOn(transport, 'updateGit').mockImplementationOnce(() => {
+            events.push('update:start');
+            return updateReply.promise;
+        });
+        const applyMerge = transport.branchMergeGit.bind(transport);
+        const merge = vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (proj, place, req) => {
+            if (req.action === 'merge') events.push('merge:start');
+            return applyMerge(proj, place, req);
+        });
+
+        await openMenu();
+        await press(item(updateLabel));
+        expect(events).toEqual(['update:start']);
+
+        await open('Merge into main worktree…');
+        await press(button('Merge'));
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(events).toEqual(['update:start']);
+
+        await act(async () => updateReply.resolve({ state: 'done', action: 'update', pulled: 0 }));
+        await settle();
+
+        expect(events).toEqual(['update:start', 'merge:start']);
+        expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({
+            action: 'merge',
+            direction: 'into',
+            recheck: true,
+            autoUpdateSource: true,
+        });
+    });
+
+    it('queues a second outgoing merge onto the same destination instead of ignoring the press', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const firstReply = Promise.withResolvers<GitBranchMergeResult>();
+        const applyMerge = transport.branchMergeGit.bind(transport);
+        let mergeCalls = 0;
+        const merge = vi.spyOn(transport, 'branchMergeGit').mockImplementation((proj, place, req) => {
+            if (req.action === 'merge' && ++mergeCalls === 1) return firstReply.promise;
+            return applyMerge(proj, place, req);
+        });
+
+        await open('Merge into main worktree…');
+        await press(button('Merge'));
+        await settle();
+        expect(dialog()).toBeNull();
+        expect(mergeCalls).toBe(1);
+
+        await open('Merge into main worktree…');
+        await press(button('Merge'));
+        await settle();
+        expect(dialog()).toBeNull();
+        expect(mergeCalls).toBe(1);
+
+        await act(async () =>
+            firstReply.resolve({ state: 'done', target: 'main', commit: 'a'.repeat(40), canPush: false })
+        );
+        await settle();
+
+        expect(mergeCalls).toBe(2);
+        expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(2);
+    });
+
+    it('skips pre-preview fetch and autoUpdateSource when Smart mode is off', async () => {
+        sourceControlPreferences.setSmartMode(false);
+        await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        const fetch = vi.spyOn(transport, 'fetchGit');
+        const merge = vi.spyOn(transport, 'branchMergeGit');
+
+        await open('Merge from branch…');
+        expect(fetch).not.toHaveBeenCalled();
+        await openPicker();
+        expect(option('origin/feature/search')).toBeDefined();
+        await press(closeButton());
+        await settle();
+
+        await open('Merge into branch…');
+        await press(button('Merge'));
+        await settle();
+
+        const mergeCall = merge.mock.calls.find(call => call[2].action === 'merge')?.[2];
+        expect(mergeCall).toMatchObject({ action: 'merge', recheck: true });
+        expect(mergeCall && 'autoUpdateSource' in mergeCall ? mergeCall.autoUpdateSource : undefined).toBeUndefined();
     });
 
     it('asks before aborting from the sidebar and leaves conflicts alone on Cancel', async () => {

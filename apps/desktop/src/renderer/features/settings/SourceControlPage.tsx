@@ -184,12 +184,26 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Sync after commit and merge"
-                        description="Bring in new commits from origin and send yours after committing or merging branches"
+                        description="Bring in new commits from origin and push yours when committing, updating, or merging branches"
                     >
                         <Switch
                             size="sm"
                             isSelected={sourceControlPreferences.autoSync}
                             onChange={enabled => sourceControlPreferences.setAutoSync(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Smart mode">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Smart mode"
+                        description="Fetch origin before branch previews and update your branch from the target before merging into it"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.smartMode}
+                            onChange={enabled => sourceControlPreferences.setSmartMode(enabled)}
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>

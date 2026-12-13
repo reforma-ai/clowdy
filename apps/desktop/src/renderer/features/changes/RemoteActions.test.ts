@@ -264,4 +264,48 @@ describe('the moves of a place to and from origin', () => {
             )
         ).not.toBe(kept);
     });
+
+    it('serializes write actions across worktrees in the same repository', async () => {
+        const updateReply = Promise.withResolvers<GitRemoteResult>();
+        const syncReply = Promise.withResolvers<GitSyncResult>();
+        const events: string[] = [];
+        const transport = {
+            fetchGit: vi.fn(async (): Promise<GitRemoteResult> => ({ state: 'done', action: 'fetch' })),
+            pullGit: vi.fn(async (): Promise<GitRemoteResult> => ({ state: 'done', action: 'pull', pulled: 0 })),
+            updateGit: vi.fn(() => {
+                events.push('update:start');
+                return updateReply.promise;
+            }),
+            syncGit: vi.fn(() => {
+                events.push('sync:start');
+                return syncReply.promise;
+            }),
+        };
+        const refresh = vi.fn();
+        const factsA = new PlaceFacts({ projectId: 'prj_a', folderId: 'fld_b', workspaceId: 'wks_a' }, {
+            getGitStatus: vi.fn(),
+            getGitChanges: vi.fn(),
+            getGitPullRequest: vi.fn(),
+        } as never);
+        const factsB = new PlaceFacts({ projectId: 'prj_a', folderId: 'fld_b', workspaceId: 'wks_b' }, {
+            getGitStatus: vi.fn(),
+            getGitChanges: vi.fn(),
+            getGitPullRequest: vi.fn(),
+        } as never);
+        const actionsA = new RemoteActions(factsA, transport as unknown as RemoteTransport, refresh);
+        const actionsB = new RemoteActions(factsB, transport as unknown as RemoteTransport, refresh);
+
+        const first = actionsA.run('update');
+        const second = actionsB.sync({ branch: 'main' });
+
+        expect(events).toEqual(['update:start']);
+        expect(transport.syncGit).not.toHaveBeenCalled();
+
+        updateReply.resolve({ state: 'done', action: 'update', pulled: 0 });
+        await first;
+        expect(events).toEqual(['update:start', 'sync:start']);
+
+        syncReply.resolve(SYNCED);
+        await second;
+    });
 });

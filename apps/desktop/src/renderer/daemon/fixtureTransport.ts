@@ -961,7 +961,8 @@ export class FixtureTransport implements Transport {
 
         if (request.action === 'preview') return preview;
 
-        if (request.sourceCommit !== sourceCommit || request.targetCommit !== targetCommit)
+        const allowMoved = request.recheck === true || request.autoUpdateSource === true;
+        if (!allowMoved && (request.sourceCommit !== sourceCommit || request.targetCommit !== targetCommit))
             throw new TransportError('The branches moved since the preview', 409);
 
         if (mode === 'up-to-date') return { state: 'done', target, commit: targetCommit, canPush: false };

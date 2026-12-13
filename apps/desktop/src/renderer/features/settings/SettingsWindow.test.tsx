@@ -274,6 +274,24 @@ describe('Settings', () => {
         }
     });
 
+    it('enables Smart mode by default and remembers when it is turned off', async () => {
+        store.ui.openSettings('source-control');
+        await draw();
+
+        const toggle = named<HTMLInputElement>(container, 'input', 'Smart mode')!;
+
+        expect(new SourceControlPreferences().smartMode).toBe(true);
+        expect(toggle.checked).toBe(true);
+
+        try {
+            await press(toggle);
+            expect(toggle.checked).toBe(false);
+            expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
+        } finally {
+            act(() => sourceControlPreferences.setSmartMode(true));
+        }
+    });
+
     it('offers the sleep mode in Chat and saves each choice', async () => {
         store.ui.openSettings('chat');
         await draw();
