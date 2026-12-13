@@ -104,7 +104,7 @@ export interface EstimatePropertyProps {
 export function EstimateProperty({ estimate, onChange }: EstimatePropertyProps) {
     return (
         <ChoiceProperty
-            name="Estimate"
+            name={m.desktop_workspace_estimate()}
             value={estimate}
             text={value => ESTIMATE_NAMES[value]}
             icon={<EstimateIcon />}
