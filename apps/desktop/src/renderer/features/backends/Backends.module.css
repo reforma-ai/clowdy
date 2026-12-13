@@ -169,19 +169,16 @@
     gap: var(--spacing-md);
 }
 
-.computerRow {
+.deviceCard {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md) var(--spacing-lg);
+    flex-direction: column;
+    gap: var(--spacing-lg);
 }
 
 .computerHeader {
     display: flex;
     align-items: center;
     gap: var(--spacing-lg);
-    flex: 1;
     min-width: 0;
 }
 
@@ -190,9 +187,9 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: var(--spacing-40);
-    height: var(--spacing-40);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    width: var(--spacing-44);
+    height: var(--spacing-44);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
     color: var(--color-text);
@@ -206,46 +203,85 @@
     min-width: 0;
 }
 
-.remoteToggle {
+.pairEmptyCard {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: var(--spacing-sm);
-    flex-shrink: 0;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-32) var(--spacing-xl);
+    text-align: center;
 }
 
-.remoteBlock {
+.pairEmptyIcon {
+    margin-bottom: var(--spacing-xs);
+    color: var(--color-secondary-muted-text);
+}
+
+.pairedSection {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
 }
 
-.devicesHeader {
+.pairedHeader {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-md);
 }
 
+.pairedTitle {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-sm);
+}
+
 .devicesActions {
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-xs);
     flex-shrink: 0;
 }
 
-.devicesList {
+.pairedRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-lg) var(--spacing-xl);
+}
+
+.pairedDevice {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    flex: 1;
+    min-width: 0;
+}
+
+.pairedBadge {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-36);
+    height: var(--spacing-36);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.pairedIdentity {
     display: flex;
     flex-direction: column;
+    gap: 2px;
+    min-width: 0;
 }
 
-.devicesRow {
-    padding-block: var(--spacing-md);
-}
-
-.devicesRow:last-child {
-    padding-bottom: 0;
-}
-
-.devicesRow + .devicesRow {
-    border-top: 1px solid var(--color-secondary-muted-border);
+.pairedMeta {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    flex-shrink: 0;
 }

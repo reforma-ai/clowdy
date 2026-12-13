@@ -4,11 +4,11 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Refresh } from '@clowdy/icons/14';
+import { Laptop, Plus, Refresh } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { enrolledDaemonId } from '../../../shared/daemons';
@@ -55,10 +55,8 @@ function findFallbackLocalMachine(): BackendMachineView | undefined {
     return undefined;
 }
 
-function controllerDetails(controller: BackendMachineController, now: number): string {
-    const parts = [platformLabel(controller.platform), controller.userName];
-    if (controller.lastSeenAt !== null) parts.push(`active ${formatAgo(controller.lastSeenAt, now)}`);
-    return parts.join(', ');
+function controllerDetails(controller: BackendMachineController): string {
+    return `${platformLabel(controller.platform)}, ${controller.userName}`;
 }
 
 function splitModel(model: string | undefined): { title?: string; detail?: string } {
@@ -90,7 +88,6 @@ function machineSubtitle(
  */
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
-    const switchLabelId = useId();
     const [openingPairing, setOpeningPairing] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
@@ -258,14 +255,14 @@ export const MachinesPage = observer(function MachinesPage() {
                 title={computerTitle}
                 description={`Let another computer or phone connect to ${computerPhrase} remotely`}
             >
-                <SettingsLayout.Card as="section" divided aria-label={name}>
-                    <SettingsLayout.Block className={styles.computerRow}>
+                <SettingsLayout.Card as="section" divided={false} aria-label={name}>
+                    <SettingsLayout.Block className={styles.deviceCard}>
                         <div className={styles.computerHeader}>
                             <div className={styles.computerBadge} aria-hidden>
                                 <PlatformIcon size={20} />
                             </div>
                             <div className={styles.computerIdentity}>
-                                <Text variant="heading-5" truncate>
+                                <Text variant="heading-4" truncate>
                                     {headline}
                                 </Text>
                                 <Text variant="xs" color="secondary">
@@ -274,86 +271,116 @@ export const MachinesPage = observer(function MachinesPage() {
                             </div>
                         </div>
                         {backends.bridge && cloud && (
-                            <div className={styles.remoteToggle}>
-                                <Text id={switchLabelId} variant="sm" color={remoteControlOn ? 'success' : 'secondary'}>
-                                    Remote access
-                                </Text>
-                                <Switch
-                                    size="sm"
-                                    aria-labelledby={switchLabelId}
-                                    isDisabled={openingPairing}
-                                    isSelected={remoteControlOn}
-                                    onChange={next => void onToggleRemoteControl(next)}
-                                />
-                            </div>
+                            <>
+                                <SettingsLayout.Card>
+                                    <SettingsLayout.Row
+                                        title="Remote access"
+                                        description={`Allow other devices to control ${computerPhrase}`}
+                                    >
+                                        <Switch
+                                            size="sm"
+                                            isDisabled={openingPairing}
+                                            isSelected={remoteControlOn}
+                                            onChange={next => void onToggleRemoteControl(next)}
+                                        />
+                                    </SettingsLayout.Row>
+                                </SettingsLayout.Card>
+
+                                {remoteControlOn &&
+                                    (controllers.length === 0 ? (
+                                        <SettingsLayout.Card className={styles.pairEmptyCard}>
+                                            <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
+                                            <Text variant="md" weight="medium">
+                                                Pair a device
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                {`Use a pairing code to access ${computerPhrase} from another device`}
+                                            </Text>
+                                            <Button
+                                                variant="transparent"
+                                                color="secondary"
+                                                size="sm"
+                                                isPending={openingPairing}
+                                                onPress={() => void openPairingCode()}
+                                            >
+                                                <Plus size={14} aria-hidden />
+                                                Add device
+                                            </Button>
+                                        </SettingsLayout.Card>
+                                    ) : (
+                                        <div className={styles.pairedSection}>
+                                            <div className={styles.pairedHeader}>
+                                                <div className={styles.pairedTitle}>
+                                                    <Text variant="heading-5">Paired devices</Text>
+                                                    <Text variant="sm" color="secondary">
+                                                        {controllers.length}
+                                                    </Text>
+                                                </div>
+                                                <div className={styles.devicesActions}>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="xs"
+                                                        iconOnly
+                                                        aria-label="Refresh devices"
+                                                        isPending={refreshing}
+                                                        onPress={() => void refreshDevices()}
+                                                    >
+                                                        <Refresh size={14} aria-hidden />
+                                                    </Button>
+                                                    <Button
+                                                        variant="transparent"
+                                                        color="secondary"
+                                                        size="sm"
+                                                        isPending={openingPairing}
+                                                        onPress={() => void openPairingCode()}
+                                                    >
+                                                        <Plus size={14} aria-hidden />
+                                                        Pair device
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                            <SettingsLayout.Card as="ul" divided>
+                                                {controllers.map(controller => {
+                                                    const ControllerIcon = PLATFORM_ICONS[controller.platform];
+                                                    return (
+                                                        <li key={controller.id} className={styles.pairedRow}>
+                                                            <div className={styles.pairedDevice}>
+                                                                <div className={styles.pairedBadge} aria-hidden>
+                                                                    <ControllerIcon size={16} />
+                                                                </div>
+                                                                <div className={styles.pairedIdentity}>
+                                                                    <Text variant="sm" weight="medium" truncate>
+                                                                        {controller.name}
+                                                                    </Text>
+                                                                    <Text variant="xs" color="secondary" truncate>
+                                                                        {controllerDetails(controller)}
+                                                                    </Text>
+                                                                </div>
+                                                            </div>
+                                                            <div className={styles.pairedMeta}>
+                                                                {controller.lastSeenAt !== null && (
+                                                                    <Text variant="xs" color="secondary">
+                                                                        {`Last seen ${formatAgo(controller.lastSeenAt, backends.now)}`}
+                                                                    </Text>
+                                                                )}
+                                                                <Button
+                                                                    variant="bordered"
+                                                                    color="secondary"
+                                                                    size="sm"
+                                                                    onPress={() => confirmRevokeController(controller)}
+                                                                >
+                                                                    Revoke access
+                                                                </Button>
+                                                            </div>
+                                                        </li>
+                                                    );
+                                                })}
+                                            </SettingsLayout.Card>
+                                        </div>
+                                    ))}
+                            </>
                         )}
                     </SettingsLayout.Block>
-                    {backends.bridge && cloud && remoteControlOn && (
-                        <SettingsLayout.Block className={styles.remoteBlock}>
-                            <div className={styles.devicesHeader}>
-                                <Text variant="sm" weight="medium">
-                                    {`Devices that can control ${computerPhrase}`}
-                                </Text>
-                                <div className={styles.devicesActions}>
-                                    <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        iconOnly
-                                        aria-label="Refresh devices"
-                                        isPending={refreshing}
-                                        onPress={() => void refreshDevices()}
-                                    >
-                                        <Refresh size={14} aria-hidden />
-                                    </Button>
-                                    <Button
-                                        variant="bordered"
-                                        color="secondary"
-                                        size="sm"
-                                        isPending={openingPairing}
-                                        onPress={() => void openPairingCode()}
-                                    >
-                                        Get a pairing code
-                                    </Button>
-                                </div>
-                            </div>
-
-                            {controllers.length === 0 ? (
-                                <Text variant="xs" color="secondary">
-                                    {`Add a device to control ${computerPhrase} remotely`}
-                                </Text>
-                            ) : (
-                                <div className={styles.devicesList}>
-                                    {controllers.map(controller => {
-                                        const ControllerIcon = PLATFORM_ICONS[controller.platform];
-                                        return (
-                                            <SettingsLayout.Row
-                                                key={controller.id}
-                                                inset={false}
-                                                className={styles.devicesRow}
-                                                title={
-                                                    <RowTitle
-                                                        icon={<ControllerIcon size={14} aria-hidden />}
-                                                        name={controller.name}
-                                                    />
-                                                }
-                                                description={controllerDetails(controller, backends.now)}
-                                            >
-                                                <Button
-                                                    variant="bordered"
-                                                    color="secondary"
-                                                    size="sm"
-                                                    aria-label={`Remove ${controller.name}`}
-                                                    onPress={() => confirmRevokeController(controller)}
-                                                >
-                                                    Remove
-                                                </Button>
-                                            </SettingsLayout.Row>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </SettingsLayout.Block>
-                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             {backends.bridge && cloud && (
