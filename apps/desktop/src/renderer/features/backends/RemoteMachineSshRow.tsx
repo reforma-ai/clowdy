@@ -176,8 +176,8 @@ export function RemoteMachineSshRow({
     };
 
     const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating, checkingInstall, installChecked);
-    const showNotInstalled = Boolean(needsInstallCheck && !isInstalling && (checkingInstall || installChecked));
-    const showFailureRow = Boolean(!isInstalling && !showNotInstalled && status.state === 'failed');
+    const showNotInstalled = Boolean(needsInstallCheck && !isInstalling && !checkingInstall && installChecked);
+    const showFailureRow = Boolean(!isInstalling && !checkingInstall && !showNotInstalled && status.state === 'failed');
     const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
     const showInstallError = Boolean(showNotInstalled && installError);
     const showInstallingNote = Boolean(isInstalling && status.state !== 'failed');
@@ -318,30 +318,19 @@ export function RemoteMachineSshRow({
                     )}
                     {showNotInstalled && (
                         <div className={styles.sshInstallRow}>
-                            <Text
-                                variant="sm"
-                                color="secondary"
-                                className={styles.sshDetailText}
-                                role={checkingInstall ? 'status' : undefined}
-                            >
-                                {checkingInstall
-                                    ? `Checking whether Clowdy server is installed on ${environment.host}…`
-                                    : `Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
+                            <Text variant="sm" color="secondary" className={styles.sshDetailText}>
+                                {`Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
                             </Text>
                             <Button
                                 variant="filled"
                                 color="contrast"
                                 size="sm"
                                 spinnerPlacement="start"
-                                isPending={isInstalling || running === 'install' || checkingInstall}
-                                isDisabled={(running !== undefined && running !== 'install') || !installChecked}
+                                isPending={isInstalling || running === 'install'}
+                                isDisabled={running !== undefined && running !== 'install'}
                                 onPress={confirmInstallServer}
                             >
-                                {isInstalling || running === 'install'
-                                    ? 'Installing'
-                                    : checkingInstall
-                                      ? 'Checking'
-                                      : 'Install server'}
+                                {isInstalling || running === 'install' ? 'Installing' : 'Install server'}
                             </Button>
                         </div>
                     )}
