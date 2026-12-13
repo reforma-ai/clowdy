@@ -204,7 +204,7 @@ export function ChangesItem({
                             placement="right top"
                             offset={2}
                             spacing="xs"
-                            width={280}
+                            width={menu.fitContent ? undefined : 280}
                         >
                             <div
                                 ref={menuRef}

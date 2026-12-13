@@ -4,7 +4,7 @@ import { Copy } from '@clowdy/icons/14';
 
 import { useKindOnDisk } from '../files/useKindOnDisk';
 import { type Place, placePath } from '../sidePanel/currentPlace';
-import { ExtraMenuSection, type OpenMenuExtra, OpenWithMenu } from './OpenWithMenu';
+import { ExtraMenuSection, type OpenMenuExtra, OpenWithMenu, type OpenWithMenuProps } from './OpenWithMenu';
 import { openEffects } from './openApps';
 import { absolutePath, type OpenTarget } from './openTarget';
 import { useFolderGit } from './useFolderGit';
@@ -38,6 +38,8 @@ export interface PathMenuProps {
     onClose?: () => void;
     /** What a screen reader calls the menu; `File actions` for a path, and a caller that opens the menu of a folder says so. */
     label?: string;
+    /** Adds the worktree's chat actions and uses the same groups as the Chats menu. */
+    chatActions?: Required<Pick<OpenWithMenuProps, 'onNewChat' | 'onArchive'>>;
 }
 
 export interface AbsentMenuProps {
@@ -99,20 +101,29 @@ export function AbsentMenu({ target, extra = [], isLooking = false, unavailable 
  * path written with no trailing slash is taken for a file until the disk says it is a folder (the terminal, `Open in Finder` and the `/tree/` page of GitHub follow). When the disk says the path is not there,
  * nothing in that menu could work on it, so it gives way to a menu of the copies of the path.
  */
-export function PathMenu({ target, extra, expectGone = false, onClose, label = 'File actions' }: PathMenuProps) {
+export function PathMenu({
+    target,
+    extra,
+    expectGone = false,
+    onClose,
+    label = 'File actions',
+    chatActions,
+}: PathMenuProps) {
     const git = useFolderGit(target.projectId, target.folder.id, target.workspace);
     const kind = useKindOnDisk(target.projectId, target, target.relative);
+    const missing = kind === null || (kind === undefined && expectGone);
 
-    if (kind === null || (kind === undefined && expectGone))
-        return <AbsentMenu target={target} extra={extra} onClose={onClose} />;
+    if (missing && !chatActions) return <AbsentMenu target={target} extra={extra} onClose={onClose} />;
 
     return (
         <OpenWithMenu
             target={kind ? { ...target, kind } : target}
             git={git}
+            missing={missing}
             extra={extra}
             onClose={onClose}
             aria-label={label}
+            {...chatActions}
         />
     );
 }

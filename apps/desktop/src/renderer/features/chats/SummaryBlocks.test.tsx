@@ -975,8 +975,17 @@ describe('the commits of a branch of its own', () => {
 
 describe('the rows of the environment', () => {
     const openChat = (chatId: string) => act(() => store.ui.forProject(FIXTURE_PROJECT_ID).openChat(chatId));
+    const worktreeActions = [
+        'New chat',
+        'Archived chats',
+        'Copy path',
+        'Open in Files',
+        'Open in Terminal',
+        'Open in…',
+        'Remove worktree…',
+    ];
 
-    it('opens the path menu on a press on the folder, with the items every path menu has, and keeps Info open on a copy', async () => {
+    it('opens the Chats worktree menu on a press on the folder and keeps Info open on a copy', async () => {
         const copy = vi.spyOn(openEffects, 'copy').mockImplementation(() => undefined);
 
         await start();
@@ -985,12 +994,41 @@ describe('the rows of the environment', () => {
         await press(rowIn('Workspace', 'Folder'));
         await settle();
 
-        expect(menuLabels()).toEqual(['Open in Files', 'Open in Terminal', 'Copy path', 'Open in…']);
+        expect(menuLabels()).toEqual(worktreeActions);
 
         await press(item('Copy path'));
 
         expect(copy).toHaveBeenCalledWith(FIXTURE_WORKTREE_PATH);
         expect(infoPanel()).not.toBeNull();
+    });
+
+    it('opens the folder worktree archive and starts a new chat in that worktree from the same menu', async () => {
+        await start({
+            tweak: data => {
+                withFixtureWorktrees(data);
+                placeOf(data, 'c-6').archivedAt = Date.now();
+            },
+        });
+        await open();
+        await press(rowIn('Workspace', 'Folder'));
+        await press(item('Archived chats'));
+        await settle();
+
+        const search = document.querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!;
+        const archive = document.querySelector('[role="grid"][aria-label="Archived chats"]');
+        const chats = store.selectedProject!.chats;
+        expect(search).not.toBeNull();
+        expect(archive?.textContent).toContain(chats.get('c-10')!.title);
+        expect(archive?.textContent).not.toContain(chats.get('c-6')!.title);
+        expect(infoPanel()).not.toBeNull();
+
+        await key(search, 'Escape');
+        await press(rowIn('Workspace', 'Folder'));
+        await press(item('New chat'));
+
+        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+        expect(ui.draft).toBe(true);
+        expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: FIXTURE_WORKTREE_PATH });
     });
 
     it('keeps the folder GitHub action on reopening while its new read is pending', async () => {
@@ -1017,7 +1055,7 @@ describe('the rows of the environment', () => {
         await rightClick(rowIn('Workspace', 'Folder'));
         await settle();
 
-        expect(menuLabels()).toEqual(['Open in Files', 'Open in Terminal', 'Copy path', 'Open in…']);
+        expect(menuLabels()).toEqual(worktreeActions);
     });
 
     it('has no menu on the folder of a worktree that is not made yet', async () => {

@@ -10,15 +10,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
-import { useProjectState, useProjectUi } from '../../stores';
+import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ArchiveList } from '../agents/ArchiveButton';
+import { ancestorChats } from '../agents/agentTree';
 import { openNewChatIn } from '../agents/openNewChat';
+import { chatWorktreeKey, worktreeKey } from '../agents/worktreeCards';
 import { BranchPicker } from '../changes/BranchPicker';
 import { branchLink, openEffects, PathMenu, placeTarget, useFolderGit } from '../openWith';
+import { isSideChat } from '../sideChats/sideChatsStore';
 import { placePath } from '../sidePanel/currentPlace';
+import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import { ChangesItem as SummaryRow } from './ChangesItem';
 import styles from './SummaryBlocks.module.css';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
+import type { Chat } from '@clowdy/protocol';
 import type { SummaryMenuControls } from './SummaryRow';
 
 /** What the branch row says of the HEAD: the branch's name, or where a detached or unborn HEAD stands. */
@@ -181,31 +187,90 @@ export function BranchRow({
     );
 }
 
-/** The folder the chat works in and where it is: its name, and its path cut at its start. A press opens the menu of a path (`PathMenu`), the same as elsewhere. */
+/** The checkout the chat works in, with the same worktree actions as the Chats list. */
 export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean }) {
+    const root = useRootStore();
     const project = useProjectState();
+    const ui = useProjectUi();
     const transport = useOptionalPlaceTransport();
     const home = homeFolder.forTransport(transport);
     const { place } = git;
+    const { folder, workspace } = place;
+    const rowRef = useRef<HTMLDivElement>(null);
+    const [archiveOpen, setArchiveOpen] = useState(false);
     // A worktree that is not made yet has no path to show: the folder is what the chat stands in until its first turn.
-    const path = pending ? place.folder.path : placePath(place);
+    const path = pending ? folder.path : placePath(place);
     const target = placeTarget(project.id, place, '', 'directory');
+    const key = workspace && worktreeKey(folder.id, workspace.path);
+    const archived =
+        archiveOpen && workspace
+            ? project.chatList
+                  .filter(
+                      (chat): chat is Chat & { archivedAt: number } =>
+                          chat.archivedAt !== undefined &&
+                          (chat.workspace?.id === workspace.id || chatWorktreeKey(chat) === key) &&
+                          !isSideChat(chat) &&
+                          !ancestorChats(project.chats, chat.id).some(isSideChat)
+                  )
+                  .sort((a, b) => b.archivedAt - a.archivedAt)
+            : [];
+    const chatActions = workspace && {
+        onNewChat: () => {
+            const daemonId = root.resolveDaemonId({ projectId: project.id, workspaceId: workspace.id });
+            openNewChatIn(project, ui, folder, workspace, daemonId === root.daemons.primaryId ? null : daemonId);
+        },
+        onArchive: () => setArchiveOpen(true),
+    };
 
     return (
         <SummaryRow
-            icon={place.workspace && !pending ? <WorktreeFolder /> : <Folder />}
+            icon={workspace && !pending ? <WorktreeFolder /> : <Folder />}
             detail={<PathText className={styles.path} path={tildePath(path, home)} emphasizeName={false} />}
             pressLabel={`Folder ${git.folderName}, ${tildePath(path, home)}`}
+            pressRef={rowRef}
             menu={
                 pending
                     ? undefined
                     : {
                           label: `More for folder ${git.folderName}`,
                           opensOnPress: true,
+                          fitContent: !!workspace,
                           render: controls => (
-                              <PathMenu target={target} onClose={controls.done} label="Folder actions" />
+                              <PathMenu
+                                  target={target}
+                                  onClose={workspace ? controls.close : controls.done}
+                                  label={workspace ? 'Worktree actions' : 'Folder actions'}
+                                  chatActions={chatActions}
+                                  extra={
+                                      workspace &&
+                                      worktreeMenuExtras({
+                                          root,
+                                          projectId: project.id,
+                                          folderId: folder.id,
+                                          path,
+                                          workspaceId: workspace.id,
+                                          previewLabel: git.branch,
+                                      })
+                                  }
+                              />
                           ),
                       }
+            }
+            after={
+                workspace &&
+                !pending &&
+                archiveOpen && (
+                    <Popover
+                        triggerRef={rowRef}
+                        isOpen
+                        onOpenChange={setArchiveOpen}
+                        placement="right top"
+                        spacing="xs"
+                        width={280}
+                    >
+                        <ArchiveList chats={archived} onClose={() => setArchiveOpen(false)} showContext autoFocus />
+                    </Popover>
+                )
             }
         >
             {git.folderName}

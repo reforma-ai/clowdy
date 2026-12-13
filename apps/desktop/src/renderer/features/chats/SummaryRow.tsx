@@ -72,6 +72,8 @@ export interface SummaryRowMenu {
     render: (controls: SummaryMenuControls) => ReactNode;
     /** A press on the row opens this menu, in place of doing an action of its own: there is no "…" button then, and the right click opens the same menu. */
     opensOnPress?: boolean;
+    /** Lets the anchored Workspace menu size to the shared menu contents. */
+    fitContent?: boolean;
 }
 
 export interface SummaryRowProps {
