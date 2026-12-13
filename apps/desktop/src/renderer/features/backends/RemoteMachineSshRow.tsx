@@ -234,27 +234,6 @@ export function RemoteMachineSshRow({
                             Reconnect
                         </Button>
                     )}
-                    {needsInstallCheck && (
-                        <Button
-                            variant={installChecked ? 'filled' : 'bordered'}
-                            color={installChecked ? 'contrast' : 'secondary'}
-                            size="sm"
-                            isPending={isInstalling || running === 'install' || checkingInstall}
-                            isDisabled={running !== undefined && running !== 'install'}
-                            onPress={() => {
-                                if (installChecked) confirmInstallServer();
-                                else setCheckAttempt(attempt => attempt + 1);
-                            }}
-                        >
-                            {isInstalling || running === 'install'
-                                ? 'Installing…'
-                                : checkingInstall
-                                  ? 'Checking…'
-                                  : installChecked
-                                    ? 'Install server'
-                                    : 'Check again'}
-                        </Button>
-                    )}
                     <MenuTrigger>
                         <Button
                             variant="filling"
@@ -337,16 +316,46 @@ export function RemoteMachineSshRow({
                         </Text>
                     )}
                     {showNotInstalled && (
-                        <Text variant="sm" color="secondary" role={checkingInstall ? 'status' : undefined}>
-                            {checkingInstall
-                                ? `Checking whether Clowdy server is installed on ${environment.host}…`
-                                : `Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
-                        </Text>
+                        <div className={styles.sshInstallRow}>
+                            <Text variant="sm" color="secondary" role={checkingInstall ? 'status' : undefined}>
+                                {checkingInstall
+                                    ? `Checking whether Clowdy server is installed on ${environment.host}…`
+                                    : `Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
+                            </Text>
+                            <Button
+                                variant="filled"
+                                color="contrast"
+                                size="sm"
+                                isPending={isInstalling || running === 'install' || checkingInstall}
+                                isDisabled={(running !== undefined && running !== 'install') || !installChecked}
+                                onPress={confirmInstallServer}
+                            >
+                                {isInstalling || running === 'install'
+                                    ? 'Installing…'
+                                    : checkingInstall
+                                      ? 'Checking…'
+                                      : 'Install server'}
+                            </Button>
+                        </div>
                     )}
                     {showInstallError && (
-                        <Text variant="sm" color="danger" role="alert">
-                            {installError || checkError}
-                        </Text>
+                        <div className={styles.sshInstallRow}>
+                            <Text variant="sm" color="danger" role="alert">
+                                {installError || checkError}
+                            </Text>
+                            {!showNotInstalled && (
+                                <Button
+                                    variant="bordered"
+                                    color="secondary"
+                                    size="sm"
+                                    isPending={checkingInstall}
+                                    isDisabled={running !== undefined}
+                                    onPress={() => setCheckAttempt(attempt => attempt + 1)}
+                                >
+                                    {checkingInstall ? 'Checking…' : 'Check again'}
+                                </Button>
+                            )}
+                        </div>
                     )}
                     {showInstallingNote && (
                         <Text variant="sm" color="secondary" role="status">
