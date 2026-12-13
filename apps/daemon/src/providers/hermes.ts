@@ -49,13 +49,13 @@ export function readHermesUsage(output: string): AgentUsageWindow[] {
                 ? {
                       id: 'session',
                       label: 'Session',
-                      labelMessage: { key: 'daemon_6959b4159575', labelMessage: { key: 'daemon_1be68b5ad765' } },
+                      labelMessage: { key: 'daemon_6959b4159575' },
                   }
                 : key === 'week'
                   ? {
                         id: 'weekly',
                         label: 'Week',
-                        labelMessage: { key: 'daemon_e78041ab51a8', labelMessage: { key: 'daemon_fecdea6f1323' } },
+                        labelMessage: { key: 'daemon_e78041ab51a8' },
                     }
                   : undefined;
 

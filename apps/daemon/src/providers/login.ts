@@ -1,6 +1,6 @@
 import { spawnInOwnGroup } from '../engine/process';
 
-import type { AgentSignInSession } from '@clowdy/protocol';
+import type { AgentSignInSession, MessageDescriptor } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { AgentProcess } from '../engine/process';
 import type { Provider } from './types';
@@ -15,7 +15,8 @@ const OUTPUT_GRACE_MS = 200;
 export class SignInError extends Error {
     constructor(
         readonly kind: 'invalid' | 'conflict',
-        message: string
+        message: string,
+        readonly messageDescriptor?: MessageDescriptor
     ) {
         super(message);
     }
@@ -231,7 +232,7 @@ export class LoginSessions {
         }
 
         if (/[\r\n\0]/.test(code.trim())) {
-            throw new SignInError('invalid', 'A code is one line of text');
+            throw new SignInError('invalid', 'A code is one line of text', { key: 'daemon_e9fad61d0f4a' });
         }
 
         const text = code.trim();
