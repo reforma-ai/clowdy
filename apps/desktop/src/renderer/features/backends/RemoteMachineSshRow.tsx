@@ -49,6 +49,12 @@ function sshStatusDisplay(
     return statusView(status, environment);
 }
 
+function isSshConnected(status: RemoteStatus, environment: RemoteEnvironment): boolean {
+    if (environment.transport === 'direct') return false;
+    if (status.state === 'connected') return true;
+    return status.state === 'failed' && (status.failure === 'no-daemon' || status.failure === 'protocol-mismatch');
+}
+
 function removeSshMachine(bridge: RemoteBridge, environment: RemoteEnvironment): void {
     openConfirmModal({
         title: `Remove ${environment.name}?`,
@@ -176,6 +182,7 @@ export function RemoteMachineSshRow({
     };
 
     const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating, checkingInstall, installChecked);
+    const sshConnected = isSshConnected(status, environment);
     const showNotInstalled = Boolean(needsInstallCheck && !isInstalling && !checkingInstall && installChecked);
     const showFailureRow = Boolean(!isInstalling && !checkingInstall && !showNotInstalled && status.state === 'failed');
     const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
@@ -206,7 +213,9 @@ export function RemoteMachineSshRow({
                             <Text variant="sm" weight="medium" truncate>
                                 {environment.name}
                             </Text>
-                            <Chip size="xs">SSH</Chip>
+                            <Chip size="xs" tone={sshConnected ? 'success' : undefined}>
+                                SSH
+                            </Chip>
                         </div>
                         <Text variant="xs" color="secondary" truncate>
                             {addressOf(environment)}

@@ -472,6 +472,8 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
+        expect(sshChip?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Not installed');
         expect(text(sshRow)).toContain('Clowdy server is not installed on build.example.com yet');
         expect(text(sshRow)).not.toContain('Server unavailable');
@@ -502,6 +504,8 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
+        expect(sshChip?.getAttribute('data-tone')).toBeNull();
         expect(text(sshRow)).toContain('Key refused');
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
