@@ -660,7 +660,7 @@ describe('Machines page', () => {
         expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
     });
 
-    it('auto-checks for server updates when connected, surfaces Update server, and supports Uninstall with optional purge', async () => {
+    it('auto-checks for server updates when connected, surfaces Update server, and offers Uninstall switch inside Remove', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
@@ -694,9 +694,9 @@ describe('Machines page', () => {
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
-        const checkItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-            node.textContent?.includes('Check for server updates')
-        );
+        const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        expect(menuItems.some(node => node.textContent?.includes('Uninstall'))).toBe(false);
+        const checkItem = menuItems.find(node => node.textContent?.includes('Check for server updates'));
         ssh.checkUpdate.mockResolvedValueOnce({ version: 42, available: false });
         await press(checkItem);
         await settle();
@@ -708,24 +708,32 @@ describe('Machines page', () => {
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
-        const uninstallItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-            node.textContent?.includes('Uninstall server…')
+        const removeItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Remove')
         );
-        await press(uninstallItem);
+        await press(removeItem);
         await settle();
 
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        expect(text(dialog)).toContain('Uninstall Clowdy server from Build server?');
-        const checkbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
-        expect(checkbox.checked).toBe(false);
-        await act(async () => {
-            checkbox.click();
-        });
-        expect(checkbox.checked).toBe(true);
+        expect(text(dialog)).toContain('Remove Build server?');
+        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
+        expect(uninstallSwitch.checked).toBe(false);
+        expect(dialog.querySelector('input[type="checkbox"]:not([role="switch"])')).toBeNull();
 
-        await press(buttonNamed(dialog, 'Uninstall server'));
+        await act(async () => {
+            uninstallSwitch.click();
+        });
+        expect(uninstallSwitch.checked).toBe(true);
+        const purgeCheckbox = dialog.querySelector('input[type="checkbox"]:not([role="switch"])') as HTMLInputElement;
+        expect(purgeCheckbox.checked).toBe(false);
+        await act(async () => {
+            purgeCheckbox.click();
+        });
+        expect(purgeCheckbox.checked).toBe(true);
+
+        await press(buttonNamed(dialog, 'Remove machine'));
         await settle();
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
-        expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
+        expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
 });

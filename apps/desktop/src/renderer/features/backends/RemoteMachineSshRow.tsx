@@ -7,6 +7,7 @@ import { ConfirmModalContent, openConfirmModal, Z_INDEX } from '@clowdy/componen
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -65,53 +66,70 @@ function isSshConnected(status: RemoteStatus, environment: RemoteEnvironment): b
     return status.state === 'failed' && (status.failure === 'no-daemon' || status.failure === 'protocol-mismatch');
 }
 
-function removeSshMachine(bridge: RemoteBridge, environment: RemoteEnvironment): void {
-    openConfirmModal({
-        title: m.desktop_connections_confirm_remove({ v0: environment.name }),
-        message:
-            m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server(),
-        confirmLabel: m.desktop_connections_remove_machine(),
-        destructive: true,
-        onConfirm: async () => {
-            await bridge.remove(environment.id);
-        },
-    });
-}
-
-function UninstallServerModal({
+function RemoveMachineModal({
     bridge,
     environment,
-    onUninstalled,
+    canUninstall,
+    onRemoved,
 }: {
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
-    onUninstalled: () => void;
+    canUninstall: boolean;
+    onRemoved: () => void;
 }) {
+    const [uninstall, setUninstall] = useState(false);
     const [purge, setPurge] = useState(false);
 
     return (
         <ConfirmModalContent
-            title={m.desktop_ssh_uninstall_from({ name: environment.name })}
+            title={m.desktop_connections_confirm_remove({ v0: environment.name })}
             message={
                 <div className={styles.uninstallBody}>
                     <Text variant="sm" color="secondary">
-                        {m.desktop_ssh_uninstall_explanation({ host: environment.host })}
+                        {uninstall
+                            ? m.desktop_ssh_uninstall_explanation({ host: environment.host })
+                            : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server()}
                     </Text>
-                    <Checkbox isSelected={purge} onChange={setPurge}>
-                        {m.desktop_ssh_uninstall_delete_data()}
-                    </Checkbox>
-                    <Text variant="xs" color="secondary">
-                        {purge
-                            ? m.desktop_ssh_uninstall_purge_description()
-                            : m.desktop_ssh_uninstall_keep_description()}
-                    </Text>
+                    {canUninstall && (
+                        <Switch
+                            size="sm"
+                            isSelected={uninstall}
+                            onChange={selected => {
+                                setUninstall(selected);
+                                if (!selected) setPurge(false);
+                            }}
+                        >
+                            {m.desktop_ssh_uninstall_from_server()}
+                        </Switch>
+                    )}
+                    {canUninstall && uninstall && (
+                        <>
+                            <Checkbox isSelected={purge} onChange={setPurge}>
+                                {m.desktop_ssh_uninstall_delete_data()}
+                            </Checkbox>
+                            <Text variant="xs" color="secondary">
+                                {purge
+                                    ? m.desktop_ssh_uninstall_purge_description()
+                                    : m.desktop_ssh_uninstall_keep_description()}
+                            </Text>
+                        </>
+                    )}
                 </div>
             }
-            confirmLabel={m.desktop_ssh_uninstall_server()}
+            confirmLabel={m.desktop_connections_remove_machine()}
             destructive
             initialFocus="cancel"
             errorIn="dialog"
             onConfirm={async () => {
+                if (!uninstall) {
+                    try {
+                        await bridge.remove(environment.id);
+                        onRemoved();
+                    } catch (error) {
+                        throw new Error(reasonOf(error));
+                    }
+                    return;
+                }
                 const progress = toast.progress({
                     title: m.desktop_ssh_uninstalling_server(),
                     total: 1,
@@ -119,8 +137,9 @@ function UninstallServerModal({
                 });
                 try {
                     await bridge.uninstall(environment.id, purge);
+                    await bridge.remove(environment.id);
                     toast.success({ message: 'Server uninstalled' });
-                    onUninstalled();
+                    onRemoved();
                 } catch (error) {
                     throw new Error(reasonOf(error));
                 } finally {
@@ -375,7 +394,7 @@ export function RemoteMachineSshRow({
             });
     };
 
-    const confirmUninstallServer = () => {
+    const confirmRemoveMachine = () => {
         Modal.create({
             shadow: true,
             width: 380,
@@ -385,18 +404,15 @@ export function RemoteMachineSshRow({
             role: 'alertdialog',
             zIndex: Z_INDEX.confirm,
             component: (
-                <UninstallServerModal
+                <RemoveMachineModal
                     bridge={bridge}
                     environment={environment}
-                    onUninstalled={() => {
+                    canUninstall={canUninstall}
+                    onRemoved={() => {
                         if (useSharedCache) {
                             remoteEnvironments.setInstallCheck(environment.id, undefined);
                             remoteEnvironments.setUpdateCheck(environment.id, undefined);
                         }
-                        setUpdateCheck(undefined);
-                        setInstallChecked(false);
-                        setCheckError('');
-                        setCheckAttempt(attempt => attempt + 1);
                     }}
                 />
             ),
@@ -503,8 +519,7 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'edit') openEnvironmentDialog({ bridge, environment });
-                                    else if (key === 'uninstall') confirmUninstallServer();
-                                    else if (key === 'remove') removeSshMachine(bridge, environment);
+                                    else if (key === 'remove') confirmRemoveMachine();
                                 }}
                             >
                                 {(status.state === 'idle' || canRetry) && (
@@ -542,15 +557,6 @@ export function RemoteMachineSshRow({
                                     isDisabled={live || waiting || isUninstalling}
                                 />
                                 <MenuSeparator />
-                                {canUninstall && (
-                                    <MenuItem
-                                        id="uninstall"
-                                        text={m.desktop_ssh_uninstall_server_menu()}
-                                        icon={<Trash />}
-                                        isDanger
-                                        isDisabled={isInstallationRunning}
-                                    />
-                                )}
                                 <MenuItem
                                     id="remove"
                                     text={m.common_remove()}
