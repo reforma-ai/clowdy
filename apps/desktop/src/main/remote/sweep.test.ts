@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, test } from 'vitest';
 
+import { TUNNEL_HOLD_COMMAND } from './ssh';
 import { leftoverTunnels, listProcesses, type ProcessEntry, sweepLeftoverTunnels } from './sweep';
 
 const KNOWN = '/Users/me/Library/Application Support/Clowdy/remote/known_hosts';
@@ -23,9 +24,10 @@ describe('recognising a tunnel an earlier run left', () => {
         const processes: ProcessEntry[] = [
             { pid: 4, command: `ssh: ${controlDir}/c-0123456789abcdef0123.sock [mux]` },
             { pid: 5, command: 'ssh: /tmp/other-app/c-0123456789abcdef0123.sock [mux]' },
+            { pid: 6, command: `${tunnel().replace(' -N', '')} ${TUNNEL_HOLD_COMMAND}` },
         ];
 
-        expect(leftoverTunnels(processes, KNOWN, controlDir).map(entry => entry.pid)).toEqual([4]);
+        expect(leftoverTunnels(processes, KNOWN, controlDir).map(entry => entry.pid)).toEqual([4, 6]);
     });
 
     test.each([
