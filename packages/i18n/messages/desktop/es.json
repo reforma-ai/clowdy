@@ -2869,6 +2869,7 @@
     "desktop_git_merge_requires_fast_forward": "No se pueden fusionar los cambios en {target}. Git solo permite fusiones fast-forward.",
     "desktop_git_checkout_to_merge": "Cambia a {target} en el worktree principal o en otro y vuelve a abrir este diálogo",
     "desktop_git_merge_conflict": "No se puede fusionar con {target} debido a conflictos entre ramas",
+    "desktop_git_merge_conflict_hint": "Desde un chat de la rama {target}, elige «{action}» para fusionar {source} y resolver los conflictos",
     "desktop_git_squash_conflict": "No se puede fusionar con squash en {target} debido a conflictos entre ramas",
     "desktop_git_rebase_aborted": "Se canceló el rebase de {target}",
     "desktop_git_merge_aborted": "Fusión con {target} abortada",

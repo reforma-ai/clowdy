@@ -2870,6 +2870,7 @@
     "desktop_git_merge_requires_fast_forward": "Can't merge into {target} because Git is configured to require a fast-forward",
     "desktop_git_checkout_to_merge": "Check out {target} in the main worktree or another worktree, then reopen this dialog",
     "desktop_git_merge_conflict": "Can't merge into {target} because the branches conflict",
+    "desktop_git_merge_conflict_hint": "In a chat on {target}, choose “{action}” to merge {source} and resolve the conflicts",
     "desktop_git_squash_conflict": "Can't squash into {target} because the branches conflict",
     "desktop_git_rebase_aborted": "Rebase of {target} aborted",
     "desktop_git_merge_aborted": "Merge into {target} aborted",

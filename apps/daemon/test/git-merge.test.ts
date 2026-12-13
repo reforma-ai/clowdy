@@ -525,9 +525,15 @@ test('blocks an outgoing conflict before changing files and allows the same merg
     const blocked = await outgoing.call(outgoing.merge(into, plan));
 
     expect(blocked.status).toBe(409);
-    const failure = await blocked.text();
-    expect(failure).toContain("Can't merge into next because the branches conflict");
-    expect(failure).toContain('In a chat on next, use Merge from branch to merge main');
+    expect(await blocked.json()).toMatchObject({
+        error: {
+            message: "Can't merge into next because the branches conflict",
+            details: {
+                hint: 'In a chat on next, use Merge from branch to merge main and resolve the conflicts',
+                mergeConflict: { source: 'main', target: 'next', strategy: 'merge' },
+            },
+        },
+    });
     expect(git(path, 'worktree', 'list', '--porcelain')).toBe(worktrees);
     expect(left(path)).toEqual([]);
     expect(left(target)).toEqual([]);

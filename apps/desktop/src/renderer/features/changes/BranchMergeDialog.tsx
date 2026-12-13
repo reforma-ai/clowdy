@@ -93,10 +93,35 @@ interface Failure {
     hint?: string;
 }
 
-const failureOf = (error: unknown): Failure => ({
-    message: errorMessage(error),
-    ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
-});
+function mergeConflictFailure(source: string, target: string, strategy: 'merge' | 'squash'): Failure {
+    return {
+        message:
+            strategy === 'squash'
+                ? m.desktop_git_squash_conflict({ target })
+                : m.desktop_git_merge_conflict({ target }),
+        hint: m.desktop_git_merge_conflict_hint({ source, target, action: m.desktop_git_merge_from_branch() }),
+    };
+}
+
+function failureOf(error: unknown): Failure {
+    if (!(error instanceof TransportError)) return { message: errorMessage(error) };
+
+    const { details } = error;
+    if (details && typeof details === 'object' && 'mergeConflict' in details) {
+        const { mergeConflict } = details;
+        if (mergeConflict && typeof mergeConflict === 'object') {
+            const { source, target, strategy } = mergeConflict as Record<string, unknown>;
+            if (
+                typeof source === 'string' &&
+                typeof target === 'string' &&
+                (strategy === 'merge' || strategy === 'squash')
+            )
+                return mergeConflictFailure(source, target, strategy);
+        }
+    }
+
+    return { message: error.message, hint: error.hint };
+}
 
 const STRATEGIES: Record<DialogStrategy, { label: string; description: string }> = {
     merge: {
@@ -140,13 +165,7 @@ function mergeBlock(
         };
 
     if (conflictCheck === 'conflicts')
-        return {
-            message:
-                mode === 'squash'
-                    ? m.desktop_git_squash_conflict({ target })
-                    : m.desktop_git_merge_conflict({ target }),
-            hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
-        };
+        return mergeConflictFailure(source, target, mode === 'squash' ? 'squash' : 'merge');
 
     if ((mode === 'squash' || (direction === 'into' && mode === 'merge-commit')) && conflictCheck !== 'clean')
         return { message: m.desktop_workspace_couldn_t_check_for_merge_conflicts() };

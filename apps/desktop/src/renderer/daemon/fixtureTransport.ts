@@ -973,7 +973,8 @@ export class FixtureTransport implements Transport {
             throw new TransportError(
                 `Can't ${mode === 'squash' ? 'squash' : 'merge'} into ${target} because the branches conflict`,
                 409,
-                `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`
+                `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
+                { mergeConflict: { source, target, strategy: mode === 'squash' ? 'squash' : 'merge' } }
             );
 
         const status =

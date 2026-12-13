@@ -1599,7 +1599,7 @@ describe('merging branches from the sync menu', () => {
 
         let alert = dialog().querySelector('[role="alert"]');
         expect(alert?.textContent).toContain("Can't merge into main because the branches conflict");
-        expect(alert?.textContent).toContain('In a chat on main, use Merge from branch to merge clowdy/ab12cd34');
+        expect(alert?.textContent).toContain('In a chat on main, choose “Merge from branch…” to merge clowdy/ab12cd34');
         expect(button('Create merge commit').disabled).toBe(true);
 
         await choose('dev');
@@ -1610,6 +1610,38 @@ describe('merging branches from the sync menu', () => {
         expect(alert?.textContent).toContain('If dev is on your remote, you can create a pull request targeting it');
         expect(button('Create merge commit').disabled).toBe(true);
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'preview']);
+    });
+
+    it.each([
+        [
+            'ru',
+            'В чате на ветке main выберите «Влить изменения из ветки…», влейте изменения из clowdy/ab12cd34 и разрешите конфликты',
+        ],
+        [
+            'es',
+            'Desde un chat de la rama main, elige «Fusionar desde…» para fusionar clowdy/ab12cd34 y resolver los conflictos',
+        ],
+    ] as const)('localizes the merge conflict hint in %s', async (locale, hint) => {
+        const previous = getLocale();
+        try {
+            setLocale(locale);
+            await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['merge-conflict'] });
+            act(() =>
+                openBranchMergeDialog({
+                    transport,
+                    remote: remoteActionsOf(model.facts, transport, () => {}),
+                    placeKey: WORKTREE,
+                    current: 'clowdy/ab12cd34',
+                    direction: 'into',
+                    hasOrigin: true,
+                    comparisonBase: 'main',
+                })
+            );
+            await settle();
+            expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(hint);
+        } finally {
+            act(() => setLocale(previous));
+        }
     });
 
     it('still lists local branches after an automatic fetch fails', async () => {
