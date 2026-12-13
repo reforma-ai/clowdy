@@ -5,6 +5,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
@@ -159,7 +160,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
             }
         >
             <Text variant="sm" color="secondary">
-                {m.desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel()}
+                {m.desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel()}{' '}
                 <SetupGuide />
             </Text>
             <Field
@@ -205,7 +206,7 @@ function SetupGuide() {
             color="secondary"
             size="sm"
             className={inlineLink}
-            href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
+            href={`${GITHUB_URL}/blob/main/INSTALL.md#linux`}
             target="_blank"
             rel="noreferrer"
         >

@@ -402,10 +402,6 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Pairing code'));
         await settle();
-        expect(text(document.body)).toContain('Where do I get this code?');
-
-        await press(buttonNamed(document.body, 'Where do I get this code?'));
-        await settle();
         expect(text(document.body)).toContain('Settings > Connections');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
