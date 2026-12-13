@@ -234,7 +234,8 @@ describe('Briefback recommendation', () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
         });
         await settle();
-        expect(status()).toBe('Installed');
+        expect(status()).toBe('Update available');
+        expect(container.textContent?.match(/Update available/g)).toEqual(['Update available']);
         expect(button().textContent).toBe('Update');
         await press(button());
         expect(vi.mocked(openConfirmModal).mock.lastCall![0].confirmLabel).toBe('Update');
@@ -252,9 +253,7 @@ describe('Briefback recommendation', () => {
         await settle();
         expect(status()).toBe('Installed');
         expect(container.querySelector(`.${styles.body}`)?.textContent).toContain(pitch);
-        expect(container.querySelector(`.${styles.body}`)?.textContent).not.toContain('Up to date');
-        const updateStatus = container.querySelector(`.${styles.side} [data-testid="briefback-update-status"]`);
-        expect(updateStatus?.textContent).toBe('Up to date');
+        expect(container.textContent).not.toContain('Up to date');
         expect(button().textContent).toBe('Reinstall');
         await press(button());
         const dialog = vi.mocked(openConfirmModal).mock.lastCall![0];
@@ -269,7 +268,7 @@ describe('Briefback recommendation', () => {
         expect(transport.installBriefback).toHaveBeenLastCalledWith('done');
     });
 
-    it('shows the check on the right and no button while an update check is running', async () => {
+    it('keeps the installed badge while checking and shows the action when the check finishes', async () => {
         let finish!: (value: 'up-to-date') => void;
         transport.checkBriefbackUpdate.mockReturnValue(
             new Promise(resolve => {
@@ -281,9 +280,7 @@ describe('Briefback recommendation', () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
         });
         await settle();
-        expect(container.querySelector(`.${styles.side} [data-testid="briefback-update-status"]`)?.textContent).toBe(
-            'Checking for updates…'
-        );
+        expect(status()).toBe('Installed');
         expect(button()).toBeNull();
         await act(async () => {
             finish('up-to-date');
@@ -299,6 +296,7 @@ describe('Briefback recommendation', () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
         });
         await settle();
+        expect(status()).toBe('Installed');
         expect(button().disabled).toBe(false);
         await press(button());
         expect(vi.mocked(openConfirmModal).mock.lastCall![0].confirmLabel).toBe('Update');

@@ -50,15 +50,10 @@ Clowdy copies the matching Linux package, verifies its checksum, installs `~/.lo
 
 ### Option 2: Install directly on the Linux host
 
-Run on the Linux machine to download the latest release package and start `clowdy-daemon.service`:
+Run on the Linux machine to download the latest server release and start `clowdy-daemon.service`:
 
 ```sh
-v=$(curl -fsSL https://github.com/reforma-ai/clowdy/releases/download/ota/manifest.json | sed -n 's/.*\\"version\\":\([0-9]*\),\\"minShell\\".*/\1/p') && \
-arch=$(case $(uname -m) in aarch64|arm64) echo arm64;; *) echo x64;; esac) && \
-d=$(mktemp -d) && \
-curl -fsSL "https://github.com/reforma-ai/clowdy/releases/download/server-$v/clowdy-server-$v-linux-$arch.tar.gz" | tar -xz -C "$d" && \
-"$d"/clowdy-server-*/install.sh && \
-rm -rf "$d"
+curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash
 ```
 
 Verify the service is healthy:
@@ -67,10 +62,10 @@ Verify the service is healthy:
 ~/.local/bin/clowdy-server status
 ```
 
-To connect the machine to Clowdy without opening an SSH port, use one of these two methods:
+To connect the machine to Clowdy without opening an SSH port:
 
-- **Authorize on the host:** run `~/.local/bin/clowdy-server remote`, open the printed link in a browser to enter the verification code, and enter the resulting `XXXX-XXXX` code under **Settings → Connections → Connect device → Pairing code** in Clowdy.
-- **Pair directly from Clowdy:** in the pairing dialog, select **Linux**, click **Or connect directly without a code**, and run the generated `~/.local/bin/clowdy-server machine pair ...` command on the host.
+- **Pair from Clowdy:** open **Settings → Connections → Connect device → Pairing code**, select **Linux**, and run the generated `~/.local/bin/clowdy-server machine pair ...` command on the host.
+- **Authorize standalone on the host:** run `~/.local/bin/clowdy-server remote`, open the printed link in a browser to enter the verification code, and enter the resulting `XXXX-XXXX` code in the pairing dialog.
 
 ### Option 3: Install from a repository checkout
 

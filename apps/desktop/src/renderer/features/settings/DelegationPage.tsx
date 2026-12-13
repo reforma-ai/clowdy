@@ -489,33 +489,32 @@ export const DelegationPage = observer(function DelegationPage() {
                     {delegationProfiles(settings ?? {}).map(profile => {
                         const role = profile.id;
                         const messages = delegationRoleMessages(profile);
+                        const label = i18nDaemon(profile.label, messages.labelMessage);
+                        const configureLabel = m.desktop_settings_delegation_configure_role({ role: label });
 
                         return (
                             <SettingsLayout.Row
                                 key={role}
-                                title={i18nDaemon(profile.label, messages.labelMessage)}
+                                title={label}
                                 description={i18nDaemon(profile.description, messages.descriptionMessage)}
                             >
                                 <Text variant="xs" color="secondary" className={styles.roleSummary} wrap="anywhere">
                                     {roleModelSummary(profile, models.providers)}
                                 </Text>
-                                <SettingsLayout.RowActions>
-                                    <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        aria-label={m.desktop_settings_delegation_configure_role({
-                                            role: i18nDaemon(profile.label, messages.labelMessage),
-                                        })}
-                                        isDisabled={!settings}
-                                        onPress={() => {
-                                            setModelsChanged(false);
-                                            setEditing(profile);
-                                        }}
-                                    >
-                                        <Sliders aria-hidden="true" />
-                                        {m.desktop_settings_delegation_configure()}
-                                    </Button>
-                                </SettingsLayout.RowActions>
+                                <Button
+                                    size="sm"
+                                    variant="filling"
+                                    iconOnly
+                                    aria-label={configureLabel}
+                                    tooltip={configureLabel}
+                                    isDisabled={!settings}
+                                    onPress={() => {
+                                        setModelsChanged(false);
+                                        setEditing(profile);
+                                    }}
+                                >
+                                    <Sliders aria-hidden="true" />
+                                </Button>
                             </SettingsLayout.Row>
                         );
                     })}
@@ -534,8 +533,9 @@ export const DelegationPage = observer(function DelegationPage() {
                     </Button>
                     {!!settings?.removedBuiltinRoles?.length && (
                         <Button
+                            className={styles.restoreRoles}
                             size="sm"
-                            variant="ghost"
+                            variant="filling"
                             onPress={() => save(previous => ({ ...previous, removedBuiltinRoles: [] }))}
                         >
                             {m.desktop_settings_delegation_restore()}
