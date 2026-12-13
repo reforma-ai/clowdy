@@ -4,7 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { EditPen, More, Server, Trash } from '@clowdy/icons/14';
+import { EditPen, LinkBroken, More, Plug, Refresh, Server, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
@@ -241,16 +241,23 @@ export function RemoteMachineSshRow({
                                     <MenuItem
                                         id="connect"
                                         text={canRetry ? 'Try again' : 'Connect'}
+                                        icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />
                                 )}
                                 {live && !waiting && (
-                                    <MenuItem id="disconnect" text="Disconnect" isDisabled={running === 'disconnect'} />
+                                    <MenuItem
+                                        id="disconnect"
+                                        text="Disconnect"
+                                        icon={<LinkBroken />}
+                                        isDisabled={running === 'disconnect'}
+                                    />
                                 )}
                                 {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
                                     <MenuItem
                                         id="update"
                                         text={updateCheck?.available ? 'Update server' : 'Check for server updates'}
+                                        icon={<Refresh />}
                                         isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
                                     />
                                 )}
