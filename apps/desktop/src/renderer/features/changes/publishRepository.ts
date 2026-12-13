@@ -154,11 +154,12 @@ export function repositoryNameProblem(name: string): string | undefined {
 
     if (trimmed === '') return m.common_enter_a_name();
 
-    if (trimmed === '.' || trimmed === '..') return 'Use a name other than . or ..';
+    if (trimmed === '.' || trimmed === '..') return m.desktop_git_repository_invalid_name_dots();
 
-    if (trimmed.length > MAX_REPOSITORY_NAME) return `Use at most ${MAX_REPOSITORY_NAME} characters`;
+    if (trimmed.length > MAX_REPOSITORY_NAME)
+        return m.desktop_git_repository_name_limit({ count: MAX_REPOSITORY_NAME });
 
-    if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return 'Use letters, digits, dots, dashes and underscores';
+    if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return m.desktop_git_repository_invalid_name_characters();
 }
 
 /** Whether a failure of the publish is one that came after the repository was made: the daemon says so (`Created <owner>/<name> on GitHub, but …`) and never deletes it. */

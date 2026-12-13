@@ -213,7 +213,11 @@ export function WorktreeCardHeader({
                         <span
                             className={styles.worktreeStatus}
                             role="img"
-                            aria-label={activity === 'asking' ? 'Chats waiting for you' : 'Chats working'}
+                            aria-label={
+                                activity === 'asking'
+                                    ? m.desktop_worktree_chats_waiting()
+                                    : m.desktop_worktree_chats_working()
+                            }
                         >
                             <StatusDot
                                 className={styles.worktreeStatusDot}

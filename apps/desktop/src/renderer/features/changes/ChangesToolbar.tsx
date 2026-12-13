@@ -20,9 +20,6 @@ import type { GitScope } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { PlaceChanges } from './PlaceChanges';
 
-/** The placeholder of the filter field, which teaches its syntax by showing it. */
-export const FILTER_PLACEHOLDER = 'Filter files, e.g. *.md, docs/**, !*.test.ts';
-
 /** The line under the filter: how many files and lines the list has (of the ones the filter shows), and what to know about it. */
 const Summary = observer(function Summary({ model }: { model: PlaceChanges }) {
     const { changes } = model;
@@ -142,12 +139,12 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                     {end}
                 </PanelHeader.Actions>
             </PanelHeader>
-            <div className={styles.filter}>
+            <div className={styles.filter} data-changes-filter="">
                 <SearchInput
                     size="sm"
                     variant="filled"
                     className={styles.input}
-                    placeholder={FILTER_PLACEHOLDER}
+                    placeholder={m.desktop_git_filter_files_example()}
                     aria-label={m.common_filter_files()}
                     value={model.filter}
                     onChange={(value: string) => model.setFilter(value)}

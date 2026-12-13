@@ -293,21 +293,35 @@ export interface Activity {
     run?: Run;
 }
 
-const FINISHED_TEXT: Record<string, string> = {
-    succeeded: 'finished',
-    failed: 'failed',
-    cancelled: 'was cancelled',
-    interrupted: 'was interrupted',
+const FINISHED_TEXT = {
+    succeeded: m.desktop_task_activity_agent_finished,
+    failed: m.desktop_task_activity_agent_failed,
+    cancelled: m.desktop_task_activity_agent_cancelled,
+    interrupted: m.desktop_task_activity_agent_interrupted,
 };
+
+function finishedMessage(run: Run, nameOf: RunNamer): string | undefined {
+    switch (run.status) {
+        case 'succeeded':
+        case 'failed':
+        case 'cancelled':
+        case 'interrupted':
+            return FINISHED_TEXT[run.status]({ name: nameOf(run) });
+        default:
+            return undefined;
+    }
+}
 
 function createdText(actor: Actor, creator: Run | undefined, nameOf: RunNamer): string {
     switch (actor.kind) {
         case 'user':
             return m.desktop_workspace_you_created_the_task_text();
         case 'run':
-            return `${creator ? nameOf(creator) : 'An agent'} created the task`;
+            return creator
+                ? m.desktop_task_activity_agent_created({ name: nameOf(creator) })
+                : m.desktop_task_activity_unknown_agent_created();
         case 'provider':
-            return `Imported from ${providerName(actor.provider)}`;
+            return m.desktop_task_activity_imported({ name: providerName(actor.provider) });
     }
 }
 
@@ -339,18 +353,24 @@ export function taskActivity(
             activity.push({
                 id: `${run.id}:queued`,
                 at: run.createdAt,
-                text: `${nameOf(run)} is waiting to start`,
+                text: m.desktop_task_activity_agent_waiting({ name: nameOf(run) }),
                 run,
             });
         } else {
-            activity.push({ id: `${run.id}:started`, at: run.startedAt, text: `${nameOf(run)} started working`, run });
+            activity.push({
+                id: `${run.id}:started`,
+                at: run.startedAt,
+                text: m.desktop_task_activity_agent_started({ name: nameOf(run) }),
+                run,
+            });
         }
 
-        if (run.finishedAt !== undefined && FINISHED_TEXT[run.status]) {
+        const finished = run.finishedAt !== undefined ? finishedMessage(run, nameOf) : undefined;
+        if (run.finishedAt !== undefined && finished !== undefined) {
             activity.push({
                 id: `${run.id}:finished`,
                 at: run.finishedAt,
-                text: `${nameOf(run)} ${FINISHED_TEXT[run.status]}`,
+                text: finished,
                 detail: run.error ?? run.result,
                 run,
             });

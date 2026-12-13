@@ -354,7 +354,7 @@ export function AgentList({
             deleteChat(root, chat, runOf(chat) !== undefined, stateOfChat(chat).threadsBelow(chat.id).length),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
         busy: chat => {
-            if (archivingIds.has(chat.id)) return 'Archiving chat';
+            if (archivingIds.has(chat.id)) return m.desktop_conversation_archiving_chat();
             if (isRunActive(runOf(chat))) return m.desktop_conversation_stop_the_chat_first();
 
             return stateOfChat(chat)

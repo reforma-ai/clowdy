@@ -21,9 +21,9 @@ interface Position {
 function matchLabel(query: string, position: Position | null): string | null {
     if (query === '' || position === null) return null;
 
-    if (position.total === 0) return 'No matches';
+    if (position.total === 0) return m.common_no_matches();
 
-    return `${position.index + 1} of ${position.total}`;
+    return m.desktop_connections__v0_of_v1({ v0: position.index + 1, v1: position.total });
 }
 
 /**

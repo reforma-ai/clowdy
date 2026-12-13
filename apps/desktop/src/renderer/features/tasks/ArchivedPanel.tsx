@@ -35,9 +35,9 @@ import type { TaskReading } from './useTaskReadings';
 /** What the parent pill says while the parent of an archived task is not read: it is read from the daemon, since an archived parent is not on the board. */
 function parentText(status: TaskReading['status']): string {
     if (status === 'loading') return m.desktop_workspace_loading();
-    if (status === 'failed') return "Couldn't read the parent";
+    if (status === 'failed') return m.desktop_task_archived_parent_unavailable();
 
-    return 'The parent was removed';
+    return m.desktop_task_archived_parent_removed();
 }
 
 export interface ArchivedPanelProps {

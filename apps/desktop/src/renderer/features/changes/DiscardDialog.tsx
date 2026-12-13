@@ -55,11 +55,11 @@ export function openDiscardDialog({ file, discard, context }: DiscardDialogOptio
             errorIn: 'dialog',
             onConfirm: async () => {
                 const { warning } = await discard();
+                const title = m.desktop_git_file_discarded({ name });
 
                 // The file is discarded all the same: only the person's own hook said no after it, which the dialog's failure line would have called a failure.
-                if (warning !== undefined)
-                    toast.warning({ title: `${name} discarded`, message: warning, timeout: 8000 });
-                else toast.success({ message: `${name} discarded` });
+                if (warning !== undefined) toast.warning({ title, message: warning, timeout: 8000 });
+                else toast.success({ message: title });
             },
         },
         { width: 420 }
