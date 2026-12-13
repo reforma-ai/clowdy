@@ -179,6 +179,10 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
     }, [state, installing, installed, update, transport, onInstalled]);
 
     const partial = state.kind === 'ready' && state.status.copies.some(copy => copy.exists);
+    const installedLabel =
+        update === 'update-available'
+            ? m.desktop_settings_provider_update_available()
+            : m.desktop_settings_dictation_installed();
     const label =
         state.kind === 'loading'
             ? `${m.desktop_settings_checking()}…`
@@ -189,12 +193,11 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 : unsupported
                   ? m.desktop_conversation_unavailable()
                   : installed
-                    ? m.desktop_settings_dictation_installed()
+                    ? installedLabel
                     : partial
                       ? m.desktop_settings_skills_partially_installed()
                       : m.desktop_connections_not_installed();
     const retry = state.kind === 'failed' || needsRecovery || unsupported;
-    const showUpdate = installed && !needsRecovery && !unsupported;
     const showAction = !retry && (installing || !installed || update !== 'checking');
     const actionLabel = !installed
         ? installing
@@ -243,40 +246,21 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             </Text>
                         ) : null}
                     </div>
-                    <div className={styles.side}>
-                        {showUpdate && (
-                            <Text variant="sm" color="secondary" data-testid="briefback-update-status">
-                                {update === 'checking'
-                                    ? m.desktop_settings_skills_checking_updates()
-                                    : update === 'unknown'
-                                      ? m.desktop_settings_skills_version_unknown()
-                                      : update === 'update-available'
-                                        ? m.desktop_settings_provider_update_available()
-                                        : m.desktop_settings_skills_up_to_date()}
-                            </Text>
-                        )}
-                        {retry ? (
-                            <Button
-                                size="sm"
-                                variant="bordered"
-                                onPress={() => {
-                                    setAttempt(n => n + 1);
-                                }}
-                            >
-                                {m.desktop_try_again()}
-                            </Button>
-                        ) : showAction ? (
-                            <Button
-                                size="sm"
-                                variant="bordered"
-                                isDisabled={state.kind !== 'ready' || installing}
-                                onPress={install}
-                                data-testid="briefback-install"
-                            >
-                                {actionLabel}
-                            </Button>
-                        ) : null}
-                    </div>
+                    {retry ? (
+                        <Button size="sm" variant="bordered" onPress={() => setAttempt(n => n + 1)}>
+                            {m.desktop_try_again()}
+                        </Button>
+                    ) : showAction ? (
+                        <Button
+                            size="sm"
+                            variant="bordered"
+                            isDisabled={state.kind !== 'ready' || installing}
+                            onPress={install}
+                            data-testid="briefback-install"
+                        >
+                            {actionLabel}
+                        </Button>
+                    ) : null}
                 </SettingsLayout.Block>
             </SettingsLayout.Card>
         </SettingsLayout.Section>

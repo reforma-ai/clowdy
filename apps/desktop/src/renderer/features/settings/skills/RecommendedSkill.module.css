@@ -24,10 +24,3 @@
     gap: var(--spacing-xs);
     overflow-wrap: anywhere;
 }
-
-.side {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: var(--spacing-md);
-}
