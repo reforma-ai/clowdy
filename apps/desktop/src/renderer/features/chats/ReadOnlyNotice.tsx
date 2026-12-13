@@ -50,21 +50,20 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
                 <div role="status" className={styles.message}>
                     <Text variant="heading-5">{message}</Text>
                     <Text variant="sm" color="secondary">
-                        The conversation stays readable here. Continue the work in a new chat on another provider, or
-                        open Providers to get this one running again.
+                        {m.desktop_readonly_conversation_help()}
                     </Text>
                 </div>
 
                 <div className={styles.actions}>
                     <Button color="primary" size="sm" isPending={isHandingOff} onPress={() => void handOff()}>
-                        Hand off to a new chat
+                        {m.desktop_conversation_hand_off_to_a_new_chat()}
                     </Button>
                     <Button variant="bordered" size="sm" onPress={() => root.ui.openSettings('providers')}>
-                        Open Providers
+                        {m.desktop_settings_usage_open_providers()}
                     </Button>
                     {isRunActive(run) && (
                         <Button variant="bordered" size="sm" isPending={isStopping} onPress={stop}>
-                            Stop
+                            {m.desktop_conversation_stop()}
                         </Button>
                     )}
                 </div>

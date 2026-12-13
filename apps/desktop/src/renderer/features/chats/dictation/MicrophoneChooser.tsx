@@ -106,7 +106,7 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
                     }
                 }}
             >
-                <ListBoxItem id="default" text="System default" />
+                <ListBoxItem id="default" text={m.desktop_conversation_system_default()} />
                 {devices.map(device => (
                     <ListBoxItem key={device.id} id={device.id} text={device.label} />
                 ))}
@@ -123,7 +123,7 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
                 <VoiceWaveform level={preview?.level ?? silent} active={!!preview} />
                 {busy && (
                     <Text variant="xs" color="secondary">
-                        Dictation in progress
+                        {m.desktop_dictation_active()}
                     </Text>
                 )}
                 {error && (
@@ -133,7 +133,7 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
                 )}
                 {missing && (
                     <Text variant="xs" color="secondary">
-                        This microphone isn't connected, so dictation uses the system default
+                        {m.desktop_mic_disconnected()}
                     </Text>
                 )}
             </Box>

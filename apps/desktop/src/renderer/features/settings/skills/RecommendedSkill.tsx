@@ -211,14 +211,12 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             </Chip>
                         </div>
                         <Text variant="sm" color="secondary">
-                            Agents research the work, plan it, build it and review it before they call it done
+                            {m.desktop_briefback_desc()}
                         </Text>
                         {needsRecovery ? (
                             <div className={styles.recovery} role="alert">
                                 <Text color="danger" variant="sm">
-                                    To restore each backup, first move any current briefback folder aside. Then move the
-                                    backup into its skill folder under the name briefback, without overwriting anything.
-                                    Check again when finished
+                                    {m.desktop_briefback_restore_steps()}
                                 </Text>
                                 {backups?.map(path => (
                                     <Text key={path} variant="sm">
@@ -228,7 +226,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             </div>
                         ) : unsupported ? (
                             <Text color="danger" variant="sm" role="alert">
-                                After active work finishes, restart Clowdy to use Briefback installation
+                                {m.desktop_briefback_restart()}
                             </Text>
                         ) : !installing && (state.kind === 'failed' || (state.kind === 'ready' && state.error)) ? (
                             <Text color="danger" variant="sm" role="alert">
@@ -256,7 +254,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                                     setAttempt(n => n + 1);
                                 }}
                             >
-                                Try again
+                                {m.desktop_try_again()}
                             </Button>
                         ) : showAction ? (
                             <Button

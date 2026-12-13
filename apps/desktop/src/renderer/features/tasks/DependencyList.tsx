@@ -110,7 +110,7 @@ export function DependencyList({
                     variant="transparent"
                     className={styles.add}
                     isDisabled={candidates.length === 0}
-                    disabledReason="No task left to depend on"
+                    disabledReason={m.desktop_no_task_dependency()}
                     onPress={() => setAnchor(trigger.current)}
                 >
                     <Plus />

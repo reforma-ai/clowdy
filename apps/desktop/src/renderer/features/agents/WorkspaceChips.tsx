@@ -72,9 +72,9 @@ function whyUnread(repository: FolderRepository): string | undefined {
 
 /** Number of chats using a worktree. */
 function usersLine(chats: readonly Chat[]): string {
-    if (chats.length === 0) return 'Worktree';
+    if (chats.length === 0) return m.desktop_conversation_worktree();
 
-    return `Worktree used in ${chats.length} ${chats.length === 1 ? 'chat' : 'chats'}`;
+    return m.desktop_settings_worktree_chat_count({ count: chats.length });
 }
 
 /**
@@ -469,7 +469,7 @@ function WorkspaceChip({
                                     shouldCloseOnSelect={false}
                                     stacked
                                     icon={<GitFolder aria-hidden="true" />}
-                                    text="Main worktree"
+                                    text={m.desktop_conversation_main_worktree()}
                                     description={m.desktop_conversation_use_the_space_folder()}
                                     endAffix={
                                         shown ? (
@@ -495,7 +495,7 @@ function WorkspaceChip({
                                     // The row shuts the menu itself (`onAction`): a press on the base inside it must not.
                                     shouldCloseOnSelect={false}
                                     icon={<WorktreeFolder aria-hidden="true" />}
-                                    text="New worktree"
+                                    text={m.desktop_conversation_new_worktree()}
                                     stacked
                                     description={
                                         canMakeOne
@@ -515,7 +515,9 @@ function WorkspaceChip({
                                     }
                                 />
                                 {orderedWorktrees.map(worktreeItem)}
-                                {loading && <MenuItem id="loading" text="Loading available worktrees…" isDisabled />}
+                                {loading && (
+                                    <MenuItem id="loading" text={m.desktop_worktree_available_loading()} isDisabled />
+                                )}
                                 <MenuSeparator />
                                 <MenuSection
                                     aria-label={m.desktop_conversation_worktrees_of_the_space()}
@@ -525,7 +527,7 @@ function WorkspaceChip({
                                         id={MANAGE_KEY}
                                         shouldCloseOnSelect
                                         icon={<Settings aria-hidden="true" />}
-                                        text="Worktree settings…"
+                                        text={m.desktop_worktree_settings_open()}
                                     />
                                 </MenuSection>
                             </Menu>
@@ -750,7 +752,7 @@ export function WorkspaceChips({
             tooltipPlacement="bottom"
             aria-label={m.desktop_conversation_where_it_runs_git_unavailable()}
         >
-            Git unavailable
+            {m.desktop_git_unavailable()}
         </Button>
     );
 }

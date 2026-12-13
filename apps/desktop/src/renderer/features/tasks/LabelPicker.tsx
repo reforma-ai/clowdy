@@ -4,6 +4,7 @@ import * as m from '@clowdy/i18n/messages';
 import { Edit, Plus } from '@clowdy/icons/14';
 import { useMemo, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { PickerList, type PickerOption } from '../../shared/PickerPopover';
 import { useProjectState, useRootStore } from '../../stores';
 import { LabelDot } from './LabelChips';
@@ -79,7 +80,7 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
             name,
         });
 
-        if (!result.ok) return setError(result.error.message);
+        if (!result.ok) return setError(displayError(result.error));
 
         const id = createdLabelId(result.data);
 

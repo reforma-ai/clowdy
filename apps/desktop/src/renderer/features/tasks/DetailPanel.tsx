@@ -394,14 +394,14 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                 />
                                 <MenuItem
                                     id="copy"
-                                    text="Copy key"
+                                    text={m.desktop_task_copy_key()}
                                     icon={<Copy />}
                                     onAction={() => copyWithToast(task.key, 'Task key copied')}
                                 />
                                 {onOpenSubtasks && (
                                     <MenuItem
                                         id="board"
-                                        text="Open as board"
+                                        text={m.desktop_task_open_board()}
                                         icon={<Layers />}
                                         onAction={onOpenSubtasks}
                                     />

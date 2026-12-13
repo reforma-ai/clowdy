@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { ancestorChats, chatOfRun } from '../agents/agentTree';
 import { samePath } from '../agents/workspaceChoice';
 import { refreshFolderGit } from '../openWith/useFolderGit';
@@ -326,5 +327,5 @@ export async function removeWorktree(
         ...(!noChats && { chatDisposition: disposition, expectedChatIds: [...chats.ids] }),
         ...(deleteBranch && origin),
     }).finally(() => refreshWorktreeTarget(target, chats.affected));
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw new Error(displayError(result.error));
 }

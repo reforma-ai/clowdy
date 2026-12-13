@@ -71,14 +71,14 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
             <Show when={session.status === 'reconnecting'}>
                 <div className={styles.banner}>
                     <Text variant="sm" color="secondary">
-                        Reconnecting
+                        {m.desktop_connections_reconnecting()}
                     </Text>
                 </div>
             </Show>
             <Show when={!session.isRunning}>
                 <div className={styles.banner}>
                     <Text variant="sm" color="secondary">
-                        Process exited
+                        {m.desktop_terminal_process_exited()}
                     </Text>
                     <Button
                         size="xs"

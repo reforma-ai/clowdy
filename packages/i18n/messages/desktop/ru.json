@@ -2473,8 +2473,406 @@
     "desktop_workspace_tab_terminal": "Терминал",
     "desktop_workspace_tab_changes": "Правки",
     "desktop_workspace_rail_docs": "Док.",
+    "desktop_workspace_rail_browser": "Браузер",
     "desktop_workspace_rail_ask": "Вопрос",
     "desktop_workspace_rail_settings": "Настр.",
     "desktop_conversation_enjoying_clowdy": "Вам нравится Clowdy?",
-    "desktop_conversation_github_star_help": "Звезда на GitHub помогает нам развиваться"
+    "desktop_conversation_github_star_help": "Звезда на GitHub помогает нам развиваться",
+    "desktop_settings_archived_chat_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} архивный чат",
+                "category=few": "{count} архивных чата",
+                "category=many": "{count} архивных чатов",
+                "category=*": "{count} архивного чата"
+            }
+        }
+    ],
+    "desktop_settings_archived_thread_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} архивная ветка",
+                "category=few": "{count} архивные ветки",
+                "category=many": "{count} архивных веток",
+                "category=*": "{count} архивной ветки"
+            }
+        }
+    ],
+    "desktop_settings_worktree_chat_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Worktree используется в {count} чате",
+                "category=few": "Worktree используется в {count} чатах",
+                "category=many": "Worktree используется в {count} чатах",
+                "category=*": "Worktree используется в {count} чата"
+            }
+        }
+    ],
+    "desktop_settings_git_commit_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} коммит",
+                "category=few": "{count} коммита",
+                "category=many": "{count} коммитов",
+                "category=*": "{count} коммита"
+            }
+        }
+    ],
+    "desktop_settings_git_fetched_time": "Последнее получение данных {when}",
+    "desktop_settings_chat_delete_consequences": "Это действие нельзя отменить. Задачи останутся в Space.",
+    "desktop_settings_chat_delete_threads": [
+        {
+            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Также будет удалена {count} ветка. {consequences}",
+                "category=few": "Также будут удалены {count} ветки. {consequences}",
+                "category=many": "Также будут удалены {count} веток. {consequences}",
+                "category=*": "Также будут удалены {count} ветки. {consequences}"
+            }
+        }
+    ],
+    "desktop_settings_chat_delete_worktree": "Также удалить Worktree и его ветку",
+    "desktop_settings_chat_delete_title": "Удалить «{title}»?",
+    "desktop_settings_mcp_env_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} переменная окружения",
+                "category=few": "{count} переменные окружения",
+                "category=many": "{count} переменных окружения",
+                "category=*": "{count} переменной окружения"
+            }
+        }
+    ],
+    "desktop_settings_provider_update_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Доступно {count} обновление",
+                "category=few": "Доступно {count} обновления",
+                "category=many": "Доступно {count} обновлений",
+                "category=*": "Доступно {count} обновления"
+            }
+        }
+    ],
+    "desktop_settings_provider_cli_desc": "Инструменты командной строки, которые используют провайдеры",
+    "desktop_settings_provider_model_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} модель",
+                "category=few": "{count} модели",
+                "category=many": "{count} моделей",
+                "category=*": "{count} модели"
+            }
+        }
+    ],
+    "desktop_settings_provider_reasoning": "Настройки рассуждений",
+    "desktop_settings_provider_fast_mode": "Быстрый режим",
+    "desktop_settings_provider_images": "Изображения",
+    "desktop_settings_provider_load_sessions": "Загрузка сеансов",
+    "desktop_settings_provider_compact_context": "Сжатие контекста",
+    "desktop_settings_provider_chat_titles": "Названия чатов",
+    "desktop_settings_provider_commit_messages": "Сообщения коммитов",
+    "desktop_settings_provider_checking_capabilities": "Проверка возможностей…",
+    "desktop_settings_provider_model_check_failed": "Не удалось проверить модели",
+    "desktop_settings_provider_model_list_unavailable": "Список моделей недоступен",
+    "desktop_settings_task_hidden_label_count": [
+        {
+            "declarations": ["input count", "input names", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Ещё {count} метка: {names}",
+                "category=few": "Ещё {count} метки: {names}",
+                "category=many": "Ещё {count} меток: {names}",
+                "category=*": "Ещё {count} метки: {names}"
+            }
+        }
+    ],
+    "desktop_conversation_retry_in": "Повтор через {remaining}",
+    "desktop_settings_permission_ask": "Запрашивать подтверждение",
+    "desktop_settings_permission_ask_desc": "Ранее сохранённый режим: подтверждение требуется для каждого запроса",
+    "desktop_settings_permission_edits_desc": "Поддерживаемые изменения разрешаются автоматически. Для других действий может потребоваться подтверждение.",
+    "desktop_settings_permission_auto_desc": "Обычные действия разрешаются автоматически. Рискованные действия требуют подтверждения.",
+    "desktop_settings_permission_full_desc": "Разрешает все действия без запроса на подтверждение",
+    "desktop_settings_permission_overrides": "Для {agents} действуют сохранённые разрешения",
+    "desktop_settings_permission_fallback": [
+        {
+            "declarations": ["input count", "input agents", "input preset", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=*": "Недоступно для {agents}. Используется режим «{preset}»."
+            }
+        }
+    ],
+    "desktop_answer_continue": "Ответьте, чтобы продолжить",
+    "desktop_question_cancelled": "Вопрос отменён",
+    "desktop_forked_from": "Ответвление от",
+    "desktop_compacting_context": "Сжатие контекста",
+    "desktop_load_older_messages": "Загрузить ранние сообщения",
+    "desktop_show_older_messages": "Показать ранние сообщения",
+    "desktop_not_final_result": "Промежуточный результат",
+    "desktop_message_from": "Сообщение от",
+    "desktop_open_in_ask": "Открыть в разделе «Спросить»",
+    "desktop_image_display_failed": "Не удалось показать изображение {number}",
+    "desktop_image_loading": "Загрузка изображения {number}",
+    "desktop_github_access_problem": "Проблема с доступом к GitHub",
+    "desktop_github_access_description": "Git использует учётные данные на этом компьютере. Для pull request, проверок и публикации используется вход в GitHub CLI. Вы можете подключить этот репозиторий через приложение Clowdy для GitHub.",
+    "desktop_github_grant": "Разрешить доступ к GitHub",
+    "desktop_github_access_read_failed": "Не удалось проверить доступ к GitHub",
+    "desktop_agents_turn_off_all": "Выключить для всех",
+    "desktop_no_task_dependency": "Нет задач, которые можно добавить как зависимость",
+    "desktop_archive_empty": "В архиве пусто",
+    "desktop_restore": "Восстановить",
+    "desktop_protected_blocked_label": "Метка Blocked защищена от удаления",
+    "desktop_task_counts_desc": "В счётчики входят задачи на доске и загруженные задачи из архива",
+    "desktop_task_created": "Создана",
+    "desktop_task_results_failed": "Не удалось загрузить результаты",
+    "desktop_task_comments_failed": "Не удалось загрузить комментарии",
+    "desktop_task_comments_refresh_failed": "Не удалось обновить комментарии",
+    "desktop_task_board": "Доска",
+    "desktop_task_list": "Список",
+    "desktop_task_show_subtasks": "Показать подзадачи",
+    "desktop_task_edit_as_text": "Редактировать как текст",
+    "desktop_task_clear_filters": "Сбросить фильтры",
+    "desktop_task_comment_edited": "изменён",
+    "desktop_task_comment_delete": "Удалить комментарий",
+    "desktop_task_copy_key": "Копировать ключ",
+    "desktop_task_open_board": "Открыть как доску",
+    "desktop_task_chats_failed": "Не удалось загрузить чаты этой задачи",
+    "desktop_task_open_pull_request": "Открыть pull request",
+    "desktop_task_change_parent": "Изменить родительскую задачу",
+    "desktop_task_remove_parent": "Убрать родительскую задачу",
+    "desktop_task_add_reference": "Добавить ссылку",
+    "desktop_task_save_draft": "Сохранить как черновик",
+    "desktop_add_button": "Добавить",
+    "desktop_github_setup": "Настроить GitHub",
+    "desktop_github_recheck": "Проверить GitHub снова",
+    "desktop_branch_create_from": "Создать ветку на основе…",
+    "desktop_commit_preview_unavailable": "Предпросмотр коммита недоступен",
+    "desktop_git_finish_merge_for_sync": "Разрешите конфликты в этой рабочей копии и завершите слияние, чтобы возобновить синхронизацию",
+    "desktop_git_finish_or_abort_merge": "Разрешите конфликты и завершите слияние в этой рабочей копии или отмените его ниже",
+    "desktop_git_ask_agent": "Попросить агента",
+    "desktop_git_rebase_paused": "Перебазирование приостановлено. Продолжите или отмените его в этой рабочей копии.",
+    "desktop_git_clear_filter": "Сбросить фильтр",
+    "desktop_git_show_viewed": "Показать просмотренные файлы",
+    "desktop_git_archived_requests": "Архивные {type}",
+    "desktop_git_create_repository": "Создать репозиторий на GitHub",
+    "desktop_git_grant_repo_access": "Разрешить доступ к репозиторию",
+    "desktop_git_remote_delete_desc": "Ветка в origin будет удалена для всех пользователей репозитория",
+    "desktop_git_remote_delete": "Удалить в origin",
+    "desktop_git_change_base": "Изменить базовую ветку",
+    "desktop_git_merge_main_worktree": "Слить с основным Worktree…",
+    "desktop_git_branches_empty": "Нет веток для показа",
+    "desktop_git_show_unavailable_branches": "Показать недоступные ветки",
+    "desktop_git_new_branch": "Новая ветка…",
+    "desktop_git_delete_branch": "Удалить ветку…",
+    "desktop_gitlab_setup": "Настроить GitLab",
+    "desktop_gitlab_recheck": "Проверить GitLab снова",
+    "desktop_git_stashed_changes": "Отложенные изменения",
+    "desktop_git_delete_stash": "Удалить отложенные изменения…",
+    "desktop_terminal_process_exited": "Процесс завершился",
+    "desktop_draft_held_screenshot": "У черновика ещё есть снимок экрана, поэтому пока его нельзя удалить",
+    "desktop_open_chat": "Открыть чат",
+    "desktop_worktree_available_loading": "Загрузка доступных Worktrees…",
+    "desktop_worktree_settings_open": "Настройки Worktree…",
+    "desktop_git_unavailable": "Git недоступен",
+    "desktop_no_archived_chats": "Нет архивных чатов",
+    "desktop_no_matching_chats": "Подходящих чатов нет",
+    "desktop_chat_unarchive": "Вернуть из архива",
+    "desktop_chat_move_root": "Переместить в основные чаты",
+    "desktop_space_settings_open": "Настройки Space…",
+    "desktop_worktree_manage": "Управлять Worktrees",
+    "desktop_worktree_delete_branch": "Удалить ветку",
+    "desktop_worktree_chats_load_failed": "Не удалось загрузить архивные чаты",
+    "desktop_worktree_chats_loading": "Загрузка архивных чатов…",
+    "desktop_worktree_prefix_path": "Измените префикс в разделе «Настройки → Worktrees → Префикс ветки»",
+    "desktop_worktree_loading": "Загрузка Worktrees…",
+    "desktop_worktree_delete_merged_branches": "Также удалить слитые ветки",
+    "desktop_worktree_remove_origin": "Удалить из origin",
+    "desktop_agents_running": "В работе: {count}",
+    "desktop_readonly_conversation_help": "Переписка останется доступна для чтения. Продолжите в новом чате с другим провайдером или включите текущего провайдера в настройках.",
+    "desktop_answer_draft_unsent": "Неотправленный ответ",
+    "desktop_answer_draft_use": "Использовать черновик ответа",
+    "desktop_show_commits": "Показать коммиты",
+    "desktop_branch_label": "Ветка",
+    "desktop_run_last": "Последний запуск",
+    "desktop_compared_with": "Сравнение с",
+    "desktop_provider_default": "Использовать настройки провайдера по умолчанию",
+    "desktop_autopilot_help": "Autopilot принимает решения и координирует задачи и агентов, чтобы выполнить работу без вашего участия",
+    "desktop_compact_context": "Сжать контекст",
+    "desktop_steering": "Отправка указаний…",
+    "desktop_last_run_changes": "Изменения последнего запуска",
+    "desktop_read_failed": "Не удалось прочитать",
+    "desktop_show_files": "Показать файлы",
+    "desktop_gitlab_add_host": "Добавить сервер",
+    "desktop_gitlab_answer_in_terminal": "Ответьте на запросы GitLab CLI в терминале, чтобы войти",
+    "desktop_open_terminal": "Открыть терминал",
+    "desktop_ai_members_unavailable": "ИИ-участники недоступны",
+    "desktop_member_add": "Добавить участника",
+    "desktop_folder_missing": "Папка отсутствует",
+    "desktop_space_open": "Открыть Space",
+    "desktop_space_agents_working": "В этом Space работают агенты. Сначала остановите их.",
+    "desktop_workspace_inherit_base": "Пустое поле означает, что используется ветка репозитория по умолчанию",
+    "desktop_workspace_one_path": "По одному пути на строку, например .env или .env*",
+    "desktop_workspace_run_after_copy": "Выполняется в новом Worktree после копирования файлов",
+    "desktop_workspace_read_guide": "Прочитать руководство на GitHub",
+    "desktop_worktree_requires_git": "Для создания Worktrees папка должна быть репозиторием Git",
+    "desktop_provider_guide_open": "Открыть руководство по установке",
+    "desktop_provider_install_global": "Установить глобально",
+    "desktop_provider_install": "Установить",
+    "desktop_provider_set_advanced_path": "Если программа уже установлена вне PATH, укажите путь в разделе «Дополнительно»",
+    "desktop_advanced": "Дополнительно",
+    "desktop_updating": "Обновление",
+    "desktop_update": "Обновить",
+    "desktop_installing": "Установка",
+    "desktop_providers_searching": "Поиск агентов…",
+    "desktop_providers_update_all": "Обновить всё",
+    "desktop_mcp_empty": "Нет MCP",
+    "desktop_briefback_desc": "Агенты изучают задачу, составляют план, выполняют работу и проверяют результат",
+    "desktop_briefback_restore_steps": "Чтобы восстановить копию, сначала переместите текущую папку briefback. Затем перенесите копию в папку навыков под именем briefback, ничего не перезаписывая. После этого повторите проверку.",
+    "desktop_briefback_restart": "Дождитесь завершения работы и перезапустите Clowdy, чтобы использовать установленный Briefback",
+    "desktop_skill_folder": "Папка:",
+    "desktop_dictation_active": "Идёт диктовка",
+    "desktop_mic_disconnected": "Микрофон отключён. Для диктовки используется системный микрофон по умолчанию.",
+    "desktop_mic_waiting": "Ожидание микрофона",
+    "desktop_dictation_transcribing": "Распознавание речи",
+    "desktop_dictation_installed_here": "Установлено на этом компьютере,",
+    "desktop_image_unavailable": "Изображение {number} недоступно",
+    "desktop_screenshot_unavailable": "Снимок экрана {number} недоступен",
+    "desktop_task_comment_edited_at": "Изменён {time}",
+    "desktop_settings_provider_setup_selected": "Настроить {provider} в разделе «Провайдеры»",
+    "desktop_settings_provider_selected_unavailable": "{provider} (недоступен)",
+    "desktop_settings_panel_toggle_tooltip": "Нажмите {shortcut}, чтобы показать или скрыть панель",
+    "desktop_settings_repo_publish_create_first": "Создайте пустой репозиторий {repo} на GitHub, предоставьте доступ и повторите публикацию",
+    "desktop_settings_branch_delete_switch": "Переключиться на {branch} и удалить локальную ветку",
+    "desktop_settings_branch_both_unmerged": "В локальной ветке и ветке на origin есть коммиты, не слитые с базовой веткой",
+    "desktop_settings_branch_local_unmerged": "В локальной ветке есть коммиты, не слитые с базовой веткой",
+    "desktop_settings_branch_origin_unmerged": "В ветке на origin есть коммиты, не слитые с базовой веткой",
+    "desktop_settings_branch_delete_action": "Удалить ветку",
+    "desktop_settings_branch_delete_both_pending": "Удаление локальной ветки и ветки в origin",
+    "desktop_settings_branch_delete_origin_pending": "Удаление ветки из origin",
+    "desktop_settings_branch_delete_local_pending": "Удаление локальной ветки",
+    "desktop_settings_branch_delete_title": "Удалить ветку {branch}?",
+    "desktop_settings_branch_delete_pending": "Удаление ветки {branch}",
+    "desktop_settings_worktree_origin_branch_remove": "Удалить из origin ({branch})",
+    "desktop_settings_worktree_named_branch": "Будет создана отдельная ветка Git с именем {branch}.",
+    "desktop_settings_worktree_branch_prefix": "Будет создана отдельная ветка Git с префиксом {prefix}.",
+    "desktop_settings_workspace_share_setup": "Поделитесь настройками через {file}.",
+    "desktop_settings_chat_names_use_first_words": "{problem}. Эти чаты сохранят название из первых слов сообщения.",
+    "desktop_settings_chat_names_own_model": "{provider} отправляет сообщение настроенной модели. Сообщение останется на этом компьютере, только если модель работает здесь.",
+    "desktop_settings_chat_first_words": "Первые слова сообщения",
+    "desktop_settings_chat_name_agent_off": "{provider} отключён",
+    "desktop_settings_chat_name_agent_missing": "{provider} не установлен",
+    "desktop_settings_chat_name_agent_signed_out": "Вход в {provider} не выполнен",
+    "desktop_settings_account_run_terminal": "Выполните команду {command} в терминале",
+    "desktop_settings_dictation_download_model": "Скачайте модель {model} ({size}), чтобы преобразовывать речь в текст. Распознавание выполняется на этом компьютере, и аудио остаётся здесь.",
+    "desktop_settings_dictation_model_credit": "Модель от {credit}",
+    "desktop_thread_started": "Ветка запущена",
+    "desktop_thread_stopped": "Ветка остановлена",
+    "desktop_thread_stop_failed": "Ветка не остановлена",
+    "desktop_thread_waited": "Дождался ветки",
+    "desktop_thread_log_read": "Прочитал журнал ветки",
+    "desktop_thread_output_read": "Прочитал вывод ветки",
+    "desktop_thread_untitled": "Ветка",
+    "desktop_thread_background": "В фоновом режиме: {items}",
+    "desktop_thread_workflow_call": "Рабочий процесс: {workflow}, вызов {call}",
+    "desktop_thread_listed_total": "Перечислено {count} из {total} веток",
+    "desktop_thread_listed_page": "{listed} на этой странице",
+    "desktop_settings_project_remove_one_folder": "Удаляет из Clowdy чаты, задачи и результаты работы агентов пространства «{name}». Папка и её файлы останутся на компьютере.",
+    "desktop_settings_project_remove_many_folders": "Удаляет из Clowdy чаты, задачи и результаты работы агентов пространства «{name}». Папки и их файлы останутся на компьютере.",
+    "desktop_thread_listed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Перечислена {count} ветка",
+                "category=few": "Перечислены {count} ветки",
+                "category=many": "Перечислено {count} веток",
+                "category=*": "Перечислено {count} ветки"
+            }
+        }
+    ],
+    "desktop_settings_archive_preview_failed": "Не удалось проверить архив",
+    "desktop_settings_archive_setting_save_failed": "Не удалось сохранить настройку",
+    "desktop_settings_archive_setting_load_failed": "Не удалось загрузить настройку",
+    "desktop_settings_archive_unreadable_option": "Не удалось прочитать сохранённую настройку. Чаты не удаляются. Выберите новый вариант.",
+    "desktop_settings_archive_retention_desc": "Архивные чаты и их файлы удаляются безвозвратно. Worktrees и ветки сохраняются.",
+    "desktop_settings_archive_retention_days": "Через {days} дн.",
+    "desktop_settings_archive_retention_title": "Удалять архивные чаты через {days} дн.?",
+    "desktop_settings_archive_delete_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Удалить {count} чат",
+                "category=few": "Удалить {count} чата",
+                "category=many": "Удалить {count} чатов",
+                "category=*": "Удалить {count} чата"
+            }
+        }
+    ],
+    "desktop_settings_archive_delete_notice": [
+        {
+            "declarations": ["input count", "input days", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Чат находится в архиве больше {days} дн. ({count} чат). Чат и его файлы будут удалены безвозвратно. Worktrees и ветки сохранятся.",
+                "category=few": "В архиве больше {days} дн. находятся {count} чата. Чаты и их файлы будут удалены безвозвратно. Worktrees и ветки сохранятся.",
+                "category=many": "В архиве больше {days} дн. находятся {count} чатов. Чаты и их файлы будут удалены безвозвратно. Worktrees и ветки сохранятся.",
+                "category=*": "В архиве больше {days} дн. находятся {count} чата. Чаты и их файлы будут удалены безвозвратно. Worktrees и ветки сохранятся."
+            }
+        }
+    ],
+    "desktop_settings_chat_show_running": "Показывать работающих агентов",
+    "desktop_settings_chat_show_running_desc": "Показывает работающих агентов и фоновые команды над полем сообщения",
+    "desktop_settings_chat_show_last_run": "Показывать изменения последнего запуска",
+    "desktop_settings_chat_show_last_run_desc": "Показывает изменённые файлы над полем сообщения, когда агент завершит работу",
+    "desktop_settings_chat_show_tasks": "Показывать задачи",
+    "desktop_settings_chat_show_tasks_desc": "Показывает задачи чата и их ход над полем сообщения",
+    "desktop_settings_providers_not_listed": "Демон не вернул список агентов",
+    "desktop_settings_providers_looking": "Поиск агентов…",
+    "desktop_settings_chat_busy_enter_help": "Добавьте сообщение в текущий ход или поставьте его в очередь на следующий. Нажмите {shortcut}, чтобы использовать другой вариант.",
+    "desktop_settings_worktree_current_chat": "Текущий чат",
+    "desktop_settings_worktree_folder_checkout": "Рабочая копия папки",
+    "desktop_settings_worktree_chat_new": "Новый Worktree",
+    "desktop_settings_sleep_save_failed": "Не удалось сохранить режим сна",
+    "desktop_settings_sleep_read_failed": "Не удалось загрузить настройки питания",
+    "desktop_settings_sleep_prevent_desc": "Не даёт компьютеру перейти в спящий режим, пока Clowdy запущен, даже если окно закрыто. Экран может выключаться.",
+    "desktop_settings_attribution_save_failed": "Не удалось сохранить настройку атрибуции",
+    "desktop_settings_attribution_load_failed": "Не удалось загрузить настройку атрибуции. Выберите вариант ещё раз.",
+    "desktop_settings_attribution_desc": "Указывать Clowdy в коммитах и pull request",
+    "desktop_settings_worktree_default_checkout": "Рабочая копия по умолчанию",
+    "desktop_settings_worktree_start_save_failed": "Не удалось сохранить настройку запуска Worktree",
+    "desktop_settings_find_previous_match": "Предыдущее совпадение",
+    "desktop_settings_find_next_match": "Следующее совпадение",
+    "desktop_settings_space_remote_lost": "Удалённое пространство Space недоступно",
+    "desktop_settings_clone_failed": "Не удалось клонировать репозиторий",
+    "desktop_settings_clone_pending": "Клонирование репозитория",
+    "desktop_settings_clone_succeeded": "Репозиторий клонирован",
+    "desktop_settings_clone_started": "Начало клонирования",
+    "desktop_workspace_rail_terminal": "Терм.",
+    "desktop_update_view_changelog": "Посмотреть список изменений",
+    "desktop_update_restart_description": "Перезапустите Clowdy, чтобы использовать новую версию",
+    "desktop_update_applied": "Clowdy обновлён",
+    "desktop_conversation_reply_to_selection": "Ответить на выделенный текст",
+    "desktop_image_retry": "Повторить загрузку изображения {number}",
+    "desktop_action_screenshot": "Снимок действия {number}",
+    "desktop_viewed_image": "Просмотренное изображение {number}",
+    "desktop_generated_image": "Сгенерированное изображение {number}",
+    "desktop_image_view_label": "Открыть {image}",
+    "desktop_tool_original_text": "Исходный текст",
+    "desktop_tool_requested_text": "Запрошенный текст"
 }

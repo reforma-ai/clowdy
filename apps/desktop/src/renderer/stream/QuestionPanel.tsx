@@ -683,7 +683,7 @@ export function QuestionPanel({
                             />
                             <Show when={isOpen}>
                                 <Text variant="sm" color="danger" role="alert">
-                                    Answer this to continue
+                                    {m.desktop_answer_continue()}
                                 </Text>
                             </Show>
                         </div>
@@ -747,7 +747,7 @@ export function QuestionPanel({
                             void onCancel().finally(() => setIsPending(false));
                         }}
                     >
-                        Cancel
+                        {m.common_cancel()}
                     </Button>
                     <Button
                         type="submit"
@@ -834,7 +834,7 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
                             />
                             {index === 0 && (
                                 <Text variant="sm" color="secondary" className={styles.prose}>
-                                    Question cancelled
+                                    {m.desktop_question_cancelled()}
                                 </Text>
                             )}
                             <div className={styles.card}>

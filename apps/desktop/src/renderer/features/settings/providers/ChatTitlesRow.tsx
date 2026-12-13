@@ -18,9 +18,10 @@ const FIRST_WORDS = '$first-words';
 
 /** Why the chosen provider cannot write a title now, in the words of a line under the row; `undefined` when it can. */
 function problemOf(agent: AgentInfo): string | undefined {
-    if (!agent.enabled) return `${agent.name} is switched off`;
-    if (agent.status !== 'ready') return `${agent.name} is not installed`;
-    if (agent.signIn?.status !== 'signed-in') return `${agent.name} is not signed in`;
+    if (!agent.enabled) return m.desktop_settings_chat_name_agent_off({ provider: agent.name });
+    if (agent.status !== 'ready') return m.desktop_settings_chat_name_agent_missing({ provider: agent.name });
+    if (agent.signIn?.status !== 'signed-in')
+        return m.desktop_settings_chat_name_agent_signed_out({ provider: agent.name });
 
     return undefined;
 }
@@ -34,7 +35,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
     const [saving, setSaving] = useState(false);
     const selected = chatTitleAgent(agents);
     const options = [
-        { id: FIRST_WORDS, label: 'First words of the message', provider: null },
+        { id: FIRST_WORDS, label: m.desktop_settings_chat_first_words(), provider: null },
         ...agents
             .filter(agent => agent.chatTitles && isUsableProvider(agent))
             .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
@@ -65,13 +66,12 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                     <>
                         {problem && (
                             <Text as="p" variant="sm" color="secondary">
-                                {problem}, so these chats keep the first words of the message
+                                {m.desktop_settings_chat_names_use_first_words({ problem })}
                             </Text>
                         )}
                         {ownModel && (
                             <Text as="p" variant="sm" color="secondary">
-                                {selected?.name} sends the message to the model you set up in it, which keeps it on this
-                                machine only if that model runs here
+                                {m.desktop_settings_chat_names_own_model({ provider: selected?.name ?? '' })}
                             </Text>
                         )}
                         {cost && (

@@ -151,7 +151,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                 }}
             >
                 <Reply />
-                Reply
+                {m.desktop_conversation_reply()}
                 <Hotkey hotkey={commandPresses(command)[0]} />
             </Button>
             {onSideChat && selected.itemId && (
@@ -168,7 +168,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                         }}
                     >
                         <NewChat />
-                        Open in Ask
+                        {m.desktop_open_in_ask()}
                     </Button>
                 </>
             )}

@@ -124,7 +124,7 @@ export function DictationBar({
             <div className={styles.voice}>
                 {phase.kind === 'permission' ? (
                     <Text variant="sm" color="secondary" className={styles.status}>
-                        Waiting for the microphone
+                        {m.desktop_mic_waiting()}
                     </Text>
                 ) : (
                     <VoiceWaveform level={readLevel} active={recording} />
@@ -144,7 +144,7 @@ export function DictationBar({
             )}
             {delivery && (
                 <Text variant="sm" color="secondary" className={styles.time}>
-                    Transcribing
+                    {m.desktop_dictation_transcribing()}
                 </Text>
             )}
 

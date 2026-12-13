@@ -96,7 +96,7 @@ export function NewBranchForm({
 
                 <div className={styles.startField}>
                     <Text variant="sm" id="new-branch-start">
-                        Create branch based on…
+                        {m.desktop_branch_create_from()}
                     </Text>
                     <RadioGroup
                         size="sm"

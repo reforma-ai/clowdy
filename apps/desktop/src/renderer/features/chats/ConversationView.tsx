@@ -223,7 +223,7 @@ export function ConversationView({
                         <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
                         <AlertAction>
                             <Button size="sm" variant="bordered" onPress={() => void stream.reload()}>
-                                Retry
+                                {m.common_retry()}
                             </Button>
                         </AlertAction>
                     </Alert>

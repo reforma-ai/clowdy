@@ -82,7 +82,7 @@ export const GitLabSection = observer(function GitLabSection() {
                                 openFormDialog({ width: 440, component: <AddHostForm addHost={commands.addHost} /> })
                             }
                         >
-                            <Plus aria-hidden="true" /> Add host
+                            <Plus aria-hidden="true" /> {m.desktop_gitlab_add_host()}
                         </Button>
                     </SettingsLayout.ListActions>
                 </>
@@ -225,7 +225,7 @@ function TerminalSignIn({
                     action={
                         hasOutput && (
                             <Button variant="bordered" size="sm" onPress={() => setOpen(true)}>
-                                Show output
+                                {m.desktop_workspace_show_output()}
                             </Button>
                         )
                     }
@@ -240,11 +240,11 @@ function TerminalSignIn({
     return (
         <div className={styles.terminal} role="status">
             <Text variant="xs" color="secondary">
-                Answer GitLab CLI in the terminal to sign in
+                {m.desktop_gitlab_answer_in_terminal()}
             </Text>
             <div className={styles.terminalActions}>
                 <Button variant="bordered" size="sm" onPress={() => setOpen(true)}>
-                    Open terminal
+                    {m.desktop_open_terminal()}
                 </Button>
                 <CancelSignIn commands={commands} />
             </div>
@@ -291,7 +291,7 @@ function AddHostForm({ addHost }: Pick<GitLabCommands, 'addHost'>) {
             onSubmit={() => void add()}
             actions={
                 <Button type="submit" color="contrast" isDisabled={text.trim() === ''} isPending={adding}>
-                    Add host
+                    {m.desktop_gitlab_add_host()}
                 </Button>
             }
         >

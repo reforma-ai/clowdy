@@ -244,8 +244,12 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                             <RowActionButton icon={<More />} label={`Actions for ${attachment.name}`} />
                             <Popover>
                                 <Menu aria-label={m.desktop_workspace_attachment_actions()}>
-                                    <MenuItem id="download" text="Download" onAction={() => void act('download')} />
-                                    <MenuItem id="remove" text="Remove" onAction={onRemove} />
+                                    <MenuItem
+                                        id="download"
+                                        text={m.desktop_settings_copy_download()}
+                                        onAction={() => void act('download')}
+                                    />
+                                    <MenuItem id="remove" text={m.common_remove()} onAction={onRemove} />
                                 </Menu>
                             </Popover>
                         </MenuTrigger>

@@ -48,11 +48,11 @@ export function DisplayPopover({
                     >
                         <ToggleButtonGroupItem value="board">
                             <Columns />
-                            Board
+                            {m.desktop_task_board()}
                         </ToggleButtonGroupItem>
                         <ToggleButtonGroupItem value="list">
                             <List />
-                            List
+                            {m.desktop_task_list()}
                         </ToggleButtonGroupItem>
                     </ToggleButtonGroup>
                     <Switch
@@ -61,7 +61,7 @@ export function DisplayPopover({
                         onChange={onSubtasksChange}
                         isDisabled={!canShowSubtasks}
                     >
-                        Show sub-tasks
+                        {m.desktop_task_show_subtasks()}
                     </Switch>
                 </div>
             </Popover>

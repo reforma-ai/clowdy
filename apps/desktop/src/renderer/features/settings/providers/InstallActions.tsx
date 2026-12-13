@@ -66,20 +66,26 @@ export function InstallActions({
                 menuIcon={isChecking ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                 menu={
                     <Menu aria-label={m.desktop_settings_copy_installation_actions()} size="sm">
-                        {canInstallGlobally && <MenuItem text="Install globally" onAction={onInstallGlobally} />}
+                        {canInstallGlobally && (
+                            <MenuItem text={m.desktop_provider_install_global()} onAction={onInstallGlobally} />
+                        )}
                         {installGuide && (
                             <MenuItem
                                 href={installGuide}
                                 target="_blank"
                                 rel="noreferrer"
-                                text="Open installation guide"
+                                text={m.desktop_provider_guide_open()}
                             />
                         )}
-                        <MenuItem text="Check again" isDisabled={isChecking} onAction={onCheckAgain} />
+                        <MenuItem
+                            text={m.desktop_connections_check_again()}
+                            isDisabled={isChecking}
+                            onAction={onCheckAgain}
+                        />
                     </Menu>
                 }
             >
-                Install
+                {m.desktop_provider_install()}
             </SplitButton>
         );
     }
@@ -89,10 +95,10 @@ export function InstallActions({
     return (
         <>
             <Button variant="bordered" size="sm" href={installGuide} target="_blank" rel="noreferrer">
-                Open installation guide
+                {m.desktop_provider_guide_open()}
             </Button>
             <Button variant="bordered" size="sm" isPending={isChecking} spinnerPlacement="start" onPress={onCheckAgain}>
-                Check again
+                {m.desktop_connections_check_again()}
             </Button>
         </>
     );

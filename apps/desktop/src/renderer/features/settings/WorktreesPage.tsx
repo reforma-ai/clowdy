@@ -13,9 +13,24 @@ import { BranchPrefixRow } from './BranchPrefixRow';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
 const CHAT_WORKTREES = [
-    { id: 'current', label: 'Current chat' },
-    { id: 'main', label: 'Folder checkout' },
-    { id: 'new', label: 'New worktree' },
+    {
+        id: 'current',
+        get label() {
+            return m.desktop_settings_worktree_current_chat();
+        },
+    },
+    {
+        id: 'main',
+        get label() {
+            return m.desktop_settings_worktree_folder_checkout();
+        },
+    },
+    {
+        id: 'new',
+        get label() {
+            return m.desktop_settings_worktree_chat_new();
+        },
+    },
 ] as const;
 
 export const WorktreesPage = observer(function WorktreesPage({

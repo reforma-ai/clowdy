@@ -68,7 +68,7 @@ export function MainBranchPicker({
             selectedIds={selected === undefined ? [] : [selected]}
             aria-label={m.desktop_conversation_branches_of_the_folder()}
             placeholder={m.desktop_conversation_filter_branches()}
-            empty="No branches to show"
+            empty={m.desktop_git_branches_empty()}
             loading={loading}
             footer={
                 (why || listFailure) && (

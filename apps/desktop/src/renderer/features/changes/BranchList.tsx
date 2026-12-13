@@ -161,7 +161,7 @@ export function BranchList({
             ) : (
                 <div className={styles.status} role="status">
                     <Text variant="xs" color="secondary">
-                        No branches to show
+                        {m.desktop_git_branches_empty()}
                     </Text>
                 </div>
             )}
@@ -175,7 +175,7 @@ export function BranchList({
                     onPress={() => setShowUnavailable(true)}
                 >
                     <ChevronDown aria-hidden="true" />
-                    Show unavailable branches
+                    {m.desktop_git_show_unavailable_branches()}
                 </Button>
             )}
             <SwitchReasons model={model} showRunning={false} />
@@ -192,7 +192,7 @@ export function BranchList({
                     onPress={onCreate}
                 >
                     <Plus aria-hidden="true" />
-                    New branch…
+                    {m.desktop_git_new_branch()}
                 </Button>
             </div>
             {contextMenu.isOpen && (local || remote) && (
@@ -218,7 +218,7 @@ export function BranchList({
                         <MenuItem
                             id="delete"
                             icon={<Trash aria-hidden="true" />}
-                            text="Delete branch…"
+                            text={m.desktop_git_delete_branch()}
                             isDanger
                             isDisabled={deleteDisabled}
                         />

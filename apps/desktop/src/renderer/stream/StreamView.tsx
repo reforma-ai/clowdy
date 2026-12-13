@@ -5,6 +5,7 @@ import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
+import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowDown } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -487,7 +488,7 @@ export const StreamView = observer(function StreamView({
                                                     void history.load();
                                                 }}
                                             >
-                                                Load older messages
+                                                {m.desktop_load_older_messages()}
                                             </Button>
                                         </MarkerContent>
                                     </Marker>
@@ -502,7 +503,7 @@ export const StreamView = observer(function StreamView({
                                 <Marker variant="separator">
                                     <MarkerContent>
                                         <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
-                                            Show older messages
+                                            {m.desktop_show_older_messages()}
                                         </Button>
                                     </MarkerContent>
                                 </Marker>
@@ -610,7 +611,12 @@ function WaitingNotice({ message, until }: { message: string; until?: number }) 
     }, [until]);
 
     const minutes = until !== undefined && Number.isFinite(until) ? Math.ceil((until - now) / 60_000) : undefined;
-    const remaining = minutes !== undefined && minutes > 0 ? `${minutes.toLocaleString()}m` : undefined;
+    const remaining =
+        minutes !== undefined && minutes > 0
+            ? new Intl.NumberFormat(getLocale(), { style: 'unit', unit: 'minute', unitDisplay: 'narrow' }).format(
+                  minutes
+              )
+            : undefined;
     const elapsed = minutes !== undefined && minutes <= 0;
 
     return (
@@ -620,7 +626,9 @@ function WaitingNotice({ message, until }: { message: string; until?: number }) 
             </AlertDescription>
             {remaining && (
                 <AlertAction className={styles.countdown} aria-live="off">
-                    <Chip shape="pill" size="sm">{`Retry in ${remaining}`}</Chip>
+                    <Chip shape="pill" size="sm">
+                        {m.desktop_conversation_retry_in({ remaining })}
+                    </Chip>
                 </AlertAction>
             )}
         </Alert>

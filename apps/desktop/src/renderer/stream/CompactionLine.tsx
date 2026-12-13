@@ -42,7 +42,7 @@ export function CompactionLine({ call, active }: CompactionLineProps) {
         <Marker variant="separator" className={cn(failed && styles.failed)} role="status">
             {live && (
                 <MarkerContent className={styles.words} shimmer>
-                    Compacting context
+                    {m.desktop_compacting_context()}
                 </MarkerContent>
             )}
             {call.state === 'done' && <MarkerContent className={styles.words}>{doneText(call.output)}</MarkerContent>}

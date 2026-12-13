@@ -357,11 +357,16 @@ export function ToolImage({
         return () => onSourceChange?.(sourceKey);
     }, [src, failed, sourceKey, onSourceChange]);
 
-    if (machineContentUnavailable) return <span role="status">Image {index + 1} unavailable</span>;
+    if (machineContentUnavailable)
+        return <span role="status">{m.desktop_image_unavailable({ number: index + 1 })}</span>;
 
     if (failed && plain)
         return (
-            <span className={styles.imagePlaceholder} role="img" aria-label={`Screenshot ${index + 1} unavailable`}>
+            <span
+                className={styles.imagePlaceholder}
+                role="img"
+                aria-label={m.desktop_screenshot_unavailable({ number: index + 1 })}
+            >
                 <Globe aria-hidden />
             </span>
         );
@@ -370,7 +375,7 @@ export function ToolImage({
             <button
                 type="button"
                 className={styles.thumbnail}
-                aria-label={`Retry image ${index + 1}`}
+                aria-label={m.desktop_image_retry({ number: index + 1 })}
                 onClick={() => setAttempt(value => value + 1)}
             >
                 <AttentionTriangle className={styles.thumbnailError} size={16} aria-hidden />
@@ -379,24 +384,28 @@ export function ToolImage({
     if (failed)
         return (
             <span role="status">
-                Couldn't display image {index + 1}{' '}
+                {m.desktop_image_display_failed({ number: index + 1 })}{' '}
                 <button type="button" className={styles.retry} onClick={() => setAttempt(value => value + 1)}>
-                    Retry
+                    {m.common_retry()}
                 </button>
             </span>
         );
     if (!src && thumbnail)
         return (
-            <span className={styles.imagePlaceholder} role="status" aria-label={`Loading image ${index + 1}`}>
+            <span
+                className={styles.imagePlaceholder}
+                role="status"
+                aria-label={m.desktop_image_loading({ number: index + 1 })}
+            >
                 <ProgressLoader size={14} aria-hidden />
             </span>
         );
-    if (!src) return <span role="status">Loading image {index + 1}</span>;
+    if (!src) return <span role="status">{m.desktop_image_loading({ number: index + 1 })}</span>;
 
     if (plain) return <img className={styles.plain} src={src} alt="" onError={() => setFailed(true)} />;
 
     if (preview) {
-        const label = `Action screenshot ${index + 1}`;
+        const label = m.desktop_action_screenshot({ number: index + 1 });
         return (
             <Lightbox src={src} alt={label} gallery={gallery}>
                 {open => (
@@ -404,7 +413,7 @@ export function ToolImage({
                         type="button"
                         className={styles.preview}
                         onClick={open}
-                        aria-label={`View ${label.toLowerCase()}`}
+                        aria-label={m.desktop_image_view_label({ image: label.toLowerCase() })}
                     >
                         <img src={src} alt="" onError={() => setFailed(true)} />
                     </button>
@@ -445,8 +454,10 @@ export function ToolImageThumbnail({
     onError?: () => void;
 }) {
     const label = action
-        ? `Action screenshot ${index + 1}`
-        : `${viewed ? m.desktop_conversation_viewed() : m.desktop_conversation_generated()} image ${index + 1}`;
+        ? m.desktop_action_screenshot({ number: index + 1 })
+        : viewed
+          ? m.desktop_viewed_image({ number: index + 1 })
+          : m.desktop_generated_image({ number: index + 1 });
     return (
         <Lightbox src={src} alt={label} gallery={gallery}>
             {open => {
@@ -455,7 +466,7 @@ export function ToolImageThumbnail({
                         type="button"
                         className={styles.thumbnail}
                         onClick={open}
-                        aria-label={`View ${label.toLowerCase()}`}
+                        aria-label={m.desktop_image_view_label({ image: label.toLowerCase() })}
                     >
                         <img src={src} alt="" onError={onError} />
                     </button>
@@ -762,8 +773,10 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     if (command === undefined) {
         const edited = typeof oldText === 'string' || typeof newText === 'string';
 
-        if (typeof oldText === 'string') blocks.push({ label: 'Original text', text: payloadText(oldText) });
-        if (typeof newText === 'string') blocks.push({ label: 'Requested text', text: payloadText(newText) });
+        if (typeof oldText === 'string')
+            blocks.push({ label: m.desktop_tool_original_text(), text: payloadText(oldText) });
+        if (typeof newText === 'string')
+            blocks.push({ label: m.desktop_tool_requested_text(), text: payloadText(newText) });
         if (args)
             blocks.push({
                 get label() {

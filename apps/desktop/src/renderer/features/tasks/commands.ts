@@ -3,6 +3,8 @@ import { type ComposerDoc, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
+import { displayError } from '../../shared/i18nDaemon';
+
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -15,7 +17,7 @@ export async function sendCommand(
 ): Promise<CommandResult> {
     const result = project ? await root.commandForProject(project, input) : await root.command(input);
 
-    if (!result.ok) toast.error({ message: result.error.message });
+    if (!result.ok) toast.error({ message: displayError(result.error) });
 
     return result;
 }
@@ -35,7 +37,7 @@ export async function sendEach(
     for (const input of inputs)
         results.push(project ? await root.commandForProject(project, input) : await root.command(input));
 
-    const refused = results.flatMap(result => (result.ok ? [] : [result.error.message]));
+    const refused = results.flatMap(result => (result.ok ? [] : [displayError(result.error)]));
 
     if (refused.length > 0) {
         toast.error({

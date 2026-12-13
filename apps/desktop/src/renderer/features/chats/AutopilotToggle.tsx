@@ -33,10 +33,7 @@ export function AutopilotToggle({ mode, appliesLater, isDisabled, onChange }: Au
             aria-pressed={on}
             tooltip={
                 <>
-                    <div>
-                        Autopilot mode decides on its own and orchestrates tasks and agents to get the work done without
-                        interrupting you
-                    </div>
+                    <div>{m.desktop_autopilot_help()}</div>
                     <div>
                         {m.desktop_conversation_it_reports_what_it_chose_and_stops_only_when_it_needs_something_from_you()}
                     </div>

@@ -269,11 +269,11 @@ function AgentsHeader({ chatId, count }: { chatId: ChatId; count: number }) {
             onPress={() => ui.toggleAgentsFolded(chatId)}
             summary={
                 <Text variant="xs" color="secondary">
-                    {count} running
+                    {m.desktop_agents_running({ count })}
                 </Text>
             }
         >
-            Agents
+            {m.desktop_conversation_agents()}
         </ComposerBannerHeader>
     );
 }
@@ -314,7 +314,7 @@ function BackgroundItems({ runId, items }: { runId: RunId; items: BackgroundItem
                                             void perform(root, { type: 'run.stopBackground', runId, itemId: item.id })
                                         }
                                     >
-                                        Stop
+                                        {m.desktop_conversation_stop()}
                                     </Button>
                                 </RowControls>
                             )
@@ -430,7 +430,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                         onPress={() => setCommandsExpanded(open => !open)}
                         summary={<Text variant="xs" color="secondary">{`${backgroundCount} running`}</Text>}
                     >
-                        Background work
+                        {m.desktop_conversation_background_work()}
                     </ComposerBannerHeader>
                     <Collapsible as="Fragment" open={commandsExpanded}>
                         <CollapsibleMotionContent>

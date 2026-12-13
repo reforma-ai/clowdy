@@ -137,11 +137,11 @@ export function ArchiveList({
             <Separator spacing="xs" />
             {chats.length === 0 ? (
                 <Text variant="sm" color="secondary" className={styles.empty}>
-                    No archived chats
+                    {m.desktop_no_archived_chats()}
                 </Text>
             ) : groups.length === 0 ? (
                 <Text variant="sm" color="secondary" className={styles.empty}>
-                    No matching chats
+                    {m.desktop_no_matching_chats()}
                 </Text>
             ) : (
                 <ArchiveScroll viewport={viewport}>
@@ -403,18 +403,18 @@ function ArchivedEnd({
                                 else if (key === 'delete') onDelete();
                             }}
                         >
-                            <MenuItem id="unarchive" icon={<Archive />} textValue="Unarchive">
-                                Unarchive
+                            <MenuItem id="unarchive" icon={<Archive />} textValue={m.desktop_chat_unarchive()}>
+                                {m.desktop_chat_unarchive()}
                             </MenuItem>
-                            <MenuItem id="download" icon={<ArrowDown />} text="Download" />
+                            <MenuItem id="download" icon={<ArrowDown />} text={m.desktop_settings_copy_download()} />
                             {onPromote && (
-                                <MenuItem id="promote" icon={<ArrowUp />} textValue="Move to root chats">
-                                    Move to root chats
+                                <MenuItem id="promote" icon={<ArrowUp />} textValue={m.desktop_chat_move_root()}>
+                                    {m.desktop_chat_move_root()}
                                 </MenuItem>
                             )}
                             <MenuSeparator />
-                            <MenuItem id="delete" icon={<Trash />} textValue="Delete" isDanger>
-                                Delete
+                            <MenuItem id="delete" icon={<Trash />} textValue={m.common_delete()} isDanger>
+                                {m.common_delete()}
                             </MenuItem>
                         </Menu>
                     </PopoverScroll>

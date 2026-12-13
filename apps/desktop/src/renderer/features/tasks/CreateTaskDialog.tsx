@@ -10,6 +10,7 @@ import * as m from '@clowdy/i18n/messages';
 import { ChevronRight, Clip, Close, Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { ProjectProvider, RootStoreProvider } from '../../stores';
 import styles from './CreateTaskDialog.module.css';
 import { Section } from './DetailSections';
@@ -178,7 +179,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         const result = await root.commandForProject(project, createCommand(project.id, draft));
 
         if (!result.ok) {
-            setError(result.error.message);
+            setError(displayError(result.error));
             setIsPending(false);
 
             return;
@@ -192,7 +193,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
             for (const subtask of subtasks) {
                 const made = await root.commandForProject(project, createCommand(project.id, subtask.draft, taskId));
 
-                if (!made.ok) failed.push(`${subtask.draft.title.trim()}: ${made.error.message}`);
+                if (!made.ok) failed.push(`${subtask.draft.title.trim()}: ${displayError(made.error)}`);
             }
 
         const unattached: string[] = [];
@@ -285,7 +286,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
                 </nav>
                 {hasWork && (
                     <Button size="sm" variant="bordered" onPress={() => modal.cancel()}>
-                        Save as draft
+                        {m.desktop_task_save_draft()}
                     </Button>
                 )}
                 <Button
@@ -369,7 +370,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
                                     onPress={() => setCard({ draft: emptyDraft(project.statuses), generation: 0 })}
                                 >
                                     <Plus />
-                                    Add
+                                    {m.desktop_add_button()}
                                 </Button>
                             )
                         }

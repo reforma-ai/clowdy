@@ -57,7 +57,7 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
             ) : (
                 <>
                     <Text variant="xs" color="secondary">
-                        Task counts include board tasks and loaded archived tasks
+                        {m.desktop_task_counts_desc()}
                     </Text>
                     <GridList aria-label={m.desktop_workspace_space_labels()} className={styles.list}>
                         {project.labels.map(label => (

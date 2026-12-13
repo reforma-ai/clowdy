@@ -123,7 +123,7 @@ export function ProjectsPage() {
                                     aria-label={`Configure ${choice.space.name} on ${connectionName(choice.connection)}`}
                                     onPress={() => root.ui.openProjectSettings(keyOf(choice))}
                                 >
-                                    Configure
+                                    {m.desktop_settings_delegation_configure()}
                                 </Button>
                             }
                         >
@@ -145,7 +145,7 @@ export function AddProjectButton() {
     return (
         <Button variant="filled" color="contrast" size="sm" onPress={() => openAddProject(root)}>
             <Plus />
-            Add space…
+            {m.desktop_add_space_action()}
         </Button>
     );
 }

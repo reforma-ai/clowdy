@@ -55,14 +55,29 @@ const CHOICES: ReadonlyArray<{ id: QueuedMessageMode; label: string; tip: string
 
 const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
     agents: {
-        title: 'Show running agents',
-        description: 'Show the agents and background commands at work above the message box',
+        get title() {
+            return m.desktop_settings_chat_show_running();
+        },
+        get description() {
+            return m.desktop_settings_chat_show_running_desc();
+        },
     },
     changes: {
-        title: 'Show last run changes',
-        description: 'Show changed files above the message box after the agent finishes',
+        get title() {
+            return m.desktop_settings_chat_show_last_run();
+        },
+        get description() {
+            return m.desktop_settings_chat_show_last_run_desc();
+        },
     },
-    tasks: { title: 'Show tasks', description: "Show the chat's tasks and their progress above the message box" },
+    tasks: {
+        get title() {
+            return m.desktop_settings_chat_show_tasks();
+        },
+        get description() {
+            return m.desktop_settings_chat_show_tasks_desc();
+        },
+    },
 };
 const VISIBILITY: { id: BannerVisibility; label: string }[] = [
     {
@@ -106,7 +121,7 @@ export function ChatPage() {
                     />
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_send_a_message_while_the_agent_is_working()}
-                        description={`Steer it into the current turn, or queue it for the next one. Press ${OTHER_KEY} to use the other option.`}
+                        description={m.desktop_settings_chat_busy_enter_help({ shortcut: OTHER_KEY })}
                     >
                         <ToggleButtonGroup
                             size="sm"
@@ -165,7 +180,11 @@ export function ChatPage() {
                     ) : (
                         <SettingsLayout.Row
                             title={m.desktop_settings_copy_agent_permissions()}
-                            description={status === 'loading' ? 'Looking for agents…' : 'The daemon lists no agents'}
+                            description={
+                                status === 'loading'
+                                    ? m.desktop_settings_providers_looking()
+                                    : m.desktop_settings_providers_not_listed()
+                            }
                         />
                     )}
                 </SettingsLayout.Card>
@@ -192,7 +211,11 @@ export function ChatPage() {
                 ) : (
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_title_provider()}
-                        description={status === 'loading' ? 'Looking for agents…' : 'The daemon lists no agents'}
+                        description={
+                            status === 'loading'
+                                ? m.desktop_settings_providers_looking()
+                                : m.desktop_settings_providers_not_listed()
+                        }
                     />
                 )}
             </NewChatChoices>

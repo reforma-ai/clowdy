@@ -3,6 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 
 import { commandHint, PressesHotkey } from '../../hotkeys';
+import { messageWithPart } from '../../shared/messageWithPart';
 import { useProjectUi } from '../../stores';
 import { SIDE_PANEL_COMMAND } from './commands';
 import styles from './SidePanelCorner.module.css';
@@ -21,7 +22,10 @@ export function ClosePanelButton() {
             tooltip={
                 hint ? (
                     <span className={styles.tip}>
-                        Use <PressesHotkey presses={hint} size="sm" /> to toggle the panel
+                        {messageWithPart(
+                            shortcut => m.desktop_settings_panel_toggle_tooltip({ shortcut }),
+                            <PressesHotkey presses={hint} size="sm" />
+                        )}
                     </span>
                 ) : (
                     m.desktop_workspace_close_panel()

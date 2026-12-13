@@ -50,29 +50,40 @@ export function ChatMenu({
                     else if (key === 'delete') onDelete();
                 }}
             >
-                <MenuItem id="fork" icon={<Split />} text="Fork" isDisabled={!canFork} />
-                <MenuItem id="handoff" icon={<NewChat />} text="Hand off to a new chat" isDisabled={!canBranch} />
-                <MenuItem id="download" icon={<ArrowDown />} text="Download" />
+                <MenuItem id="fork" icon={<Split />} text={m.desktop_conversation_fork()} isDisabled={!canFork} />
+                <MenuItem
+                    id="handoff"
+                    icon={<NewChat />}
+                    text={m.desktop_conversation_hand_off_to_a_new_chat()}
+                    isDisabled={!canBranch}
+                />
+                <MenuItem id="download" icon={<ArrowDown />} text={m.desktop_settings_copy_download()} />
                 <MenuSeparator />
-                <MenuItem id="rename" icon={<EditPen />} textValue="Rename">
-                    Rename
+                <MenuItem id="rename" icon={<EditPen />} textValue={m.common_rename()}>
+                    {m.common_rename()}
                 </MenuItem>
                 {onPromote && (
                     <MenuItem
                         id="promote"
                         icon={<ArrowUp />}
-                        textValue="Move to root chats"
+                        textValue={m.desktop_chat_move_root()}
                         isDisabled={busy !== undefined}
                     >
-                        Move to root chats
+                        {m.desktop_chat_move_root()}
                     </MenuItem>
                 )}
                 <MenuItem id="archive" icon={<Archive />} textValue="Archive" isDisabled={busy !== undefined}>
                     Archive
                 </MenuItem>
                 <MenuSeparator />
-                <MenuItem id="delete" icon={<Trash />} textValue="Delete" isDanger isDisabled={busy !== undefined}>
-                    Delete
+                <MenuItem
+                    id="delete"
+                    icon={<Trash />}
+                    textValue={m.common_delete()}
+                    isDanger
+                    isDisabled={busy !== undefined}
+                >
+                    {m.common_delete()}
                 </MenuItem>
             </Menu>
         </PopoverScroll>

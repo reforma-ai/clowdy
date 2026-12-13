@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import type { AgentInfo } from '@clowdy/protocol';
 
@@ -39,11 +40,11 @@ export function MissingProviderDialog({
                     <>
                         {agent.installGuide && (
                             <Button variant="ghost" href={agent.installGuide} target="_blank" rel="noreferrer">
-                                Open installation guide
+                                {localizedMessages.desktop_provider_guide_open()}
                             </Button>
                         )}
                         <Button variant="ghost" isPending={isChecking} onPress={onCheckAgain}>
-                            Check again
+                            {localizedMessages.desktop_connections_check_again()}
                         </Button>
                         {canInstallGlobally && (
                             <Button
@@ -53,7 +54,7 @@ export function MissingProviderDialog({
                                     onInstallGlobally();
                                 }}
                             >
-                                Install globally
+                                {localizedMessages.desktop_provider_install_global()}
                             </Button>
                         )}
                         {canInstall && (
@@ -64,18 +65,18 @@ export function MissingProviderDialog({
                                     onInstall();
                                 }}
                             >
-                                Install
+                                {localizedMessages.desktop_provider_install()}
                             </Button>
                         )}
                     </>
                 ) : (
                     <>
                         <Button variant="bordered" isPending={isChecking} onPress={onCheckAgain}>
-                            Check again
+                            {localizedMessages.desktop_connections_check_again()}
                         </Button>
                         {agent.installGuide && (
                             <Button color="contrast" href={agent.installGuide} target="_blank" rel="noreferrer">
-                                Open installation guide
+                                {localizedMessages.desktop_provider_guide_open()}
                             </Button>
                         )}
                     </>
@@ -108,7 +109,7 @@ export function MissingProviderDialog({
                         </Text>
                     )}
                     <Text variant="sm" color="secondary">
-                        If it is already installed outside your PATH, set its path under Advanced
+                        {localizedMessages.desktop_provider_set_advanced_path()}
                     </Text>
                 </>
             )}

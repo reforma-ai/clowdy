@@ -10,6 +10,7 @@ import { ArrowUpRight, AttentionCircle } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { lazy, Suspense, useState } from 'react';
 
+import { messageWithPart } from '../../../shared/messageWithPart';
 import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import styles from './Account.module.css';
 import { InlineCode } from './InlineCode';
@@ -314,11 +315,12 @@ export function SignInAction({ agent, commands }: AccountProps) {
     if (!agent.canSignIn) {
         return agent.login ? (
             <Text variant="xs" color="secondary">
-                Run{' '}
-                <Text as="code" variant="code">
-                    {agent.login}
-                </Text>{' '}
-                in a terminal
+                {messageWithPart(
+                    command => m.desktop_settings_account_run_terminal({ command }),
+                    <Text as="code" variant="code">
+                        {agent.login}
+                    </Text>
+                )}
             </Text>
         ) : null;
     }

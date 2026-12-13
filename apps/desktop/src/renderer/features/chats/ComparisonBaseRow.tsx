@@ -54,7 +54,7 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
                 )
             }
         >
-            Comparison base
+            {m.desktop_workspace_comparison_base()}
         </SummaryRow>
     );
 }

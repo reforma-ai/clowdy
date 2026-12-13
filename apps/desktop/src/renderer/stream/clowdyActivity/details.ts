@@ -1,9 +1,12 @@
+import { formatDateTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 import { isRecord } from '../toolView';
 import { countLine, place, references } from './detailPrimitives';
 import { taskProgress, taskRelations, taskResultDetails, taskWork } from './taskDetails';
 import { workflowAffiliation } from './workflowDetails';
+
+const dateTimeOptions: Intl.DateTimeFormatOptions = { dateStyle: 'short', timeStyle: 'medium' };
 
 function line(entry: unknown): string {
     if (typeof entry === 'string') return entry;
@@ -27,11 +30,11 @@ function line(entry: unknown): string {
         typeof entry.createdAt === 'string' ? entry.createdAt : typeof entry.at === 'number' ? entry.at : undefined;
     const when =
         body && rawTime !== undefined && Number.isFinite(new Date(rawTime).getTime())
-            ? new Date(rawTime).toLocaleString()
+            ? formatDateTime(new Date(rawTime), dateTimeOptions)
             : undefined;
     const edited =
         body && typeof entry.editedAt === 'string' && Number.isFinite(Date.parse(entry.editedAt))
-            ? new Date(entry.editedAt).toLocaleString()
+            ? formatDateTime(new Date(entry.editedAt), dateTimeOptions)
             : undefined;
     const extras = [
         when && m.desktop_conversation_time_value0({ value0: when }),

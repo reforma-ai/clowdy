@@ -104,7 +104,7 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
         <Section title={m.desktop_workspace_comments()} count={state.status === 'ready' ? state.total : undefined}>
             {state.status === 'loading' && <PanelLoadingState label={m.desktop_workspace_loading_comments()} />}
 
-            {state.status === 'failed' && <InlineRetry message="Comments did not load" onRetry={retry} />}
+            {state.status === 'failed' && <InlineRetry message={m.desktop_task_comments_failed()} onRetry={retry} />}
 
             {state.status === 'ready' && state.comments.length === 0 && (
                 <None>{m.desktop_workspace_no_comments_yet()}</None>
@@ -136,7 +136,7 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
             {state.status === 'ready' && state.isCut && <None>{`Showing the first ${MAX_COMMENTS} comments`}</None>}
 
             {state.status === 'ready' && state.refreshError !== undefined && (
-                <InlineRetry message="Comments did not refresh" onRetry={retry} role="alert" />
+                <InlineRetry message={m.desktop_task_comments_refresh_failed()} onRetry={retry} role="alert" />
             )}
 
             {!isReadOnly && (

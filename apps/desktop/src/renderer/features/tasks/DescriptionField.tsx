@@ -119,7 +119,7 @@ export function DescriptionField({ value, onSave }: DescriptionFieldProps) {
                 onUnsupported={reason => setPlain({ reason })}
                 unsupportedAction={
                     <Button size="sm" variant="bordered" onPress={() => setPlain({ reason: null })}>
-                        Edit as text
+                        {m.desktop_task_edit_as_text()}
                     </Button>
                 }
             />

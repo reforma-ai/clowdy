@@ -200,7 +200,7 @@ export function FilterPopover({
                             className={styles.clear}
                             onPress={() => onChange({ ...NO_FILTER, query: filter.query })}
                         >
-                            Clear filters
+                            {m.desktop_task_clear_filters()}
                         </Button>
                     </div>
                 )}

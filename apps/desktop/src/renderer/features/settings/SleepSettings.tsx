@@ -56,7 +56,7 @@ export function SleepSettings() {
         try {
             setMode((await transport.setSleepMode(next)).sleepMode);
         } catch {
-            toast.error({ message: 'Could not save sleep mode' });
+            toast.error({ message: m.desktop_settings_sleep_save_failed() });
         } finally {
             setSaving(false);
         }
@@ -68,9 +68,7 @@ export function SleepSettings() {
                 <SettingsLayout.Row
                     title={m.desktop_settings_copy_sleep_mode()}
                     description={
-                        error
-                            ? 'Could not load power settings'
-                            : 'Prevent idle system sleep while Clowdy runs, even with its window closed. The display can still turn off.'
+                        error ? m.desktop_settings_sleep_read_failed() : m.desktop_settings_sleep_prevent_desc()
                     }
                 >
                     <Select

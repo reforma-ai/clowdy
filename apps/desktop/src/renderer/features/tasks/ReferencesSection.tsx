@@ -151,7 +151,7 @@ export function ReferencesSection({
                         onChange={setPath}
                     />
                     <Button size="sm" isDisabled={!chosenFolder || !validPath} onPress={addPortable}>
-                        Add reference
+                        {m.desktop_task_add_reference()}
                     </Button>
                 </div>
             )}

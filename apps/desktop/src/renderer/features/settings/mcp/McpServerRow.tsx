@@ -60,7 +60,7 @@ export function McpServerRow({
                     </Chip>
                     {envCount > 0 && (
                         <Text variant="xs" color="secondary" whitespace="nowrap">
-                            {envCount} {envCount === 1 ? 'env variable' : 'env variables'}
+                            {m.desktop_settings_mcp_env_count({ count: envCount })}
                         </Text>
                     )}
                     {sourceLabel && (

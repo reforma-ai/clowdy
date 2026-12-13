@@ -3,24 +3,30 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { EditSquare, Shield, ShieldCheck, Unlock } from '@clowdy/icons/14';
 import { GLOBAL_PERMISSION_PRESETS, PERMISSION_PRESET_NAMES } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { displayError } from '../../../shared/i18nDaemon';
+import { displayError, i18nDaemon } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import styles from './ProviderSettings.module.css';
 
 import type { AgentInfo, GlobalPermissionPresetId } from '@clowdy/protocol';
 
 /** What each choice does to every agent, in one place: provider capabilities may differ. */
-const DESCRIPTIONS: Record<GlobalPermissionPresetId, string> = {
-    ask: 'Previously saved mode: every request is put to you',
-    'accept-edits': 'Automatically allow supported edits. Other actions may require approval.',
-    auto: 'Automatically allow routine actions. Ask for approval on risky ones.',
-    full: 'Automatically allow all actions without asking for your approval',
+const DESCRIPTIONS: Record<GlobalPermissionPresetId, () => string> = {
+    ask: m.desktop_settings_permission_ask_desc,
+    'accept-edits': m.desktop_settings_permission_edits_desc,
+    auto: m.desktop_settings_permission_auto_desc,
+    full: m.desktop_settings_permission_full_desc,
 };
+
+function permissionName(id: GlobalPermissionPresetId): string {
+    if (id === 'ask') return m.desktop_settings_permission_ask();
+    return i18nDaemon(PERMISSION_PRESET_NAMES[id], { key: `daemon_permission_${id.replaceAll('-', '_')}` });
+}
 
 const ICONS = {
     ask: Shield,
@@ -31,13 +37,13 @@ const ICONS = {
 
 const CHOICES = GLOBAL_PERMISSION_PRESETS.filter(id => id !== 'ask').map(id => ({
     id,
-    name: PERMISSION_PRESET_NAMES[id],
-    description: DESCRIPTIONS[id],
+    get name() {
+        return permissionName(id);
+    },
+    get description() {
+        return DESCRIPTIONS[id]();
+    },
 }));
-
-/** "A", "A and B", "A, B and C". */
-const listOf = (names: string[]) =>
-    names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 /**
  * What every agent may do without asking you (`agents.setPermission`). Previously saved provider overrides remain in effect. The daemon
@@ -68,8 +74,8 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
             ? [
                   {
                       id: 'ask' as GlobalPermissionPresetId,
-                      name: PERMISSION_PRESET_NAMES.ask,
-                      description: DESCRIPTIONS.ask,
+                      name: permissionName('ask'),
+                      description: DESCRIPTIONS.ask(),
                   },
                   ...CHOICES,
               ]
@@ -99,13 +105,16 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
                     <>
                         {fallbackGroups.map(({ preset, names }) => (
                             <Text key={preset} as="p" variant="sm" color="secondary">
-                                Not available in {listOf(names)}, which {names.length === 1 ? 'runs' : 'run'} on{' '}
-                                {PERMISSION_PRESET_NAMES[preset]}
+                                {m.desktop_settings_permission_fallback({
+                                    count: names.length,
+                                    agents: formatList(names),
+                                    preset: permissionName(preset),
+                                })}
                             </Text>
                         ))}
                         {overrides.length > 0 && (
                             <Text as="p" variant="sm" color="secondary">
-                                Saved provider permissions still apply to {listOf(overrides)}
+                                {m.desktop_settings_permission_overrides({ agents: formatList(overrides) })}
                             </Text>
                         )}
                     </>

@@ -106,7 +106,7 @@ function Outlet() {
         if (pending.status === 'connecting') return <Loading />;
         return (
             <Unreachable
-                message={pending.error ?? 'This remote Space is unavailable'}
+                message={pending.error ?? m.desktop_settings_space_remote_lost()}
                 onRetry={() => void root.retryPendingSelection()}
                 onUseLocal={() => root.clearPendingSelection()}
             />

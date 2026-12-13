@@ -77,7 +77,7 @@ export function BranchPullRequestList({
                         aria-expanded={expanded}
                         onPress={() => setExpanded(value => !value)}
                     >
-                        Archived {words.short}
+                        {m.desktop_git_archived_requests({ type: words.short })}
                         {expanded ? <ChevronDown /> : <ChevronRight />}
                     </Button>
                     {expanded && (
@@ -90,3 +90,5 @@ export function BranchPullRequestList({
         </div>
     );
 }
+
+import * as m from '@clowdy/i18n/messages';

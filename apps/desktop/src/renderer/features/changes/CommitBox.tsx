@@ -247,7 +247,7 @@ function ConflictActions({ writing, remote }: { writing: boolean; remote: Remote
                 onPress={ask}
             >
                 <AiStar aria-hidden="true" />
-                Ask agent
+                {m.desktop_git_ask_agent()}
             </Button>
             <Button
                 variant="bordered"
@@ -445,7 +445,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
         <section className={styles.root} aria-label={m.desktop_workspace_commit()}>
             {draft.rebasing && (
                 <Text variant="xs" color="warning" role="status">
-                    Rebase paused. Continue or abort the rebase in this checkout
+                    {m.desktop_git_rebase_paused()}
                 </Text>
             )}
             <CommitSectionHeading

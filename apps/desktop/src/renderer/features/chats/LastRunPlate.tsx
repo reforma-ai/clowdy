@@ -109,7 +109,7 @@ function RunPlate({
                                     </>
                                 }
                             >
-                                Last run changes
+                                {m.desktop_last_run_changes()}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <ComposerBannerList

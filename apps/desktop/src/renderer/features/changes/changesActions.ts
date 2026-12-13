@@ -1,3 +1,4 @@
+import { formatRelativeTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 import { baseDisplayName } from './baseName';
@@ -111,7 +112,7 @@ export function remoteActions(status: GitStatus | undefined, switching: boolean)
 }
 
 /** `1 commit`, `2 commits`. */
-export const commitsWords = (count: number): string => `${count} ${count === 1 ? 'commit' : 'commits'}`;
+export const commitsWords = (count: number): string => m.desktop_settings_git_commit_count({ count });
 
 /**
  * When the last fetch was, in GitHub Desktop's words: `Last fetched 3 minutes ago`, `Last fetched just now` under a minute, and `Never fetched` for a repository that has not fetched
@@ -121,7 +122,8 @@ export function lastFetchedWords(at: number | undefined, now: number): string {
     if (at === undefined) return m.desktop_workspace_never_fetched_text();
 
     const minutes = Math.floor(Math.max(0, now - at) / 60_000);
-    const ago = (count: number, unit: string) => `Last fetched ${count} ${unit}${count === 1 ? '' : 's'} ago`;
+    const ago = (count: number, unit: Intl.RelativeTimeFormatUnit) =>
+        m.desktop_settings_git_fetched_time({ when: formatRelativeTime(-count, unit) });
 
     if (minutes < 1) return m.desktop_workspace_last_fetched_just_now_text();
 

@@ -1070,8 +1070,8 @@ export function AgentList({
         const chatCount = archived.filter(chat => !chat.parentChatId).length;
         const threadCount = archived.length - chatCount;
         const label = [
-            chatCount ? `${chatCount} archived ${chatCount === 1 ? 'chat' : 'chats'}` : '',
-            threadCount ? `${threadCount} archived ${threadCount === 1 ? 'thread' : 'threads'}` : '',
+            chatCount ? m.desktop_settings_archived_chat_count({ count: chatCount }) : '',
+            threadCount ? m.desktop_settings_archived_thread_count({ count: threadCount }) : '',
         ]
             .filter(Boolean)
             .join(', ');
@@ -1170,7 +1170,7 @@ export function AgentList({
                             ) : (
                                 <GridListItem
                                     id={`${EMPTY_PREFIX}${entry.card.key}`}
-                                    text="No chats"
+                                    text={m.desktop_conversation_no_chats()}
                                     icon={<Message />}
                                     className={styles.empty}
                                     isDisabled
@@ -1186,7 +1186,7 @@ export function AgentList({
                     <GridListItem
                         key={entryKey(entry)}
                         id={entryKey(entry)}
-                        text="No chats"
+                        text={m.desktop_conversation_no_chats()}
                         icon={<Message />}
                         className={styles.empty}
                         isDisabled

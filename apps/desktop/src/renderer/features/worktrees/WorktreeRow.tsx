@@ -101,11 +101,11 @@ const WorktreeArchive = observer(function WorktreeArchive({
         return (
             <div className={styles.archiveNotice}>
                 <Text variant="sm" color="secondary" role="status">
-                    Couldn't load archived chats
+                    {m.desktop_worktree_chats_load_failed()}
                 </Text>
                 {project && (
                     <Button variant="inline" size="xs" onPress={() => void project.load()}>
-                        Try again
+                        {m.desktop_try_again()}
                     </Button>
                 )}
             </div>
@@ -114,7 +114,7 @@ const WorktreeArchive = observer(function WorktreeArchive({
     if (project.status === 'loading') {
         return (
             <Text variant="sm" color="secondary" className={styles.archiveNotice} role="status">
-                Loading archived chats…
+                {m.desktop_worktree_chats_loading()}
             </Text>
         );
     }
@@ -168,7 +168,7 @@ function WorktreeRowSummary({
                     )}
                     {archivedCount > 0 && (
                         <Text variant="sm" color="secondary">
-                            {archivedCount} archived {archivedCount === 1 ? 'chat' : 'chats'}
+                            {m.desktop_settings_archived_chat_count({ count: archivedCount })}
                         </Text>
                     )}
                 </span>
@@ -330,7 +330,7 @@ export function WorktreeGroup({
     const setupAction = onSetup && (
         <Button variant="filling" size="sm" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
             <Settings aria-hidden="true" />
-            Worktree settings…
+            {m.desktop_worktree_settings_open()}
         </Button>
     );
 

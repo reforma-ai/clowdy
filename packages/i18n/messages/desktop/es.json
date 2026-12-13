@@ -2412,8 +2412,382 @@
     "desktop_workspace_tab_terminal": "Terminal",
     "desktop_workspace_tab_changes": "Cambios",
     "desktop_workspace_rail_docs": "Docs",
-    "desktop_workspace_rail_ask": "Preguntar",
+    "desktop_workspace_rail_browser": "Web",
+    "desktop_workspace_rail_ask": "Consulta",
     "desktop_workspace_rail_settings": "Ajustes",
     "desktop_conversation_enjoying_clowdy": "¿Te gusta usar Clowdy?",
-    "desktop_conversation_github_star_help": "Una estrella en GitHub nos ayuda a crecer"
+    "desktop_conversation_github_star_help": "Una estrella en GitHub nos ayuda a crecer",
+    "desktop_settings_archived_chat_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} chat archivado",
+                "category=*": "{count} chats archivados"
+            }
+        }
+    ],
+    "desktop_settings_archived_thread_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} hilo archivado",
+                "category=*": "{count} hilos archivados"
+            }
+        }
+    ],
+    "desktop_settings_worktree_chat_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Worktree en uso en {count} chat",
+                "category=*": "Worktree en uso en {count} chats"
+            }
+        }
+    ],
+    "desktop_settings_git_commit_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} commit",
+                "category=*": "{count} commits"
+            }
+        }
+    ],
+    "desktop_settings_git_fetched_time": "Última descarga {when}",
+    "desktop_settings_chat_delete_consequences": "Esta acción no se puede deshacer. Las tareas se conservan en Space.",
+    "desktop_settings_chat_delete_threads": [
+        {
+            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "También se eliminará {count} hilo. {consequences}",
+                "category=*": "También se eliminarán {count} hilos. {consequences}"
+            }
+        }
+    ],
+    "desktop_settings_chat_delete_worktree": "Quitar también el Worktree y su rama",
+    "desktop_settings_chat_delete_title": "¿Eliminar «{title}»?",
+    "desktop_settings_mcp_env_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} variable de entorno",
+                "category=*": "{count} variables de entorno"
+            }
+        }
+    ],
+    "desktop_settings_provider_update_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Hay {count} actualización disponible",
+                "category=*": "Hay {count} actualizaciones disponibles"
+            }
+        }
+    ],
+    "desktop_settings_provider_cli_desc": "Las herramientas de línea de comandos que usan los proveedores",
+    "desktop_settings_provider_model_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} modelo",
+                "category=*": "{count} modelos"
+            }
+        }
+    ],
+    "desktop_settings_provider_reasoning": "Opciones de razonamiento",
+    "desktop_settings_provider_fast_mode": "Modo rápido",
+    "desktop_settings_provider_images": "Imágenes",
+    "desktop_settings_provider_load_sessions": "Cargar sesiones",
+    "desktop_settings_provider_compact_context": "Compactar contexto",
+    "desktop_settings_provider_chat_titles": "Títulos de chat",
+    "desktop_settings_provider_commit_messages": "Mensajes de commit",
+    "desktop_settings_provider_checking_capabilities": "Comprobando capacidades…",
+    "desktop_settings_provider_model_check_failed": "No se pudieron comprobar los modelos",
+    "desktop_settings_provider_model_list_unavailable": "Lista de modelos no disponible",
+    "desktop_settings_task_hidden_label_count": [
+        {
+            "declarations": ["input count", "input names", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} etiqueta más: {names}",
+                "category=*": "{count} etiquetas más: {names}"
+            }
+        }
+    ],
+    "desktop_conversation_retry_in": "Nuevo intento en {remaining}",
+    "desktop_settings_permission_ask": "Pedir autorización",
+    "desktop_settings_permission_ask_desc": "Modo guardado anteriormente: tú respondes a todas las solicitudes",
+    "desktop_settings_permission_edits_desc": "Se permiten automáticamente las ediciones compatibles. Otras acciones pueden requerir autorización.",
+    "desktop_settings_permission_auto_desc": "Se permiten automáticamente las acciones habituales. Las acciones de riesgo requieren autorización.",
+    "desktop_settings_permission_full_desc": "Permite que los agentes ejecuten cualquier acción sin pedir autorización",
+    "desktop_settings_permission_overrides": "Los permisos guardados siguen aplicándose a {agents}",
+    "desktop_settings_permission_fallback": [
+        {
+            "declarations": ["input count", "input agents", "input preset", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=*": "No está disponible en {agents}. Se usa {preset}."
+            }
+        }
+    ],
+    "desktop_answer_continue": "Responde para continuar",
+    "desktop_question_cancelled": "Pregunta cancelada",
+    "desktop_forked_from": "Bifurcado desde",
+    "desktop_compacting_context": "Compactando el contexto",
+    "desktop_load_older_messages": "Cargar mensajes anteriores",
+    "desktop_show_older_messages": "Mostrar mensajes anteriores",
+    "desktop_not_final_result": "Resultado provisional",
+    "desktop_message_from": "Mensaje de",
+    "desktop_open_in_ask": "Abrir en Preguntar",
+    "desktop_image_display_failed": "No se pudo mostrar la imagen {number}",
+    "desktop_image_loading": "Cargando la imagen {number}",
+    "desktop_github_access_problem": "Problema de acceso a GitHub",
+    "desktop_github_access_description": "Git usa las credenciales configuradas en este equipo. Las solicitudes de incorporación, las comprobaciones y la publicación usan tu sesión de GitHub CLI. Puedes cambiar este repositorio a la aplicación de GitHub de Clowdy.",
+    "desktop_github_grant": "Conceder acceso a GitHub",
+    "desktop_github_access_read_failed": "No se pudo comprobar el acceso a GitHub",
+    "desktop_agents_turn_off_all": "Desactivar para todos",
+    "desktop_no_task_dependency": "No quedan tareas para añadir como dependencia",
+    "desktop_archive_empty": "El archivo está vacío",
+    "desktop_restore": "Restaurar",
+    "desktop_protected_blocked_label": "La etiqueta Blocked no se puede eliminar",
+    "desktop_task_counts_desc": "El recuento incluye las tareas del tablero y las tareas archivadas que se hayan cargado",
+    "desktop_task_created": "Creada",
+    "desktop_task_results_failed": "No se pudieron cargar los resultados",
+    "desktop_task_comments_failed": "No se pudieron cargar los comentarios",
+    "desktop_task_comments_refresh_failed": "No se pudieron actualizar los comentarios",
+    "desktop_task_board": "Tablero",
+    "desktop_task_list": "Lista",
+    "desktop_task_show_subtasks": "Mostrar subtareas",
+    "desktop_task_edit_as_text": "Editar como texto",
+    "desktop_task_clear_filters": "Borrar filtros",
+    "desktop_task_comment_edited": "editado",
+    "desktop_task_comment_delete": "Eliminar comentario",
+    "desktop_task_copy_key": "Copiar clave",
+    "desktop_task_open_board": "Abrir como tablero",
+    "desktop_task_chats_failed": "No se pudieron consultar los chats de esta tarea",
+    "desktop_task_open_pull_request": "Abrir pull request",
+    "desktop_task_change_parent": "Cambiar tarea principal",
+    "desktop_task_remove_parent": "Quitar tarea principal",
+    "desktop_task_add_reference": "Añadir referencia",
+    "desktop_task_save_draft": "Guardar como borrador",
+    "desktop_add_button": "Añadir",
+    "desktop_github_setup": "Configurar GitHub",
+    "desktop_github_recheck": "Volver a comprobar GitHub",
+    "desktop_branch_create_from": "Crear rama a partir de…",
+    "desktop_commit_preview_unavailable": "Vista previa del commit no disponible",
+    "desktop_git_finish_merge_for_sync": "Resuelve los conflictos en esta copia de trabajo y completa la fusión para reanudar la sincronización",
+    "desktop_git_finish_or_abort_merge": "Resuelve los conflictos y completa la fusión en esta copia de trabajo, o cancélala abajo",
+    "desktop_git_ask_agent": "Pedir al agente",
+    "desktop_git_rebase_paused": "Rebase en pausa. Continúalo o cancélalo en esta copia de trabajo.",
+    "desktop_git_clear_filter": "Borrar el filtro",
+    "desktop_git_show_viewed": "Mostrar archivos revisados",
+    "desktop_git_archived_requests": "{type} archivadas",
+    "desktop_git_create_repository": "Crear repositorio en GitHub",
+    "desktop_git_grant_repo_access": "Conceder acceso al repositorio",
+    "desktop_git_remote_delete_desc": "La rama de origin se elimina para todas las personas que usan el repositorio",
+    "desktop_git_remote_delete": "Eliminar en origin",
+    "desktop_git_change_base": "Cambiar base",
+    "desktop_git_merge_main_worktree": "Fusionar con el Worktree principal…",
+    "desktop_git_branches_empty": "No hay ramas para mostrar",
+    "desktop_git_show_unavailable_branches": "Mostrar ramas no disponibles",
+    "desktop_git_new_branch": "Nueva rama…",
+    "desktop_git_delete_branch": "Eliminar rama…",
+    "desktop_gitlab_setup": "Configurar GitLab",
+    "desktop_gitlab_recheck": "Volver a comprobar GitLab",
+    "desktop_git_stashed_changes": "Cambios en stash",
+    "desktop_git_delete_stash": "Eliminar stash…",
+    "desktop_terminal_process_exited": "El proceso terminó",
+    "desktop_draft_held_screenshot": "Este borrador conserva una captura de pantalla y aún no se puede eliminar",
+    "desktop_open_chat": "Abrir chat",
+    "desktop_worktree_available_loading": "Cargando los Worktrees disponibles…",
+    "desktop_worktree_settings_open": "Ajustes de Worktree…",
+    "desktop_git_unavailable": "Git no disponible",
+    "desktop_no_archived_chats": "No hay chats archivados",
+    "desktop_no_matching_chats": "No hay chats que coincidan",
+    "desktop_chat_unarchive": "Sacar del archivo",
+    "desktop_chat_move_root": "Mover a los chats principales",
+    "desktop_space_settings_open": "Ajustes de Space…",
+    "desktop_worktree_manage": "Gestionar Worktrees",
+    "desktop_worktree_delete_branch": "Eliminar la rama",
+    "desktop_worktree_chats_load_failed": "No se pudieron cargar los chats archivados",
+    "desktop_worktree_chats_loading": "Cargando chats archivados…",
+    "desktop_worktree_prefix_path": "Cambia el prefijo en Ajustes → Worktrees → Prefijo de rama",
+    "desktop_worktree_loading": "Cargando Worktrees…",
+    "desktop_worktree_delete_merged_branches": "Eliminar también las ramas fusionadas",
+    "desktop_worktree_remove_origin": "Quitar de origin",
+    "desktop_agents_running": "{count} en ejecución",
+    "desktop_readonly_conversation_help": "Puedes seguir leyendo la conversación aquí. Para continuar, abre un chat con otro proveedor o reactiva este proveedor en Ajustes.",
+    "desktop_answer_draft_unsent": "Respuesta sin enviar",
+    "desktop_answer_draft_use": "Usar borrador de respuesta",
+    "desktop_show_commits": "Mostrar commits",
+    "desktop_branch_label": "Rama",
+    "desktop_run_last": "Última ejecución",
+    "desktop_compared_with": "Comparado con",
+    "desktop_provider_default": "Usar el valor predeterminado del proveedor",
+    "desktop_autopilot_help": "Autopilot toma decisiones y coordina tareas y agentes para completar el trabajo sin interrumpirte",
+    "desktop_compact_context": "Compactar",
+    "desktop_steering": "Enviando indicaciones…",
+    "desktop_last_run_changes": "Cambios de la última ejecución",
+    "desktop_read_failed": "No se pudo leer",
+    "desktop_show_files": "Mostrar archivos",
+    "desktop_gitlab_add_host": "Añadir servidor",
+    "desktop_gitlab_answer_in_terminal": "Responde en la terminal a GitLab CLI para iniciar sesión",
+    "desktop_open_terminal": "Abrir terminal",
+    "desktop_ai_members_unavailable": "Miembros de IA no disponibles",
+    "desktop_member_add": "Añadir miembro",
+    "desktop_folder_missing": "No se encuentra la carpeta",
+    "desktop_space_open": "Abrir Space",
+    "desktop_space_agents_working": "Hay agentes trabajando en este Space. Detenlos primero.",
+    "desktop_workspace_inherit_base": "Si lo dejas vacío, se usa la rama predeterminada del repositorio",
+    "desktop_workspace_one_path": "Una ruta por línea, por ejemplo .env o .env*",
+    "desktop_workspace_run_after_copy": "Se ejecuta en el Worktree nuevo después de copiar los archivos",
+    "desktop_workspace_read_guide": "Consultar la guía en GitHub",
+    "desktop_worktree_requires_git": "Para crear Worktrees, la carpeta debe ser un repositorio Git",
+    "desktop_provider_guide_open": "Abrir guía de instalación",
+    "desktop_provider_install_global": "Instalar globalmente",
+    "desktop_provider_install": "Instalar",
+    "desktop_provider_set_advanced_path": "Si ya está instalado fuera de PATH, indica su ruta en las opciones avanzadas",
+    "desktop_advanced": "Avanzado",
+    "desktop_updating": "Actualizando",
+    "desktop_update": "Actualizar",
+    "desktop_installing": "Instalando",
+    "desktop_providers_searching": "Buscando agentes…",
+    "desktop_providers_update_all": "Actualizar todos",
+    "desktop_mcp_empty": "Sin MCP",
+    "desktop_briefback_desc": "Los agentes investigan, planifican, ejecutan y revisan el trabajo antes de darlo por terminado",
+    "desktop_briefback_restore_steps": "Para restaurar una copia de seguridad, mueve primero la carpeta briefback actual. Después, mueve la copia a la carpeta de habilidades con el nombre briefback sin sobrescribir nada. Vuelve a comprobar cuando termines.",
+    "desktop_briefback_restart": "Cuando termine el trabajo en curso, reinicia Clowdy para usar la instalación de Briefback",
+    "desktop_skill_folder": "Carpeta:",
+    "desktop_dictation_active": "Dictado en curso",
+    "desktop_mic_disconnected": "El micrófono no está conectado. El dictado usa el micrófono predeterminado del sistema.",
+    "desktop_mic_waiting": "Esperando al micrófono",
+    "desktop_dictation_transcribing": "Transcribiendo",
+    "desktop_dictation_installed_here": "Instalado en este equipo,",
+    "desktop_image_unavailable": "Imagen {number} no disponible",
+    "desktop_screenshot_unavailable": "Captura {number} no disponible",
+    "desktop_task_comment_edited_at": "Editado el {time}",
+    "desktop_settings_provider_setup_selected": "Configurar {provider} en Proveedores",
+    "desktop_settings_provider_selected_unavailable": "{provider} (no disponible)",
+    "desktop_settings_panel_toggle_tooltip": "Usa {shortcut} para mostrar u ocultar el panel",
+    "desktop_settings_repo_publish_create_first": "Crea el repositorio vacío {repo} en GitHub, concede acceso y vuelve a publicar",
+    "desktop_settings_branch_delete_switch": "Cambiar a {branch} y eliminar la rama local",
+    "desktop_settings_branch_both_unmerged": "La rama local y la de origin contienen commits sin fusionar en la rama base",
+    "desktop_settings_branch_local_unmerged": "La rama local contiene commits sin fusionar en la rama base",
+    "desktop_settings_branch_origin_unmerged": "La rama de origin contiene commits sin fusionar en la rama base",
+    "desktop_settings_branch_delete_action": "Eliminar rama",
+    "desktop_settings_branch_delete_both_pending": "Eliminando la rama local y de origin",
+    "desktop_settings_branch_delete_origin_pending": "Eliminando la rama de origin",
+    "desktop_settings_branch_delete_local_pending": "Eliminando la rama local",
+    "desktop_settings_branch_delete_title": "¿Eliminar {branch}?",
+    "desktop_settings_branch_delete_pending": "Eliminando {branch}",
+    "desktop_settings_worktree_origin_branch_remove": "Quitar de origin ({branch})",
+    "desktop_settings_worktree_named_branch": "Crea una rama Git aparte llamada {branch}.",
+    "desktop_settings_worktree_branch_prefix": "Crea una rama Git aparte con el prefijo {prefix}.",
+    "desktop_settings_workspace_share_setup": "Comparte tu configuración en {file}.",
+    "desktop_settings_chat_names_use_first_words": "{problem}. Estos chats conservan las primeras palabras del mensaje.",
+    "desktop_settings_chat_names_own_model": "{provider} envía el mensaje al modelo que configuraste. El mensaje se queda en este equipo solo si el modelo se ejecuta aquí.",
+    "desktop_settings_chat_first_words": "Primeras palabras del mensaje",
+    "desktop_settings_chat_name_agent_off": "{provider} está desactivado",
+    "desktop_settings_chat_name_agent_missing": "{provider} no está instalado",
+    "desktop_settings_chat_name_agent_signed_out": "No has iniciado sesión en {provider}",
+    "desktop_settings_account_run_terminal": "Ejecuta {command} en una terminal",
+    "desktop_settings_dictation_download_model": "Descarga {model} ({size}) para convertir voz en texto. El reconocimiento se ejecuta en este equipo y el audio se queda aquí.",
+    "desktop_settings_dictation_model_credit": "Modelo de {credit}",
+    "desktop_thread_started": "Hilo iniciado",
+    "desktop_thread_stopped": "Hilo detenido",
+    "desktop_thread_stop_failed": "El hilo sigue en ejecución",
+    "desktop_thread_waited": "Esperó al hilo",
+    "desktop_thread_log_read": "Leyó el registro del hilo",
+    "desktop_thread_output_read": "Leyó la salida del hilo",
+    "desktop_thread_untitled": "Hilo",
+    "desktop_thread_background": "En segundo plano: {items}",
+    "desktop_thread_workflow_call": "Flujo de trabajo: {workflow}, llamada {call}",
+    "desktop_thread_listed_total": "{count} de {total} hilos enumerados",
+    "desktop_thread_listed_page": "{listed} en esta página",
+    "desktop_settings_project_remove_one_folder": "Elimina los chats, las tareas y el trabajo de los agentes de {name} de Clowdy. La carpeta y sus archivos seguirán en tu equipo.",
+    "desktop_settings_project_remove_many_folders": "Elimina los chats, las tareas y el trabajo de los agentes de {name} de Clowdy. Las carpetas y sus archivos seguirán en tu equipo.",
+    "desktop_thread_listed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} hilo enumerado",
+                "category=*": "{count} hilos enumerados"
+            }
+        }
+    ],
+    "desktop_settings_archive_preview_failed": "No se pudo comprobar el archivo",
+    "desktop_settings_archive_setting_save_failed": "No se pudo guardar el ajuste",
+    "desktop_settings_archive_setting_load_failed": "No se pudo cargar el ajuste",
+    "desktop_settings_archive_unreadable_option": "No se pudo leer la opción guardada. Elige otra opción para activar la eliminación de chats.",
+    "desktop_settings_archive_retention_desc": "Los chats archivados y sus archivos se eliminan definitivamente. Se conservan los Worktrees y las ramas.",
+    "desktop_settings_archive_retention_days": "Después de {days} días",
+    "desktop_settings_archive_retention_title": "¿Eliminar los chats archivados después de {days} días?",
+    "desktop_settings_archive_delete_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Eliminar {count} chat",
+                "category=*": "Eliminar {count} chats"
+            }
+        }
+    ],
+    "desktop_settings_archive_delete_notice": [
+        {
+            "declarations": ["input count", "input days", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Hay {count} chat archivado desde hace más de {days} días. Este chat y sus archivos se eliminarán definitivamente. Se conservan los Worktrees y las ramas.",
+                "category=*": "Hay {count} chats archivados desde hace más de {days} días. Estos chats y sus archivos se eliminarán definitivamente. Se conservan los Worktrees y las ramas."
+            }
+        }
+    ],
+    "desktop_settings_chat_show_running": "Mostrar agentes en ejecución",
+    "desktop_settings_chat_show_running_desc": "Muestra los agentes y comandos en segundo plano sobre el cuadro de mensajes",
+    "desktop_settings_chat_show_last_run": "Mostrar cambios de la última ejecución",
+    "desktop_settings_chat_show_last_run_desc": "Muestra los archivos modificados sobre el cuadro de mensajes al terminar el agente",
+    "desktop_settings_chat_show_tasks": "Mostrar tareas",
+    "desktop_settings_chat_show_tasks_desc": "Muestra las tareas del chat y su progreso sobre el cuadro de mensajes",
+    "desktop_settings_providers_not_listed": "El daemon no devuelve ningún agente",
+    "desktop_settings_providers_looking": "Buscando agentes…",
+    "desktop_settings_chat_busy_enter_help": "Incorpora el mensaje al turno actual o ponlo en cola para el siguiente. Pulsa {shortcut} para usar la otra opción.",
+    "desktop_settings_worktree_current_chat": "Chat actual",
+    "desktop_settings_worktree_folder_checkout": "Copia de trabajo de la carpeta",
+    "desktop_settings_worktree_chat_new": "Nuevo Worktree",
+    "desktop_settings_sleep_save_failed": "No se pudo guardar el modo de reposo",
+    "desktop_settings_sleep_read_failed": "No se pudieron cargar los ajustes de energía",
+    "desktop_settings_sleep_prevent_desc": "Evita que el sistema entre en reposo por inactividad mientras Clowdy esté en ejecución, incluso con la ventana cerrada. La pantalla puede apagarse.",
+    "desktop_settings_attribution_save_failed": "No se pudo guardar el ajuste de atribución",
+    "desktop_settings_attribution_load_failed": "No se pudo cargar el ajuste de atribución. Vuelve a elegir una opción.",
+    "desktop_settings_attribution_desc": "Atribuye a Clowdy en los commits y pull requests",
+    "desktop_settings_worktree_default_checkout": "Copia de trabajo predeterminada",
+    "desktop_settings_worktree_start_save_failed": "No se pudo guardar el ajuste de inicio de Worktree",
+    "desktop_settings_find_previous_match": "Coincidencia anterior",
+    "desktop_settings_find_next_match": "Coincidencia siguiente",
+    "desktop_settings_space_remote_lost": "Este Space remoto no está disponible",
+    "desktop_settings_clone_failed": "No se pudo clonar el repositorio",
+    "desktop_settings_clone_pending": "Clonando el repositorio",
+    "desktop_settings_clone_succeeded": "Repositorio clonado",
+    "desktop_settings_clone_started": "Iniciando la clonación",
+    "desktop_workspace_rail_terminal": "Terminal",
+    "desktop_update_view_changelog": "Ver registro de cambios",
+    "desktop_update_restart_description": "Reinicia Clowdy para usar la nueva versión",
+    "desktop_update_applied": "Clowdy se actualizó",
+    "desktop_conversation_reply_to_selection": "Responder al texto seleccionado",
+    "desktop_image_retry": "Volver a cargar la imagen {number}",
+    "desktop_action_screenshot": "Captura de la acción {number}",
+    "desktop_viewed_image": "Imagen vista {number}",
+    "desktop_generated_image": "Imagen generada {number}",
+    "desktop_image_view_label": "Ver {image}",
+    "desktop_tool_original_text": "Texto original",
+    "desktop_tool_requested_text": "Texto solicitado"
 }

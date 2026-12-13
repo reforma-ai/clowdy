@@ -41,8 +41,14 @@ export function ForkMenu({ onFork, state, onHandoff }: ForkMenuProps) {
                     size="sm"
                     onAction={key => (key === FORK ? onFork() : onHandoff?.())}
                 >
-                    <MenuItem id={FORK} icon={<ForkIcon />} text="Fork" />
-                    {onHandoff && <MenuItem id={HANDOFF} icon={<NewChat />} text="Hand off to a new chat" />}
+                    <MenuItem id={FORK} icon={<ForkIcon />} text={m.desktop_conversation_fork()} />
+                    {onHandoff && (
+                        <MenuItem
+                            id={HANDOFF}
+                            icon={<NewChat />}
+                            text={m.desktop_conversation_hand_off_to_a_new_chat()}
+                        />
+                    )}
                 </Menu>
             </Popover>
         </MenuTrigger>

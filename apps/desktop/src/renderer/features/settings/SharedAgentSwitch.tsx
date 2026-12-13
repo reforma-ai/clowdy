@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
@@ -49,7 +50,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
             />
             {mixed && (
                 <Button size="sm" variant="inline" isDisabled={saving} onPress={() => void setEnabled(false)}>
-                    Turn off for all
+                    {localizedMessages.desktop_agents_turn_off_all()}
                 </Button>
             )}
         </SettingsLayout.Row>

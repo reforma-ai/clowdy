@@ -90,7 +90,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                     <AlertDescription>{`The archive could not be loaded. ${state.message}`}</AlertDescription>
                     <AlertAction>
                         <Button size="sm" variant="bordered" onPress={retry}>
-                            Retry
+                            {m.common_retry()}
                         </Button>
                     </AlertAction>
                 </Alert>
@@ -104,7 +104,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                 <PanelEmptyState
                     title={
                         <span tabIndex={-1} className={styles.heading} data-archive-heading>
-                            Nothing archived
+                            {m.desktop_archive_empty()}
                         </span>
                     }
                     description={m.desktop_workspace_finished_work_you_archive_shows_up_here_and_can_be_restored()}
@@ -208,7 +208,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                                         onPress={event => void restore(task, event.target)}
                                     >
                                         <Undo />
-                                        Restore
+                                        {m.desktop_restore()}
                                     </Button>
                                 )}
                             </RowControls>
@@ -245,7 +245,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                 )}
                 {state.hasMore && (
                     <Button size="sm" variant="bordered" isPending={state.isLoadingMore} onPress={loadMore}>
-                        Show more
+                        {m.common_show_more()}
                     </Button>
                 )}
             </footer>

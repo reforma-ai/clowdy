@@ -105,7 +105,7 @@ export function LocationsSection({ task }: { task: Task }) {
                                                 target="_blank"
                                                 rel="noreferrer"
                                             >
-                                                Open pull request
+                                                {m.desktop_task_open_pull_request()}
                                             </Button>
                                         )}
                                         {location.prUrl && !url && (

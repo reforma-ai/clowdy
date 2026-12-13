@@ -70,25 +70,30 @@ export function ProjectMenu() {
                 <Popover placement="bottom end" spacing="xs" width={240}>
                     <Menu aria-label={m.desktop_conversation_space_menu()} size="sm">
                         {!project.personal && (
-                            <MenuItem id="add-folder" text="Add to space…" icon={<AddFolder />} onAction={addFolder} />
+                            <MenuItem
+                                id="add-folder"
+                                text={m.desktop_settings_folder_add_to_space()}
+                                icon={<AddFolder />}
+                                onAction={addFolder}
+                            />
                         )}
                         <MenuItem
                             id="settings"
-                            text="Space settings…"
+                            text={m.desktop_space_settings_open()}
                             icon={<Settings />}
                             onAction={() => root.ui.openProjectSettings(project.id)}
                         />
                         {!!project.folders.length && (
                             <MenuItem
                                 id="manage-worktrees"
-                                text="Manage worktrees"
+                                text={m.desktop_worktree_manage()}
                                 icon={<WorktreeFolder />}
                                 onAction={() => root.ui.openWorktreeSettings(project.id)}
                             />
                         )}
                         <MenuItem
                             id="archive"
-                            text="Archived chats"
+                            text={m.desktop_settings_copy_archived_chats()}
                             icon={<Archive />}
                             onAction={() => setArchiveOpen(true)}
                         />
@@ -96,7 +101,7 @@ export function ProjectMenu() {
                         <SubmenuTrigger>
                             <MenuItem
                                 id="layout"
-                                text="Layout"
+                                text={m.desktop_conversation_layout()}
                                 icon={<List />}
                                 endAffix={
                                     <span className={styles.summary}>
@@ -129,7 +134,12 @@ export function ProjectMenu() {
                             </Popover>
                         </SubmenuTrigger>
                         <SubmenuTrigger>
-                            <MenuItem id="display" text="Display" icon={<Eye />} endAffix={<ChevronRight />} />
+                            <MenuItem
+                                id="display"
+                                text={m.desktop_conversation_display()}
+                                icon={<Eye />}
+                                endAffix={<ChevronRight />}
+                            />
                             <Popover spacing="xs" width={260}>
                                 <Menu aria-label={m.desktop_conversation_display()} size="sm">
                                     <MenuSection

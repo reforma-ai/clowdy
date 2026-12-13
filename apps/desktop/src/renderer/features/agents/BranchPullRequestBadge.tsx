@@ -61,7 +61,7 @@ export function BranchPullRequestBadge({
     const accessibleLabel = pullRequests.length > 1 ? `${label}, open pull request #${target.number}` : label;
     const tooltip = crossWorktree ? (
         <>
-            Thread works in a different worktree
+            {m.desktop_conversation_thread_works_in_a_different_worktree()}
             <br />
             {prLabel}
         </>

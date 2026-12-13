@@ -113,7 +113,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         {updating ? (
                             <Text as="span" variant="xs" color="secondary" role="status">
                                 <Button variant="inline" onPress={open}>
-                                    Updating
+                                    {m.desktop_updating()}
                                 </Button>
                             </Text>
                         ) : showUpdates &&
@@ -172,7 +172,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                     isPending={commands.pending.has('maintain:update')}
                                     onPress={update}
                                 >
-                                    Update
+                                    {m.desktop_update()}
                                 </Button>
                             </Tooltip>
                         )}
@@ -245,7 +245,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 {installing && (
                     <Text as="div" variant="xs" color="secondary" className={styles.signIn} role="status">
                         <Button variant="inline" onPress={open}>
-                            Installing
+                            {m.desktop_installing()}
                         </Button>
                     </Text>
                 )}

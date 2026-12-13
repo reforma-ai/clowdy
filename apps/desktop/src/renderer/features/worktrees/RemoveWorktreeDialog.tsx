@@ -149,7 +149,7 @@ export function RemoveMessage({
                                         onChoice({ ...choice, branchTouched: true, deleteBranch: selected })
                                     }
                                 >
-                                    Delete the branch
+                                    {m.desktop_worktree_delete_branch()}
                                 </Switch>
                                 <Show when={warning}>{text => <Risk id={warningId}>{text}</Risk>}</Show>
                             </Box>
@@ -275,7 +275,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     />
                     {choice.deleteBranch && origin && (
                         <Switch size="sm" isSelected={deleteOrigin} onChange={setDeleteOrigin}>
-                            Remove from origin ({origin.expectedOrigin.branch})
+                            {m.desktop_settings_worktree_origin_branch_remove({ branch: origin.expectedOrigin.branch })}
                         </Switch>
                     )}
                 </Box>

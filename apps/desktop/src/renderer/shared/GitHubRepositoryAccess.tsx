@@ -234,7 +234,7 @@ export function GitHubRepositoryAccess({
                 <Box gap="xs">
                     {outlined && (
                         <Text variant="xs" weight="medium">
-                            GitHub access problem
+                            {m.desktop_github_access_problem()}
                         </Text>
                     )}
                     <Text variant="xs" color="danger" select="text" role="alert">
@@ -258,8 +258,7 @@ export function GitHubRepositoryAccess({
             {outlined && repository && !app && (
                 <>
                     <Text variant="xs" color="secondary">
-                        Git uses the credentials set up on this computer, and pull requests, checks and publishing use
-                        your GitHub CLI login. You can switch this repository to the optional Clowdy GitHub App.
+                        {m.desktop_github_access_description()}
                     </Text>
                     {switchButton('app', 'Use GitHub App')}
                 </>
@@ -284,12 +283,12 @@ export function GitHubRepositoryAccess({
                             onPress={() => openEffects.openUrl(repository.installUrl)}
                         >
                             <Github size={14} aria-hidden="true" />
-                            Grant GitHub access
+                            {m.desktop_github_grant()}
                         </Button>
                     )}
                     {repository.state === 'unavailable' && (
                         <Text variant="xs" color="secondary">
-                            GitHub access could not be checked
+                            {m.desktop_github_access_read_failed()}
                         </Text>
                     )}
                     {outlined && switchButton('native', 'Use Git and GitHub CLI')}
@@ -297,7 +296,7 @@ export function GitHubRepositoryAccess({
             )}
             {(error || (app && repository?.state === 'unavailable')) && (
                 <Button size="sm" variant="bordered" isDisabled={busy} onPress={recheck}>
-                    Try again
+                    {m.desktop_try_again()}
                 </Button>
             )}
         </Box>

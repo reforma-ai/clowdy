@@ -323,7 +323,7 @@ function EffortFooter({
                 {disabled ? (
                     <>
                         <Text variant="label" color="secondary">
-                            Reasoning effort
+                            {m.desktop_conversation_reasoning_effort()}
                         </Text>
                         <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
                     </>
@@ -332,7 +332,7 @@ function EffortFooter({
                         {level => (
                             <>
                                 <Text variant="label" color="secondary">
-                                    Reasoning effort
+                                    {m.desktop_conversation_reasoning_effort()}
                                 </Text>
                                 {held.levels.length > 1 ? (
                                     <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
@@ -691,7 +691,7 @@ function ModelList({
                                 <ListBoxItem
                                     id="default-provider"
                                     data-engine={defaultProvider.id}
-                                    text="Use provider default"
+                                    text={m.desktop_provider_default()}
                                     aria-label={
                                         recentView ? `Use provider default, ${defaultProvider.name}` : undefined
                                     }
@@ -746,7 +746,7 @@ function ModelList({
                                     <Text className={styles.noteText}>{current.text}</Text>
                                     {shown && (
                                         <Button size="xs" variant="bordered" onPress={() => void shown.list.reload()}>
-                                            Retry
+                                            {m.common_retry()}
                                         </Button>
                                     )}
                                 </>

@@ -52,7 +52,7 @@ export function InlineRetry({ message, onRetry, role }: { message: string; onRet
         <div className={styles.failed} role={role}>
             <None>{message}</None>
             <Button size="xs" variant="bordered" onPress={onRetry}>
-                Retry
+                {m.common_retry()}
             </Button>
         </div>
     );
@@ -86,7 +86,7 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
                                     icon={<StatusDot tone="neutral" />}
                                     title={m.desktop_workspace_created_this_task()}
                                 >
-                                    Created
+                                    {m.desktop_task_created()}
                                 </Chip>
                             )
                         }
@@ -144,7 +144,7 @@ export function Results({
     return (
         <Section title={m.desktop_workspace_results()} count={rows.length}>
             {state.status === 'loading' && <Spinner size="sm" aria-label={m.desktop_workspace_loading_results()} />}
-            {state.status === 'failed' && <InlineRetry message="Results did not load" onRetry={retry} />}
+            {state.status === 'failed' && <InlineRetry message={m.desktop_task_results_failed()} onRetry={retry} />}
             {state.status === 'ready' && rows.length === 0 && (
                 <None>{m.desktop_workspace_nothing_yet_changes_and_checks_show_up_here()}</None>
             )}

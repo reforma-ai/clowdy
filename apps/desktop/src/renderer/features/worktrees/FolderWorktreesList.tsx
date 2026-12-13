@@ -171,7 +171,7 @@ export function FolderWorktreesList({
                         </AlertDescription>
                         <AlertAction>
                             <Button size="xs" onPress={() => void reload()}>
-                                Try again
+                                {m.desktop_try_again()}
                             </Button>
                         </AlertAction>
                     </Alert>

@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import styles from './GitHubGateNote.module.css';
 
@@ -14,7 +15,7 @@ export function GitHubGateNote({ gate }: { gate: Extract<GitHubGate, { kind: 'bl
             </Text>
             {gate.retry && (
                 <Button size="xs" variant="bordered" color="secondary" onPress={gate.retry}>
-                    Retry
+                    {localizedMessages.common_retry()}
                 </Button>
             )}
         </div>

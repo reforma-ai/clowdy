@@ -300,7 +300,7 @@ function CompactAction({ chatId }: { chatId: string }) {
 
     return (
         <Button size="sm" variant="bordered" isPending={isPending} onPress={() => void compact()}>
-            Compact
+            {m.desktop_compact_context()}
         </Button>
     );
 }

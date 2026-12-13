@@ -106,7 +106,7 @@ function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }
                 if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
             }}
         >
-            Last run
+            {m.desktop_run_last()}
         </SummaryRow>
     );
 }
@@ -154,7 +154,7 @@ export function SummaryChanges({
                     icon={<Diff aria-hidden="true" />}
                     detail={`${base.ahead} ahead, ${base.behind} behind`}
                 >
-                    Compared with {baseDisplayName(base.name)}
+                    {m.desktop_compared_with()} {baseDisplayName(base.name)}
                 </SummaryRow>
             );
 
@@ -260,7 +260,7 @@ export function SummaryChanges({
                                     closeSummary();
                                 }}
                             >
-                                Parent
+                                {m.desktop_workspace_parent()}
                             </SummaryRow>
                         )}
                         <FolderRow

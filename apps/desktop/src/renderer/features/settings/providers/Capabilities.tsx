@@ -28,20 +28,26 @@ export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: bo
     const result = canRead && list.status === 'ready' ? list.models : undefined;
     const capabilities: string[] = [];
     if (result?.state === 'ok') {
-        capabilities.push(`${result.models.length} ${result.models.length === 1 ? 'model' : 'models'}`);
-        if (result.models.some(model => (model.efforts?.length ?? 0) > 0)) capabilities.push('Reasoning options');
-        if (result.models.some(model => model.supportsFast)) capabilities.push('Fast mode');
+        capabilities.push(m.desktop_settings_provider_model_count({ count: result.models.length }));
+        if (result.models.some(model => (model.efforts?.length ?? 0) > 0))
+            capabilities.push(m.desktop_settings_provider_reasoning());
+        if (result.models.some(model => model.supportsFast)) capabilities.push(m.desktop_settings_provider_fast_mode());
     }
-    if (result?.capabilities?.images) capabilities.push('Images');
-    if (result?.capabilities?.loadSession) capabilities.push('Load sessions');
-    if (agent.canCompact) capabilities.push('Compact context');
-    if (agent.chatTitles) capabilities.push('Chat titles');
-    if (agent.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID)) capabilities.push('Commit messages');
+    if (result?.capabilities?.images) capabilities.push(m.desktop_settings_provider_images());
+    if (result?.capabilities?.loadSession) capabilities.push(m.desktop_settings_provider_load_sessions());
+    if (agent.canCompact) capabilities.push(m.desktop_settings_provider_compact_context());
+    if (agent.chatTitles) capabilities.push(m.desktop_settings_provider_chat_titles());
+    if (agent.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID))
+        capabilities.push(m.desktop_settings_provider_commit_messages());
 
-    if (canRead && list.status === 'loading' && !result) capabilities.unshift('Checking capabilities…');
-    else if (canRead && list.status === 'failed') capabilities.unshift('Model check failed');
+    if (canRead && list.status === 'loading' && !result)
+        capabilities.unshift(m.desktop_settings_provider_checking_capabilities());
+    else if (canRead && list.status === 'failed')
+        capabilities.unshift(m.desktop_settings_provider_model_check_failed());
     else if (result && result.state !== 'ok')
-        capabilities.unshift(agent.custom && result.detail ? result.detail : 'Model list unavailable');
+        capabilities.unshift(
+            agent.custom && result.detail ? result.detail : m.desktop_settings_provider_model_list_unavailable()
+        );
 
     if (!capabilities.length) return null;
     return (

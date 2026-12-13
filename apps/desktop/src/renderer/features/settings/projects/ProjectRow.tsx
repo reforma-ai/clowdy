@@ -57,8 +57,8 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
             marks={
                 <>
                     {missing && (
-                        <Badge size="xs" color="warning" textValue="Folder missing">
-                            Folder missing
+                        <Badge size="xs" color="warning" textValue={m.desktop_folder_missing()}>
+                            {m.desktop_folder_missing()}
                         </Badge>
                     )}
                     {holdings.map(text => (
@@ -90,13 +90,17 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
                                 else if (key === REMOVE) onRemove?.();
                             }}
                         >
-                            <MenuItem id={CONFIGURE} text="Configure" icon={<Sliders />} />
-                            <MenuItem id={OPEN} text="Open space" icon={<Folder />} />
+                            <MenuItem
+                                id={CONFIGURE}
+                                text={m.desktop_settings_delegation_configure()}
+                                icon={<Sliders />}
+                            />
+                            <MenuItem id={OPEN} text={m.desktop_space_open()} icon={<Folder />} />
                             {onRemove && <MenuSeparator />}
                             {onRemove && (
                                 <MenuItem
                                     id={REMOVE}
-                                    text="Remove…"
+                                    text={m.desktop_workspace_remove()}
                                     icon={<Trash />}
                                     isDanger
                                     isDisabled={(info?.activeRuns ?? 0) > 0}

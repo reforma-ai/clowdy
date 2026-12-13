@@ -67,7 +67,7 @@ export function OpeningTask({ reading, onRetry, onClose, crumbs }: OpeningTaskPr
                         <AlertDescription>{`The task could not be loaded. ${reading.message}`}</AlertDescription>
                         <AlertAction>
                             <Button size="sm" variant="bordered" onPress={onRetry}>
-                                Retry
+                                {m.common_retry()}
                             </Button>
                         </AlertAction>
                     </Alert>

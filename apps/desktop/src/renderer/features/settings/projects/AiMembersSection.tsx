@@ -12,6 +12,7 @@ import { aiMemberSchema } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { backends } from '../../backends/backendsStore';
 
@@ -33,7 +34,7 @@ export const SpaceAiMembers = observer(function SpaceAiMembers({ project }: { pr
             save={async member => {
                 if (backends.linkOf(project.id)) throw new Error('The Space backend changed');
                 const result = await root.command({ type: 'project.update', projectId: project.id, aiMember: member });
-                if (!result.ok) throw new Error(result.error.message);
+                if (!result.ok) throw new Error(displayError(result.error));
             }}
         />
     );
@@ -57,7 +58,7 @@ export const SharedAiMembers = observer(function SharedAiMembers({
     if (!current)
         return (
             <SettingsLayout.Section title={m.desktop_settings_copy_ai_members()}>
-                <Text color="secondary">AI members unavailable</Text>
+                <Text color="secondary">{m.desktop_ai_members_unavailable()}</Text>
             </SettingsLayout.Section>
         );
     return (
@@ -190,7 +191,7 @@ function MembersSection({
     };
     const addMember = (
         <Button size="sm" isDisabled={!canManage} onPress={() => edit()}>
-            <Plus aria-hidden="true" /> Add member
+            <Plus aria-hidden="true" /> {m.desktop_member_add()}
         </Button>
     );
 

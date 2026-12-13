@@ -66,7 +66,7 @@ export function ProvidersPage() {
     if (status === 'loading' && agents.length === 0) {
         return (
             <SettingsLayout.Page description={INTRO}>
-                <PanelLoadingState label="Looking for agents…" />
+                <PanelLoadingState label={m.desktop_providers_searching()} />
             </SettingsLayout.Page>
         );
     }
@@ -97,8 +97,8 @@ export function ProvidersPage() {
                 title={m.desktop_settings_copy_provider_clis()}
                 description={
                     updatable.length > 0
-                        ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
-                        : 'The command line tools behind the providers'
+                        ? m.desktop_settings_provider_update_count({ count: updatable.length })
+                        : m.desktop_settings_provider_cli_desc()
                 }
                 action={
                     updatable.length > 0 && (
@@ -110,7 +110,7 @@ export function ProvidersPage() {
                             isPending={updatingAll}
                             onPress={() => void updateAll()}
                         >
-                            Update all
+                            {m.desktop_providers_update_all()}
                         </Button>
                     )
                 }

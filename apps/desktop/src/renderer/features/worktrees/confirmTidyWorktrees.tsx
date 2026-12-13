@@ -8,6 +8,7 @@ import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { worktreeLabel } from '../agents/workspaceChoice';
 import { refreshFolderGit } from '../openWith';
 import {
@@ -148,7 +149,7 @@ function TidyConfirmation({
                             if (!selected) setDeleteOrigins(false);
                         }}
                     >
-                        Also delete merged branches
+                        {m.desktop_worktree_delete_merged_branches()}
                     </Switch>
                     {readOrigins && deleteBranches && (
                         <Switch
@@ -159,7 +160,7 @@ function TidyConfirmation({
                                 setDeleteOrigins(selected);
                             }}
                         >
-                            Remove from origin
+                            {m.desktop_worktree_remove_origin()}
                         </Switch>
                     )}
                     {deleteOrigins && (
@@ -288,7 +289,7 @@ export function confirmTidyWorktrees({
                             ...(deleteBranches && removalPlan(row).branch?.selected && { deleteBranch: true }),
                             ...origin,
                         });
-                        if (!result.ok) throw new Error(result.error.message);
+                        if (!result.ok) throw new Error(displayError(result.error));
                     } else {
                         await removeWorktree(
                             target,

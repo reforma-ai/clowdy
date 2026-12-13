@@ -13,6 +13,7 @@ import { folderNames } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { messageWithPart } from '../../../shared/messageWithPart';
 import { RootStoreProvider } from '../../../stores';
 import { refreshFolderGit } from '../../openWith';
 import styles from './FolderWorkspaceDialog.module.css';
@@ -204,9 +205,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                         <>
                             <FormField layout="vertical">
                                 <FormField.Label>{m.desktop_settings_copy_base_branch()}</FormField.Label>
-                                <FormField.Description>
-                                    Empty uses the default branch of the repository
-                                </FormField.Description>
+                                <FormField.Description>{m.desktop_workspace_inherit_base()}</FormField.Description>
                                 <Input
                                     type="text"
                                     aria-label={m.desktop_settings_copy_base_branch()}
@@ -227,7 +226,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
 
                             <FormField layout="vertical">
                                 <FormField.Label>{m.desktop_settings_extra_files_to_copy()}</FormField.Label>
-                                <FormField.Description>One path per line, such as .env or .env*</FormField.Description>
+                                <FormField.Description>{m.desktop_workspace_one_path()}</FormField.Description>
                                 <Textarea
                                     value={fields.files}
                                     onChange={files => change({ files })}
@@ -241,9 +240,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
 
                             <FormField layout="vertical">
                                 <FormField.Label>{m.desktop_settings_copy_command()}</FormField.Label>
-                                <FormField.Description>
-                                    Runs in the new worktree once the files are copied
-                                </FormField.Description>
+                                <FormField.Description>{m.desktop_workspace_run_after_copy()}</FormField.Description>
                                 <Textarea
                                     value={fields.command}
                                     onChange={command => change({ command })}
@@ -254,9 +251,12 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                                     textareaClassName={styles.code}
                                 />
                                 <Text as="p" variant="sm" color="secondary" className={styles.configNote}>
-                                    Share your setup in <code>.clowdy/config.json</code>.{' '}
+                                    {messageWithPart(
+                                        file => m.desktop_settings_workspace_share_setup({ file }),
+                                        <code>.clowdy/config.json</code>
+                                    )}{' '}
                                     <a href={WORKTREE_SETUP_GUIDE} target="_blank" rel="noreferrer">
-                                        Read the guide on GitHub
+                                        {m.desktop_workspace_read_guide()}
                                     </a>
                                 </Text>
                             </FormField>
@@ -266,9 +266,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                                     <AlertIcon>
                                         <AttentionCircle />
                                     </AlertIcon>
-                                    <AlertDescription>
-                                        Worktrees need a git repository, and this folder is not one
-                                    </AlertDescription>
+                                    <AlertDescription>{m.desktop_worktree_requires_git()}</AlertDescription>
                                 </Alert>
                             )}
                         </>

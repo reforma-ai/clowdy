@@ -76,7 +76,7 @@ export const SharedTaskChats = observer(function SharedTaskChats({
     if (current.error && !current.activity)
         return (
             <Section title={m.desktop_workspace_chats()}>
-                <InlineRetry message="Couldn't read the chats of this task" onRetry={retry} />
+                <InlineRetry message={m.desktop_task_chats_failed()} onRetry={retry} />
             </Section>
         );
     const rows = taskChatActivityRows(current.activity ?? [], userId => source.memberName(userId), {

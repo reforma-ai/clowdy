@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi } from '../../stores';
@@ -69,7 +70,7 @@ export function EmptyAsk() {
                         </Text>
                         {!current.boundChatMissing && (
                             <Button variant="inline" onPress={() => side.add(current.boundChatId!, true, true)}>
-                                Open chat
+                                {localizedMessages.desktop_open_chat()}
                             </Button>
                         )}
                     </div>

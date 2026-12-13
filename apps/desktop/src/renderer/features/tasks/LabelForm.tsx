@@ -9,6 +9,7 @@ import { ChevronLeft } from '@clowdy/icons/14';
 import { isBlockedLabel, MAX_TASK_LABEL_NAME } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useProjectState, useRootStore } from '../../stores';
 import styles from './LabelForm.module.css';
 import { colorName, swatchesFor } from './taskLabels';
@@ -62,7 +63,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
         setIsSaving(false);
 
         if (result.ok) onBack();
-        else setError(result.error.message);
+        else setError(displayError(result.error));
     };
 
     const remove = async () => {
@@ -72,8 +73,8 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
 
         if (result.ok) onBack();
         else {
-            setError(result.error.message);
-            if (confirmInDialog) throw new Error(result.error.message);
+            setError(displayError(result.error));
+            if (confirmInDialog) throw new Error(displayError(result.error));
         }
     };
 
@@ -124,7 +125,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
 
                 <div className={styles.field}>
                     <Text variant="sm" id={`label-color-${label.id}`}>
-                        Color
+                        {m.desktop_settings_copy_color()}
                     </Text>
                     <div className={styles.swatches} role="radiogroup" aria-labelledby={`label-color-${label.id}`}>
                         {swatchesFor(label.color).map(swatch => (
@@ -159,7 +160,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                             confirmColor="danger"
                             confirmVariant="filled"
                             isDisabled={isBuiltIn || isSaving}
-                            disabledReason="The Blocked label cannot be deleted"
+                            disabledReason={m.desktop_protected_blocked_label()}
                             onConfirm={remove}
                         >
                             {m.common_delete()}
@@ -171,7 +172,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                             color="danger"
                             size="sm"
                             isDisabled={isBuiltIn || isSaving}
-                            disabledReason="The Blocked label cannot be deleted"
+                            disabledReason={m.desktop_protected_blocked_label()}
                             onPress={() =>
                                 openConfirmModal({
                                     title: `Delete ${label.name}?`,

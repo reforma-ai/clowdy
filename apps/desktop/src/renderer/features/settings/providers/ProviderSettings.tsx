@@ -30,7 +30,7 @@ function AdvancedTrigger() {
     return (
         <CollapsibleTrigger asChild>
             <Button type="button" variant="inline" color="secondary" size="sm" className={styles.trigger}>
-                Advanced
+                {m.desktop_advanced()}
                 <ChevronDown className={cn('chevron', 'next')} aria-expanded={state.isExpanded} aria-hidden />
             </Button>
         </CollapsibleTrigger>

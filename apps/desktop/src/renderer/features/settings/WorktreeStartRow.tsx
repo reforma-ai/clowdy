@@ -11,7 +11,12 @@ import { useRootStore } from '../../stores';
 import type { WorktreeStart } from '@clowdy/protocol';
 
 const CHOICES = [
-    { id: 'checkout', label: 'Default checkout' },
+    {
+        id: 'checkout',
+        get label() {
+            return m.desktop_settings_worktree_default_checkout();
+        },
+    },
     {
         id: 'base',
         get label() {
@@ -33,7 +38,7 @@ export function WorktreeStartRow() {
             if (result.ok) root.setWorktreeStart(value, revision);
             else toast.error({ message: displayError(result.error) });
         } catch {
-            toast.error({ message: 'Could not save worktree start setting' });
+            toast.error({ message: m.desktop_settings_worktree_start_save_failed() });
         } finally {
             setSaving(false);
         }

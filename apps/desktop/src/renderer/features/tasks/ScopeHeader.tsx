@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { Box } from '@clowdy/icons/14';
 
 import styles from './ScopeHeader.module.css';
@@ -43,7 +44,7 @@ export function ScopeHeader({ task, status, rollUp, onDetails }: ScopeHeaderProp
             <span className={styles.spacer} />
 
             <Button variant="bordered" size="sm" onPress={onDetails}>
-                Details
+                {localizedMessages.desktop_workspace_details()}
             </Button>
         </section>
     );

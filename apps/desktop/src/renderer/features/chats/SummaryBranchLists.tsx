@@ -105,7 +105,7 @@ export function SummaryBranchLists({
                                         plateless="always"
                                         className={styles.reveal}
                                         aria-expanded={allFiles}
-                                        textValue="Show files"
+                                        textValue={m.desktop_show_files()}
                                         icon={
                                             <ChevronDown
                                                 className={styles.chevron}

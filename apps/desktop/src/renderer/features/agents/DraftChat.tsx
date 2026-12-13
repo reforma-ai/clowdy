@@ -182,9 +182,7 @@ export function DraftChat({
                     <ContentColumn className={styles.composerSlot}>
                         {!!savedDraft?.annotationCaptures?.length && (
                             <div role="status">
-                                <Text color="secondary">
-                                    A screenshot is still held for this draft, so the draft cannot be deleted yet
-                                </Text>
+                                <Text color="secondary">{m.desktop_draft_held_screenshot()}</Text>
                             </div>
                         )}
                         {savedDraft?.boundChatId && (
@@ -196,7 +194,7 @@ export function DraftChat({
                                 </Text>
                                 {!savedDraft.boundChatMissing && (
                                     <Button variant="inline" onPress={() => ui.openChat(savedDraft.boundChatId!)}>
-                                        Open chat
+                                        {m.desktop_open_chat()}
                                     </Button>
                                 )}
                             </div>

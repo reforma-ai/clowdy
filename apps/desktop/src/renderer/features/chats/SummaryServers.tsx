@@ -53,13 +53,15 @@ function FileProblemItem({ problem, onOpen }: { problem: ServerFileProblem; onOp
                         data-show={listBoxItemDataShow.itemBoth}
                         onPress={() => onOpen(file)}
                     >
-                        Open file
+                        {m.common_open_file()}
                     </Button>
                 </RowControls>
             }
         >
             <Text slot="label" variant="xs" color="secondary" className={styles.label}>
-                <span className={styles.name}>Couldn’t read {file}</span>
+                <span className={styles.name}>
+                    {m.desktop_read_failed()} {file}
+                </span>
                 <span className={styles.note} title={problem.problem}>
                     {problem.problem}
                 </span>
@@ -150,7 +152,7 @@ export function SummaryServers({ place }: { place: Place }) {
                     aria-label={m.desktop_conversation_configure_commands_and_links()}
                     onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
                 >
-                    Configure
+                    {m.desktop_settings_delegation_configure()}
                 </Button>
             }
         >

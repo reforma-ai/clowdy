@@ -333,11 +333,19 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
                                     );
                             }}
                         >
-                            <MenuItem id="files" icon={<Folder aria-hidden="true" />} textValue="Open in Files">
-                                Open in Files
+                            <MenuItem
+                                id="files"
+                                icon={<Folder aria-hidden="true" />}
+                                textValue={m.desktop_connections_open_in_files()}
+                            >
+                                {m.desktop_connections_open_in_files()}
                             </MenuItem>
-                            <MenuItem id="browser" icon={<Globe aria-hidden="true" />} textValue="Open in Browser">
-                                Open in Browser
+                            <MenuItem
+                                id="browser"
+                                icon={<Globe aria-hidden="true" />}
+                                textValue={m.desktop_conversation_open_in_browser()}
+                            >
+                                {m.desktop_conversation_open_in_browser()}
                             </MenuItem>
                         </Menu>
                     </Popover>

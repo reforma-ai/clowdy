@@ -375,7 +375,7 @@ export function RemoteMenu({
                             id="change-base"
                             icon={<MergeBase aria-hidden="true" />}
                             preserveLabel
-                            text="Change base"
+                            text={m.desktop_git_change_base()}
                             isDisabled={remote.busy}
                             endAffix={
                                 <Text variant="xs" color="secondary" truncate title={baseLabel}>
@@ -412,7 +412,7 @@ export function RemoteMenu({
                             <MenuItem
                                 id="merge-into-checkout"
                                 icon={<MergeInto />}
-                                text="Merge into main worktree…"
+                                text={m.desktop_git_merge_main_worktree()}
                                 isDisabled={current === undefined || facts.switching || creating}
                             />
                         )}

@@ -202,7 +202,10 @@ export function FindBar() {
                         size="xs"
                         iconOnly
                         aria-label={m.desktop_settings_copy_previous_match()}
-                        tooltip={commandTooltip('Previous match', 'find.previous') ?? 'Previous match'}
+                        tooltip={
+                            commandTooltip(m.desktop_settings_find_previous_match(), 'find.previous') ??
+                            m.desktop_settings_find_previous_match()
+                        }
                         tooltipPlacement="bottom"
                         preventFocusOnPress
                         onPress={() => step(false)}
@@ -214,7 +217,10 @@ export function FindBar() {
                         size="xs"
                         iconOnly
                         aria-label={m.desktop_settings_copy_next_match()}
-                        tooltip={commandTooltip('Next match', 'find.next') ?? 'Next match'}
+                        tooltip={
+                            commandTooltip(m.desktop_settings_find_next_match(), 'find.next') ??
+                            m.desktop_settings_find_next_match()
+                        }
                         tooltipPlacement="bottom"
                         preventFocusOnPress
                         onPress={() => step(true)}

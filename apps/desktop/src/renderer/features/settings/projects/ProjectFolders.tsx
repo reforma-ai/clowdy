@@ -160,7 +160,7 @@ function LocateButton({ project, view, isDisabled }: { project: Project; view: F
     if (isRemoteDaemon(transport))
         return (
             <Button variant="filling" color="secondary" size="sm" isDisabled disabledReason={localOnlyHint()}>
-                Locate…
+                {m.desktop_connections_locate()}
             </Button>
         );
 
@@ -176,7 +176,7 @@ function LocateButton({ project, view, isDisabled }: { project: Project; view: F
                 isDisabled={isDisabled}
                 onPress={() => void locateFolderByDialog(root, project, view.folder)}
             >
-                Locate…
+                {m.desktop_connections_locate()}
             </Button>
         </Tooltip>
     );

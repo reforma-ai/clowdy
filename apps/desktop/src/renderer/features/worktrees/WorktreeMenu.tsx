@@ -138,7 +138,11 @@ export function WorktreeMenu({
                 {hasArchivedChats && (
                     <>
                         <MenuSeparator />
-                        <MenuItem id={ARCHIVE} icon={<Archive aria-hidden="true" />} text="Archived chats" />
+                        <MenuItem
+                            id={ARCHIVE}
+                            icon={<Archive aria-hidden="true" />}
+                            text={m.desktop_settings_copy_archived_chats()}
+                        />
                     </>
                 )}
                 {!worktree.main && (

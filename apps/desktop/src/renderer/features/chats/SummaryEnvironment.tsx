@@ -99,7 +99,7 @@ export function BranchRow({
                 )
             }
         >
-            Branch
+            {m.desktop_branch_label()}
         </SummaryRow>
     );
 }

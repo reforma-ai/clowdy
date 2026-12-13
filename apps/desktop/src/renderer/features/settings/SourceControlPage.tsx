@@ -79,7 +79,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 setAttributionError(false);
             }
         } catch {
-            if (epoch === attributionEpoch.current) toast.error({ message: 'Could not save attribution setting' });
+            if (epoch === attributionEpoch.current)
+                toast.error({ message: m.desktop_settings_attribution_save_failed() });
         } finally {
             if (epoch === attributionEpoch.current) {
                 savingAttributionRef.current = false;
@@ -123,7 +124,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                                             size="sm"
                                             onPress={() => root.ui.openSettings('providers')}
                                         >
-                                            Set up {selected.name} in Providers
+                                            {m.desktop_settings_provider_setup_selected({ provider: selected.name })}
                                         </Button>
                                     )}
                                 </>
@@ -136,7 +137,11 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             isDisabled={saving || status !== 'ready'}
                             items={options}
                             selectedKey={selected ? (isUsableProvider(selected) ? selected.id : null) : '$off'}
-                            placeholder={selected ? `${selected.name} (unavailable)` : undefined}
+                            placeholder={
+                                selected
+                                    ? m.desktop_settings_provider_selected_unavailable({ provider: selected.name })
+                                    : undefined
+                            }
                             onSelectionChange={(key: unknown) => {
                                 const choice = options.find(option => option.id === key);
 
@@ -150,8 +155,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         title={m.desktop_settings_extra_clowdy_attribution()}
                         description={
                             attributionError
-                                ? 'Could not load the attribution setting; try choosing a preference again'
-                                : 'Credit Clowdy on commits and pull requests'
+                                ? m.desktop_settings_attribution_load_failed()
+                                : m.desktop_settings_attribution_desc()
                         }
                     >
                         {attributionError ? (

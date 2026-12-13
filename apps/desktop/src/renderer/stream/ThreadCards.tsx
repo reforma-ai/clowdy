@@ -109,7 +109,7 @@ export function AgentCard({ name, outcome, activity, report, open = [], onOpen }
                 <div className={styles.report}>
                     {open.length > 0 && (
                         <Text variant="xs" color="secondary">
-                            Not the final result
+                            {m.desktop_not_final_result()}
                         </Text>
                     )}
                     <Clamp lines={REPORT_LINES} moreLabel={m.desktop_conversation_show_full_message()} align="full">
@@ -141,7 +141,7 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
             icon={<Robot2 />}
             title={
                 <>
-                    Message from <ChatName chatId={chatId} title={title} />
+                    {m.desktop_message_from()} <ChatName chatId={chatId} title={title} />
                 </>
             }
             turn={turn}

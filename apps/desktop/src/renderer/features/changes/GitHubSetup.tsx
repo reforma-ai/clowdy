@@ -71,7 +71,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
                 aria-describedby={statusId}
                 onPress={() => root.ui.openSettings('source-control')}
             >
-                Set up GitHub
+                {m.desktop_github_setup()}
             </Button>
             <Button
                 size="sm"
@@ -80,7 +80,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
                 isDisabled={facts.pullRequest.loading}
                 onPress={() => gitFactsOf(transport).refresh(key)}
             >
-                Recheck GitHub
+                {m.desktop_github_recheck()}
             </Button>
         </Card>
     );

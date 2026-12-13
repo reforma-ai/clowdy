@@ -303,7 +303,7 @@ function QueuedRow({
 
             <Show when={steering}>
                 <span role="status" className={styles.status}>
-                    Steering…
+                    {m.desktop_steering()}
                 </span>
             </Show>
 
@@ -363,7 +363,7 @@ function ThreadItemRow({ from, label, isFirst, steering, busy, onSendNow, onRemo
 
             <Show when={steering}>
                 <span role="status" className={styles.status}>
-                    Steering…
+                    {m.desktop_steering()}
                 </span>
             </Show>
 

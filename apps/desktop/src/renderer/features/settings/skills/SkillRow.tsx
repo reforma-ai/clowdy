@@ -36,7 +36,7 @@ export function SkillRow({ skill, isPending, isDisabled, sourceFolder, onToggle 
                 </Text>
                 {sourceFolder && (
                     <Text variant="xs" color="secondary" className={styles.folder}>
-                        Folder: {sourceFolder}
+                        {m.desktop_skill_folder()} {sourceFolder}
                     </Text>
                 )}
                 {path && (

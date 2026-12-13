@@ -146,7 +146,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                                     </Text>
                                 }
                             >
-                                Tasks
+                                {m.desktop_conversation_tasks()}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         {list}

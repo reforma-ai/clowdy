@@ -53,7 +53,7 @@ export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch:
             >
                 <ListBoxItem
                     id="stash"
-                    text="Stashed changes"
+                    text={m.desktop_git_stashed_changes()}
                     icon={<Archive aria-hidden="true" />}
                     description={`Saved on ${branch}`}
                     stacked
@@ -247,7 +247,7 @@ const StashDialog = observer(function StashDialog({
                             isPending={stashes.running === 'delete'}
                             onPress={remove}
                         >
-                            Delete stash…
+                            {m.desktop_git_delete_stash()}
                         </Button>
                         <Button
                             color="primary"
@@ -256,7 +256,7 @@ const StashDialog = observer(function StashDialog({
                             isPending={stashes.running === 'restore'}
                             onPress={() => void restore()}
                         >
-                            Restore
+                            {m.desktop_restore()}
                         </Button>
                     </>
                 )
@@ -289,7 +289,7 @@ const StashDialog = observer(function StashDialog({
                     <AlertTitle>{m.desktop_workspace_couldn_t_read_the_stash()}</AlertTitle>
                     <AlertDescription>{state.failure}</AlertDescription>
                     <Button variant="inline" size="sm" onPress={retry}>
-                        Try again
+                        {m.desktop_try_again()}
                     </Button>
                 </Alert>
             ) : (

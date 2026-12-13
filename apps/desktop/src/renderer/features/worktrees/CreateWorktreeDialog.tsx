@@ -11,6 +11,7 @@ import { branchNameProblem } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { messageWithPart } from '../../shared/messageWithPart';
 import { branchPrefix } from '../chats/branchPrefix';
 import { refreshFolderGit } from '../openWith';
 import styles from './ManageWorktrees.module.css';
@@ -88,17 +89,14 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
             <FormField layout="vertical">
                 <FormField.Label>{m.desktop_workspace_worktree_name()}</FormField.Label>
                 <FormField.Description>
-                    {branch ? (
-                        <>
-                            Creates a separate Git branch named <span className={styles.branchName}>{branch}</span>.{' '}
-                        </>
-                    ) : (
-                        <>
-                            Creates a separate Git branch with the prefix{' '}
-                            <span className={styles.branchName}>{prefix}/</span>.{' '}
-                        </>
-                    )}
-                    Change the prefix in Settings → Worktrees → Branch prefix.
+                    {messageWithPart(
+                        value =>
+                            branch
+                                ? m.desktop_settings_worktree_named_branch({ branch: value })
+                                : m.desktop_settings_worktree_branch_prefix({ prefix: value }),
+                        <span className={styles.branchName}>{branch || `${prefix}/`}</span>
+                    )}{' '}
+                    {m.desktop_worktree_prefix_path()}
                 </FormField.Description>
                 <Input
                     type="text"

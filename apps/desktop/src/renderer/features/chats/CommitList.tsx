@@ -75,7 +75,7 @@ export function CommitList({
                                 plateless="always"
                                 className={styles.reveal}
                                 aria-expanded={all}
-                                textValue="Show commits"
+                                textValue={m.desktop_show_commits()}
                                 onAction={() => setAll(value => !value)}
                                 icon={<ChevronDown className={styles.chevron} data-expanded={all || undefined} />}
                             >

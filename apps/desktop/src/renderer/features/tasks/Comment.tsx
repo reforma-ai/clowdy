@@ -57,8 +57,11 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
                     {formatMessageTime(comment.createdAt)}
                 </time>
                 {comment.editedAt !== undefined && (
-                    <span className={styles.time} title={`Edited ${formatFullTime(comment.editedAt)}`}>
-                        edited
+                    <span
+                        className={styles.time}
+                        title={m.desktop_task_comment_edited_at({ time: formatFullTime(comment.editedAt) })}
+                    >
+                        {m.desktop_task_comment_edited()}
                     </span>
                 )}
 
@@ -98,7 +101,7 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
                                             })
                                         }
                                     >
-                                        Delete comment
+                                        {m.desktop_task_comment_delete()}
                                     </MenuItem>
                                 </Menu>
                             </Popover>

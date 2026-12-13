@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useState } from 'react';
@@ -24,20 +25,20 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
     const warnAboutOrigin = origin && originUnmerged;
     const unmergedBranches = localUnmerged
         ? warnAboutOrigin
-            ? 'The local branch and the branch on origin have'
-            : 'The local branch has'
-        : 'The branch on origin has';
+            ? localizedMessages.desktop_settings_branch_both_unmerged()
+            : localizedMessages.desktop_settings_branch_local_unmerged()
+        : localizedMessages.desktop_settings_branch_origin_unmerged();
 
     return (
         <Box gap="lg">
             {localCommit && switchTo && (
                 <Text color="secondary" variant="md">
-                    Switch to {switchTo} and delete the local branch
+                    {localizedMessages.desktop_settings_branch_delete_switch({ branch: switchTo })}
                 </Text>
             )}
             {!localCommit && (
                 <Text color="secondary" variant="md">
-                    This deletes the branch on origin for everyone using the repository
+                    {localizedMessages.desktop_git_remote_delete_desc()}
                 </Text>
             )}
             {localCommit && originCommit && (
@@ -49,7 +50,7 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
                         setOrigin(value);
                     }}
                 >
-                    Delete on origin
+                    {localizedMessages.desktop_git_remote_delete()}
                 </Switch>
             )}
             {(localUnmerged || warnAboutOrigin) && (
@@ -57,9 +58,7 @@ function DeleteMessage({ preview, choice }: { preview: GitBranchDeletePreview; c
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
-                    <AlertDescription>
-                        {unmergedBranches} commits that are not merged into the base branch
-                    </AlertDescription>
+                    <AlertDescription>{unmergedBranches}</AlertDescription>
                 </Alert>
             )}
         </Box>
@@ -105,7 +104,7 @@ export async function openDeleteBranch(
         const shown = options?.localOnly ? { ...preview, originCommit: undefined, originUnmerged: undefined } : preview;
         openConfirmModal(
             {
-                title: `Delete ${display}?`,
+                title: localizedMessages.desktop_settings_branch_delete_title({ branch: display }),
                 message: (
                     <>
                         <DeleteMessage preview={shown} choice={choice} />
@@ -116,21 +115,21 @@ export async function openDeleteBranch(
                         )}
                     </>
                 ),
-                confirmLabel: 'Delete branch',
+                confirmLabel: localizedMessages.desktop_settings_branch_delete_action(),
                 cancelVariant: 'filled',
                 destructive: true,
                 initialFocus: 'cancel',
                 onConfirm: () => {
                     const progress = toast.progress({
-                        title: `Deleting ${display}`,
+                        title: localizedMessages.desktop_settings_branch_delete_pending({ branch: display }),
                         total: 1,
                         initialValue: null,
                         format: () =>
                             choice.origin && preview.localCommit
-                                ? 'Deleting locally and on origin'
+                                ? localizedMessages.desktop_settings_branch_delete_both_pending()
                                 : choice.origin
-                                  ? 'Deleting on origin'
-                                  : 'Deleting the local branch',
+                                  ? localizedMessages.desktop_settings_branch_delete_origin_pending()
+                                  : localizedMessages.desktop_settings_branch_delete_local_pending(),
                     });
                     void (async () => {
                         try {

@@ -127,8 +127,18 @@ export function ParentProperty({
                             icon={<Layers />}
                             onAction={() => onOpen(parent.id)}
                         />
-                        <MenuItem id="change" text="Change parent" icon={<EditPen />} onAction={openPicker} />
-                        <MenuItem id="remove" text="Remove parent" icon={<Close />} onAction={() => onChange(null)} />
+                        <MenuItem
+                            id="change"
+                            text={m.desktop_task_change_parent()}
+                            icon={<EditPen />}
+                            onAction={openPicker}
+                        />
+                        <MenuItem
+                            id="remove"
+                            text={m.desktop_task_remove_parent()}
+                            icon={<Close />}
+                            onAction={() => onChange(null)}
+                        />
                     </Menu>
                 </Popover>
             </MenuTrigger>

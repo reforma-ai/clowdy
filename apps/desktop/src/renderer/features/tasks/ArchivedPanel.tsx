@@ -169,7 +169,7 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                         onPress={() => void restore()}
                     >
                         <Undo />
-                        Restore
+                        {m.desktop_restore()}
                     </Button>
                 </div>
             </div>

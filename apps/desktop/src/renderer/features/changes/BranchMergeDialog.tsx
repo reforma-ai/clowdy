@@ -791,7 +791,7 @@ function BranchMergeDialog({
                         headingInset={false}
                         empty={
                             <Text variant="sm" color="secondary">
-                                No branch commits
+                                {m.desktop_conversation_no_branch_commits()}
                             </Text>
                         }
                         wrapContent={content => (
@@ -812,7 +812,7 @@ function BranchMergeDialog({
                                 <Spinner size="xs" aria-label={m.desktop_workspace_comparing_branches()} />
                             ) : (
                                 <Text variant="sm" color="secondary" role="status">
-                                    Commit preview unavailable
+                                    {m.desktop_commit_preview_unavailable()}
                                 </Text>
                             )}
                         </Card>
@@ -833,12 +833,12 @@ function BranchMergeDialog({
                     </Text>
                     {result.state === 'sync-conflicts' && (
                         <Text color="secondary" variant="xs">
-                            Resolve the conflicts in this checkout and complete the merge to resume sync
+                            {m.desktop_git_finish_merge_for_sync()}
                         </Text>
                     )}
                     {result.state === 'conflicts' && result.operation !== 'rebase' && (
                         <Text color="secondary" variant="xs">
-                            Resolve any conflicts and complete the merge in this checkout, or abort it below
+                            {m.desktop_git_finish_or_abort_merge()}
                         </Text>
                     )}
                     {result.state === 'conflicts' && result.operation === 'rebase' && (

@@ -23,6 +23,12 @@ import { useSidePanel } from './useSidePanel';
 
 import type { SidePanelTab } from '../../stores';
 
+const SHORT_TAB_LABELS: Partial<Record<SidePanelTab, () => string>> = {
+    docs: m.desktop_workspace_rail_docs,
+    browser: m.desktop_workspace_rail_browser,
+    terminal: m.desktop_workspace_rail_terminal,
+};
+
 /** The panel tabs and Settings, with space above them for the title band. */
 export function SidePanelRail() {
     const root = useRootStore();
@@ -61,7 +67,7 @@ export function SidePanelRail() {
                             <RailItem
                                 key={tab}
                                 label={label}
-                                shortLabel={tab === 'docs' ? m.desktop_workspace_rail_docs() : undefined}
+                                shortLabel={SHORT_TAB_LABELS[tab]?.()}
                                 dragHoverKey={tab}
                                 icon={
                                     tab === 'changes' && changes?.pullRequest

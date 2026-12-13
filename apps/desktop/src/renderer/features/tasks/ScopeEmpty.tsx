@@ -34,7 +34,7 @@ export function ScopeEmpty({
                 action={
                     isFiltering && (
                         <Button variant="bordered" size="sm" onPress={onClearFilters}>
-                            Clear filters
+                            {m.desktop_task_clear_filters()}
                         </Button>
                     )
                 }

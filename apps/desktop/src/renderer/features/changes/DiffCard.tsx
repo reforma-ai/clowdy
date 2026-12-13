@@ -223,7 +223,7 @@ export function DiffCard({
                             onChange={selected => void model.setViewed(file, selected)}
                         >
                             <Text variant="xs" color="secondary">
-                                Viewed
+                                {m.desktop_conversation_viewed()}
                             </Text>
                         </Checkbox>
                     </div>

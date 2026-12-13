@@ -214,7 +214,7 @@ export function TaskPreview({
                                     }
                                 }}
                             >
-                                Start in new chat
+                                {m.desktop_workspace_start_in_new_chat()}
                             </Button>
                         )}
                     </div>,

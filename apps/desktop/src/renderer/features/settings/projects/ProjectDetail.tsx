@@ -162,16 +162,19 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
 function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
     const root = useRootStore();
     const working = (info?.activeRuns ?? 0) > 0;
-    const stays = project.folders.length === 1 ? 'The folder and its files stay' : 'Its folders and their files stay';
+    const description =
+        project.folders.length === 1
+            ? m.desktop_settings_project_remove_one_folder({ name: project.name })
+            : m.desktop_settings_project_remove_many_folders({ name: project.name });
 
     return (
         <SettingsLayout.Row
             title={m.desktop_settings_copy_remove_space()}
-            description={`Deletes ${project.name}'s chats, tasks and the work of its agents from Clowdy. ${stays} on your computer.`}
+            description={description}
             footer={
                 working && (
                     <Text variant="sm" color="warning" role="status">
-                        Agents are working in this space. Stop them first.
+                        {m.desktop_space_agents_working()}
                     </Text>
                 )
             }

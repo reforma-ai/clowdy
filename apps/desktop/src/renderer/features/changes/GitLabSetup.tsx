@@ -77,7 +77,7 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
                 aria-describedby={statusId}
                 onPress={() => root.ui.openSettings('source-control')}
             >
-                Set up GitLab
+                {m.desktop_gitlab_setup()}
             </Button>
             <Button
                 size="sm"
@@ -86,7 +86,7 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
                 isDisabled={facts.pullRequest.loading}
                 onPress={() => gitFactsOf(transport).refresh(key)}
             >
-                Recheck GitLab
+                {m.desktop_gitlab_recheck()}
             </Button>
         </Card>
     );

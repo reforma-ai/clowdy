@@ -116,7 +116,7 @@ export function PickerList({
     highlightSelected = false,
     'aria-label': ariaLabel,
     placeholder,
-    empty = 'Nothing found',
+    empty = m.common_nothing_found(),
     loading = false,
     listClassName,
     onQueryChange,
