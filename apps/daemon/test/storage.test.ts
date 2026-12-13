@@ -608,7 +608,7 @@ describe('migrations', () => {
         expect(db.query('SELECT id, path FROM workspaces').all()).toEqual([{ id: 'wks_1', path: '/work/tree' }]);
         expect(existsSync(`${path}.bak-v25`)).toBe(true);
 
-        // The five columns of a mark's key, in order, are the primary key; the workspace is a string, so the folder's own checkout has a place in it.
+        // The six columns of a mark's key, in order, include the actor and distinguish the folder checkout from worktrees.
         const columns = db.query('PRAGMA table_info(viewed_files)').all() as {
             name: string;
             type: string;
@@ -620,12 +620,13 @@ describe('migrations', () => {
             'project_id',
             'folder_id',
             'workspace_id',
+            'actor_key',
             'scope_key',
             'path',
             'revision',
             'updated_at',
         ]);
-        expect(columns.map(column => column.pk)).toEqual([1, 2, 3, 4, 5, 0, 0]);
+        expect(columns.map(column => column.pk)).toEqual([1, 2, 3, 4, 5, 6, 0, 0]);
         expect(columns.every(column => column.notnull === 1)).toBe(true);
 
         const place = { projectId: 'prj_1', folderId: 'fld_1', workspaceId: '' };
