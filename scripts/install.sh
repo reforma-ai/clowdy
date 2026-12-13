@@ -5,8 +5,8 @@
 #
 # On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
 # Clowdy.app to /Applications (or ~/Applications). On Linux, it reads ota/manifest.json, downloads the
-# matching linux-x64 or linux-arm64 server package, verifies its SHA-256 checksum, and runs its install.sh.
-# Needs no sudo.
+# matching linux-x64 or linux-arm64 server package, verifies its SHA-256 checksum against
+# server-manifest-<version>.json (or `<tarball>.sha256`), and runs its install.sh. Needs no sudo.
 #
 # Settings, all optional, as environment variables:
 #   CLOWDY_VERSION       install this version instead of the latest
@@ -121,7 +121,7 @@ install_macos() {
 
 install_linux() {
     local repo="$1"
-    local arch base manifest version tarball checksum
+    local arch base manifest version tarball checksum server_manifest_file expected_sha
     local -a exec_args
 
     command -v curl >/dev/null 2>&1 || fail "curl is required."
@@ -144,7 +144,7 @@ install_linux() {
         base="https://github.com/$repo/releases/download/ota"
         manifest="$(curl -fsSL "$base/manifest.json")" ||
             fail "Could not read $base/manifest.json. Check the connection, and that a server release exists."
-        version="$(printf '%s' "$manifest" | tr -d ' \n\r\t' | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
+        version="$(printf '%s' "$manifest" | tr -d ' \n\r\t\\' | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
         [ -n "$version" ] || fail "Could not find a server version in $base/manifest.json."
         base="https://github.com/$repo/releases/download/server-$version"
     fi
@@ -156,13 +156,22 @@ install_linux() {
 
     tarball="clowdy-server-$version-linux-$arch.tar.gz"
     checksum="$tarball.sha256"
+    server_manifest_file="server-manifest-$version.json"
 
     say "Downloading Clowdy server $version ($arch)"
     curl -fL --progress-bar "$base/$tarball" -o "$TMP_DIR/$tarball" || fail "Could not download $base/$tarball."
-    curl -fsSL "$base/$checksum" -o "$TMP_DIR/$checksum" || fail "Could not download $base/$checksum."
 
-    (cd "$TMP_DIR" && sha256sum -c "$checksum" >/dev/null) ||
-        fail "$tarball does not match its SHA-256 checksum, so it was not installed."
+    if curl -fsSL "$base/$server_manifest_file" -o "$TMP_DIR/$server_manifest_file" 2>/dev/null; then
+        expected_sha="$(tr -d ' \n\r\t\\' < "$TMP_DIR/$server_manifest_file" | sed -n "s/.*\"$arch\":{[^}]*\"sha256\":\"\([a-f0-9]\{64\}\)\".*/\1/p" | head -n1)"
+        [ -n "$expected_sha" ] || fail "$server_manifest_file has no SHA-256 checksum for $arch."
+        (cd "$TMP_DIR" && printf '%s  %s\n' "$expected_sha" "$tarball" | sha256sum -c - >/dev/null) ||
+            fail "$tarball does not match its SHA-256 checksum, so it was not installed."
+    elif curl -fsSL "$base/$checksum" -o "$TMP_DIR/$checksum" 2>/dev/null; then
+        (cd "$TMP_DIR" && sha256sum -c "$checksum" >/dev/null) ||
+            fail "$tarball does not match its SHA-256 checksum, so it was not installed."
+    else
+        fail "Could not read $base/$server_manifest_file or $base/$checksum."
+    fi
 
     mkdir -p "$TMP_DIR/unpacked"
     tar -xzf "$TMP_DIR/$tarball" -C "$TMP_DIR/unpacked" || fail "Could not unpack $tarball."
