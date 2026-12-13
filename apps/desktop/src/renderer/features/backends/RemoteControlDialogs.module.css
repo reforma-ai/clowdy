@@ -1,6 +1,8 @@
 @reference '@clowdy/styles/rulesets';
 
 .form {
+    display: flex;
+    flex-direction: column;
     gap: var(--spacing-lg);
 }
 
