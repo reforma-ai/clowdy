@@ -21,7 +21,7 @@ export function CopyField({ value, label }: CopyFieldProps) {
                 value={value}
                 variant="filling"
                 color="secondary"
-                size="xs"
+                size="sm"
                 aria-label={`Copy ${label.toLowerCase()}`}
                 tooltip={`Copy ${label.toLowerCase()}`}
             />

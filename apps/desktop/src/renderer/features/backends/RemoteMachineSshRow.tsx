@@ -145,7 +145,13 @@ export function RemoteMachineSshRow({
     const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
     const showInstallError = Boolean(needsInstallCheck && !isInstalling && checkError);
     const showInstallingNote = Boolean(isInstalling && status.state !== 'failed');
-    const showNotice = Boolean(!isInstalling && status.state !== 'idle' && status.state !== 'connecting');
+    const showNotice = Boolean(
+        !isInstalling &&
+            (status.state === 'needs-trust' ||
+                status.state === 'reconnecting' ||
+                status.state === 'failed' ||
+                (status.state === 'connected' && Boolean(status.notice)))
+    );
     const showDetails = showUpdateStatus || showInstallError || showInstallingNote || showNotice;
 
     return (

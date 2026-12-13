@@ -2,14 +2,15 @@
 
 .field {
     display: flex;
-    align-items: flex-start;
-    gap: var(--spacing-md);
+    align-items: center;
+    gap: var(--spacing-sm);
     min-width: 0;
-    padding: var(--spacing-md) var(--spacing-lg);
+    min-height: var(--spacing-36);
+    padding: var(--spacing-xxs) var(--spacing-xxs) var(--spacing-xxs) var(--spacing-lg);
     border: 1px solid var(--color-secondary-muted-border);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-secondary-muted-light);
+    background-color: var(--color-background);
 }
 
 .value {

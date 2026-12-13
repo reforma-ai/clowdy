@@ -34,23 +34,36 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                         </AlertIcon>
                         <AlertTitle>Trust this server?</AlertTitle>
                         <AlertDescription>
-                            This is the first time Clowdy connects to {environment.host}. Compare the fingerprint below
-                            with the one the server shows, and trust it only if they match. Clowdy remembers the key,
-                            and refuses to connect if it ever changes.
+                            First time connecting to {environment.host}. Compare the fingerprint with your server before
+                            trusting it; future connections fail if the key changes.
                         </AlertDescription>
                     </Alert>
                     <dl className={styles.facts}>
-                        <dt>Host</dt>
-                        <dd>{environment.host}</dd>
-                        <dt>Key type</dt>
-                        <dd>{status.keyType}</dd>
+                        <div className={styles.fact}>
+                            <dt>Host</dt>
+                            <dd>{environment.host}</dd>
+                        </div>
+                        <div className={styles.fact}>
+                            <dt>Key type</dt>
+                            <dd className={styles.factCode}>{status.keyType}</dd>
+                        </div>
                     </dl>
-                    <CopyField label="Fingerprint" value={status.fingerprint} />
-                    <Text variant="sm" color="secondary">
-                        To see the server&apos;s own fingerprint, run this on the server
-                    </Text>
-                    <CopyField label="Command" value={fingerprintCommand(status.keyType)} />
+                    <div className={styles.fieldGroup}>
+                        <Text variant="xs" weight="medium" color="secondary">
+                            Server fingerprint
+                        </Text>
+                        <CopyField label="Fingerprint" value={status.fingerprint} />
+                    </div>
+                    <div className={styles.fieldGroup}>
+                        <Text variant="xs" color="secondary">
+                            To verify on the server, run this command
+                        </Text>
+                        <CopyField label="Command" value={fingerprintCommand(status.keyType)} />
+                    </div>
                     <div className={styles.buttons}>
+                        <Button variant="bordered" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
+                            Cancel
+                        </Button>
                         <Button
                             variant="filled"
                             color="contrast"
@@ -59,9 +72,6 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                             onPress={() => onTrust(status.fingerprint)}
                         >
                             Trust and connect
-                        </Button>
-                        <Button variant="filling" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
-                            Cancel
                         </Button>
                     </div>
                 </div>
