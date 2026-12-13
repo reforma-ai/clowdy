@@ -352,10 +352,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                     <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                         <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                         <Text variant="md" weight="medium">
-                                            Pair a device
+                                            {`Devices that can control ${computerPhrase} appear here`}
                                         </Text>
                                         <Text variant="xs" color="secondary">
-                                            {`Use a pairing code to access ${computerPhrase} from another device`}
+                                            Use a pairing code to connect another device
                                         </Text>
                                         <Button
                                             variant="ghost"
@@ -365,8 +365,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                             isPending={openingPairing}
                                             onPress={() => void openPairingCode()}
                                         >
-                                            <Plus size={14} aria-hidden />
-                                            Add device
+                                            Get pairing code
                                         </Button>
                                     </SettingsLayout.Card>
                                 ) : (

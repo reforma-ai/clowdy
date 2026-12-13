@@ -213,9 +213,9 @@ describe('Machines page', () => {
         expect(text(container)).toContain('Remote access');
         expect(text(container)).not.toContain('Let another computer or phone connect');
         expect(text(container)).not.toContain('Keep this Mac awake');
-        expect(text(container)).not.toContain('Pair a device');
+        expect(text(container)).not.toContain('Devices that can control this Mac appear here');
         expect(text(container)).not.toContain('Paired devices');
-        expect(buttonNamed(container, 'Add device')).toBeUndefined();
+        expect(buttonNamed(container, 'Get pairing code')).toBeUndefined();
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('Studio Mac');
@@ -305,10 +305,10 @@ describe('Machines page', () => {
         expect(revokeModal.title).toBe('Remove Travel MacBook?');
         await act(async () => revokeModal.onConfirm?.());
         await settle();
-        expect(text(card)).toContain('Pair a device');
-        expect(text(card)).toContain('Use a pairing code to access this Mac from another device');
+        expect(text(card)).toContain('Devices that can control this Mac appear here');
+        expect(text(card)).toContain('Use a pairing code to connect another device');
 
-        await press(buttonNamed(container, 'Add device'));
+        await press(buttonNamed(container, 'Get pairing code'));
         await settle();
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
 
