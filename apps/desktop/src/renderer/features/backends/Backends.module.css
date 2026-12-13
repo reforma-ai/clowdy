@@ -271,6 +271,13 @@
     min-width: 0;
 }
 
+.pairedNameRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
 .pairedMeta {
     display: flex;
     align-items: center;

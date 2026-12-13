@@ -358,7 +358,8 @@ describe('Machines page', () => {
         const remoteRow = container.querySelector('li[aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
-        expect(text(remoteRow)).toContain('Linux, Paired');
+        expect(text(remoteRow)).toContain('Linux');
+        expect(text(remoteRow)).toContain('Paired');
     });
 
     it('lists SSH and paired machines in one unified Remote machines list and lets you add either from the menu', async () => {
@@ -389,7 +390,8 @@ describe('Machines page', () => {
             el => el.querySelector('h2')?.textContent === 'Remote machines'
         )!;
         const sshRow = section.querySelector('li[aria-label="Build server"]')!;
-        expect(text(sshRow)).toContain('deploy@build.example.com:22, SSH');
+        expect(text(sshRow)).toContain('deploy@build.example.com:22');
+        expect(text(sshRow)).toContain('SSH');
         expect(text(sshRow)).toContain('Online');
 
         const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;

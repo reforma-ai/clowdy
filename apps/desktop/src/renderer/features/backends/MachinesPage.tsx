@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
@@ -552,7 +553,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 const details = [
                                     machineDescription(item, backends.now),
                                     teamName,
-                                    needsCode ? 'Pairing code required' : 'Paired',
+                                    needsCode ? 'Pairing code required' : undefined,
                                 ]
                                     .filter(Boolean)
                                     .join(', ');
@@ -570,9 +571,12 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 <ItemIcon size={16} />
                                             </div>
                                             <div className={styles.pairedIdentity}>
-                                                <Text variant="sm" weight="medium" truncate>
-                                                    {item.name}
-                                                </Text>
+                                                <div className={styles.pairedNameRow}>
+                                                    <Text variant="sm" weight="medium" truncate>
+                                                        {item.name}
+                                                    </Text>
+                                                    {!needsCode && <Chip size="xs">Paired</Chip>}
+                                                </div>
                                                 <Text variant="xs" color="secondary" truncate>
                                                     {details}
                                                 </Text>

@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
@@ -162,11 +163,14 @@ export function RemoteMachineSshRow({
                         <Server size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <Text variant="sm" weight="medium" truncate>
-                            {environment.name}
-                        </Text>
+                        <div className={styles.pairedNameRow}>
+                            <Text variant="sm" weight="medium" truncate>
+                                {environment.name}
+                            </Text>
+                            <Chip size="xs">SSH</Chip>
+                        </div>
                         <Text variant="xs" color="secondary" truncate>
-                            {`${addressOf(environment)}, SSH`}
+                            {addressOf(environment)}
                         </Text>
                     </div>
                 </div>
