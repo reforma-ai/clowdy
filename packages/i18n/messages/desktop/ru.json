@@ -259,7 +259,7 @@
     "desktop_conversation_cache_hit_rate": "Доля попаданий в кэш",
     "desktop_conversation_cancel": "Отмена",
     "desktop_conversation_cancel_pending_captures": "Отменить ожидающие снимки",
-    "desktop_conversation_changed_files": "Изменённые файлы",
+    "desktop_conversation_changed_files": "Измененные файлы",
     "desktop_conversation_changes_from_the_last_run": "Изменения последнего запуска",
     "desktop_conversation_changes_in_this_chat": "Изменения в этом чате",
     "desktop_conversation_chat_actions": "Действия с чатом",

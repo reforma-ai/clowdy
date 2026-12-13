@@ -389,7 +389,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
             ? m.desktop_workspace_no_staged_files()
             : m.desktop_workspace_files_to_commit()
         : hasFiles
-          ? m.desktop_workspace_commit()
+          ? m.desktop_conversation_changed_files()
           : m.desktop_workspace_no_changed_files();
     const count = hasFiles ? (mergeFiles ? commitFiles.length : `${ticked} of ${commitFiles.length}`) : undefined;
     const showConflicts = mergeFiles !== undefined && conflicts > 0;
