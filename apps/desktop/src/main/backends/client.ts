@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
+import { getLocale } from '@clowdy/i18n';
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import type { BackendMethod, BackendResponse } from '../../shared/backends';
@@ -158,6 +159,7 @@ function exchange(
             method,
             agent,
             headers: {
+                ...(target.pathname.startsWith('/auth/') ? { 'Accept-Language': getLocale() } : {}),
                 ...(token !== undefined && { authorization: `Bearer ${token}` }),
                 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                 accept: 'application/json',
@@ -229,12 +231,21 @@ function exchange(
     return { result, released };
 }
 
-function payloadOf(call: BackendCall): string | Buffer | undefined {
-    return call.binary
-        ? Buffer.from(call.binary.bytes)
-        : call.body === undefined
-          ? undefined
-          : JSON.stringify(call.body);
+function payloadOf(call: BackendCall, pathname: string): string | Buffer | undefined {
+    if (call.binary) return Buffer.from(call.binary.bytes);
+    const body = call.body;
+    if (
+        call.method === 'POST' &&
+        body !== null &&
+        typeof body === 'object' &&
+        !Array.isArray(body) &&
+        /^\/auth\/(register(?:\/(?:start|resend|verify|complete))?|recover|reset|email(?:\/confirm)?|login)$/.test(
+            pathname
+        )
+    ) {
+        return JSON.stringify({ ...body, locale: getLocale() });
+    }
+    return JSON.stringify(body);
 }
 
 /**
@@ -248,8 +259,10 @@ export async function callBackend(target: BackendTarget, call: BackendCall): Pro
 
     const signal = deadline(target.signal, call.timeoutMs ?? BACKEND_TIMEOUT_MS);
 
-    return (await exchange(url, target, call.method, payloadOf(call), false, signal, call.binary?.mediaType).result)
-        .response;
+    return (
+        await exchange(url, target, call.method, payloadOf(call, url.pathname), false, signal, call.binary?.mediaType)
+            .result
+    ).response;
 }
 
 interface Waiter {
@@ -301,7 +314,7 @@ class Lane {
         let held: Promise<void> = Promise.resolve();
 
         try {
-            const payload = payloadOf(call);
+            const payload = payloadOf(call, url.pathname);
             let attempt = exchange(url, target, call.method, payload, this.#agent, signal, call.binary?.mediaType);
             let outcome = await attempt.result;
 

@@ -7,6 +7,7 @@ import { GridList, GridListItem, ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@clowdy/components/Table';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -23,17 +24,25 @@ const defaults: Scope = { role: 'member', spaceAccess: 'all' };
 
 /** What a role and its Space access come to, in a few words: `Member, 2 Spaces`. */
 function scopeSummary({ role, spaceAccess, spaceIds }: Scope) {
-    if (role === 'admin') return 'Administrator';
-    if (spaceAccess === 'all') return 'Member, all Spaces';
+    if (role === 'admin') return m.web_administrator();
+    if (spaceAccess === 'all') return m.web_member_all_spaces();
     const count = spaceIds?.length ?? 0;
-    return `Member, ${count === 0 ? 'no Spaces' : count === 1 ? '1 Space' : `${count} Spaces`}`;
+    return m.web_member_spaces({ count });
 }
 
 const INVITATION_STATES: Record<BackendInvitation['state'], string> = {
-    pending: 'Pending',
-    accepted: 'Accepted',
-    revoked: 'Revoked',
-    expired: 'Expired',
+    get pending() {
+        return m.web_pending();
+    },
+    get accepted() {
+        return m.web_accepted();
+    },
+    get revoked() {
+        return m.web_revoked();
+    },
+    get expired() {
+        return m.web_expired();
+    },
 };
 
 export function ScopeFields({
@@ -50,11 +59,11 @@ export function ScopeFields({
     return (
         <>
             <SettingsLayout.Row
-                title="Role"
+                title={m.web_role()}
                 description={
                     value.role === 'admin'
-                        ? 'Manages people and policy, with access to every Space'
-                        : 'Works in the Spaces you choose'
+                        ? m.web_manages_people_and_policy_with_access_to_every_space()
+                        : m.web_works_in_the_spaces_you_choose()
                 }
                 controlWidth="14rem"
             >
@@ -65,8 +74,18 @@ export function ScopeFields({
                         change(key === 'admin' ? { role: 'admin', spaceAccess: 'all' } : { ...value, role: 'member' })
                     }
                     items={[
-                        { id: 'member', name: 'Member' },
-                        { id: 'admin', name: 'Administrator' },
+                        {
+                            id: 'member',
+                            get name() {
+                                return m.web_member();
+                            },
+                        },
+                        {
+                            id: 'admin',
+                            get name() {
+                                return m.web_administrator();
+                            },
+                        },
                     ]}
                 >
                     {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
@@ -74,9 +93,11 @@ export function ScopeFields({
             </SettingsLayout.Row>
             {value.role !== 'admin' && (
                 <SettingsLayout.Row
-                    title="Space access"
+                    title={m.web_space_access()}
                     description={
-                        value.spaceAccess === 'all' ? 'Includes Spaces created later' : 'Only the Spaces checked below'
+                        value.spaceAccess === 'all'
+                            ? m.web_includes_spaces_created_later()
+                            : m.web_only_the_spaces_checked_below()
                     }
                     controlWidth="14rem"
                 >
@@ -87,8 +108,18 @@ export function ScopeFields({
                             change({ ...value, spaceAccess: key === 'selected' ? 'selected' : 'all', spaceIds: [] })
                         }
                         items={[
-                            { id: 'all', name: 'All Spaces' },
-                            { id: 'selected', name: 'Selected Spaces' },
+                            {
+                                id: 'all',
+                                get name() {
+                                    return m.web_all_spaces();
+                                },
+                            },
+                            {
+                                id: 'selected',
+                                get name() {
+                                    return m.web_selected_spaces();
+                                },
+                            },
                         ]}
                     >
                         {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
@@ -114,7 +145,7 @@ export function ScopeFields({
                             {space.name}
                         </Checkbox>
                     ))}
-                    {!spaces.length && <Text color="secondary">This Organization has no Spaces yet</Text>}
+                    {!spaces.length && <Text color="secondary">{m.web_this_organization_has_no_spaces_yet()}</Text>}
                 </SettingsLayout.Block>
             )}
         </>
@@ -158,7 +189,7 @@ export function People({
         if (generation === epoch.current) setData({ ...people, invitations });
     }
     useEffect(() => {
-        void load().catch(() => setError('Couldn’t load the people of this Organization'));
+        void load().catch(() => setError(m.web_couldn_t_load_the_people_of_this_organization()));
         return () => {
             ++epoch.current;
         };
@@ -179,7 +210,7 @@ export function People({
             if (generation !== epoch.current) return;
             setData(undefined);
             setLink('');
-            setError('Couldn’t update people. Refresh to check your access.');
+            setError(m.web_couldn_t_update_people_refresh_to_check_your_access());
         } finally {
             lock.current = false;
             setPending(false);
@@ -195,7 +226,7 @@ export function People({
                 </Text>
                 <div>
                     <Button variant="bordered" size="md" onPress={unavailable}>
-                        Refresh access
+                        {m.web_refresh_access()}
                     </Button>
                 </div>
             </div>
@@ -203,7 +234,7 @@ export function People({
     if (!data)
         return (
             <Text role="status" color="secondary">
-                Loading people…
+                {m.web_loading_people()}
             </Text>
         );
     const invite = (
@@ -218,18 +249,18 @@ export function People({
                 setLink('');
             }}
         >
-            Invite person
+            {m.web_invite_person()}
         </Button>
     );
     return (
         <SettingsLayout.Page>
             {headerAction ? createPortal(invite, headerAction) : <div className={styles.end}>{invite}</div>}
             <SettingsLayout.Card>
-                <Table aria-label="Organization people" size="md" className={styles.peopleTable}>
+                <Table aria-label={m.web_organization_people()} size="md" className={styles.peopleTable}>
                     <TableHeader>
-                        <TableHead isRowHeader>Member</TableHead>
-                        <TableHead>Role and access</TableHead>
-                        <TableHead aria-label="Actions" />
+                        <TableHead isRowHeader>{m.web_member()}</TableHead>
+                        <TableHead>{m.web_role_and_access()}</TableHead>
+                        <TableHead aria-label={m.web_actions()} />
                     </TableHeader>
                     <TableBody>
                         {data.memberships.map(member => {
@@ -242,7 +273,7 @@ export function People({
                                             userId={member.userId}
                                             avatar={user?.avatar}
                                             title={name}
-                                            description={member.userId === session.userId ? 'You' : undefined}
+                                            description={member.userId === session.userId ? m.web_you() : undefined}
                                         />
                                     </TableCell>
                                     <TableCell>
@@ -262,7 +293,7 @@ export function People({
                                                 setLink('');
                                             }}
                                         >
-                                            Manage
+                                            {m.web_manage()}
                                         </Button>
                                     </TableCell>
                                 </TableRow>
@@ -273,10 +304,10 @@ export function People({
             </SettingsLayout.Card>
             {(issuing || editing) && (
                 <SettingsLayout.Section
-                    title={issuing ? 'Invite a person' : `Manage ${editingName}`}
+                    title={issuing ? m.web_invite_a_person() : m.web_manage_person({ name: editingName })}
                     description={
                         issuing
-                            ? 'The link works once, for 24 hours. Share it privately with the person you invite.'
+                            ? m.web_the_link_works_once_for_24_hours_share_it_privately_with_the_person_you_invite()
                             : undefined
                     }
                 >
@@ -299,8 +330,8 @@ export function People({
                             <ScopeFields value={scope} change={setScope} spaces={spaces} disabled={pending} />
                             {editing && (
                                 <SettingsLayout.Row
-                                    title="Remove from Organization"
-                                    description="Ends their access here. Their account and history stay."
+                                    title={m.web_remove_from_organization()}
+                                    description={m.web_ends_their_access_here_their_account_and_history_stay()}
                                 >
                                     <ConfirmButton
                                         variant="bordered"
@@ -319,13 +350,13 @@ export function People({
                                             })
                                         }
                                     >
-                                        Remove member
+                                        {m.web_remove_member()}
                                     </ConfirmButton>
                                 </SettingsLayout.Row>
                             )}
                             <SettingsLayout.Block className={styles.actions}>
                                 <Button type="submit" color="primary" isPending={pending}>
-                                    {issuing ? 'Create invitation link' : 'Save access'}
+                                    {issuing ? m.web_create_invitation_link() : m.web_save_access()}
                                 </Button>
                                 <Button
                                     isDisabled={pending}
@@ -334,7 +365,7 @@ export function People({
                                         setIssuing(false);
                                     }}
                                 >
-                                    Cancel
+                                    {m.web_cancel()}
                                 </Button>
                             </SettingsLayout.Block>
                         </SettingsLayout.Card>
@@ -343,8 +374,8 @@ export function People({
             )}
             {link && (
                 <SettingsLayout.Section
-                    title="Invitation link"
-                    description="Copy it now: the link is not shown again. It works once, for 24 hours."
+                    title={m.web_invitation_link()}
+                    description={m.web_copy_it_now_the_link_is_not_shown_again_it_works_once_for_24_hours()}
                 >
                     <SettingsLayout.Card>
                         <SettingsLayout.Block className={styles.form}>
@@ -353,23 +384,23 @@ export function People({
                             </Text>
                             <div className={styles.actions}>
                                 <CopyButton value={link} variant="bordered" size="md">
-                                    Copy link
+                                    {m.web_copy_link()}
                                 </CopyButton>
                                 <Button variant="bordered" size="md" onPress={() => setLink('')}>
-                                    Done
+                                    {m.web_done()}
                                 </Button>
                             </div>
                         </SettingsLayout.Block>
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
-            <SettingsLayout.Section title="Invitations">
+            <SettingsLayout.Section title={m.web_invitations()}>
                 <SettingsLayout.Card>
                     <div className={styles.list}>
                         <GridList
-                            aria-label="Invitations"
+                            aria-label={m.web_invitations()}
                             keyboardNavigationBehavior="tab"
-                            renderEmptyState={() => 'No invitations'}
+                            renderEmptyState={() => m.web_no_invitations()}
                         >
                             {data.invitations.map(invite => (
                                 <GridListItem
@@ -378,7 +409,13 @@ export function People({
                                     textValue={invite.id}
                                     text={scopeSummary(invite)}
                                     stacked
-                                    description={`${INVITATION_STATES[invite.state]}${invite.state === 'pending' ? `, expires ${formatTime(invite.expiresAt)}` : ''}`}
+                                    description={m.web_invitation_state({
+                                        state: INVITATION_STATES[invite.state],
+                                        expiry:
+                                            invite.state === 'pending'
+                                                ? m.web_expiry_suffix({ time: formatTime(invite.expiresAt) })
+                                                : '',
+                                    })}
                                     endAffix={
                                         invite.state === 'pending' ? (
                                             <Button
@@ -396,7 +433,7 @@ export function People({
                                                     })
                                                 }
                                             >
-                                                Revoke
+                                                {m.web_revoke()}
                                             </Button>
                                         ) : undefined
                                     }

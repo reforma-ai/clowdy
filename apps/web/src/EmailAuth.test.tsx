@@ -64,9 +64,12 @@ it('finishes registration and signs in with the verified address', async () => {
         { path: '/auth/register/inspect', body: { token: 'private' } },
         {
             path: '/auth/register/complete',
-            body: { token: 'private', name: 'Person', password: 'long-enough-password' },
+            body: { locale: 'en', token: 'private', name: 'Person', password: 'long-enough-password' },
         },
-        { path: '/auth/login', body: { login: 'verified@example.test', password: 'long-enough-password' } },
+        {
+            path: '/auth/login',
+            body: { locale: 'en', login: 'verified@example.test', password: 'long-enough-password' },
+        },
     ]);
     expect(signedIn.mock.calls).toEqual([[{ backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }]]);
 });
@@ -90,7 +93,9 @@ it('resets a password without creating a session or replaying the consumed link'
     await fill(host, 'password', 'replacement-password');
     await submit(host);
     expect({ requests, form: host.querySelector('form'), sessions: signedIn.mock.calls }).toEqual({
-        requests: [{ path: '/auth/reset', body: { token: 'reset-token', password: 'replacement-password' } }],
+        requests: [
+            { path: '/auth/reset', body: { locale: 'en', token: 'reset-token', password: 'replacement-password' } },
+        ],
         form: null,
         sessions: [],
     });
@@ -108,7 +113,7 @@ it('requires explicit confirmation before consuming an account email link', asyn
     expect(host.textContent).toContain('Confirm this change for Max');
     await submit(host);
     expect({ requests, form: host.querySelector('form') }).toEqual({
-        requests: [{ path: '/auth/email/confirm', body: { token: 'email-token' } }],
+        requests: [{ path: '/auth/email/confirm', body: { locale: 'en', token: 'email-token' } }],
         form: null,
     });
 });

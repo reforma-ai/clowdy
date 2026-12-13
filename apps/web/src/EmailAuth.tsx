@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
@@ -46,7 +47,9 @@ export function EmailAuth({
             .catch(cause => {
                 if (active)
                     setError(
-                        cause instanceof AuthError ? cause.message : 'Couldn’t inspect this link. Try opening it again.'
+                        cause instanceof AuthError
+                            ? cause.message
+                            : m.web_couldn_t_inspect_this_link_try_opening_it_again()
                     );
             });
         return () => {
@@ -55,22 +58,22 @@ export function EmailAuth({
     }, [flow]);
     const request = flow.kind === 'recover';
     const title = done
-        ? 'You’re ready to sign in'
+        ? m.web_you_re_ready_to_sign_in()
         : sent
-          ? 'Check your email'
+          ? m.web_check_your_email()
           : flow.kind === 'recover'
-            ? 'Reset your password'
+            ? m.web_reset_your_password()
             : flow.kind === 'register'
-              ? 'Finish your account'
+              ? m.web_finish_your_account()
               : flow.kind === 'reset'
-                ? 'Choose a new password'
-                : 'Confirm your email';
+                ? m.web_choose_a_new_password()
+                : m.web_confirm_your_email();
     return (
         <AuthCard
             title={title}
             caption={
                 <>
-                    {flow.kind === 'recover' ? 'Remember your password?' : ''}{' '}
+                    {flow.kind === 'recover' ? m.web_remember_your_password() : ''}{' '}
                     <a
                         href={closeHref}
                         className={authStyles.link}
@@ -81,7 +84,7 @@ export function EmailAuth({
                             if (!pending) close();
                         }}
                     >
-                        Back to sign in
+                        {m.web_back_to_sign_in()}
                     </a>
                 </>
             }
@@ -93,19 +96,19 @@ export function EmailAuth({
             )}
             {sent && (
                 <Text role="status">
-                    If this address is eligible, an email is on its way. A new email can take a minute.
+                    {m.web_if_this_address_is_eligible_an_email_is_on_its_way_a_new_email_can_take_a_minute()}
                 </Text>
             )}
             {done && (
                 <Text role="status">
                     {flow.kind === 'reset'
-                        ? 'Your password was saved and existing sign-ins ended'
-                        : 'Your email was confirmed'}
+                        ? m.web_your_password_was_saved_and_existing_sign_ins_ended()
+                        : m.web_your_email_was_confirmed()}
                 </Text>
             )}
             {!done && flow.kind === 'email' && accountName && (
                 <Text>
-                    Confirm this change for <strong>{accountName}</strong>
+                    {m.web_confirm_this_change_for()} <strong>{accountName}</strong>
                 </Text>
             )}
             {!done && (
@@ -144,7 +147,7 @@ export function EmailAuth({
                                 setError(
                                     cause instanceof AuthError
                                         ? cause.message
-                                        : 'Couldn’t reach the backend. Try again.'
+                                        : m.web_couldn_t_reach_the_backend_try_again()
                                 )
                             )
                             .finally(() => {
@@ -157,7 +160,7 @@ export function EmailAuth({
                     {request && (
                         <AuthField
                             type="email"
-                            label="Email"
+                            label={m.web_email()}
                             value={email}
                             onChange={setEmail}
                             isRequired
@@ -171,7 +174,7 @@ export function EmailAuth({
                             <Text>{email}</Text>
                             <AuthField
                                 type="text"
-                                label="Name"
+                                label={m.web_name()}
                                 value={name}
                                 onChange={setName}
                                 isRequired
@@ -184,8 +187,8 @@ export function EmailAuth({
                     {(flow.kind === 'register' || flow.kind === 'reset') && (
                         <AuthField
                             type="password"
-                            label="New password"
-                            description="6 to 256 characters"
+                            label={m.web_new_password()}
+                            description={m.web_6_to_256_characters()}
                             value={password}
                             onChange={setPassword}
                             isRequired
@@ -197,14 +200,14 @@ export function EmailAuth({
                     )}
                     <Button size="lg" type="submit" color="primary" fullWidth isPending={pending} isDisabled={!ready}>
                         {sent
-                            ? 'Resend email'
+                            ? m.web_resend_email()
                             : request
-                              ? 'Send email'
+                              ? m.web_send_email()
                               : flow.kind === 'register'
-                                ? 'Create account'
+                                ? m.web_create_account()
                                 : flow.kind === 'reset'
-                                  ? 'Save password'
-                                  : 'Confirm email'}
+                                  ? m.web_save_password()
+                                  : m.web_confirm_email()}
                     </Button>
                 </form>
             )}

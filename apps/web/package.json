@@ -24,9 +24,11 @@
         "react": "^19.2.8",
         "react-aria-components": "1.22.1",
         "react-dom": "^19.2.8",
-        "react-router-dom": "7.18.7"
+        "react-router-dom": "7.18.7",
+        "@clowdy/i18n": "workspace:*"
     },
     "devDependencies": {
-        "@clowdy/config-typescript": "workspace:*"
+        "@clowdy/config-typescript": "workspace:*",
+        "@react-aria/optimize-locales-plugin": "^2.1.1"
     }
 }

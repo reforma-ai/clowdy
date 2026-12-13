@@ -1,6 +1,7 @@
 import { CodeInput } from '@clowdy/components/CodeInput';
 import { Input, PasswordInput } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
@@ -25,15 +26,15 @@ export function initialName(email: string) {
 }
 
 function validateEmail(value: string) {
-    if (!value) return 'Email is required';
-    if (value.length > 254 || !EMAIL.test(value)) return 'Enter a valid email address';
+    if (!value) return m.web_email_is_required();
+    if (value.length > 254 || !EMAIL.test(value)) return m.web_enter_a_valid_email_address();
     return undefined;
 }
 
 function validatePassword(value: string) {
-    if (!value) return 'Password is required';
-    if (value.length < PASSWORD_MIN) return `Password must be at least ${PASSWORD_MIN} characters`;
-    if (value.length > PASSWORD_MAX) return `Password must be at most ${PASSWORD_MAX} characters`;
+    if (!value) return m.web_password_is_required();
+    if (value.length < PASSWORD_MIN) return m.web_password_min({ count: PASSWORD_MIN });
+    if (value.length > PASSWORD_MAX) return m.web_password_max({ count: PASSWORD_MAX });
     return undefined;
 }
 
@@ -103,16 +104,16 @@ export function Signup({
 
     return (
         <AuthCard
-            title="Create an account"
+            title={m.web_create_an_account()}
             caption={
                 <>
-                    Already have an account?{' '}
+                    {m.web_already_have_an_account()}{' '}
                     <a
                         href={loginHref}
                         className={authStyles.captionLink}
                         onClick={inPage(() => !pending && toLogin())}
                     >
-                        Sign in
+                        {m.web_sign_in()}
                     </a>
                 </>
             }
@@ -124,7 +125,7 @@ export function Signup({
                 </p>
             )}
             {socialButtons}
-            {socialButtons && registration && <div className={authStyles.divider}>or</div>}
+            {socialButtons && registration && <div className={authStyles.divider}>{m.web_or()}</div>}
             {registration && (
                 <form
                     className={authStyles.form}
@@ -144,7 +145,7 @@ export function Signup({
                         setError('');
                         void auth('register/start', { email: address, name: initialName(address), password: secret })
                             .then(() => setCodeSentTo(address))
-                            .catch(cause => setError(failure(cause, 'Couldn’t reach the backend. Try again.')))
+                            .catch(cause => setError(failure(cause, m.web_couldn_t_reach_the_backend_try_again())))
                             .finally(() => {
                                 busy.current = false;
                                 setPending(false);
@@ -155,9 +156,9 @@ export function Signup({
                         <Input
                             type="email"
                             name="email"
-                            aria-label="Email address"
+                            aria-label={m.web_email_address()}
                             aria-describedby={errors.email ? 'signup-email-error' : undefined}
-                            placeholder="Email address"
+                            placeholder={m.web_email_address()}
                             autoComplete="email"
                             size="lg"
                             variant="bordered"
@@ -173,9 +174,9 @@ export function Signup({
                     <Field error={errors.password} errorId="signup-password-error">
                         <PasswordInput
                             name="password"
-                            aria-label="Password"
+                            aria-label={m.web_password()}
                             aria-describedby={errors.password ? 'signup-password-error' : undefined}
-                            placeholder="Password"
+                            placeholder={m.web_password()}
                             autoComplete="new-password"
                             size="lg"
                             variant="bordered"
@@ -198,7 +199,7 @@ export function Signup({
                         isDisabled={pending}
                         spinnerPlacement="end"
                     >
-                        {pending ? 'Signing up…' : 'Sign up'}
+                        {pending ? m.web_signing_up() : m.web_sign_up()}
                     </Button>
                 </form>
             )}
@@ -244,8 +245,8 @@ function EmailCode({
                 if (!mounted.current) return;
                 setCode('');
                 // No pending signup left in this browser: start again from the form.
-                if (cause instanceof AuthError && cause.status === 409) back('This signup expired. Sign up again');
-                else setError(failure(cause, 'Couldn’t verify the code. Try again.'));
+                if (cause instanceof AuthError && cause.status === 409) back(m.web_this_signup_expired_sign_up_again());
+                else setError(failure(cause, m.web_couldn_t_verify_the_code_try_again()));
             })
             .finally(() => {
                 busy.current = false;
@@ -263,9 +264,9 @@ function EmailCode({
             .then(() => {
                 if (!mounted.current) return;
                 setCode('');
-                setNotice(`Sent a new code to ${email}`);
+                setNotice(m.web_code_sent({ email }));
             })
-            .catch(cause => mounted.current && setError(failure(cause, 'Couldn’t send a new code')))
+            .catch(cause => mounted.current && setError(failure(cause, m.web_couldn_t_send_a_new_code())))
             .finally(() => {
                 busy.current = false;
                 if (mounted.current) setResending(false);
@@ -273,7 +274,7 @@ function EmailCode({
     };
 
     return (
-        <AuthCard title="Check your email" caption={`Enter the ${CODE_LENGTH}-digit code we sent to ${email}`}>
+        <AuthCard title={m.web_check_your_email()} caption={m.web_code_prompt({ count: CODE_LENGTH, email })}>
             <form
                 className={authStyles.form}
                 noValidate
@@ -285,7 +286,7 @@ function EmailCode({
                 <Field error={error} errorId="signup-code-error">
                     <CodeInput
                         name="code"
-                        aria-label="Confirmation code"
+                        aria-label={m.web_confirmation_code()}
                         aria-describedby={error ? 'signup-code-error' : undefined}
                         length={CODE_LENGTH}
                         autoFocus
@@ -309,7 +310,7 @@ function EmailCode({
                     isDisabled={pending || code.length < CODE_LENGTH}
                     spinnerPlacement="end"
                 >
-                    {pending ? 'Verifying…' : 'Verify'}
+                    {pending ? m.web_verifying() : m.web_verify()}
                 </Button>
             </form>
             {notice && (
@@ -318,15 +319,15 @@ function EmailCode({
                 </Text>
             )}
             <div className={authStyles.caption}>
-                Didn’t get it?{' '}
+                {m.web_didn_t_get_it()}{' '}
                 <button type="button" className={authStyles.captionLink} onClick={resend}>
-                    Send a new code
+                    {m.web_send_a_new_code()}
                 </button>
             </div>
             {/* Ignored while a code is checking: a passing one would sign in after the person chose to leave. */}
             <div className={authStyles.caption}>
                 <button type="button" className={authStyles.captionLink} onClick={() => !pending && back()}>
-                    Back to sign up
+                    {m.web_back_to_sign_up()}
                 </button>
             </div>
         </AuthCard>

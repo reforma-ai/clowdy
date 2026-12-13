@@ -5,6 +5,7 @@ import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { auth, type Session } from '../auth';
@@ -75,14 +76,14 @@ export function AiProfiles({
     const editable = admin && !archived && !error && !loading;
     const existing = !!draft && profiles.some(item => item.id === draft.id);
     const readOnly = !admin
-        ? ' Only Organization administrators can change them.'
+        ? m.web_only_organization_administrators_can_change_them()
         : archived
-          ? ' Restore this Space to change them.'
+          ? m.web_restore_this_space_to_change_them()
           : '';
     return (
         <SettingsLayout.Section
-            title="AI members"
-            description={`Profiles people can assign tasks to in this Space. They never start work on their own.${readOnly}`}
+            title={m.web_ai_members()}
+            description={m.web_ai_description({ readOnly })}
             action={
                 editable ? (
                     <div className={styles.end}>
@@ -94,7 +95,7 @@ export function AiProfiles({
                                 setDraft({ id: `ai_${crypto.randomUUID()}`, name: '', role: '', instructions: '' })
                             }
                         >
-                            Create AI member
+                            {m.web_create_ai_member()}
                         </Button>
                     </div>
                 ) : undefined
@@ -102,23 +103,26 @@ export function AiProfiles({
         >
             {loading ? (
                 <Text role="status" color="secondary">
-                    Loading AI members…
+                    {m.web_loading_ai_members()}
                 </Text>
             ) : error ? (
                 <div className={styles.state}>
                     <Text role="alert" color="danger">
-                        Couldn’t load or save AI members. Refresh to check your access.
+                        {m.web_couldn_t_load_or_save_ai_members_refresh_to_check_your_access()}
                     </Text>
                     <div>
                         <Button variant="bordered" size="md" onPress={refresh}>
-                            Refresh access
+                            {m.web_refresh_access()}
                         </Button>
                     </div>
                 </div>
             ) : (
                 <SettingsLayout.Card>
                     <div className={styles.list}>
-                        <GridList aria-label="Space AI members" renderEmptyState={() => 'No AI members yet'}>
+                        <GridList
+                            aria-label={m.web_space_ai_members()}
+                            renderEmptyState={() => m.web_no_ai_members_yet()}
+                        >
                             {profiles.map(profile => (
                                 <GridListItem
                                     key={profile.id}
@@ -126,7 +130,9 @@ export function AiProfiles({
                                     textValue={profile.name}
                                     text={profile.name}
                                     description={profile.role}
-                                    endAffix={profile.archived ? <Chip tone="neutral">Archived</Chip> : undefined}
+                                    endAffix={
+                                        profile.archived ? <Chip tone="neutral">{m.web_archived()}</Chip> : undefined
+                                    }
                                     onAction={() => setDraft(profile)}
                                 />
                             ))}
@@ -138,34 +144,34 @@ export function AiProfiles({
                 <SettingsLayout.Card>
                     <SettingsLayout.Block className={styles.form}>
                         <Text as="h3" variant="heading-5">
-                            {profiles.find(item => item.id === draft.id)?.name ?? 'New AI member'}
+                            {profiles.find(item => item.id === draft.id)?.name ?? m.web_new_ai_member()}
                         </Text>
                         {/* Who cannot change a profile reads it as text: there is no field to type in or save. */}
                         {!editable ? (
                             <dl className={styles.details}>
                                 <div>
                                     <Text as="dt" variant="sm" color="secondary">
-                                        Role
+                                        {m.web_role()}
                                     </Text>
                                     <Text as="dd">{draft.role}</Text>
                                 </div>
                                 <div>
                                     <Text as="dt" variant="sm" color="secondary">
-                                        Instructions
+                                        {m.web_instructions()}
                                     </Text>
                                     <Text as="dd" color={draft.instructions ? undefined : 'secondary'}>
-                                        {draft.instructions || 'No instructions'}
+                                        {draft.instructions || m.web_no_instructions()}
                                     </Text>
                                 </div>
                             </dl>
                         ) : (
                             <>
                                 <FormField layout="vertical">
-                                    <FormField.Label>Name</FormField.Label>
+                                    <FormField.Label>{m.web_name()}</FormField.Label>
                                     <Input
                                         type="text"
-                                        aria-label="AI member name"
-                                        placeholder="Marketing writer"
+                                        aria-label={m.web_ai_member_name()}
+                                        placeholder={m.web_marketing_writer()}
                                         value={draft.name}
                                         maxLength={100}
                                         isDisabled={pending}
@@ -173,14 +179,14 @@ export function AiProfiles({
                                     />
                                 </FormField>
                                 <FormField layout="vertical">
-                                    <FormField.Label>Role</FormField.Label>
+                                    <FormField.Label>{m.web_role()}</FormField.Label>
                                     <FormField.Description>
-                                        Shown next to the name in task pickers
+                                        {m.web_shown_next_to_the_name_in_task_pickers()}
                                     </FormField.Description>
                                     <Input
                                         type="text"
-                                        aria-label="AI member role"
-                                        placeholder="Marketing"
+                                        aria-label={m.web_ai_member_role()}
+                                        placeholder={m.web_marketing()}
                                         value={draft.role}
                                         maxLength={100}
                                         isDisabled={pending}
@@ -188,10 +194,10 @@ export function AiProfiles({
                                     />
                                 </FormField>
                                 <FormField layout="vertical">
-                                    <FormField.Label>Instructions</FormField.Label>
+                                    <FormField.Label>{m.web_instructions()}</FormField.Label>
                                     <Textarea
-                                        aria-label="AI member instructions"
-                                        placeholder="How this member works, what to focus on and what to avoid"
+                                        aria-label={m.web_ai_member_instructions()}
+                                        placeholder={m.web_how_this_member_works_what_to_focus_on_and_what_to_avoid()}
                                         value={draft.instructions}
                                         maxLength={16000}
                                         rows={4}
@@ -209,7 +215,7 @@ export function AiProfiles({
                                     isDisabled={!draft.name.trim() || !draft.role.trim()}
                                     onPress={() => void save(draft)}
                                 >
-                                    Save AI member
+                                    {m.web_save_ai_member()}
                                 </Button>
                             )}
                             {editable && existing && (
@@ -217,11 +223,11 @@ export function AiProfiles({
                                     isDisabled={pending}
                                     onPress={() => void save({ ...draft, archived: !draft.archived })}
                                 >
-                                    {draft.archived ? 'Restore AI member' : 'Archive AI member'}
+                                    {draft.archived ? m.web_restore_ai_member() : m.web_archive_ai_member()}
                                 </Button>
                             )}
                             <Button isDisabled={pending} onPress={() => setDraft(null)}>
-                                {editable ? 'Cancel' : 'Close'}
+                                {editable ? m.web_cancel() : m.web_close()}
                             </Button>
                         </div>
                     </SettingsLayout.Block>
