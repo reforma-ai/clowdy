@@ -120,7 +120,7 @@ export interface RemoteControlDialogProps {
 export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
     openFormDialog({
         width: 440,
-        ariaLabel: props.initialPairing ? 'Approve on your device' : 'Sign in to Clowdy Cloud',
+        ariaLabel: props.initialPairing ? 'Pair a device' : 'Sign in to Clowdy Cloud',
         component: <RemoteControlFlow {...props} />,
     });
 }
@@ -172,7 +172,7 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
     return (
         <DialogLayout
             className={styles.form}
-            title="Approve on your device"
+            title="Pair a device"
             description={`Enter this code on another device to control ${computerPhrase} remotely`}
             actions={
                 <Button color="contrast" fullWidth onPress={() => modal.cancel()}>
@@ -230,7 +230,7 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
                         </div>
                     </div>
                     <Text variant="sm" color="secondary" role="status">
-                        {`${expiryLabel(pairing.expiresAt, now)}. Enter this code on your other computer to connect.`}
+                        {expiryLabel(pairing.expiresAt, now)}
                     </Text>
                 </>
             ) : (
