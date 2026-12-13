@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { BackendPool, callBackend } from './client';
@@ -185,7 +185,8 @@ async function service(
     result?: LocalBackendResult,
     daemon = fakeDaemon(),
     pool?: BackendPool,
-    cloud?: { name?: string; url: string; ca?: string | null }
+    cloud?: { name?: string; url: string; ca?: string | null },
+    reconnectIntervalMs?: number
 ) {
     const store = new ConnectionStore(dir);
 
@@ -201,6 +202,7 @@ async function service(
         daemon: async () => daemon.call,
         ...(pool && { pool }),
         ...(cloud && { cloud }),
+        ...(reconnectIntervalMs !== undefined && { reconnectIntervalMs }),
         wait: async () => undefined,
         startLocal: async () =>
             result ??
@@ -1054,4 +1056,47 @@ test('refreshes user profile fields from /v1/identity and repairs a cached userI
         userEmail: 'maksim@example.test',
         userAvatar: { kind: 'gaze' },
     });
+});
+
+test('automatically retries an unreachable cloud backend on the reconnect interval until it answers', async () => {
+    let down = true;
+    const cloud = await fakeBackend('cloud-backend');
+    cloud.server.prependListener('connection', (socket: Socket) => {
+        if (down) socket.destroy();
+    });
+    fakes.push(cloud);
+
+    const store = new ConnectionStore(dir);
+    await store.load();
+    await store.save({
+        id: 'cloud',
+        name: 'Clowdy Cloud',
+        url: cloud.url,
+        ca: null,
+        backendId: 'cloud-backend',
+        userId: 'u1',
+        userName: 'Alice',
+    });
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    await secrets.save('cloud', CLIENT);
+
+    const { instance } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url }, 25);
+    try {
+        await instance.start();
+        expect((await instance.list()).find(c => c.id === 'cloud')).toMatchObject({ status: 'unreachable' });
+
+        // Still fails once, then recovers on a later automatic tick without calling retry() manually.
+        await new Promise(resolve => setTimeout(resolve, 40));
+        expect((await instance.list()).find(c => c.id === 'cloud')).toMatchObject({ status: 'unreachable' });
+
+        down = false;
+        await vi.waitFor(
+            async () => {
+                expect((await instance.list()).find(c => c.id === 'cloud')).toMatchObject({ status: 'connected' });
+            },
+            { timeout: 1000 }
+        );
+    } finally {
+        instance.dispose();
+    }
 });
