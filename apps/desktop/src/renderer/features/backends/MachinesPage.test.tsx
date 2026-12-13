@@ -229,6 +229,8 @@ describe('Machines page', () => {
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('Studio Mac');
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+        expect(text(container)).toContain('Connect to a self-hosted server');
     });
 
     it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {
@@ -412,7 +414,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Pairing code'));
         await settle();
-        expect(text(document.body)).toContain('Settings > Connections');
+        expect(text(document.body)).toContain('Settings > Cloud & Devices');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
 

@@ -34,7 +34,6 @@ export const SETTINGS_PAGES = [
     'shortcuts',
     'projects',
     'worktrees',
-    'backends',
     'machines',
     'providers',
     'delegation',

@@ -6,6 +6,7 @@ import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Cloud, EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 
 import {
@@ -396,85 +397,96 @@ function BackendRow({
 }
 
 /**
- * Settings > Clowdy Cloud: Clowdy Cloud sign-in card at the top, with self-hosted servers collapsed to a subtle
- * link while empty and expanded into a section once any custom server is added. The local daemon backend is omitted.
+ * Clowdy Cloud sign-in or connected account card. Returns nothing inside combined Settings when the bridge is
+ * unavailable or still loading; renders the unavailability/loading state when shown standalone.
  */
-export function BackendsPage() {
+export const CloudSection = observer(function CloudSection({ standalone = false }: { standalone?: boolean }) {
     const { bridge, loaded, readFailed, connections } = backends;
 
     if (!bridge) {
+        if (!standalone) return null;
         return (
-            <SettingsLayout.Page
-                description={m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()}
-            >
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title={m.desktop_connections_clowdy_cloud_is_unavailable()}
-                        description={m.desktop_connections_this_version_of_clowdy_can_t_connect_to_clowdy_cloud_or_self_hosted_servers()}
-                    />
-                </SettingsLayout.Card>
-            </SettingsLayout.Page>
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title={m.desktop_connections_clowdy_cloud_is_unavailable()}
+                    description={m.desktop_connections_this_version_of_clowdy_can_t_connect_to_clowdy_cloud_or_self_hosted_servers()}
+                />
+            </SettingsLayout.Card>
         );
     }
 
     if (!loaded) {
-        return (
-            <SettingsLayout.Page
-                description={m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()}
-            >
-                {readFailed ? (
-                    <Text variant="sm" color="danger" role="alert">
-                        {m.desktop_connections_couldn_t_read_your_connections()}
-                    </Text>
-                ) : (
-                    <Waiting />
-                )}
-            </SettingsLayout.Page>
+        if (!standalone) return null;
+        return readFailed ? (
+            <Text variant="sm" color="danger" role="alert">
+                {m.desktop_connections_couldn_t_read_your_connections()}
+            </Text>
+        ) : (
+            <Waiting />
         );
     }
 
-    const visible = connections.filter(connection => connection.kind !== 'local');
-    const cloud = visible.find(connection => connection.id === CLOUD_BACKEND_CONNECTION_ID);
-    const selfHosted = visible.filter(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = connections.find(
+        connection => connection.kind !== 'local' && connection.id === CLOUD_BACKEND_CONNECTION_ID
+    );
+    if (!cloud) return null;
 
+    return cloud.status === 'signedOut' ? (
+        <CloudSignInCard bridge={bridge} connection={cloud} />
+    ) : (
+        <CloudAccountCard bridge={bridge} connection={cloud} />
+    );
+});
+
+/** Self-hosted collaboration servers, collapsed to a subtle link while empty and expanded once any is added. */
+export const SelfHostedSection = observer(function SelfHostedSection() {
+    const { bridge, loaded, connections } = backends;
+    if (!bridge || !loaded) return null;
+
+    const selfHosted = connections.filter(
+        connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
+    );
+
+    return selfHosted.length === 0 ? (
+        <div className={styles.selfHostedLink}>
+            <Text variant="sm">
+                <Button
+                    variant="inline"
+                    color="secondary"
+                    className={inlineLink}
+                    onPress={() => openAddBackendDialog(bridge)}
+                >
+                    {m.desktop_connections_connect_to_a_self_hosted_server()}
+                </Button>
+            </Text>
+        </div>
+    ) : (
+        <SettingsLayout.Section
+            title={m.desktop_connections_self_hosted()}
+            description={m.desktop_connections_connect_your_own_collaboration_servers_over_https_or_ssh()}
+        >
+            <SettingsLayout.Card as="ul" divided>
+                {selfHosted.map(connection => (
+                    <BackendRow key={connection.id} as="li" bridge={bridge} connection={connection} />
+                ))}
+            </SettingsLayout.Card>
+            <SettingsLayout.ListActions>
+                <AddServerButton bridge={bridge} />
+            </SettingsLayout.ListActions>
+        </SettingsLayout.Section>
+    );
+});
+
+/**
+ * Settings > Cloud & Devices (cloud + self-hosted slice): rendered inside `MachinesPage` and standalone in tests.
+ */
+export function BackendsPage() {
     return (
         <SettingsLayout.Page
             description={m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()}
         >
-            {cloud &&
-                (cloud.status === 'signedOut' ? (
-                    <CloudSignInCard bridge={bridge} connection={cloud} />
-                ) : (
-                    <CloudAccountCard bridge={bridge} connection={cloud} />
-                ))}
-            {selfHosted.length === 0 ? (
-                <div className={styles.selfHostedLink}>
-                    <Text variant="sm">
-                        <Button
-                            variant="inline"
-                            color="secondary"
-                            className={inlineLink}
-                            onPress={() => openAddBackendDialog(bridge)}
-                        >
-                            {m.desktop_connections_connect_to_a_self_hosted_server()}
-                        </Button>
-                    </Text>
-                </div>
-            ) : (
-                <SettingsLayout.Section
-                    title={m.desktop_connections_self_hosted()}
-                    description={m.desktop_connections_connect_your_own_collaboration_servers_over_https_or_ssh()}
-                >
-                    <SettingsLayout.Card as="ul" divided>
-                        {selfHosted.map(connection => (
-                            <BackendRow key={connection.id} as="li" bridge={bridge} connection={connection} />
-                        ))}
-                    </SettingsLayout.Card>
-                    <SettingsLayout.ListActions>
-                        <AddServerButton bridge={bridge} />
-                    </SettingsLayout.ListActions>
-                </SettingsLayout.Section>
-            )}
+            <CloudSection standalone />
+            <SelfHostedSection />
         </SettingsLayout.Page>
     );
 }
