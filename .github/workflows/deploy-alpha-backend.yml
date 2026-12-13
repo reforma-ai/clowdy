@@ -42,8 +42,8 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
-                  count="$(git rev-list --first-parent --count HEAD)"
-                  version="${count}.${GITHUB_RUN_NUMBER}"
+                  # Start above the last Git-based version (530.15). Run numbers keep increasing across merges.
+                  version="531.${GITHUB_RUN_NUMBER}"
                   mkdir -p "$RUNNER_TEMP/server"
                   bun apps/daemon/scripts/server-bundle.ts "$RUNNER_TEMP/server" "$version" linux-x64
                   echo "version=$version" >> "$GITHUB_OUTPUT"
