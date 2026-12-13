@@ -352,10 +352,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                     <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                         <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                         <Text variant="md" weight="medium">
-                                            Pair a device
+                                            {`Devices that can control ${computerPhrase} appear here`}
                                         </Text>
                                         <Text variant="xs" color="secondary">
-                                            {`Use a pairing code to access ${computerPhrase} from another device`}
+                                            Use a pairing code to connect another device
                                         </Text>
                                         <Button
                                             variant="ghost"
@@ -365,8 +365,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                             isPending={openingPairing}
                                             onPress={() => void openPairingCode()}
                                         >
-                                            <Plus size={14} aria-hidden />
-                                            Add device
+                                            Get pairing code
                                         </Button>
                                     </SettingsLayout.Card>
                                 ) : (
@@ -645,13 +644,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                         status={remoteEnvironments.statusOf(environment.id)}
                                         isInstalling={sshState?.installingId === environment.id}
                                         isUpdating={sshState?.updatingId === environment.id}
+                                        isUninstalling={sshState?.uninstallingId === environment.id}
                                         updateResult={
                                             sshState?.updateResult?.id === environment.id
                                                 ? sshState.updateResult
                                                 : undefined
                                         }
                                         isInstallationRunning={
-                                            sshState?.installingId !== undefined || sshState?.updatingId !== undefined
+                                            sshState?.installingId !== undefined ||
+                                            sshState?.updatingId !== undefined ||
+                                            sshState?.uninstallingId !== undefined
                                         }
                                     />
                                 ))}

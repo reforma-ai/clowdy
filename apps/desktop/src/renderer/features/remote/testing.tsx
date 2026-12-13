@@ -38,6 +38,7 @@ export interface MockBridge extends RemoteBridge {
     checkInstall: Mock<RemoteBridge['checkInstall']>;
     checkUpdate: Mock<RemoteBridge['checkUpdate']>;
     update: Mock<RemoteBridge['update']>;
+    uninstall: Mock<RemoteBridge['uninstall']>;
     /** Sends a state to everything that listens, as the main process does. */
     send: (state: RemoteState) => void;
 }
@@ -54,6 +55,7 @@ export function mockBridge(initial: RemoteState): MockBridge {
         install: vi.fn(async () => undefined),
         checkUpdate: vi.fn(async () => ({ version: 1, available: false })),
         update: vi.fn(async () => undefined),
+        uninstall: vi.fn(async () => undefined),
         checkInstall: vi.fn(async () => undefined),
         onChange: vi.fn((listener: (state: RemoteState) => void) => {
             listeners.add(listener);

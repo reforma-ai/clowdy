@@ -159,8 +159,14 @@ export interface BackendServiceDeps {
     openBrowser?: (url: string) => Promise<void>;
     /** Pauses between sign-in polls; tests make it immediate. */
     wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+    /** Delay before rechecking an unreachable non-SSH backend (default 60s). */
+    reconnectIntervalMs?: number;
     log?: (message: string) => void;
 }
+
+/** Longest a credential change waits for a workspace's backend session to close. */
+const WORKSPACE_STOP_WAIT_MS = 3000;
+const RECONNECT_INTERVAL_MS = 60_000;
 
 interface SignInAttempt {
     flow: DesktopSignIn;
@@ -168,9 +174,6 @@ interface SignInAttempt {
     connectionId?: string;
     finished: Promise<BackendConnection>;
 }
-
-/** Longest a credential change waits for a workspace's backend session to close. */
-const WORKSPACE_STOP_WAIT_MS = 3000;
 
 /** Main-only lifecycle handle. It isolates adapters, but grants no additional workspace authority or scope. */
 export interface WorkspaceContext {
@@ -213,8 +216,10 @@ export class BackendService implements BackendsBridge {
     readonly #entries = new Map<string, Entry>();
     readonly #tokens = new Map<string, string>();
     readonly #checks = new Map<string, Promise<void>>();
+    readonly #retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     readonly #openBrowser: NonNullable<BackendServiceDeps['openBrowser']>;
     readonly #wait: BackendServiceDeps['wait'];
+    readonly #reconnectIntervalMs: number;
     #signIn: SignInAttempt | undefined;
     /** What the page may show of the waiting sign-in: its code, never its poll secret or state. */
     #pending: BackendSignInPending | null = null;
@@ -245,6 +250,7 @@ export class BackendService implements BackendsBridge {
         call = (target, request) => pool.call(target, request),
         openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
         wait,
+        reconnectIntervalMs = RECONNECT_INTERVAL_MS,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#tunnels = tunnels;
@@ -272,6 +278,7 @@ export class BackendService implements BackendsBridge {
         this.#daemon = daemon;
         this.#openBrowser = openBrowser;
         this.#wait = wait;
+        this.#reconnectIntervalMs = reconnectIntervalMs;
         this.#log = log;
     }
 
@@ -340,6 +347,8 @@ export class BackendService implements BackendsBridge {
 
     dispose(): void {
         this.#closed = true;
+        for (const timer of this.#retryTimers.values()) clearTimeout(timer);
+        this.#retryTimers.clear();
         for (const id of new Set(this.#workspaceOwners.values())) void this.stopWorkspace(id);
         this.#revision++;
         this.#abort.abort();
@@ -1599,6 +1608,60 @@ export class BackendService implements BackendsBridge {
                 this.#log(`A change listener failed: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
+        this.#syncRetryTimers();
+    }
+
+    #clearRetryTimer(id: string): void {
+        const timer = this.#retryTimers.get(id);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.#retryTimers.delete(id);
+    }
+
+    #syncRetryTimer(id: string): void {
+        if (this.#closed || this.#blocked.has(id)) {
+            this.#clearRetryTimer(id);
+            return;
+        }
+        if (id === LOCAL_BACKEND_CONNECTION_ID) {
+            if (this.#local.status !== 'unreachable') {
+                this.#clearRetryTimer(id);
+                return;
+            }
+        } else {
+            const stored = id === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(id);
+            const entry = this.#entry(id);
+            if (!stored || stored.ssh || entry.status !== 'unreachable') {
+                this.#clearRetryTimer(id);
+                return;
+            }
+        }
+        if (this.#retryTimers.has(id)) return;
+        const timer = setTimeout(() => {
+            this.#retryTimers.delete(id);
+            if (this.#closed) return;
+            const stillUnreachable =
+                id === LOCAL_BACKEND_CONNECTION_ID
+                    ? this.#local.status === 'unreachable'
+                    : this.#entry(id).status === 'unreachable';
+            if (!stillUnreachable) return;
+            const task =
+                id === LOCAL_BACKEND_CONNECTION_ID
+                    ? this.#concurrent(() => this.#runLocal())
+                    : this.#concurrent(() => this.#check(id));
+            void task.catch(() => undefined);
+        }, this.#reconnectIntervalMs);
+        timer.unref();
+        this.#retryTimers.set(id, timer);
+    }
+
+    #syncRetryTimers(): void {
+        const ids = new Set<string>([
+            LOCAL_BACKEND_CONNECTION_ID,
+            ...this.#entries.keys(),
+            ...this.#retryTimers.keys(),
+        ]);
+        for (const id of ids) this.#syncRetryTimer(id);
     }
 
     #set(id: string, next: { status: BackendConnectionStatus; detail?: string }): void {
@@ -1874,6 +1937,7 @@ export class BackendService implements BackendsBridge {
             .finally(() => {
                 this.#localRun = undefined;
                 this.#emit();
+                this.#syncRetryTimer(LOCAL_BACKEND_CONNECTION_ID);
             });
 
         return this.#localRun;
@@ -1883,7 +1947,10 @@ export class BackendService implements BackendsBridge {
         let running = this.#checks.get(id);
 
         if (!running) {
-            running = this.#checkNow(id).finally(() => this.#checks.delete(id));
+            running = this.#checkNow(id).finally(() => {
+                this.#checks.delete(id);
+                this.#syncRetryTimer(id);
+            });
             this.#checks.set(id, running);
         }
 

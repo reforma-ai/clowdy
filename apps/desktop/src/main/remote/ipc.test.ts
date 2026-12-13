@@ -49,6 +49,7 @@ function actions(): { [K in keyof RemoteActions]: ReturnType<typeof vi.fn> } {
         checkInstall: vi.fn(async () => undefined),
         checkUpdate: vi.fn(async () => ({ version: 1, available: true })),
         update: vi.fn(async () => undefined),
+        uninstall: vi.fn(async () => undefined),
     };
 }
 
@@ -69,6 +70,7 @@ const CHANNELS = [
     REMOTE_CHANNELS.checkInstall,
     REMOTE_CHANNELS.checkUpdate,
     REMOTE_CHANNELS.update,
+    REMOTE_CHANNELS.uninstall,
 ] as const;
 
 describe('the remote channels', () => {
@@ -111,6 +113,7 @@ describe('the remote channels', () => {
         await handlers.get(REMOTE_CHANNELS.install)!(fromApp(), 'env_a', 'operation-id');
         await handlers.get(REMOTE_CHANNELS.checkUpdate)!(fromApp(), 'env_a');
         await handlers.get(REMOTE_CHANNELS.update)!(fromApp(), 'env_a', 'operation-id');
+        await handlers.get(REMOTE_CHANNELS.uninstall)!(fromApp(), 'env_a', true);
         await handlers.get(REMOTE_CHANNELS.disconnect)!(fromApp());
         handlers.get(REMOTE_CHANNELS.state)!(fromApp());
 
@@ -121,6 +124,7 @@ describe('the remote channels', () => {
         expect(remote.install).toHaveBeenCalledWith('env_a', 'operation-id');
         expect(remote.checkUpdate).toHaveBeenCalledWith('env_a');
         expect(remote.update).toHaveBeenCalledWith('env_a', 'operation-id');
+        expect(remote.uninstall).toHaveBeenCalledWith('env_a', true);
         expect(remote.disconnect).toHaveBeenCalledTimes(1);
         expect(remote.state).toHaveBeenCalledTimes(1);
     });

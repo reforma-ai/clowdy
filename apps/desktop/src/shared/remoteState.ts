@@ -94,6 +94,7 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
 
     if (value.installingId !== undefined && typeof value.installingId !== 'string') return undefined;
     if (value.updatingId !== undefined && typeof value.updatingId !== 'string') return undefined;
+    if (value.uninstallingId !== undefined && typeof value.uninstallingId !== 'string') return undefined;
     if (
         value.updateResult !== undefined &&
         (!isObject(value.updateResult) ||
@@ -116,6 +117,7 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
         statuses,
         ...(value.installingId !== undefined && { installingId: value.installingId }),
         ...(value.updatingId !== undefined && { updatingId: value.updatingId }),
+        ...(value.uninstallingId !== undefined && { uninstallingId: value.uninstallingId }),
         ...(value.updateResult !== undefined && { updateResult: value.updateResult as RemoteState['updateResult'] }),
         ...(value.installations !== undefined && {
             installations: value.installations as RemoteState['installations'],

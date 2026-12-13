@@ -213,9 +213,9 @@ describe('Machines page', () => {
         expect(text(container)).toContain('Remote access');
         expect(text(container)).not.toContain('Let another computer or phone connect');
         expect(text(container)).not.toContain('Keep this Mac awake');
-        expect(text(container)).not.toContain('Pair a device');
+        expect(text(container)).not.toContain('Devices that can control this Mac appear here');
         expect(text(container)).not.toContain('Paired devices');
-        expect(buttonNamed(container, 'Add device')).toBeUndefined();
+        expect(buttonNamed(container, 'Get pairing code')).toBeUndefined();
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('Studio Mac');
@@ -305,10 +305,10 @@ describe('Machines page', () => {
         expect(revokeModal.title).toBe('Remove Travel MacBook?');
         await act(async () => revokeModal.onConfirm?.());
         await settle();
-        expect(text(card)).toContain('Pair a device');
-        expect(text(card)).toContain('Use a pairing code to access this Mac from another device');
+        expect(text(card)).toContain('Devices that can control this Mac appear here');
+        expect(text(card)).toContain('Use a pairing code to connect another device');
 
-        await press(buttonNamed(container, 'Add device'));
+        await press(buttonNamed(container, 'Get pairing code'));
         await settle();
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
 
@@ -472,6 +472,8 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
+        expect(sshChip?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Not installed');
         expect(text(sshRow)).toContain('Clowdy server is not installed on build.example.com yet');
         expect(text(sshRow)).not.toContain('Server unavailable');
@@ -502,10 +504,140 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
+        expect(sshChip?.getAttribute('data-tone')).toBeNull();
         expect(text(sshRow)).toContain('Key refused');
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
         await press(buttonNamed(sshRow, 'Reconnect'));
         expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
+    });
+
+    it('does not re-run checkInstall or duplicate errors when SSH server install fails', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        ssh.install.mockRejectedValueOnce(
+            new Error('Automatic server installation is unavailable in this development build')
+        );
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+
+        await press(buttonNamed(sshRow, 'Install server'));
+        const modal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+            installingId: BUILD.id,
+        });
+        await settle();
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        await settle();
+
+        await expect(act(async () => modal.onConfirm?.())).rejects.toThrow(
+            'Automatic server installation is unavailable in this development build'
+        );
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+        expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    });
+
+    it('reuses cached checkInstall across remounts until Check again or Reconnect is clicked', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        ssh.checkInstall.mockRejectedValueOnce(new Error('Check failed'));
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+        expect(text(container.querySelector('li[aria-label="Build server"]'))).toContain('Check failed');
+
+        act(() => {
+            root.unmount();
+            root = createRoot(container);
+            root.render(<MachinesPage />);
+        });
+        await settle();
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+
+        let sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        await press(buttonNamed(sshRow, 'Check again'));
+        await settle();
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
+        expect(text(sshRow)).toContain('Not installed');
+
+        act(() => {
+            root.unmount();
+            root = createRoot(container);
+            root.render(<MachinesPage />);
+        });
+        await settle();
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
+        sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Not installed');
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const reconnectItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Reconnect')
+        );
+        await press(reconnectItem);
+        await settle();
+        expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
+    });
+
+    it('auto-checks for server updates when connected, surfaces Update server, and supports Uninstall with optional purge', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+        });
+        ssh.checkUpdate.mockResolvedValue({ version: 42, available: true });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
+        expect(text(sshRow)).toContain('A newer Clowdy server (42) is available');
+
+        await press(buttonNamed(sshRow, 'Update server'));
+        await settle();
+        expect(ssh.update).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const uninstallItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Uninstall server…')
+        );
+        await press(uninstallItem);
+        await settle();
+
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        expect(text(dialog)).toContain('Uninstall Clowdy server from Build server?');
+        const checkbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
+        expect(checkbox.checked).toBe(false);
+        await act(async () => {
+            checkbox.click();
+        });
+        expect(checkbox.checked).toBe(true);
+
+        await press(buttonNamed(dialog, 'Uninstall server'));
+        await settle();
+        expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
+        expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
     });
 });
