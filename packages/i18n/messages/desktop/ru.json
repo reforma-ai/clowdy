@@ -3733,7 +3733,7 @@
     "desktop_task_activity_agent_cancelled": "{name}: работа отменена",
     "desktop_task_activity_agent_interrupted": "{name}: работа прервана",
     "desktop_task_activity_agent_created": "{name}: задача создана",
-    "desktop_task_activity_unknown_agent_created": "Задачу создал агент",
+    "desktop_task_activity_unknown_agent_created": "Агент создал задачу",
     "desktop_task_activity_imported": "Импортировано из {name}",
     "desktop_task_activity_agent_waiting": "{name}: ждёт запуска",
     "desktop_task_activity_agent_started": "{name}: начал работу",
